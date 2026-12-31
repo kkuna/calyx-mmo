@@ -4,7 +4,7 @@
 >
 > **Craft Standard:** Bake the lighting, game-feel, UX, audio, and performance rules from [05-craft-visuals-and-game-feel.md](./05-craft-visuals-and-game-feel.md) directly into each part as we build it — never treat "game feel" or "frame pacing" as an afterthought.
 >
-> **Status:** Planning Phase — **no code started yet.** Review, reorder, split, or tweak any part before kicking off Part 1.
+> **Current milestone** · Part 1, the Emerald Reach movement playground. The remaining parts are planned work. Each feature gets its first usable interface alongside its underlying system, then a second pass in Part 7.
 
 ---
 
@@ -26,6 +26,7 @@ flowchart LR
   - Vanilla Three.js scene with golden-hour directional sunlight, sky gradient, stylized low-poly terrain, trees/ruins (`InstancedMesh`), and subtle emissive bloom.
   - `@dimforge/rapier3d-compat` integrated in `packages/shared` + client `KinematicCharacterController`.
   - Third-person over-the-shoulder **Pointer-Lock Camera** with smooth **wall-collision spring-arm** and `Tab`/`Esc` cursor toggle.
+  - A short, replayable trail through three relay beacons for testing traversal. Trail progress lasts for the current run and has no effect on future quest saves.
 - **Playable Exit Gate:** Run around, jump/slide cleanly off walls and rocks, spin the camera near obstacles without clipping, and hold 60+ FPS in the browser.
 
 ### Part 2 — Colyseus 0.16 Multiplayer Sync, Prediction, Interpolation & Chat
@@ -34,6 +35,7 @@ flowchart LR
   - Colyseus 0.16 `WorldRoom` running a fixed **20 Hz** authoritative simulation loop with server-side Rapier3D movement validation.
   - Client-side movement prediction + server reconciliation for the local player; 80–100 ms snapshot interpolation for remote players.
   - Floating overhead nameplates, dev multi-tab guest login (`?guest=Name`), and a working React/Tailwind translucent chat box (`/say`, `/party`).
+  - Separate the server's player identity from the displayed name. Show connecting, reconnecting, and disconnected states. Rejoin a session without leaving a second character in the world. Include a player list and mute controls.
 - **Playable Exit Gate:** Open 3 browser tabs simultaneously, sprint/dodge around each other with zero rubber-banding (even with simulated 100 ms latency), and exchange live chat messages.
 
 ### Part 3 — Core Combat Engine: Weapon Swap, Melee Arcs, Bow Aim & Dodge i-Frames
@@ -42,6 +44,7 @@ flowchart LR
   - Data-driven `content/weapons.json` starting with **2 contrasting weapons**: **Arc-Spear & Kinetic Shield** (melee combo + shield block + 4 skills) and **Hunter Bow** (RMB aim zoom + aimed projectile + elemental arrows + 4 skills).
   - `Q` weapon-swap system, stamina bar, `Space` dodge roll with server-tracked `iFramesUntilTick`.
   - Client visual/audio polish: glowing cyan sword/spear swing arcs, arrow trails, hitstop/screen-shake micro-juice, and a **Training Dummy** in the test clearing showing floating damage numbers.
+  - Show immediate reticle hit markers, server-confirmed damage, distinct critical hits, blocks and misses. Add the player's health bar and a directional cue when damage comes from offscreen. Treat a predicted hit and its confirmation as one event.
 - **Playable Exit Gate:** Swap seamlessly between Spear+Shield and Bow, draw & shoot arrows with crisp aiming, dodge-roll through test hazards using i-frames, and see synchronized swings/arrows across 2 browser tabs.
 
 ---
@@ -54,7 +57,8 @@ flowchart LR
   - `recast-navigation-js` server-side navmesh loading & machine AI state machine (`Graze/Patrol → Aggro → Attack/Telegraph → Stunned → Leash`).
   - First 2 machines from `content/machines.json`: **Watcher-Scout** (glowing eye weakpoint + laser lunge) and **Strider-Stag** (glowing back **Blaze Canister**).
   - Server-authoritative weakpoint hit spheres (2× crit), **Fire / Shock / Frost** elemental buildup meters (Fire + Blaze Canister = AoE explosion; Shock = 4s stun; Frost = Brittle +50% damage), and visual **Part Breaking**.
-- **Playable Exit Gate:** Hunt a herd of Striders with 2 browser tabs — ignite a Blaze Canister with a Fire Arrow, watch it explode and launch sparks, stun a Watcher with Shock, and see shared damage/aggro behave cleanly.
+  - Enemy nameplates show level, health, alert state, and status icons on target or in combat. Give damaged parts separate feedback. Fade labels at range, hide them behind terrain, and prioritize the current target in a crowd.
+- **Playable Exit Gate:** Hunt a herd in two tabs. Ignite a canister, stun a Watcher, and compare damage numbers, remaining HP, effects, and part breaks on both clients. Watch the target bar clear on death and reacquire the next enemy.
 
 ### Part 5 — First Mini-Boss Encounter with Telegraphs & Party Scaling
 - **Goal:** Validate the group boss-fight fantasy (the exact scene from our concept mockup!).
@@ -62,20 +66,24 @@ flowchart LR
   - Standardized ground telegraph shader system (Red Circle smash, Red Cone sweep, Red Line laser, Gold Stack/Soak ring) driven by server `castEndTick`.
   - **Alpha Bellow-Bull / Ruin Colossus** mini-boss with 2 breakable parts (disables its beam attack when broken!) and dynamic HP scaling for 1–20 players.
   - Party system (`/invite`, accept/decline, shared party frames, downed 20s revive window, soft Relay respawn).
+  - Show a shared boss health bar, phase and cast timer, threat indicator, party health, downed countdown, and revive progress. Let the party recover from a wipe and retry.
 - **Playable Exit Gate:** Fight the boss solo and with 3–4 browser tabs in a party — dodge red cones/circles, break its cannon part, revive a downed teammate, and kill it cleanly.
 
-### Part 6 — SQLite/Drizzle Persistence, Discord OAuth2, Inventory, Gear & Mod Coils
+### Part 6 — Accounts, Character Creation, Persistence & Equipment
 - **Goal:** Real persistent MMO progression that survives server restarts with zero dupe bugs.
 - **Deliverables:**
   - SQLite (WAL) + Drizzle ORM schema (`accounts`, `characters`, `items`, `weapon_mastery`, `audit_log`), Lane A periodic checkpointing (30s) + Lane B immediate ACID transactions.
-  - **Discord OAuth2** login + allowlist (keeping instant `?guest=` dev bypass on `localhost`).
+  - **User accounts** with Discord sign-in, allowlist, session expiry, logout, and a return-to-character screen. Keep development guests on localhost with separate saves. Make cancelled sign-in and denied access recoverable.
+  - **Create a Seeker** on first sign-in. Reserve a valid name, preview the rotating 3D character with body, skin tone, face, hair, markings, and cloth color choices, then confirm. Save appearance independently of equipment. Returning players can inspect their character and resume. Let them revisit cosmetics in Sunreach.
   - Personal instanced loot drops (glowing rarity beams on machine wrecks), Inventory grid, Equipment paperdoll (2 weapons + 5 armor slots), **Mod Coil socketing**, XP & Level 1–20 stat curve, and Metal Shards.
-- **Playable Exit Gate:** Kill a boss, loot a Rare weapon + Frost Mod Coil, socket the coil, equip it, **hard-restart the server**, refresh the browser, and confirm position, XP, shards, and socketed gear persisted 100% intact.
+  - Compare equipped and candidate items, check slot and level requirements, and show stat changes before equipping. Replicate visible gear to other clients. Include unequip, full-bag handling, consumable stacks, and level-up feedback.
+- **Playable Exit Gate:** Create two differently styled Seekers on two accounts. Check duplicate name handling, equip a boss drop and socket a coil. Verify both players see the new appearance and combat reflects the stats. Log out, restart the server, and resume each account with its own appearance, gear, XP, shards, and last checkpoint intact.
 
 ### Part 7 — Complete Web-MMO HUD & UX Polish
 - **Goal:** Bring the interface up to the clean look of our concept mockup.
 - **Deliverables:**
   - Crisp React + Tailwind HUD: 4-slot weapon hotbar + swap indicator + cooldown sweeps, HP/Stamina/XP bars, Top-Center Boss Bar with elemental status icons, Top-Left Party Frames, Top-Right Circular Minimap with player/party/objective markers, Inventory/Equipment tooltips with stat comparisons, and keybind/sensitivity settings panel.
+  - Character sheet with derived stats and weapon mastery, recent combat log, level-up and loot notices. Save UI scale, sound, keybinds, reduced shake, and visibility options for nameplates and floating numbers. Check the full login → creation → play → settings → logout flow with keyboard and mouse.
 - **Playable Exit Gate:** Play a 15-minute loop entirely comfortably with zero debug clutter, clean pointer-lock toggling for every menu, and smooth 60+ FPS with HUD open/closed.
 
 ---
@@ -97,8 +105,9 @@ flowchart LR
 - **Deliverables:**
   - Data-driven quest engine (`content/quests.json`) supporting `kill`, `break_part`, `collect`, `interact`, `activate_relay`, and `clear_vault` with **party-shared progress** and overhead `!` / `?` NPC markers.
   - Quest tracker HUD, Journal (`J`), NPC dialogue panel, and the **Hunter's Lodge Bounty Board** (rotating repeatable contracts).
+  - Quest prerequisites, accept/decline, pin/unpin, abandon and retry, ready-to-turn-in state, reward preview, and completed history. Save each player's objectives and grant rewards exactly once in the same transaction as turn-in. Introduce the first hunt with short tasks for moving, dodging, aiming, and equipping the reward.
   - **Relay Tower** interaction (clear/climb → dramatic pulse VFX → unfogs zone on World Map `M` + unlocks Fast Travel!).
-- **Playable Exit Gate:** Accept a story quest + bounty in town, complete objectives solo and in a 2-player party, activate a Relay Tower, and fast-travel back to town.
+- **Playable Exit Gate:** Accept a story quest and a bounty. Reconnect halfway through, continue with a friend, activate a Relay Tower and return to town. Verify nearby party credit, individual turn-ins, a single reward per completion, and the next quest unlocking.
 
 ### Part 10 — Gathering, Crafting, Shared Guild Vault, ACID Trade & Town Upgrades
 - **Goal:** Deliver the addictive *WoW-lite* social & crafting economy for 20 friends.

@@ -4,6 +4,18 @@
 
 ---
 
+## Becoming a Seeker
+
+**First visit** — Sign in, choose a display name, and build one Seeker for the valley. The creator shows the character under neutral light, with rotation, zoom, and a helmet toggle. Pick a build, face, skin tone, hair style and color, markings, and a cloth dye. A quick preset gets friends into the same session quickly. Keep the player's choices if a name is taken.
+
+**Returning** — The character screen shows the current outfit, level, weapons, and last safe location, with options to enter the world or sign out. A styling station in Sunreach lets players change appearance without resetting progression. All appearances share movement, hit volumes, equipment eligibility, and stats. Weapons define the player's role.
+
+**Reading a fight** — The current target gets priority for name, level, HP and elemental state. Show nearby enemies' bars while engaged and give bosses a shared bar and cast timer. Distinguish normal hits, weakpoint hits, blocked damage, healing, and incoming damage through glyphs, direction, and motion as well as color. Players can reduce combat text and review recent events in the combat log.
+
+**Getting stronger** — Compare gear before equipping it, see the resulting stats and silhouette, and use the journal to choose the next objective. Each friend retains their own quest history, equipment, discoveries, and progression when the party disbands.
+
+---
+
 ## 1. Third-Person Pointer-Lock Controls & Feel
 
 **Camera Mode:** Third-person over-the-shoulder with **Pointer-Lock Action-Camera** (*Horizon / Valheim* feel), plus smooth Rapier spring-arm raycast so the camera never clips behind walls or trees.

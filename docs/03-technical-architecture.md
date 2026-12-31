@@ -124,14 +124,22 @@ game/
 
 | Table | Purpose |
 | :--- | :--- |
-| `accounts` | `id`, `discord_id` (unique), `display_name`, `avatar_url`, `role` (`player` / `gm`), `allowlisted` |
-| `characters` | `id`, `account_id`, `name`, `level`, `xp`, `shards`, `zone_id`, `pos_x/y/z`, `primary_weapon_uid`, `secondary_weapon_uid`, `armor_slots_json` |
+| `accounts` | `id`, `discord_id` (unique), `display_name`, `avatar_url`, `role` (`player` / `gm`), `allowlisted`, `preferences_json` |
+| `sessions` | `token_digest`, `account_id`, `issued_at`, `expires_at`, `revoked_at` |
+| `characters` | `id`, `account_id` (unique for the first release), `name`, `name_key` (normalized, unique), `appearance_version`, `appearance_json`, `level`, `xp`, `shards`, `zone_id`, `pos_x/y/z`, `primary_weapon_uid`, `secondary_weapon_uid`, `armor_slots_json` |
 | `weapon_mastery` | `(character_id, weapon_type)` → `level`, `xp` |
 | `professions` | `(character_id, profession_type)` → `level`, `xp` |
 | `items` | `uid` (UUID), `owner_type` (`inventory` / `equipped` / `guild_vault`), `owner_id`, `template_id`, `rarity`, `quantity`, `coils_json`, `slot_index` |
-| `character_quests` | `(character_id, quest_id)` → `status`, `progress_json`, `completed_at` |
+| `character_quests` | `(character_id, quest_id, run_id)` → `status`, `progress_json`, `completed_at`, `rewarded_at` |
 | `world_state` | Singleton/KV for `town_tier`, `town_contributions_json`, `unlocked_relays_json` |
 | `audit_log` | Append-only ledger of trades, vault moves, boss drops, crafts, and GM actions |
+
+### Identity, equipment and combat replication
+
+- Bind character selection to the signed-in account. Create the character, starter equipment and audit records together. Validate names and cosmetic IDs on the server. Keep the internal identity stable across display and appearance changes.
+- Share the selected appearance and visible equipment template IDs on join or change. Keep the bag, preferences, and journal private. Derive effective stats from server inventory and mastery data.
+- Replicate authoritative health and statuses as state. Send one short-lived combat event per impact with an event ID, source, target, amount, contact point and result flags. Reconcile local marker feedback with the confirmed event so reconnecting or receiving a repeated update never doubles a number.
+- Store objective progress per character. Complete a quest run, grant its rewards, unlock the next objective, and record the grant in one immediate transaction keyed by character, quest and run.
 
 ---
 
