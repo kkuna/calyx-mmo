@@ -1,0 +1,148 @@
+# 03 — Technical Architecture Specification
+
+> **Target Scale:** ≤20 concurrent players + ~150–300 active world machines/NPCs  
+> **Key Advantage:** Everything runs cleanly on **one single authoritative server process + SQLite** (<5% of 1 CPU core, <400 MB RAM, <2 Mbps total egress) — zero microservices, zero Kubernetes, zero Redis/Kafka bloat.  
+> **Reference Baseline:** Informed by [mmorpg-research/01-system-architecture.md](../../mmorpg-research/01-system-architecture.md), [02-engines-and-tech-stacks.md](../../mmorpg-research/02-engines-and-tech-stacks.md), and [03-networking-and-multiplayer.md](../../mmorpg-research/03-networking-and-multiplayer.md).
+
+---
+
+## 1. End-to-End Runtime Topology
+
+```mermaid
+flowchart LR
+    subgraph Clients["Browser Clients (1–20 Friends · Win/Mac/Linux)"]
+        T3["Three.js World Renderer (WebGL2)<br/>Rapier3D Prediction · Entity Interp · VFX"]
+        UI["React + Tailwind + Zustand HUD<br/>Bags · Quests · Hotbar · Chat · Minimap"]
+        T3 <--> UI
+    end
+
+    subgraph VPS["Single VPS ($0–$5/mo: Hetzner CX22 / Oracle Free)"]
+        CADDY["Caddy Reverse Proxy<br/>Auto-HTTPS · Static Client · /ws Proxy"]
+        subgraph NodeSrv["Single Node.js 22 Process (Colyseus 0.16)"]
+            AUTH["Discord OAuth2 + Allowlist<br/>(+ Localhost Dev Guest Login)"]
+            WORLD["WorldRoom (20 Hz Fixed Tick)<br/>Rapier3D · Recast NavMesh · Combat/AI"]
+            DUNG["DungeonRoom Instances (3–5p)<br/>Forge-Vault Alpha · Cradle Bunker 09"]
+            GM["Colyseus Monitor + In-Browser GM Tools"]
+        end
+        DB[("SQLite (WAL Mode)<br/>Drizzle ORM · ACID Trades/Saves")]
+    end
+
+    T3 <-->|"Binary WebSocket (WSS)<br/>(+ Optional WebTransport)"| CADDY
+    CADDY --> AUTH
+    CADDY <--> WORLD
+    CADDY <--> DUNG
+    WORLD --> DB
+    DUNG --> DB
+    AUTH --> DB
+```
+
+---
+
+## 2. Monorepo Workspace Layout (`game/`)
+
+Using **npm workspaces** (or `pnpm`, Node `v22.22.3` already installed) so client and server share **100% of game math, schemas, constants, and content types**:
+
+```text
+game/
+├── package.json                  # Workspace root scripts (dev, build, typecheck, test)
+├── tsconfig.base.json
+├── docs/                         # Planning & design docs (01–04)
+├── content/                      # Data-driven JSON definitions (shared by client & server!)
+│   ├── weapons.json              # 5 weapon kits, abilities, multipliers, cooldowns
+│   ├── items.json                # Gear, mod coils, materials, consumables
+│   ├── machines.json             # Stats, weakpoint local offsets/radii, elements, drops
+│   ├── quests.json               # Story chapters & bounty templates
+│   ├── recipes.json              # Relic-Forging & Brewing/Cooking recipes
+│   └── zones/
+│       ├── valley.json           # Spawn points, NPCs, gathering nodes, relay towers, props
+│       └── vault_alpha.json      # Dungeon layout, triggers, boss arena
+├── assets/                       # Source & compressed .glb models, palette textures, .navmesh
+├── packages/
+│   └── shared/                   # Pure TS (ZERO DOM, ZERO Node fs!)
+│       ├── math/                 # Fixed-step movement, stamina, dodge, arc/ray hit math
+│       ├── combat/               # Damage, weakpoint crits, elemental buildup, tear formulas
+│       ├── protocol/             # Typed client->server message payloads & constants
+│       └── schemas/              # Content Zod validators & shared interfaces
+└── apps/
+    ├── client/                   # Vite + TypeScript
+    │   ├── src/engine/           # Vanilla Three.js loop, CameraRig, InputManager, Audio
+    │   ├── src/world/            # Terrain/Zone loader, InstancedMesh props, VFX, Telegraphs
+    │   ├── src/entities/         # LocalPlayer (Rapier prediction), RemotePlayer/Machine (interp)
+    │   ├── src/net/              # Colyseus client wrapper + Zustand state bridge
+    │   ├── src/ui/               # React + Tailwind MMO HUD (Hotbar, Bags, Quests, Map, Chat)
+    │   └── src/editor/           # Toggleable In-Browser GM / Placement Editor
+    └── server/                   # Node.js 22 + Colyseus 0.16
+        ├── src/rooms/            # WorldRoom (persistent valley) & DungeonRoom (instanced)
+        ├── src/sim/              # Fixed 20 Hz loop: Rapier3D physics, Combat, AI, Recast, Events
+        ├── src/systems/          # Quests, Inventory, Crafting, GuildVault, Trade, TownUpgrades
+        ├── src/db/               # SQLite (better-sqlite3 WAL) + Drizzle schema & migrations
+        └── src/auth/             # Discord OAuth2 + Allowlist + Dev Guest Login
+```
+
+---
+
+## 3. Client Architecture (Three.js + React Clean Split)
+
+**Golden Rule:** React **never** runs inside `requestAnimationFrame`. Three.js owns the 60–144 FPS loop; React subscribes only to throttled/discrete HUD state in **Zustand** (HP/stamina bars, cooldown timers, inventory, quests, chat, target info).
+
+### Key Client Subsystems
+1. **Third-Person Camera Rig (`CameraRig.ts`):**
+   - Pointer-Lock yaw/pitch orbit anchored slightly over the character's right shoulder (smoothly shifts closer when holding RMB to aim bow!).
+   - **Camera-Wall Collision:** Every frame, casts a Rapier sphere/ray from player pivot to desired camera position; pulls camera smoothly forward on hit so walls/cliffs never block your view.
+2. **Local Player Prediction & Reconciliation:**
+   - Local client runs the exact same **`@dimforge/rapier3d-compat`** `KinematicCharacterController` + shared movement/dodge math from `packages/shared`.
+   - Buffers `(seq, input, predictedPos)` in a ring buffer; reconciles smoothly when server acks arrive (blending tiny <0.25m drift visually over 80 ms instead of snapping).
+3. **Remote Entity Interpolation:**
+   - Buffers incoming 20 Hz server snapshots for other players & machines and renders **~80–100 ms in the past** (`lerp` position, `slerp` yaw, blend walk/run/attack/dodge animations).
+4. **Weakpoints, Telegraphs & VFX:**
+   - Machine `.glb` rigs expose named weakpoint nodes (or JSON local offsets) rendered with high-contrast emissive shaders (`UnrealBloomPass` or selective bloom) and hidden/burst when broken.
+   - Boss AoE telegraphs are lightweight custom shader meshes (growing fill-ring/cone/beam from `0% → 100%` synced to server `castEndTick`).
+   - Pooled particle bursts & floating 3D→2D projected damage numbers (regular white, weakpoint gold crit, Fire orange, Shock cyan, Frost blue, Heal green).
+5. **In-Browser GM / Placement Editor:**
+   - Pressing a GM hotkey (`F9`, admin role only) unlocks a lightweight Three.js `TransformControls` overlay to place/move mob spawners, NPCs, gathering nodes, relay towers, and props live in the 3D world and export clean JSON straight into `content/zones/`.
+
+---
+
+## 4. Server Architecture (Colyseus 0.16 + Rapier3D + Recast)
+
+### Rooms & Simulation Loop
+- **`WorldRoom` (1 persistent singleton room):** Holds Sunreach + all 4 valley zones in one seamless coordinate space (e.g., `1,200 m × 1,200 m`), ticking at a **fixed 20 Hz (`dt = 50 ms`)** — easily upgraded to 30 Hz if profiling shows ample headroom.
+- **`DungeonRoom` (on-demand instanced rooms):** Spawned when a 3–5 player party enters *Forge-Vault Alpha* or *Cradle Bunker 09*; auto-disposes cleanly after completion/exit and transfers characters back to `WorldRoom` via a signed handoff token.
+- **State Sync (`@colyseus/schema` + `StateView`):**
+  - Public world state: players (position, yaw, active weapon, anim state, HP/maxHP, buffs/statuses), machines (position, yaw, HP, active elemental meters, intact/broken part bitmask, active telegraph), active loot orbs, town tier, active dynamic events.
+  - Private per-client state (`StateView`): full inventory, equipped gear & coils, quest progress, cooldowns, shards, guild vault sync.
+- **Authoritative Physics & AI:**
+  - Server loads the exact same simplified collision meshes into **`@dimforge/rapier3d-compat`** for player movement validation, line-of-sight checks, projectile raycasts, and weakpoint sphere checks.
+  - **`recast-navigation-js`** loads pre-baked `.navmesh` files per zone/dungeon so machines path cleanly around rocks, ruins, and vault pillars, maintain aggro/leash radii, and run clean behavior state machines (`Idle/Graze → Alert → Combat/Telegraph → Stunned → Leash/Return`).
+- **Two-Lane Persistence (Crash-Safe & Dupe-Free):**
+  - **Lane A (Periodic Dirty Checkpoints — every 30s + clean disconnect):** Character `(x, y, z)`, HP/stamina, XP, quest progress.
+  - **Lane B (Immediate SQLite `BEGIN IMMEDIATE` ACID Transactions):** Loot pickup, P2P trade, Guild Vault deposit/withdraw, Relic-Forging craft, Town Upgrade turn-in, Relay Tower unlock. Every unique gear/coil item has a stable UUID (`item_uid`) logged in `audit_log`.
+
+---
+
+## 5. SQLite (WAL) + Drizzle Database Schema (Core Tables)
+
+| Table | Purpose |
+| :--- | :--- |
+| `accounts` | `id`, `discord_id` (unique), `display_name`, `avatar_url`, `role` (`player` / `gm`), `allowlisted` |
+| `characters` | `id`, `account_id`, `name`, `level`, `xp`, `shards`, `zone_id`, `pos_x/y/z`, `primary_weapon_uid`, `secondary_weapon_uid`, `armor_slots_json` |
+| `weapon_mastery` | `(character_id, weapon_type)` → `level`, `xp` |
+| `professions` | `(character_id, profession_type)` → `level`, `xp` |
+| `items` | `uid` (UUID), `owner_type` (`inventory` / `equipped` / `guild_vault`), `owner_id`, `template_id`, `rarity`, `quantity`, `coils_json`, `slot_index` |
+| `character_quests` | `(character_id, quest_id)` → `status`, `progress_json`, `completed_at` |
+| `world_state` | Singleton/KV for `town_tier`, `town_contributions_json`, `unlocked_relays_json` |
+| `audit_log` | Append-only ledger of trades, vault moves, boss drops, crafts, and GM actions |
+
+---
+
+## 6. Auth, Hosting & Zero-Friction Ops (~$0–$5/mo)
+
+- **Auth:**
+  - **Production:** Discord OAuth2 (`identify` scope) checked against a simple `ALLOWLIST_DISCORD_IDS` env list (or Discord server role). Zero passwords to manage or reset.
+  - **Local Dev:** One-click `?guest=Alice` / `?guest=Bob` login mode when `NODE_ENV=development` so you can open 4 browser tabs side by side in 2 seconds.
+- **Hosting:**
+  - **1× Hetzner Cloud CX22** (~€4.35/mo: 2 vCPU, 4 GB RAM, 40 GB NVMe, 20 TB traffic) — or **Oracle Cloud Always Free ARM** ($0/mo).
+  - **Caddy** handles automatic Let's Encrypt HTTPS/WSS and serves the static Vite client from disk.
+  - **Backups:** Cron runs `sqlite3 game.db ".backup ..."` every 6 hours and uploads compressed snapshots off-box (Cloudflare R2 free tier or encrypted local backup).
+- **Patching Workflow:**  
+  `git push` → build & graceful restart (flushes all dirty Lane A positions in <1s) → friends hit **F5** in Chrome/Firefox/Edge and immediately load the new patch.

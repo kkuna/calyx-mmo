@@ -1,0 +1,114 @@
+# 02 — Gameplay Systems & Design Specification
+
+> **Design Goal:** A snappy, *Horizon*-flavored **WoW-lite** where **1–3 friends** have a rich solo/duo evening (quests, bounties, gathering, crafting) and **5–20 friends** have unforgettable group nights (Forge-Vault dungeons, dynamic valley events, and multi-phase Machine-Titan raids).
+
+---
+
+## 1. Third-Person Pointer-Lock Controls & Feel
+
+**Camera Mode:** Third-person over-the-shoulder with **Pointer-Lock Action-Camera** (*Horizon / Valheim* feel), plus smooth Rapier spring-arm raycast so the camera never clips behind walls or trees.
+
+| Input | Action |
+| :--- | :--- |
+| `W A S D` | Move relative to camera yaw |
+| `Mouse Move` | Orbit camera & aim reticle (crosshair centered slightly right of character shoulder) |
+| `Left Click (LMB)` | Primary attack (melee 3-hit combo / draw & fire bow / cast bolt) |
+| `Right Click (RMB)` | Hold to **Aim Zoom** (ranged) or **Raise Kinetic Shield / Heavy Guard** (melee) |
+| `Space` | **Dodge Roll** (stamina cost, brief invulnerability frames / i-frames, directional burst) |
+| `Shift` | Sprint (drains stamina slowly out of combat / faster in combat) |
+| `1` `2` `3` `4` | Active Weapon Abilities (4 skills per equipped weapon!) |
+| `Q` | **Swap Active Weapon** (Primary ↔ Secondary — short 0.5s swap, smooth combat flow) |
+| `5` / `F` | Quick Consumable (Healing Draught / Elemental Tonic) |
+| `E` | Interact (Talk to NPC, Gather node, Loot wreck, Activate Relay Tower, Enter Vault) |
+| `Tab` or `Alt` | Toggle cursor free (or press `I` Inventory, `C` Character/Weapons, `J` Quests, `M` Map, `Enter` Chat — all auto-release pointer lock and re-lock on close) |
+
+---
+
+## 2. Weapon-Driven Role System (Swap Roles Anytime!)
+
+Every player has **one main Seeker character** (keeps all quests, professions, and town standing together) and equips **2 Weapons** in active combat + **Armor Weight** (Light / Medium / Heavy). Leveling a weapon unlocks its 4 active abilities and passive perks up to **Weapon Mastery Lv 20**.
+
+| Weapon Archetype | Role | LMB / RMB | 4 Active Abilities (`1`–`4`) |
+| :--- | :--- | :--- | :--- |
+| **Arc-Spear & Kinetic Shield** | **Tank / Vanguard** | 3-hit thrust combo / Hold Kinetic Block (reduces damage & builds charge) | `1` **Shock Lunge** (gap closer + high threat)<br>`2` **Pulse Taunt** (AoE aggro shout + brief shield)<br>`3` **Arc Slam** (cone stagger + weakpoint expose)<br>`4` **Aegis Dome** (absorbs heavy boss slam for nearby allies) |
+| **Shock-Maul / Scrap-Greatblade** | **Melee Bruiser DPS** | Wide cleave swings / Charged Overhead Smash | `1` **Rending Cleave** (wide arc + armor shred)<br>`2` **Whirlwind Surge** (spinning AoE around self)<br>`3` **Breaker Leap** (leap slam, bonus part-tear damage)<br>`4` **Overdrive** (burst attack speed + shock damage) |
+| **Hunter / Sharpshot Bow** | **Ranged Precision DPS** | Quick draw arrow / Hold Zoom Aim (bonus weakpoint crit) | `1` **Fire Arrow** (ignites Blaze canisters / Burn DoT)<br>`2` **Frost Arrow** (builds Brittle status)<br>`3` **Tearblast Shot** (sonic blast that strips machine parts & armor!)<br>`4` **Volley Rain** (targeted AoE arrow shower) |
+| **Elemental Sling / Pulse-Staff** | **Control & AoE DPS** | Energy bolt / Charged Elemental Lob | `1` **Blaze Bomb** (fire ground pool)<br>`2` **Shock Tether** (fires shock-ropes that root/slow a charging machine)<br>`3` **Cryo Nova** (frost burst around target)<br>`4` **Overload Beam** (channeled piercing energy beam) |
+| **Mender's Staff / Nanite Beacon** | **Support & Healer** | Light pulse / Targeted Heal Beam | `1` **Verdant Circle** (deployable AoE healing zone on ground)<br>`2` **Purge Pulse** (cleanses Burn/Shock/Corrupt + instant burst heal)<br>`3` **Hunter's Mark** (tags machine weakpoint: +20% party damage)<br>`4` **Revive Beacon** (long-range ally shield + rapid revive boost) |
+
+### Armor Weights & Mod Coils
+- **Armor Slots (5 clean slots — zero bloat):** Head, Chest, Gloves, Legs, Cloak/Charm.
+  - **Heavy** (+Armor, +Threat, slower stamina regen) · **Medium** (balanced dodge & crit) · **Light** (+Elemental Power, +Healing, +Cooldown haste).
+- **Horizon-Style Mod Coils:** Weapons and Chest armor have **1–3 Coil Sockets** (Common → Rare → Epic). Socket crafted or dropped coils (*+15% Weakpoint Damage*, *+20% Frost Buildup*, *+12% Tear*, *+10% Healing*) to customize builds without bloated 60-node talent trees.
+
+---
+
+## 3. Signature Horizon Action Combat Mechanics
+
+1. **Glowing Weakpoints:**  
+   Machines carry glowing visual components (eyes, canisters, cores, vents). Hitting a weakpoint collider deals **1.75×–2.0× Crit Damage** with distinct metallic *ping* audio and bright damage numbers.
+2. **Elemental Build-Up & Reactions (3 Core Elements — Clean & Readable):**
+   - **Fire (Orange):** Deals Burn DoT. Hitting a **Blaze Canister** with Fire ignites a 2-second fuse → **massive AoE explosion**!
+   - **Shock (Cyan):** Filling the Shock meter **stuns** the machine for 3–4 seconds (cancels casts, exposes cores). Hitting a **Shock Cell** triggers an instant shockwave stun!
+   - **Frost (Ice Blue):** Filling the Frost meter applies **Brittle** for 8 seconds → **+50% damage from all weapons** (huge team synergy in boss fights!).
+3. **Part Breaking (Tear):**  
+   Dealing enough damage/Tear to a tagged boss component (e.g., shoulder laser turret or stealth generator) **physically detaches it** — disabling that boss ability for the rest of the fight and dropping a guaranteed bonus salvage orb!
+4. **Standardized Boss Telegraph Visual Language:**
+   - **Red Circle** → Smash / explosion (dodge out or i-frame).
+   - **Red Cone** → Frontal sweep / breath (side-step or tank-face away).
+   - **Red Line** → High-speed charge or piercing laser beam.
+   - **Golden/Cyan Ring** → **Stack / Soak** (multiple friends stand inside to split damage or power a vault terminal!).
+5. **Latency Fairness:**  
+   Client predicts local movement & plays immediate swing/arrow feedback; server validates hits at 20–30 Hz with a generous **~100 ms grace window** and forgiving weakpoint hit spheres so 20–80 ms ping feels silky smooth.
+
+---
+
+## 4. Leveling Curve, Scaling & Pacing (Level 1–20)
+
+- **Compact Cap (Lv 1–20):** Each level feels genuinely exciting and takes ~20–90 minutes depending on tier, reaching max level in roughly **15–25 hours** of relaxed play — fast enough that casual friends catch up to hardcore friends for raid night!
+- **Dynamic Party Scaling:**
+  - Open-world normal mobs scale lightly when multiple players tag them (everyone who contributes gets **personal loot + full XP** — zero kill-stealing!).
+  - **Forge-Vault Dungeons** scale HP/damage cleanly for **3, 4, or 5 players**.
+  - **World / Raid Bosses** scale smoothly from **6 up to 20 players** so whether 8 or 18 friends show up on Friday night, the fight feels tuned.
+
+---
+
+## 5. Quests (Solo + Party Shared Progress)
+
+All quests are **data-driven JSON definitions** supporting objective types (`kill`, `break_part`, `collect`, `interact`, `reach_zone`, `clear_vault`, `activate_relay`). When in a party, kills, part breaks, and relay activations count for **everyone nearby**.
+
+1. **Main Story Arc (6 Acts, Lv 1–20):**  
+   Guides players naturally from Sunreach → Emerald Reach → Redrock Ruins → Forge-Vault Alpha → Frostveil Ridge → Cradle Bunker 09 → Signal Crater, uncovering the mystery of The Loom and the Signal through NPC dialogue and discoverable Old-World holographic audio/text logs.
+2. **Hunter's Lodge Bounty Board (Repeatable):**  
+   Refreshes rotating solo & group contracts (*"Break 3 Blaze Canisters"*, *"Hunt the Alpha Stalker"*, *"Salvage 10 Optical Lenses"*) rewarding Shards, XP, and Town Upgrade Tokens.
+3. **Relay Towers (4 Valley Landmarks):**  
+   Each zone has a towering Old-World Relay guarded by machines (plus light platforming/pathing up). Activating it **unfogs that zone's map**, opens a **Fast-Travel Beacon**, and unlocks local side quests.
+4. **Dynamic Valley Events (Every ~25 min):**  
+   Server broadcasts a visual sky-flare + map marker (e.g., *Orbital Supply Pod Crash*, *Corrupted Herd Stampede*, *Relay Under Siege*). Anyone online converges for 5 minutes of chaotic group fun and bonus salvage.
+
+---
+
+## 6. Professions, Loot & 20-Friend Economy
+
+Instead of a dead 20-person Auction House, the economy centers on **cooperative specialization & direct trading**:
+
+### 4 Tight Professions (Lv 1–20)
+1. **Salvaging (Gathering):** Harvest machine wrecks, ore veins, and Old-World scrap piles for **Metal Shards, Alloys, Lenses, and Power Cores**.
+2. **Foraging (Gathering):** Pick wild medicinal herbs, frost-berries, and fire-blossoms across the 4 biomes.
+3. **Relic-Forging (Crafting):** Craft & upgrade all 5 weapon archetypes, 3 armor weights, and **Mod Coils** using salvaged machine parts (highest-tier blueprints unlocked by clearing Forge-Vaults & upgrading Sunreach!).
+4. **Brewing & Campfire Cooking (Crafting):** Craft Healing Draughts, Elemental Resist Tonics, and **Shareable Party Feast Platters** (set down a campfire meal before a boss pull for +10% HP/Stamina!).
+
+### Loot & Trading Rules
+- **Personal Instanced Loot Drops** (no loot ninja drama!) with rarity tiers: **Common (White) → Uncommon (Green) → Rare (Blue) → Epic (Purple)**.
+- **Shared Sunreach Guild Vault:** 1–3 tabs (expanded via Town Upgrades) with an activity log so friends can drop spare cores, herbs, coils, and crafted gear for each other.
+- **Direct Player-to-Player Trade:** Simple two-step confirm window backed by a single **SQLite ACID transaction** (impossible to dupe).
+- **Primary Currency:** **Metal Shards** (earned from quests, bounties, and scrapping spare gear; sunk into repairs, crafting, coil re-rolling, and Town Upgrades).
+
+---
+
+## 7. PvP & Death Rules
+
+- **PvP:** Pure PvE co-op in the open world and dungeons — **zero griefing**. In Sunreach, players can issue **opt-in 1v1 Duels** or step into the **Sparring Arena Ring** for friendly 1v1 / 2v2 / free-for-all practice (auto-heals to 100% when someone hits 1 HP).
+- **Death Penalty (Forgiving & Zero Rage-Quit):**
+  - If an ally is nearby, they have a **20-second downed window** to revive you (faster with a Mender's Revive Beacon!).
+  - Otherwise, respawn at the **nearest restored Relay Tower** (or Sunreach) with a small **Metal Shard repair fee** — you **never** lose equipped gear or inventory loot.
