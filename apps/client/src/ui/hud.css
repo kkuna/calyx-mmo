@@ -1,0 +1,258 @@
+/* Scoped Calyx Part 1 HUD styling — localized contrast, typography, custom controls */
+
+.calyx-hud {
+  font-family: 'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  color: #f5efe4;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  background:
+    radial-gradient(ellipse 430px 240px at top left, #06151cbd, transparent),
+    radial-gradient(ellipse 390px 124px at top center, #06151caa, transparent),
+    linear-gradient(0deg, #06151c82, transparent 110px);
+}
+
+.calyx-hud :focus-visible {
+  outline: 2px solid #80ece1;
+  outline-offset: 3px;
+}
+
+.calyx-display {
+  font-family: 'Cinzel', Georgia, 'Times New Roman', serif;
+}
+
+.calyx-text-shadow {
+  text-shadow:
+    0 1px 2px rgba(7, 13, 17, 0.9),
+    0 2px 10px rgba(7, 13, 17, 0.65);
+}
+
+.calyx-scrim {
+  background: rgba(11, 19, 24, 0.54);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow:
+    0 4px 20px rgba(5, 10, 14, 0.3),
+    inset 0 1px 0 rgba(245, 239, 228, 0.09);
+}
+
+.calyx-compass {
+  position: relative;
+  width: clamp(218px, 34vw, 440px);
+  height: 44px;
+  filter: drop-shadow(0 1px 2px #00110dbb);
+}
+
+.calyx-objective {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.5rem 2rem 0.5rem 0.55rem;
+  border-left: 2px solid #ebbf7c;
+  background: linear-gradient(90deg, #071c24a8, #071c2478 72%, transparent);
+}
+
+.calyx-play {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.85rem;
+  padding: 0.8rem 2.25rem;
+  color: #fff2d5;
+  background: linear-gradient(90deg, #11212380, #0a1a1fe5 15% 85%, #11212380);
+  border-block: 1px solid #f0ca83aa;
+  clip-path: polygon(0 50%, 8% 0, 92% 0, 100% 50%, 92% 100%, 8% 100%);
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+.calyx-play:is(:hover, :focus-visible) {
+  background-color: #194b48;
+  border-color: #fff1c6;
+  color: white;
+  box-shadow: inset 0 0 0 2px #ffe9ae55;
+}
+
+@media (width < 640px) {
+  .calyx-objective {
+    padding-block: 0.25rem;
+  }
+  .calyx-play {
+    font-size: 0.75rem;
+    padding: 0.6rem 1.75rem;
+  }
+}
+
+.calyx-compass-mask {
+  mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(0, 0, 0, 0.85) 13%,
+    #000000 22%,
+    #000000 78%,
+    rgba(0, 0, 0, 0.85) 87%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(0, 0, 0, 0.85) 13%,
+    #000000 22%,
+    #000000 78%,
+    rgba(0, 0, 0, 0.85) 87%,
+    transparent 100%
+  );
+}
+
+.calyx-panel {
+  background: linear-gradient(168deg, rgba(14, 24, 30, 0.92) 0%, rgba(9, 16, 21, 0.95) 100%);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow:
+    0 20px 60px rgba(4, 9, 13, 0.65),
+    0 0 0 1px rgba(217, 178, 111, 0.24),
+    inset 0 1px 0 rgba(245, 239, 228, 0.12);
+}
+
+.calyx-keycap {
+  background: linear-gradient(180deg, rgba(24, 37, 45, 0.88) 0%, rgba(12, 20, 26, 0.92) 100%);
+  border: 1px solid rgba(245, 239, 228, 0.24);
+  box-shadow:
+    0 1.5px 0 rgba(5, 9, 12, 0.8),
+    inset 0 1px 0 rgba(245, 239, 228, 0.14);
+}
+
+/* Custom Range Slider for Mouse Sensitivity */
+.calyx-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  border-radius: 9999px;
+  outline: none;
+  cursor: pointer;
+}
+
+.calyx-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  transform: rotate(45deg);
+  background: #f5efe4;
+  border: 1.5px solid #d9b26f;
+  box-shadow:
+    0 0 0 2px rgba(10, 18, 23, 0.7),
+    0 2px 8px rgba(0, 0, 0, 0.45);
+  transition: transform 150ms ease, background-color 150ms ease, border-color 150ms ease;
+}
+
+.calyx-slider:hover::-webkit-slider-thumb,
+.calyx-slider:focus-visible::-webkit-slider-thumb {
+  transform: rotate(45deg) scale(1.12);
+  background: #ffffff;
+  border-color: #4fd1c5;
+}
+
+.calyx-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  transform: rotate(45deg);
+  background: #f5efe4;
+  border: 1.5px solid #d9b26f;
+  box-shadow:
+    0 0 0 2px rgba(10, 18, 23, 0.7),
+    0 2px 8px rgba(0, 0, 0, 0.45);
+  transition: transform 150ms ease, background-color 150ms ease, border-color 150ms ease;
+}
+
+.calyx-slider:focus-visible {
+  box-shadow: 0 0 0 2px rgba(79, 209, 197, 0.55);
+}
+
+/* Subtle keyframes */
+@keyframes calyx-notice-in {
+  0% {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes calyx-modal-in {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes calyx-slow-spin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes calyx-soft-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes calyx-low-stamina {
+  0%,
+  100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.calyx-animate-notice {
+  animation: calyx-notice-in 320ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.calyx-animate-modal {
+  animation: calyx-modal-in 200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.calyx-animate-spin-slow {
+  animation: calyx-slow-spin 18s linear infinite;
+}
+
+.calyx-animate-pulse-soft {
+  animation: calyx-soft-pulse 2.4s ease-in-out infinite;
+}
+
+.calyx-animate-low-stamina {
+  animation: calyx-low-stamina 1.1s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .calyx-animate-notice,
+  .calyx-animate-modal,
+  .calyx-animate-spin-slow,
+  .calyx-animate-pulse-soft,
+  .calyx-animate-low-stamina {
+    animation: none;
+  }
+}

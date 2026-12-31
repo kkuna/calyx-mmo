@@ -23,7 +23,7 @@ Read the master planning docs in `docs/` before implementing any subsystem:
   - **Music & adaptive stems:** `lyria-4` / `lyria-3.5` (`v1beta`)
   - **Voiced NPCs, Vault AI & Old-World Datapoints:** `Gemini 3.8 Flash TTS`
   - **2D UI art / icons / portraits:** Gemini image generation models
-- **Always prefer the Gemini Batch API** for bulk asset generation (higher rate limits + ~50% lower cost); use synchronous calls only for quick single-asset tests or interactive multi-turn `lyria-4` stem edits.
+- **Always prefer the Gemini Batch API** for bulk asset generation when the model supports it. Use individual requests for short trials and models without batch support. See the [audio plan](docs/05-craft-visuals-and-game-feel.md) for model capabilities and the local sound libraries.
 
 ## Engineering Rules
 - Never put React inside Three.js `requestAnimationFrame`; keep render/physics loops allocation-free.

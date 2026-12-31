@@ -1,0 +1,12 @@
+{
+  "name": "@calyx/server",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "check:world": "tsx src/check-world.ts"
+  },
+  "dependencies": {
+    "@calyx/shared": "0.1.0"
+  }
+}

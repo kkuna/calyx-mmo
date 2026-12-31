@@ -4,7 +4,7 @@
 >
 > **Craft Standard:** Bake the lighting, game-feel, UX, audio, and performance rules from [05-craft-visuals-and-game-feel.md](./05-craft-visuals-and-game-feel.md) directly into each part as we build it — never treat "game feel" or "frame pacing" as an afterthought.
 >
-> **Current milestone** · Part 1, the Emerald Reach movement playground. The remaining parts are planned work. Each feature gets its first usable interface alongside its underlying system, then a second pass in Part 7.
+> **Playable now** · [Part 1, the Emerald Reach](../README.md) runs locally in a desktop browser. Part 2 introduces a shared world and chat. The remaining parts are planned work. Each feature gets its first usable interface alongside its underlying system, then a second pass in Part 7.
 
 ---
 
@@ -28,6 +28,7 @@ flowchart LR
   - Third-person over-the-shoulder **Pointer-Lock Camera** with smooth **wall-collision spring-arm** and `Tab`/`Esc` cursor toggle.
   - A short, replayable trail through three relay beacons for testing traversal. Trail progress lasts for the current run and has no effect on future quest saves.
 - **Playable Exit Gate:** Run around, jump/slide cleanly off walls and rocks, spin the camera near obstacles without clipping, and hold 60+ FPS in the browser.
+- **Verification** · The [run guide](../README.md#verify-the-build) covers both browsers, the headless walk and sprint routes, full camera orbits near obstacles, and a repeatable frame-time test. Record the browser, GPU, resolution and graphics preset with each performance result.
 
 ### Part 2 — Colyseus 0.16 Multiplayer Sync, Prediction, Interpolation & Chat
 - **Goal:** Multiple browser tabs see and interact with each other cleanly in real time.

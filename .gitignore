@@ -9,6 +9,10 @@ dist/
 build/
 .vite/
 *.tsbuildinfo
+test-results/
+playwright-report/
+coverage/
+.artifacts/
 
 # Local SQLite database & WAL files
 *.db

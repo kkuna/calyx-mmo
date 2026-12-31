@@ -40,13 +40,15 @@ flowchart LR
 
 ## 2. Monorepo Workspace Layout (`game/`)
 
-Using **npm workspaces** (or `pnpm`, Node `v22.22.3` already installed) so client and server share **100% of game math, schemas, constants, and content types**:
+The repository uses npm workspaces. Part 1 shares a deterministic terrain mesh and collision map between the Vite client and a Node traversal check. Both run the same Rapier controller at 60 Hz. The client interpolates between fixed steps and publishes HUD updates at 20 Hz. [Run and test the current build](../README.md).
+
+The tree below shows the target layout as the later parts add shared content, networking and persistence.
 
 ```text
 game/
 ├── package.json                  # Workspace root scripts (dev, build, typecheck, test)
 ├── tsconfig.base.json
-├── docs/                         # Planning & design docs (01–04)
+├── docs/                         # Planning & design docs (01–05)
 ├── content/                      # Data-driven JSON definitions (shared by client & server!)
 │   ├── weapons.json              # 5 weapon kits, abilities, multipliers, cooldowns
 │   ├── items.json                # Gear, mod coils, materials, consumables

@@ -1,0 +1,46 @@
+@import "tailwindcss";
+@import "@fontsource-variable/plus-jakarta-sans";
+@import "@fontsource/cinzel/latin-600.css";
+@import "@fontsource/cinzel/latin-700.css";
+
+@theme {
+  --font-sans: 'Plus Jakarta Sans Variable', system-ui, sans-serif;
+  --font-serif: 'Cinzel', Georgia, serif;
+}
+
+html, body, main, #game, #hud {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+body {
+  margin: 0;
+  color: ivory;
+  background: #102725;
+  font-family: var(--font-sans);
+  user-select: none;
+}
+#game, #hud { position: fixed; inset: 0; }
+#game { display: block; outline: none; touch-action: none; cursor: pointer; }
+#game[data-active] { cursor: none; }
+#game:focus-visible:not([data-active]) { outline: 2px solid #a5fff3; outline-offset: -2px; }
+#game[data-hide-hud] ~ :is(#hud, .drag-hint) { display: none; }
+.drag-hint {
+  position: fixed;
+  z-index: 25;
+  left: 50%;
+  bottom: max(6rem, 8%);
+  width: max-content;
+  max-width: 90vw;
+  transform: translateX(-50%);
+  padding: 0.45rem 1rem;
+  pointer-events: none;
+  font-size: 0.85rem;
+  text-align: center;
+  border-radius: 2rem;
+  background-color: #0c231fd6;
+}
+#hud { pointer-events: none; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid #a5fff3; outline-offset: 5px; }

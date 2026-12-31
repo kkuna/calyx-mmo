@@ -56,7 +56,9 @@ This is the single biggest secret in game dev: **responsiveness is mostly micro-
 
 ## 4. Spatial Audio, Voiced World & Gemini API Audio Pipeline
 
-Audio is 50% of immersion and costs almost zero GPU budget in browsers — and with our **~$120 Gemini API budget**, we can give *Calyx* studio-grade music, fully voiced NPCs, and *Horizon*-style Old-World audio logs with **zero runtime API cost** (all generated offline at build time and compressed to lightweight `.ogg`/`.opus`/`.mp3` assets!).
+**Part 1** uses [29 local recordings](../apps/client/public/sfx/CREDITS.md) from Kenney, rubberduck and AustralWaves. Foot contacts in the animation trigger the matching ground or water sample and visual effect. The creek grows louder near the bank and shifts in stereo with the camera. Web Audio layers wind, jump and roll sounds, and the relay signal. Start audio on a play gesture and suspend it when the cursor is released. The browser never needs the Gemini key.
+
+Reserve the Gemini budget for offline assets, especially original music and directed voices. Audition each new sound in the game, including quiet exploration and repeated actions. Check the pitch variation, timing and how well the sound carries above wind and music.
 
 ### 4.1 Offline Gemini API Audio Production Strategy (~$15–$25 of $120 Budget)
 - **Adaptive *Horizon*-Style Soundtrack (`lyria-4` / `lyria-3.5` on `v1beta`, ~$0.06–$0.10/track):**
@@ -65,9 +67,9 @@ Audio is 50% of immersion and costs almost zero GPU budget in browsers — and w
   - Distinct, line-by-line directed voices for Sunreach's Forgemaster, Lodge Captain, Apothecary, and Raiders.
   - **Signature *Horizon* Moment:** Voiced **Old-World Hologram Audio Logs** hidden in ruins and Cradle Bunker 09 (multi-speaker scientists/engineers from 300 years ago!), plus cold, echoing **Corrupted Calyx AI announcements** inside Forge-Vaults (*"INTRUSION DETECTED IN FABRICATION BAY — DEPLOYING WARDEN"*).
 - **Crisp Combat Foley & Short SFX (Best Tool for the Job):**
-  - Short 50–300 ms transient hits (bowstring twang, weakpoint metallic *PING!*, dodge whoosh, grass/stone/snow/metal footsteps, UI clicks) need razor-sharp zero-latency transients — source from **CC0 foley libraries** (Sonniss GDC / Freesound CC0 / Kenney) + lightweight Web Audio layering so every hit is tight and punchy.
+  - For bowstrings, impacts and footsteps, layer short recorded sounds with Web Audio. Prefer Kenney or explicitly CC0 files on Freesound. Keep the source, original file name and license with every recording. The [Sonniss GDC library](https://sonniss.com/gameaudiogdc/) has its own license and must be tracked separately.
 - **Bonus Use of Remaining Credits:** The leftover ~$95 of the $120 budget can also fund **high-craft 2D game art** (consistent stylized weapon/item/Mod Coil icons, skill icons, NPC portraits, and biome loading murals) via offline scripts!
-- **Use the Gemini Batch API for Bulk Generation:** Whenever generating batches of assets (all NPC dialogue lines, Old-World audio logs, item/weapon/coil icons, ability icons, portraits), submit JSONL jobs through the **Gemini Batch API** instead of sequential live calls — it provides **much higher rate limits** (avoiding RPM/RPD throttling) **and cuts token costs by ~50%** (effectively doubling our $120 budget!). Save synchronous calls only for quick 1-off prototyping or interactive multi-turn `lyria-4` stem edits.
+- **Bulk generation** should use [Gemini Batch](https://ai.google.dev/gemini-api/docs/batch-api) wherever the selected model supports it. [Gemini 3.8 Flash TTS](https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash-tts) supports batch requests for spoken dialogue and audio logs. [Lyria 4](https://ai.google.dev/gemini-api/docs/models/lyria-4) currently requires individual generation and edit requests. Check the model's supported methods before submitting a new asset set.
 
 ### 4.2 Runtime Web Audio Craft
 - **Spatial 3D Audio (`PannerNode` / HRTF):** Hear a Stalker-Lynx chittering behind your left shoulder or a distant Forge-Vault humming underground.

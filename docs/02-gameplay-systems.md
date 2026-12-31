@@ -18,6 +18,8 @@
 
 ## 1. Third-Person Pointer-Lock Controls & Feel
 
+**Playable in Part 1** · Click or press Enter to start. Move with WASD, use Shift to sprint, E to jump and Space to dodge. Use the mouse or arrow keys to look, and Tab or Esc to free the cursor. Relays respond to proximity. E is a temporary jump binding until we introduce the interaction controls below.
+
 **Camera Mode:** Third-person over-the-shoulder with **Pointer-Lock Action-Camera** (*Horizon / Valheim* feel), plus smooth Rapier spring-arm raycast so the camera never clips behind walls or trees.
 
 | Input | Action |

@@ -1,0 +1,24 @@
+{
+  "name": "calyx",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": ["apps/*", "packages/*"],
+  "engines": { "node": ">=22.13.0" },
+  "scripts": {
+    "dev": "npm run dev -w @calyx/client",
+    "typecheck": "tsc -b --pretty false",
+    "build": "npm run typecheck && npm run build -w @calyx/client",
+    "preview": "npm run preview -w @calyx/client",
+    "test": "tsx --test --test-reporter=spec packages/shared/test/*.test.ts apps/client/test/*.test.ts",
+    "test:browser": "playwright test",
+    "benchmark": "npm run build && node --experimental-strip-types apps/client/test/benchmark.ts",
+    "check:world": "npm run check:world -w @calyx/server"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "22.20.8",
+    "tsx": "4.23.18",
+    "typescript": "7.1.2"
+  }
+}
