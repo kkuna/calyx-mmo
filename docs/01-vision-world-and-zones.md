@@ -1,6 +1,6 @@
 # 01 — Vision, World Bible & Zones
 
-> **Working Title:** *Sunreach* (placeholder — rename anytime)  
+> **Title:** *Calyx*  
 > **Genre:** Third-Person Stylized Low-Poly Browser Action MMORPG ("WoW-lite" for ≤20 Friends)  
 > **Creative North Star:** *Horizon Zero Dawn* — **"The world kept moving, with or without us."**
 
@@ -24,7 +24,7 @@
 
 ## 2. World Premise & Lore Hook
 
-Centuries ago, humanity built a planetary restoration network — **The Loom** (working name) — a constellation of autonomous AI sub-systems and animal-like terraforming machines tasked with healing a collapsed biosphere. The system worked: forests returned, rivers cleared, and new human frontier communities grew inside the overgrown skeletons of the Old World.
+Centuries ago, humanity built a planetary restoration network — **Calyx** (from Greek *kálux*, "protective husk / cradle of a bloom") — a constellation of autonomous AI sub-systems and animal-like terraforming machines tasked with sheltering and healing a collapsed biosphere. The system worked: forests returned, rivers cleared, and new human frontier communities grew inside the overgrown skeletons of the Old World.
 
 For generations, humans and machines existed in an uneasy truce: Seekers hunted stragglers for salvage, while grazing herds ignored settlements.
 

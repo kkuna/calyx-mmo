@@ -9,7 +9,7 @@
 
 Most beginner Three.js scenes look flat and "plastic" because they drop one bright white light onto raw boxes. Adding these **WebGL2-friendly** fundamentals transforms stylized low-poly art into *Horizon Zero Dawn* magic:
 
-| Term | Plain-English Meaning | How We Implement It in Sunreach (Three.js) |
+| **Term** | **Plain-English Meaning** | **How We Implement It in Calyx (Three.js)** |
 | :--- | :--- | :--- |
 | **Linear Color Space & Tone Mapping (`ACES` / `AgX`)** | Converts bright HDR light values cleanly to monitor colors so sunlight and glowing cores never blow out into ugly neon chalk. | Enable `renderer.toneMapping = THREE.AgX` (or `ACESFilmic`) + `SRGBColorSpace` from **Part 1**. |
 | **IBL (Image-Based Lighting) & Hemisphere Fill** | Real shadows aren't pitch black — the blue sky and green grass bounce soft fill light into dark sides. | Procedural sky `PMREMGenerator` environment map + `HemisphereLight` (sky blue top / warm earth bottom) + directional golden sun. |
@@ -30,7 +30,7 @@ Most beginner Three.js scenes look flat and "plastic" because they drop one brig
 
 This is the single biggest secret in game dev: **responsiveness is mostly micro-timings measured in 30–200 milliseconds.** Every item below is lightweight TypeScript code with massive payoff:
 
-| Term | Plain-English Meaning | Exact Spec for Sunreach |
+| Term | Plain-English Meaning | Exact Spec for Calyx |
 | :--- | :--- | :--- |
 | **Input Buffering** | If you press Dodge or Attack 0.15s *before* your current swing ends, the game remembers and triggers it on the very first legal frame instead of ignoring you. | **180 ms input buffer** for attacks, abilities, weapon swap, and dodge roll. |
 | **Coyote Time & Jump Buffering** | Lets you jump for ~100 ms after stepping off a ledge (and press jump 120 ms before landing) so Relay Tower climbs never feel unfairly clumsy. | **100 ms coyote time** + **120 ms jump buffer** in shared movement controller. |
@@ -56,14 +56,14 @@ This is the single biggest secret in game dev: **responsiveness is mostly micro-
 
 ## 4. Spatial Audio, Voiced World & Gemini API Audio Pipeline
 
-Audio is 50% of immersion and costs almost zero GPU budget in browsers — and with our **~$120 Gemini API budget**, we can give *Sunreach* studio-grade music, fully voiced NPCs, and *Horizon*-style Old-World audio logs with **zero runtime API cost** (all generated offline at build time and compressed to lightweight `.ogg`/`.opus`/`.mp3` assets!).
+Audio is 50% of immersion and costs almost zero GPU budget in browsers — and with our **~$120 Gemini API budget**, we can give *Calyx* studio-grade music, fully voiced NPCs, and *Horizon*-style Old-World audio logs with **zero runtime API cost** (all generated offline at build time and compressed to lightweight `.ogg`/`.opus`/`.mp3` assets!).
 
 ### 4.1 Offline Gemini API Audio Production Strategy (~$15–$25 of $120 Budget)
 - **Adaptive *Horizon*-Style Soundtrack (`lyria-4` / `lyria-3.5` on `v1beta`, ~$0.06–$0.10/track):**
   - Generate one signature **Sunreach Leitmotif** (warm acoustic strings/cello, subtle tribal percussion, airy sci-fi synth pads), then use `lyria-4` **audio conditioning & stem swapping** to produce perfectly matched **Calm Exploration** and **Combat / Boss** layers per biome (Emerald Reach, Redrock Ruins, Frostveil Ridge, Signal Crater) plus eerie sub-bass synth scores for **Forge-Vaults** & **Cradle Bunker 09**.
 - **Fully Voiced NPCs, Boss Callouts & Old-World Datapoints (`Gemini 3.8 Flash TTS`, ~$0.81–$1.60/hr of audio):**
   - Distinct, line-by-line directed voices for Sunreach's Forgemaster, Lodge Captain, Apothecary, and Raiders.
-  - **Signature *Horizon* Moment:** Voiced **Old-World Hologram Audio Logs** hidden in ruins and Cradle Bunker 09 (multi-speaker scientists/engineers from 300 years ago!), plus cold, echoing **Corrupted Loom AI announcements** inside Forge-Vaults (*"INTRUSION DETECTED IN FABRICATION BAY — DEPLOYING WARDEN"*).
+  - **Signature *Horizon* Moment:** Voiced **Old-World Hologram Audio Logs** hidden in ruins and Cradle Bunker 09 (multi-speaker scientists/engineers from 300 years ago!), plus cold, echoing **Corrupted Calyx AI announcements** inside Forge-Vaults (*"INTRUSION DETECTED IN FABRICATION BAY — DEPLOYING WARDEN"*).
 - **Crisp Combat Foley & Short SFX (Best Tool for the Job):**
   - Short 50–300 ms transient hits (bowstring twang, weakpoint metallic *PING!*, dodge whoosh, grass/stone/snow/metal footsteps, UI clicks) need razor-sharp zero-latency transients — source from **CC0 foley libraries** (Sonniss GDC / Freesound CC0 / Kenney) + lightweight Web Audio layering so every hit is tight and punchy.
 - **Bonus Use of Remaining Credits:** The leftover ~$95 of the $120 budget can also fund **high-craft 2D game art** (consistent stylized weapon/item/Mod Coil icons, skill icons, NPC portraits, and biome loading murals) via offline scripts!

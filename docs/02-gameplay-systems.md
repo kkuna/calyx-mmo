@@ -78,7 +78,7 @@ Every player has **one main Seeker character** (keeps all quests, professions, a
 All quests are **data-driven JSON definitions** supporting objective types (`kill`, `break_part`, `collect`, `interact`, `reach_zone`, `clear_vault`, `activate_relay`). When in a party, kills, part breaks, and relay activations count for **everyone nearby**.
 
 1. **Main Story Arc (6 Acts, Lv 1–20):**  
-   Guides players naturally from Sunreach → Emerald Reach → Redrock Ruins → Forge-Vault Alpha → Frostveil Ridge → Cradle Bunker 09 → Signal Crater, uncovering the mystery of The Loom and the Signal through NPC dialogue and discoverable Old-World holographic audio/text logs.
+   Guides players naturally from Sunreach → Emerald Reach → Redrock Ruins → Forge-Vault Alpha → Frostveil Ridge → Cradle Bunker 09 → Signal Crater, uncovering the mystery of Calyx and the Signal through NPC dialogue and discoverable Old-World holographic audio/text logs.
 2. **Hunter's Lodge Bounty Board (Repeatable):**  
    Refreshes rotating solo & group contracts (*"Break 3 Blaze Canisters"*, *"Hunt the Alpha Stalker"*, *"Salvage 10 Optical Lenses"*) rewarding Shards, XP, and Town Upgrade Tokens.
 3. **Relay Towers (4 Valley Landmarks):**  
