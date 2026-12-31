@@ -10,9 +10,11 @@ Read the master planning docs in `docs/` before implementing any subsystem:
 - `docs/04-master-build-plan.md` — 14 independently playable build parts with concrete browser exit gates
 - `docs/05-craft-visuals-and-game-feel.md` — Mandatory lighting, game-feel, UX, audio, performance standards, and Gemini API offline asset pipeline
 
-## Multi-Model Parallel Execution Preference
-- **Available model families:** We have access to **Gemini**, **Codex**, and **Claude** models (discover exact provider/model IDs via `orchestrator_capabilities` before delegating).
-- **Default to parallelism:** Whenever a build part or task splits into independent workstreams (e.g., `packages/shared` schemas & math vs. `apps/client` Three.js rendering/HUD vs. `apps/server` Colyseus/Rapier/DB vs. offline asset pipelines vs. independent code/craft reviews), delegate them **in parallel** across subagents/delegates with clear file ownership boundaries so execution stays fast and non-blocking.
+## Multi-Model Parallel Execution & Routing Policy
+- **Main Driver:** **GPT-6.3 Astra** (`providerInstanceId: "codex"`, `model: "gpt-6.3-astra"`) drives orchestration, integration, and core architecture coordination.
+- **3D Work (Three.js, WebGL2 shaders, lighting, camera rig, procedural/low-poly 3D models, animations, VFX, telegraphs, terrain, water, foliage):** Delegate to **Claude Opus 5.6 (High)** (`providerInstanceId: "claudeAgent"`, `model: "claude-opus-5-6"`, `options: { "effort": "high" }`).
+- **All Other Parallel Workstreams (`packages/shared` math/schemas, `apps/server` Colyseus/Rapier/Recast/SQLite, React/Tailwind HUD, content JSON, quests, audio/icon Batch API scripts, tests, reviews):** Delegate to **Gemini Neon (High)** (`providerInstanceId: "antigravity"`, `model: "gemini-4-neon"`, `options: { "thought_level": "high" }`).
+- **Default to parallelism:** Whenever a build part splits into independent workstreams, fan them out in parallel across the routed models above with strict file-ownership boundaries so execution stays fast and non-blocking.
 - **Avoid bottlenecks:** Favor autonomous end-to-end execution of each planned part (implement → typecheck/test → verify browser exit gate → commit cleanly) and only pause to ask the user when a major creative or irreversible decision is needed.
 
 ## Offline Asset Generation (Gemini API)
