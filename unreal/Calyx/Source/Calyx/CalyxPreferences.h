@@ -9,7 +9,7 @@ class ACalyxController;
 enum class ECalBind : uint8
 {
 	Forward, Back, Left, Right, Walk, Sprint, Jump, Dodge, Primary, Aim, Swap,
-	First, Second, Third, Fourth, Salve, Interact, Character, Inventory, Names, Journal, Map, Count
+	First, Second, Third, Fourth, Salve, Interact, Character, Inventory, Names, Journal, Map, Workshop, Count
 };
 
 struct FCalPreferences

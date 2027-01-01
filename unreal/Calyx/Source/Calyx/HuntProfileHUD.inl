@@ -14,8 +14,25 @@
 		ECalAction UnlockedAction = ECalAction::None;
 		int32 MasteryLevel = 0;
 		ECalyxWeapon MasteryWeapon = ECalyxWeapon::Spear;
+		bool bForged = false;
+		int32 CraftSkill = INDEX_NONE; // a Workshop skill that gained a level
+		int32 CraftLevel = 0;
 		float SpawnTime = -1000.f;
 	};
+
+	// Workshop skills, in the order they are shown.
+	static constexpr int32 CraftSkillCount = 4;
+
+	static const TCHAR* CraftSkillName(int32 Skill)
+	{
+		static const TCHAR* Names[CraftSkillCount] = { TEXT("Foraging"), TEXT("Salvaging"), TEXT("Brewing"), TEXT("Forging") };
+		return Names[Skill];
+	}
+
+	static int32 CraftSkillXP(const FCalProgress& Progress, int32 Skill)
+	{
+		return Skill == 0 ? Progress.ForagingXP : Skill == 1 ? Progress.SalvagingXP : Skill == 2 ? Progress.BrewingXP : Progress.ForgingXP;
+	}
 
 	struct FProfileHudState
 	{
@@ -32,6 +49,9 @@
 		int32 LastLevel = 1;
 		int32 LastWeaponMastery[CalyxRoster::WeaponCount] = { 1, 1, 1, 1, 1 };
 		int32 LastSalveCount = 0;
+		int32 LastLeaf = 0;
+		int32 LastCraftXP[CraftSkillCount] = {};
+		int32 RecipesReady = 0; // how many can be made now, for the hint at the forge
 		int32 PrevPlayerMaxHp = UHuntPlayerComponent::MaxHp;
 		FString LastNotice;
 		TSet<FGuid> KnownItemIds;
@@ -60,6 +80,8 @@
 		int32 RewardShards = 0;
 		int32 RewardSalvage = 0;
 		int32 RewardSalves = 0;
+		int32 RewardLeaf = 0;
+		int32 RewardCraftXP[CraftSkillCount] = {};
 
 		// New salvaged gear / coil / skill-unlock notices (right-side stack, capped cleanly)
 		TArray<FProfileGearNotice, TInlineAllocator<6>> Notices;
@@ -395,6 +417,14 @@
 
 	// ------------------------------------------------------------------ Profile progression state tracking
 
+	static int32 CountReadyRecipes(const FCalProgress& Progress)
+	{
+		int32 Ready = 0;
+		FString Ignored;
+		for (const FCalRecipe& Recipe : CalyxCraft::Recipes()) Ready += CalyxCraft::CanMake(Progress, Recipe.Id, Ignored) ? 1 : 0;
+		return Ready;
+	}
+
 	/**
 	 * Tracks server-committed FCalProgress deltas without phantom startup notifications.
 	 * Emits level-up banners, weapon mastery skill-unlock glints, new salvaged gear notices,
@@ -446,6 +476,9 @@
 			PState.LastSalvage = Prog.Salvage;
 			PState.LastLevel = CurLevel;
 			PState.LastSalveCount = CurSalves;
+			PState.LastLeaf = CalyxCraft::LeafCount(Prog);
+			for (int32 Skill = 0; Skill < CraftSkillCount; ++Skill) PState.LastCraftXP[Skill] = CraftSkillXP(Prog, Skill);
+			PState.RecipesReady = CountReadyRecipes(Prog);
 			PState.LastNotice = Profile->Notice();
 			PState.ShownXpFrac = TargetXpFrac;
 			for (int32 WIdx = 0; WIdx < CalyxRoster::WeaponCount; ++WIdx)
@@ -479,12 +512,38 @@
 			PState.ShownMasteryFrac[WIdx] = FMath::FInterpTo(PState.ShownMasteryFrac[WIdx], TargetMasteryFrac[WIdx], Dt, 8.f);
 		}
 
+		// Gathering and crafting. Spending never counts as a gain.
+		const int32 DeltaXP = FMath::Max(0, Prog.XP - PState.LastXP);
+		const int32 CurLeaf = CalyxCraft::LeafCount(Prog);
+		const int32 DeltaLeaf = FMath::Max(0, CurLeaf - PState.LastLeaf);
+		int32 DeltaCraftXP[CraftSkillCount] = {};
+		bool bCraftGain = false;
+		for (int32 Skill = 0; Skill < CraftSkillCount; ++Skill)
+		{
+			const int32 NewXP = CraftSkillXP(Prog, Skill);
+			DeltaCraftXP[Skill] = FMath::Max(0, NewXP - PState.LastCraftXP[Skill]);
+			bCraftGain |= DeltaCraftXP[Skill] > 0;
+			if (DeltaCraftXP[Skill] > 0 && CalyxGear::Level(NewXP) > CalyxGear::Level(PState.LastCraftXP[Skill]))
+			{
+				FProfileGearNotice N;
+				N.CraftSkill = Skill;
+				N.CraftLevel = CalyxGear::Level(NewXP);
+				N.SpawnTime = Now;
+				if (PState.Notices.Num() >= 6) PState.Notices.RemoveAt(0);
+				PState.Notices.Add(N);
+			}
+			PState.LastCraftXP[Skill] = NewXP;
+		}
+		const bool bForgedNow = DeltaCraftXP[3] > 0;
+		// The reward strip already says what was gathered or made. A wreck gives XP as well, and its notices still show.
+		const bool bStripSaysIt = DeltaXP == 0 && (bCraftGain || DeltaLeaf > 0);
+
 		// Track UCalyxProfileComponent feedback whispers (e.g., salve rejected, bag full)
 		const FString& CurNotice = Profile->Notice();
 		if (CurNotice != PState.LastNotice)
 		{
 			PState.LastNotice = CurNotice;
-			if (!CurNotice.IsEmpty() && !bSheetOpen)
+			if (!CurNotice.IsEmpty() && !bSheetOpen && !bStripSaysIt)
 			{
 				PState.FeedbackText = CurNotice;
 				PState.FeedbackTime = Now;
@@ -561,7 +620,6 @@
 		}
 
 		// Batch XP, 5-weapon mastery XP, shards, salvage, and salve gains into one clean progression toast
-		const int32 DeltaXP = FMath::Max(0, Prog.XP - PState.LastXP);
 		const int32 DeltaShards = FMath::Max(0, Prog.Shards - PState.LastShards);
 		const int32 DeltaSalvage = FMath::Max(0, Prog.Salvage - PState.LastSalvage);
 		const int32 DeltaSalves = FMath::Max(0, CurSalves - PState.LastSalveCount);
@@ -570,7 +628,7 @@
 		{
 			PState.XpGainTime = Now;
 		}
-		if (DeltaXP > 0 || bAnyWeaponXPDelta || DeltaShards > 0 || DeltaSalvage > 0 || DeltaSalves > 0)
+		if (DeltaXP > 0 || bAnyWeaponXPDelta || DeltaShards > 0 || DeltaSalvage > 0 || DeltaSalves > 0 || DeltaLeaf > 0 || bCraftGain)
 		{
 			const bool bFreshBatch = (Now - PState.RewardToastTime) >= 0.f && (Now - PState.RewardToastTime) < 2.2f;
 			if (!bFreshBatch)
@@ -583,6 +641,8 @@
 				PState.RewardShards = 0;
 				PState.RewardSalvage = 0;
 				PState.RewardSalves = 0;
+				PState.RewardLeaf = 0;
+				for (int32& Gain : PState.RewardCraftXP) Gain = 0;
 			}
 			PState.RewardXP += DeltaXP;
 			for (int32 WIdx = 0; WIdx < CalyxRoster::WeaponCount; ++WIdx)
@@ -592,6 +652,8 @@
 			PState.RewardShards += DeltaShards;
 			PState.RewardSalvage += DeltaSalvage;
 			PState.RewardSalves += DeltaSalves;
+			PState.RewardLeaf += DeltaLeaf;
+			for (int32 Skill = 0; Skill < CraftSkillCount; ++Skill) PState.RewardCraftXP[Skill] += DeltaCraftXP[Skill];
 			PState.RewardToastTime = Now;
 		}
 
@@ -600,7 +662,7 @@
 		{
 			for (const FCalItemRow& Row : Prog.Items)
 			{
-				if (!Row.Id.IsValid() || Row.Kind == ECalItem::None || Row.Kind == ECalItem::HealingSalve)
+				if (!Row.Id.IsValid() || Row.Kind == ECalItem::None || Row.Kind == ECalItem::HealingSalve || Row.Kind == ECalItem::Sunleaf)
 				{
 					continue;
 				}
@@ -611,6 +673,7 @@
 					N.Kind = Row.Kind;
 					N.Rarity = Info.Rarity;
 					N.bIsCoil = CalyxGear::IsCoil(Row.Kind);
+					N.bForged = bForgedNow;
 					N.SpawnTime = Now;
 					if (PState.Notices.Num() >= 6)
 					{
@@ -629,6 +692,7 @@
 				}
 			}
 			PState.LastRevision = Prog.Revision;
+			PState.RecipesReady = CountReadyRecipes(Prog);
 		}
 
 		// Prune expired notices
@@ -651,6 +715,7 @@
 			PState.LastWeaponMastery[WIdx] = CurWeaponM[WIdx];
 		}
 		PState.LastSalveCount = CurSalves;
+		PState.LastLeaf = CurLeaf;
 	}
 
 	// ------------------------------------------------------------------ Profile Vitals (Level Crest + Gear-Adapted HP & Stamina + XP Ribbon)
@@ -1783,6 +1848,17 @@
 		{
 			Segs.Add({ FString::Printf(TEXT("+%d Salve"), PState.RewardSalves), P.TealBright });
 		}
+		if (PState.RewardLeaf > 0)
+		{
+			Segs.Add({ FString::Printf(TEXT("+%d Sunleaf"), PState.RewardLeaf), P.AmberBright });
+		}
+		for (int32 Skill = 0; Skill < CraftSkillCount; ++Skill)
+		{
+			if (PState.RewardCraftXP[Skill] > 0)
+			{
+				Segs.Add({ FString::Printf(TEXT("+%d %s"), PState.RewardCraftXP[Skill], CraftSkillName(Skill)), P.TealBright });
+			}
+		}
 		if (Segs.Num() == 0)
 		{
 			return;
@@ -1898,7 +1974,16 @@
 			FLinearColor Accent = P.AmberBright;
 			FLinearColor Secondary = P.IvorySoft;
 
-			if (N.bSkillUnlock)
+			if (N.CraftSkill != INDEX_NONE)
+			{
+				const FStringView ShopKey = Keys.Get(ECalBind::Workshop);
+				Accent = P.TealBright;
+				Secondary = P.AmberBright;
+				Header = TEXT("SKILL IMPROVED");
+				Title = FString::Printf(TEXT("%s level %d"), CraftSkillName(N.CraftSkill), N.CraftLevel);
+				Sub = FString::Printf(TEXT("[%.*s] Workshop"), ShopKey.Len(), ShopKey.GetData());
+			}
+			else if (N.bSkillUnlock)
 			{
 				Accent = (N.UnlockedAction != ECalAction::None) ? SkillAccentColor(N.UnlockedAction) : P.TealBright;
 				Secondary = P.AmberBright;
@@ -1922,7 +2007,8 @@
 				const FStringView BagKey = Keys.Get(ECalBind::Inventory);
 				Accent = RarityPrimaryColor(N.Rarity);
 				Secondary = RarityRimColor(N.Rarity);
-				Header = N.bIsCoil ? TEXT("SALVAGED MOD COIL") : TEXT("NEW SALVAGED GEAR");
+				Header = N.bForged ? (N.bIsCoil ? TEXT("FORGED MOD COIL") : TEXT("FORGED GEAR"))
+					: (N.bIsCoil ? TEXT("SALVAGED MOD COIL") : TEXT("NEW SALVAGED GEAR"));
 				Title = Info.Name;
 
 				const TCHAR* WeightStr = GearWeightLabel(Info.Weight);
@@ -1954,7 +2040,12 @@
 				WithAlpha(Accent, Alpha * 0.65f), FMath::Max(1.f, 1.0f * S));
 
 			const FVector2D IconC(IconX + IconSize * 0.5f, IconY + IconSize * 0.5f);
-			if (N.bSkillUnlock)
+			if (N.CraftSkill != INDEX_NONE)
+			{
+				B.AddDiamondOutline(IconC, IconSize * 0.32f, FMath::Max(1.f, 1.4f * S), WithAlpha(Accent, Alpha));
+				B.AddDiamond(IconC, IconSize * 0.15f, WithAlpha(P.Ivory, Alpha));
+			}
+			else if (N.bSkillUnlock)
 			{
 				if (N.UnlockedAction != ECalAction::None)
 				{
@@ -2051,6 +2142,7 @@
 				{ Keys.SheetBag,                 TEXT("Sheet/Bag") },
 				{ Keys.Get(ECalBind::Journal),   TEXT("Jobs")     },
 				{ Keys.Get(ECalBind::Map),       TEXT("Map")      },
+				{ Keys.Get(ECalBind::Workshop),  TEXT("Workshop") },
 				{ TEXT("F1"),                    TEXT("Controls") }
 			};
 
@@ -2199,7 +2291,7 @@
 			{ Keys.Get(ECalBind::Swap),     TEXT("Swap weapon")             },
 			{ Keys.SkillsRange,             TEXT("Weapon skills")           },
 			{ Keys.Get(ECalBind::Salve),    TEXT("Healing salve")           },
-			{ Keys.Get(ECalBind::Interact), TEXT("Interact / Salvage")      }
+			{ Keys.Get(ECalBind::Interact), TEXT("Interact / Gather")       }
 		};
 		const FRow WorldRows[] = {
 			{ Keys.Get(ECalBind::Character), TEXT("Sheet / Loom style") },
@@ -2209,6 +2301,7 @@
 			{ Keys.Get(ECalBind::Names),     bShowNames ? TEXT("Names (On)") : TEXT("Names (Off)") },
 			{ Keys.Get(ECalBind::Journal),   TEXT("Job journal")        },
 			{ Keys.Get(ECalBind::Map),       TEXT("Map & travel")       },
+			{ Keys.Get(ECalBind::Workshop),  TEXT("Workshop recipes")   },
 			{ TEXT("Esc"),                   TEXT("Menu / Settings")    }
 		};
 
@@ -2218,7 +2311,7 @@
 
 		float FS = S;
 		const float BaseCardW = 668.f * S;
-		const float BaseCardH = 376.f * S;
+		const float BaseCardH = 397.f * S;
 		if (BaseCardW > MaxCardW)
 		{
 			FS = FMath::Min(FS, S * (MaxCardW / BaseCardW));
@@ -2234,7 +2327,7 @@
 		const float HeaderH = 26.f * FS;
 		const float ColHeadH = 17.f * FS;
 		const float RowH = 21.f * FS;
-		const float KeySectionH = ColHeadH + 5.f * FS + RowH * 8.f;
+		const float KeySectionH = ColHeadH + 5.f * FS + RowH * 9.f;
 		const float SkillSectionH = 18.f * FS + 5.f * FS + 38.f * FS * 2.f + 6.f * FS;
 		const float CardH = Pad + HeaderH + 6.f * FS + KeySectionH + 10.f * FS + SkillSectionH + Pad;
 

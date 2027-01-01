@@ -4,6 +4,7 @@
 #include "Calyx.h"
 #include "CalyxCharacter.h"
 #include "CalyxCombatComponent.h"
+#include "CalyxCraft.h"
 #include "CalyxJobs.h"
 #include "CalyxJobWorld.h"
 #include "CalyxSupportComponent.h"
@@ -19,6 +20,7 @@
 #include "SeekerAppearanceComponent.h"
 #include "SignalPost.h"
 #include "SunreachCamp.h"
+#include "SunreachGather.h"
 #include "WeaverWorkshop.h"
 
 #include "Camera/PlayerCameraManager.h"
@@ -92,6 +94,9 @@ const FVector2D CampRestoreOffsets[] = {
 };
 
 constexpr int32 MaxWaitingCredit = 256;
+constexpr double RegrowthSec = 90.0;
+constexpr double RegrowthLatencySec = 0.5; // a client clock may run slightly ahead
+constexpr double RepeatPressSec = 1.5;
 constexpr double MaxArrivalStepCm = 60.0; // never on top of a roof or a boulder
 
 // The near bank of the ford, all in sight of the tuning station. Nobody lands on the crossing. From signal.md.
@@ -113,6 +118,20 @@ const TCHAR* JobAction(ECalJobVerb Verb)
 	case ECalJobVerb::Abandon: return TEXT("job_abandon");
 	case ECalJobVerb::Use:     return TEXT("job_use");
 	default:                   return nullptr;
+	}
+}
+
+void AddSkillNews(FString& Text, const TCHAR* Skill, int32 Before, int32 After)
+{
+	if (After <= Before)
+	{
+		return;
+	}
+	Text += FString::Printf(TEXT(", +%d %s XP"), After - Before, Skill);
+	const int32 Level = CalyxGear::Level(After);
+	if (Level > CalyxGear::Level(Before))
+	{
+		Text += FString::Printf(TEXT(" (now level %d)"), Level);
 	}
 }
 
@@ -1219,6 +1238,7 @@ void UCalyxProfileComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 	DOREPLIFETIME_CONDITION(UCalyxProfileComponent, State, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(UCalyxProfileComponent, Feedback, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(UCalyxProfileComponent, bPending, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(UCalyxProfileComponent, Gathered, COND_OwnerOnly);
 }
 
 void UCalyxProfileComponent::BeginPlay()
@@ -1364,6 +1384,23 @@ bool UCalyxProfileComponent::AtCamp() const
 	const FVector Feet = Loc - FVector(0.0, 0.0, static_cast<double>(HalfHeight));
 	const FVector Loom = WeaverLoomPosition();
 	return FVector::DistSquared(Feet, Loom) <= CampRangeCm * CampRangeCm;
+}
+
+bool UCalyxProfileComponent::AtForge() const
+{
+	const ACalyxCharacter* OwnerChar = GetOwnerCharacter();
+	return IsValid(OwnerChar) && !OwnerChar->IsActorBeingDestroyed() && SunreachGather::AtForge(*OwnerChar);
+}
+
+float UCalyxProfileComponent::GatherSecondsLeft(int32 NodeId) const
+{
+	const ACalyxCharacter* OwnerChar = GetOwnerCharacter();
+	if (!Playing() || !IsValid(OwnerChar) || !OwnerChar->Hunt)
+	{
+		return 0.f;
+	}
+	const FCalGatherRest* Rest = Gathered.FindByPredicate([NodeId](const FCalGatherRest& It) { return It.NodeId == NodeId; });
+	return Rest ? float(FMath::Clamp(Rest->ReadyAt - OwnerChar->Hunt->GetClockTime(), 0.0, RegrowthSec)) : 0.f;
 }
 
 FCalGearStats UCalyxProfileComponent::Stats(ECalyxWeapon Weapon) const
@@ -1791,6 +1828,7 @@ void UCalyxProfileComponent::BeginOpenSlot(int32 Number)
 	Session = NewSession;
 	State = FCalProgress();
 	Outfit = FCalOutfit();
+	Gathered.Reset();
 	bPendingWeaponChange = false;
 	ForgetJobWork();
 	if (ACalyxCharacter* OwnerChar = GetOwnerCharacter(); IsValid(OwnerChar))
@@ -2699,6 +2737,7 @@ void UCalyxProfileComponent::FinishSignOutToChoose()
 	Slot = 0;
 	State = FCalProgress();
 	Outfit = FCalOutfit();
+	Gathered.Reset();
 	Feedback.Reset();
 	CheckpointSequence = 0;
 	LastSafeCheckpoint = MakeDefaultSafeCheckpoint();
@@ -2930,6 +2969,229 @@ void UCalyxProfileComponent::Refuse(const FString& Why)
 {
 	Feedback = Why;
 	ForceOwnerNetUpdate();
+}
+
+// ---- Gathering and the forge ----
+
+bool UCalyxProfileComponent::SawCurrentProgress(int32 SeenRevision) const
+{
+	return SeenRevision >= SettledRevision && SeenRevision <= State.Revision;
+}
+
+// Copies what is still regrowing for this slot to its owner.
+void UCalyxProfileComponent::ShowGathered()
+{
+	Gathered.Reset();
+	UCalyxProfileWorldSubsystem* Sub = GetProfileSubsystem();
+	const ACalyxCharacter* OwnerChar = GetOwnerCharacter();
+	TMap<int32, double>* Resting = Sub ? Sub->Regrowth.Find(Slot) : nullptr;
+	if (!Resting || !IsValid(OwnerChar) || !OwnerChar->Hunt)
+	{
+		return;
+	}
+	const double Now = OwnerChar->Hunt->GetClockTime();
+	for (auto It = Resting->CreateIterator(); It; ++It)
+	{
+		if (It.Value() <= Now)
+		{
+			It.RemoveCurrent();
+			continue;
+		}
+		FCalGatherRest& Rest = Gathered.AddDefaulted_GetRef();
+		Rest.NodeId = It.Key();
+		Rest.ReadyAt = It.Value();
+	}
+}
+
+// After the save: match the hunt's public salvage count and say what was really gained.
+void UCalyxProfileComponent::FinishFieldWork(const FCalProgress& Before, const FString& Made)
+{
+	const int32 Salvage = State.Salvage - Before.Salvage;
+	if (ACalyxCharacter* OwnerChar = GetOwnerCharacter(); IsValid(OwnerChar) && OwnerChar->Hunt)
+	{
+		UHuntPlayerComponent* Hunt = OwnerChar->Hunt;
+		Hunt->Salvage = State.Salvage;
+		// Remote owners do this when the count arrives.
+		if (Salvage > 0 && !IsNetMode(NM_DedicatedServer))
+		{
+			Hunt->LastSalvageGain = Salvage;
+			Hunt->LastSalvageTime = GetWorld()->GetTimeSeconds();
+		}
+		OwnerChar->ForceNetUpdate();
+	}
+
+	FString Text = Made;
+	if (Text.IsEmpty())
+	{
+		const int32 Leaves = CalyxCraft::LeafCount(State) - CalyxCraft::LeafCount(Before);
+		Text = Leaves > 0 ? FString::Printf(TEXT("+%d Sunleaf"), Leaves) : FString::Printf(TEXT("+%d salvage"), FMath::Max(0, Salvage));
+	}
+	AddSkillNews(Text, TEXT("Salvaging"), Before.SalvagingXP, State.SalvagingXP);
+	AddSkillNews(Text, TEXT("Foraging"), Before.ForagingXP, State.ForagingXP);
+	AddSkillNews(Text, TEXT("Forging"), Before.ForgingXP, State.ForgingXP);
+	AddSkillNews(Text, TEXT("Brewing"), Before.BrewingXP, State.BrewingXP);
+	Feedback = Text;
+}
+
+void UCalyxProfileComponent::ServerGather_Implementation(int32 NodeId, int32 SeenRevision)
+{
+	FString Error;
+	if (!ValidateServerRpc(Error) || !Playing())
+	{
+		return;
+	}
+	if (HoldForCredit([this, NodeId, SeenRevision]() { ServerGather_Implementation(NodeId, SeenRevision); }))
+	{
+		return;
+	}
+	if (Busy() || !SawCurrentProgress(SeenRevision))
+	{
+		return;
+	}
+	const FCalGatherSpot* Spot = SunreachGather::Find(NodeId);
+	if (!Spot)
+	{
+		return;
+	}
+	const ACalyxCharacter* OwnerChar = GetOwnerCharacter();
+	if (!OwnerChar->CanAct())
+	{
+		Refuse(TEXT("You can't do that while defeated."));
+		return;
+	}
+	if (!SunreachGather::CanUse(*OwnerChar, NodeId))
+	{
+		Refuse(TEXT("Move closer."));
+		return;
+	}
+	if (IsInCombat())
+	{
+		Refuse(TEXT("Finish the fight first."));
+		return;
+	}
+
+	UCalyxProfileWorldSubsystem* Sub = GetProfileSubsystem();
+	const double Now = OwnerChar->Hunt->GetClockTime();
+	if (const TMap<int32, double>* Resting = Sub->Regrowth.Find(Slot))
+	{
+		const double Left = Resting->FindRef(NodeId) - Now;
+		if (Left > RegrowthSec - RepeatPressSec)
+		{
+			return; // the same press again, so keep the good news on screen
+		}
+		if (Left > RegrowthLatencySec)
+		{
+			Refuse(FString::Printf(TEXT("%s in %d s."), Spot->bLeaf ? TEXT("Grows back") : TEXT("More scrap"), FMath::CeilToInt32(Left)));
+			return;
+		}
+	}
+
+	FCalProgress Candidate = State;
+	const int32 Credits = JobCredit.Num();
+	AddWaitingCredit(Candidate);
+	if (!CalyxCraft::Gather(Candidate, Spot->bLeaf, Error))
+	{
+		Refuse(Error.IsEmpty() ? TEXT("You can't carry any more.") : Error);
+		return;
+	}
+	if (!CalyxGear::IsValid(Candidate))
+	{
+		Refuse(TEXT("Could not gather that."));
+		return;
+	}
+
+	// Taken from the moment the save starts. If the player drops out before the answer, it stays taken.
+	Sub->Regrowth.FindOrAdd(Slot).Add(NodeId, Now + RegrowthSec);
+	const FString Receipt = FString::Printf(TEXT("gather:%d:%d"), NodeId, State.Revision);
+	TWeakObjectPtr<UCalyxProfileComponent> WeakSelf(this);
+	CommitCandidate(Candidate, TEXT("gather"), Receipt,
+		[WeakSelf, NodeId, Before = State, RequestSlot = Slot, RequestSession = Session](bool bCommitted)
+		{
+			UCalyxProfileComponent* Self = WeakSelf.Get();
+			if (!Self || Self->Slot != RequestSlot || Self->Session != RequestSession)
+			{
+				return;
+			}
+			if (bCommitted)
+			{
+				Self->ShowGathered();
+				Self->FinishFieldWork(Before, FString());
+				return;
+			}
+			if (UCalyxProfileWorldSubsystem* World = Self->GetProfileSubsystem())
+			{
+				if (TMap<int32, double>* Resting = World->Regrowth.Find(RequestSlot))
+				{
+					Resting->Remove(NodeId);
+				}
+			}
+		}, Credits);
+}
+
+void UCalyxProfileComponent::ServerCraft_Implementation(int32 RecipeId, int32 SeenRevision)
+{
+	FString Error;
+	if (!ValidateServerRpc(Error) || !Playing())
+	{
+		return;
+	}
+	if (HoldForCredit([this, RecipeId, SeenRevision]() { ServerCraft_Implementation(RecipeId, SeenRevision); }))
+	{
+		return;
+	}
+	if (Busy() || !SawCurrentProgress(SeenRevision))
+	{
+		return;
+	}
+	const FCalRecipe* Recipe = CalyxCraft::Find(RecipeId);
+	if (!Recipe)
+	{
+		return;
+	}
+	const ACalyxCharacter* OwnerChar = GetOwnerCharacter();
+	if (!OwnerChar->CanAct())
+	{
+		Refuse(TEXT("You can't do that while defeated."));
+		return;
+	}
+	if (!AtForge())
+	{
+		Refuse(TEXT("Go to Nell's forge to make that."));
+		return;
+	}
+	if (IsInCombat())
+	{
+		Refuse(TEXT("Finish the fight first."));
+		return;
+	}
+
+	FCalProgress Candidate = State;
+	const int32 Credits = JobCredit.Num();
+	AddWaitingCredit(Candidate);
+	if (!CalyxCraft::Make(Candidate, RecipeId, Error))
+	{
+		Refuse(Error.IsEmpty() ? TEXT("You can't make that right now.") : Error);
+		return;
+	}
+	if (!CalyxGear::IsValid(Candidate))
+	{
+		Refuse(TEXT("Could not make that."));
+		return;
+	}
+
+	// Revisions only go up, so this names one craft. Trying again after a lost answer can neither charge nor pay twice.
+	const FString Receipt = FString::Printf(TEXT("craft:%d:%d"), RecipeId, State.Revision);
+	const FString Made = FString::Printf(TEXT("Made %s"), CalyxGear::Info(Recipe->Product).Name);
+	TWeakObjectPtr<UCalyxProfileComponent> WeakSelf(this);
+	CommitCandidate(Candidate, TEXT("craft"), Receipt,
+		[WeakSelf, Made, Before = State, RequestSession = Session](bool bCommitted)
+		{
+			UCalyxProfileComponent* Self = WeakSelf.Get();
+			if (bCommitted && Self && Self->Session == RequestSession)
+			{
+				Self->FinishFieldWork(Before, Made);
+			}
+		}, Credits);
 }
 
 // ---- Travel ----
@@ -3659,6 +3921,7 @@ void UCalyxProfileComponent::ApplyConfirmedOutfit()
 void UCalyxProfileComponent::ApplyCommittedState(const FCalProgress& Committed)
 {
 	State = Committed;
+	SettledRevision = State.Revision;
 	FCalOutfit NextOutfit = CalyxGear::Outfit(State);
 	NextOutfit.bActive = true;
 	Outfit = NextOutfit;
@@ -3858,6 +4121,7 @@ bool UCalyxProfileComponent::BeginPlayingWorld()
 	// Publish Playing before refreshing hunt rights so ACalyxCharacter::HuntGuestId() uses the active slot ID.
 	Phase = ECalProfileStep::Playing;
 	Feedback.Reset();
+	ShowGathered();
 
 	if (OwnerChar->Hunt)
 	{

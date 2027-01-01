@@ -9,6 +9,7 @@ class ACalyxCharacter;
 class ACalyxController;
 class UWorld;
 struct FCalJobDef;
+struct FCalGatherSpot;
 struct FCalJobGoal;
 struct FCalProgress;
 
@@ -45,11 +46,13 @@ namespace CalyxJobUI
 	FCalJobLead LeadFor(const ACalyxCharacter& Seeker, const FCalJobDef& Job);
 	FCalJobLead Lead(const ACalyxCharacter& Seeker);
 	bool KnowsRelay(const FCalJournal& Journal);
+	/** The plant or scrap pile that F would use, including one that is still regrowing. Null while anything else wants F. */
+	const FCalGatherSpot* GatherSpot(const ACalyxCharacter& Seeker);
 }
 
-enum class ECalJobView : uint8 { Closed, Giver, Journal, Map };
+enum class ECalJobView : uint8 { Closed, Giver, Journal, Map, Workshop };
 
-enum class ECalJobAct : uint8 { None, Select, Accept, TurnIn, Pin, Unpin, AskAbandon, Abandon, Keep, Travel, Journal, Map, Close };
+enum class ECalJobAct : uint8 { None, Select, Accept, TurnIn, Pin, Unpin, AskAbandon, Abandon, Keep, Travel, Journal, Map, Close, Workshop, Craft };
 
 struct FCalJobButton
 {
@@ -59,8 +62,19 @@ struct FCalJobButton
 	bool bEnabled = true;
 };
 
+/** One recipe as it stands for this player. Worked out again only when the saved progress changes. */
+struct FCalRecipeState
+{
+	int32 Id = 0;
+	int32 Owned = 0;      // Carried or socketed.
+	bool bStacks = false; // Salves. Everything else is made once.
+	bool bCanMake = false;
+	FString Why;          // The first thing in the way, from the rules.
+	bool IsDone() const { return !bStacks && Owned > 0; }
+};
+
 /**
- * The job offer, the journal and the map: what is open, what is chosen and what the keys and mouse do to it.
+ * The job offer, the journal, the map and the Workshop: what is open, what is chosen and what the keys and mouse do to it.
  * HuntJobsHUD.inl draws it on the HUD canvas and reports where the clickable parts are. It never changes saved state itself.
  * One per human controller.
  */
@@ -72,9 +86,9 @@ public:
 	void Sync(ACalyxController& PC);
 	/** Only while open. Owns every key and click. */
 	void HandleInput(ACalyxController& PC);
-	/** J and M from normal play. True if the panel opened. */
+	/** J, M and B from normal play. True if the panel opened. */
 	bool TryOpen(ACalyxController& PC);
-	/** F from normal play. True if a job site took it, so nothing else should. */
+	/** F from normal play. True if a job site, a plant or a scrap pile took it, so nothing else should. */
 	bool Interact(ACalyxController& PC);
 	/** Lists the jobs and buttons for what is open now. The HUD calls it too, so a change shows on the same frame. */
 	void Rebuild(const ACalyxCharacter& Seeker);
@@ -90,6 +104,11 @@ public:
 	bool IsHovered(ECalJobAct Act, int32 Id) const { return HoverAct == Act && HoverId == Id; }
 	/** A short reply from the server to the last request, or empty. */
 	FString Reply(const ACalyxController& PC) const;
+	/** The open recipe in the Workshop. Kept apart from the chosen job. */
+	int32 RecipeId() const { return Recipe; }
+	const FCalRecipeState* StateOf(int32 Id) const { return Recipes.FindByPredicate([Id](const FCalRecipeState& It) { return It.Id == Id; }); }
+	/** Seconds since this recipe was made and saved, or a large number. */
+	double MadeAge(const ACalyxController& PC, int32 Id) const;
 	void BeginHits() { Hits.Reset(); }
 	void AddHit(const FBox2D& Box, ECalJobAct Act, int32 Id) { Hits.Add({ Box, Act, Id }); }
 
@@ -103,12 +122,16 @@ private:
 		FString OldNotice;
 		double At = -100;
 		bool bWaiting = false;
+		bool bCraft = false; // Id is a recipe and Completions is how many were owned before.
 	};
 
 	void Open(ACalyxController& PC, ECalJobView Want, ECalJobSite At = ECalJobSite::None);
 	void Close(ACalyxController& PC);
 	void Do(ACalyxController& PC, ECalJobAct Act, int32 Id);
 	void Ask(ACalyxController& PC, ECalJobVerb Verb, ECalJobSite At, int32 Id);
+	void AskCraft(ACalyxController& PC, int32 Id);
+	bool Gather(ACalyxController& PC, const ACalyxCharacter& Seeker);
+	void CheckRecipes(const FCalProgress& Player);
 	void Follow(ACalyxController& PC);
 	void Hold(const ACalyxController& PC, ECalBind Bind);
 	bool Tapped(const ACalyxController& PC, ECalBind Bind) const;
@@ -123,6 +146,11 @@ private:
 	bool bAsking = false, bCursorWasFree = false;
 	FRequest Last;
 	double OpenedAt = -100, UsedAt = -100;
+
+	TArray<FCalRecipeState> Recipes;
+	int32 RecipesRevision = INDEX_NONE;
+	int32 Recipe = 0, Made = 0;
+	double MadeAt = -100;
 
 	ECalJobAct HoverAct = ECalJobAct::None, PressAct = ECalJobAct::None;
 	int32 HoverId = 0, PressId = 0;

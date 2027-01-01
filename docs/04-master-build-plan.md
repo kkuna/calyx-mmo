@@ -119,7 +119,7 @@ flowchart LR
 - **Playable Exit Gate** · Accept a story quest and a bounty, reconnect halfway through, continue with a friend, activate a Relay Tower, and follow or assist a road cart patrol. Confirm nearby party credit, personal map/travel unlock for a late visitor at an already restored Relay, individual turn-ins, single reward grants per completion, and persistence across a server restart.
 
 ### Part 10 — Gathering, Crafting, Shared Guild Vault, ACID Trade & Town Upgrades
-- **Status** · Planned.
+- **Status** · The [Sunreach workshop](../unreal/README.md#a-first-trip-through-the-reach) has ten personal gathering spots, four recipes and four saved skills. A Seeker can make a salve or turn the first job’s reward and two pieces of salvage into a Tear Coil. Forged weapons, cooking, shared storage, trade and town upgrades remain open.
 - **Goal** · Deliver the cooperative gathering, crafting, trading, and server-wide town-upgrade systems at Sunreach Camp.
 - **Scope**
   - **Professions** · Add **Salvaging & Foraging** interactive world nodes (`F`) with respawn timers and profession XP (Levels 1–20), plus **Relic-Forging** (weapons, armor, Mod Coils) and **Brewing & Campfire Cooking** (healing draughts, elemental tonics, and deployable **Party Campfire Feasts**).

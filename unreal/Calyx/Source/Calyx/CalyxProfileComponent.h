@@ -24,6 +24,15 @@ enum class ECalProfileStep : uint8 { Guest, Choose, Loading, Create, Ready, Play
 UENUM()
 enum class ECalRelay : uint8 { Broken, Restored, Repaired };
 
+// One plant or pile this Seeker has picked clean. Other Seekers still find it full.
+USTRUCT()
+struct FCalGatherRest
+{
+	GENERATED_BODY()
+	UPROPERTY() int32 NodeId = 0;
+	UPROPERTY() double ReadyAt = 0.0; // server clock
+};
+
 // Lives on the persistent pawn, so reconnecting the controller cannot replace the profile.
 // The owner alone receives the inventory. Others see only the committed outfit (including the public weapon pair).
 UCLASS()
@@ -50,6 +59,10 @@ public:
 	const FCalOutfit* PreviewForDisplay() const { return bPreview ? &PreviewOutfit : nullptr; }
 	const FString& Notice() const { return Feedback; }
 	bool AtCamp() const;
+	// Standing at Nell's forge, where recipes can be made.
+	bool AtForge() const;
+	// Seconds until this Seeker can gather there again, 0 when ready. Known to the owner and the server only.
+	float GatherSecondsLeft(int32 NodeId) const;
 	FCalGearStats Stats(ECalyxWeapon Weapon) const;
 	FCalGearStats Stats(bool bBow) const;
 	bool AllowsSkill(ECalyxWeapon Weapon, int32 SkillIndex) const;
@@ -84,6 +97,9 @@ public:
 	UFUNCTION(Server, Reliable) void ServerSignOut();
 	// SeenRun is the run the player was looking at, 0 if never accepted. Travel needs only a Site: Camp or Relay.
 	UFUNCTION(Server, Reliable) void ServerJob(ECalJobVerb Verb, ECalJobSite Site, int32 Id, int32 SeenRun);
+	// SeenRevision is Progress().Revision when the player pressed. An outdated press is ignored, so a double press acts once.
+	UFUNCTION(Server, Reliable) void ServerGather(int32 NodeId, int32 SeenRevision);
+	UFUNCTION(Server, Reliable) void ServerCraft(int32 RecipeId, int32 SeenRevision);
 
 private:
 	friend class UCalyxProfileWorldSubsystem;
@@ -94,6 +110,7 @@ private:
 	UPROPERTY(ReplicatedUsing=OnRep_Outfit) FCalOutfit Outfit;
 	UPROPERTY(Replicated) FString Feedback;
 	UPROPERTY(Replicated) bool bPending = false;
+	UPROPERTY(Replicated) TArray<FCalGatherRest> Gathered;
 	UPROPERTY(ReplicatedUsing=OnRep_Relay) ECalRelay Relay = ECalRelay::Broken;
 	UFUNCTION() void OnRep_Outfit();
 	UFUNCTION() void OnRep_Relay();
@@ -125,6 +142,9 @@ private:
 	void CommitCandidate(const FCalProgress& Candidate, const FString& Action, const FString& GrantKey, TFunction<void(bool)> OnResolved = {}, int32 Credits = 0);
 
 	void Refuse(const FString& Why);
+	bool SawCurrentProgress(int32 SeenRevision) const;
+	void ShowGathered();
+	void FinishFieldWork(const FCalProgress& Before, const FString& Made);
 	void Travel(ECalJobSite Site);
 	bool IsHunted() const;
 	bool AddWaitingCredit(FCalProgress& Progress, int32 First = 0) const;
@@ -154,6 +174,8 @@ private:
 	FGuid Session;
 	uint64 OpGeneration = 0;
 	int64 CheckpointSequence = 0;
+	// The oldest revision that differs from State only by background job credit. A press made then is still a fair one.
+	int32 SettledRevision = 0;
 	FCalCheckpoint LastSafeCheckpoint;
 	FCalCheckpoint PendingSignOutCheckpoint;
 	FVector DefaultSafeSpawn = FVector(-950.0, 0.0, 95.0);
@@ -235,6 +257,8 @@ private:
 	TSet<TWeakObjectPtr<UCalyxProfileComponent>> RegisteredComponents;
 	TMap<int32, FTimerHandle> PendingCloseTimers;
 	TSharedPtr<struct FCalDetachedCloseQueue> DetachedCloseQueue;
+	// Slot, then node, then the server time it is ready again. Outlives the pawn, so signing out never refills the field.
+	TMap<int32, TMap<int32, double>> Regrowth;
 	uint32 WorldRelays = 0;
 	ECalRelay FordRelay = ECalRelay::Broken;
 	FString DatabasePath;

@@ -1,5 +1,6 @@
 // Jobs on the HUD: the tracker, the marks over people and boards, the F prompt, and the offer, journal and map panel.
-// Included inside namespace CalyxHuntHUD (HuntHUD.cpp) after HuntWayfinding.inl. What F, J and M do lives in CalyxJobPanel.cpp.
+// Included inside namespace CalyxHuntHUD (HuntHUD.cpp) after HuntWayfinding.inl. What F, J, M and B do lives in CalyxJobPanel.cpp.
+// The Workshop tab is drawn by HuntCraftHUD.inl inside the same frame and tabs.
 
 	static const ECalJobSite JobGivers[] = { ECalJobSite::Mechanic, ECalJobSite::Lodge };
 
@@ -852,13 +853,16 @@
 
 	// ------------------------------------------------------------------ the panel
 
+	static void DrawWorkshop(FTriBatch& B, const FTextDrawer& Text, FCalyxJobPanel& Panel, const ACalyxController& PC, const ACalyxCharacter& Me,
+		const FHudState& State, const FString& Reply, float X, float Y, float W, float H, float S);
+
 	static void DrawJobPanel(FTriBatch& B, const FTextDrawer& Text, const ACalyxController& PC, const ACalyxCharacter& Me, const FHudState& State,
 		float ViewW, float ViewH, float UserScale, float Now)
 	{
 		FCalyxJobPanel& Panel = *PC.Jobs;
 		const FPalette& P = Colors();
 		const ECalJobView View = Panel.Current();
-		const bool bGiver = View == ECalJobView::Giver, bMap = View == ECalJobView::Map;
+		const bool bGiver = View == ECalJobView::Giver, bMap = View == ECalJobView::Map, bCraft = View == ECalJobView::Workshop;
 		const float S = FMath::Clamp(FMath::Min(ViewW / 1600.f, ViewH / 900.f) * 1.12f, 0.86f, 2.2f);
 		float Scale = FMath::Min(S * UserScale, FMath::Min(ViewW / 980.f, ViewH / 560.f));
 		Panel.Rebuild(Me);
@@ -891,7 +895,7 @@
 			X = (ViewW + FMath::Min(ViewW, ViewH * 16.f / 9.f)) * 0.5f - W - 24.f * Scale;
 			Y = FMath::Max(16.f, FMath::Min(ViewH * 0.22f, ViewH - 16.f - H));
 		}
-		else if (!bMap)
+		else if (!bMap && !bCraft)
 		{
 			const float Inner = W - (44.f + 302.f) * Scale;
 			ReplyLines = WrapJobText(Text, Reply, 10.6f * Scale, EWeight::Regular, Inner);
@@ -915,7 +919,7 @@
 		B.AddRect(X + Pad, Y + 46.f * Scale, W - Pad * 2.f, 1.f, P.Hairline);
 		B.Flush(Text.Canvas);
 
-		// Header: the giver's name, or the two tabs with their keys. Close is always top right.
+		// Header: the giver's name, or the tabs with their keys. Close is always top right.
 		const float HeadY = Y + 25.f * Scale;
 		if (bGiver)
 		{
@@ -937,8 +941,9 @@
 				else Panel.AddHit(FBox2D(FVector2D(From, Y + 8.f * Scale), FVector2D(TabX, Y + 44.f * Scale)), Act, 0);
 				TabX += 26.f * Scale;
 			};
-			Tab(TEXT("Jobs"), ECalBind::Journal, ECalJobAct::Journal, !bMap);
+			Tab(TEXT("Jobs"), ECalBind::Journal, ECalJobAct::Journal, !bMap && !bCraft);
 			Tab(TEXT("Map"), ECalBind::Map, ECalJobAct::Map, bMap);
+			Tab(TEXT("Workshop"), ECalBind::Workshop, ECalJobAct::Workshop, bCraft);
 			B.Flush(Text.Canvas);
 		}
 		const float CloseW = float(Text.Measure(TEXT("Close"), 10.4f * Scale).X);
@@ -949,6 +954,11 @@
 		Panel.AddHit(FBox2D(FVector2D(CloseX, Y + 8.f * Scale), FVector2D(X + W - Pad, Y + 42.f * Scale)), ECalJobAct::Close, 0);
 
 		const float Top = Y + 60.f * Scale, Foot = Y + H - 50.f * Scale;
+		if (bCraft)
+		{
+			DrawWorkshop(B, Text, Panel, PC, Me, State, Reply, X + Pad, Top, W - Pad * 2.f, H - 78.f * Scale, Scale);
+			return;
+		}
 		if (bMap)
 		{
 			const float Side = H - 76.f * Scale, SideX = X + Pad + Side + 24.f * Scale, SideW = X + W - Pad - SideX;

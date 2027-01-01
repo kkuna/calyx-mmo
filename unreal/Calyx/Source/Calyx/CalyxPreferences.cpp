@@ -57,6 +57,7 @@ const FBindSpec BindSpecs[] =
 	{ ECalBind::Names,     TEXT("Names"),     TEXT("Nameplates"),  &EKeys::H },
 	{ ECalBind::Journal,   TEXT("Journal"),   TEXT("Journal"),     &EKeys::J },
 	{ ECalBind::Map,       TEXT("Map"),       TEXT("Map"),         &EKeys::M },
+	{ ECalBind::Workshop,  TEXT("Workshop"),  TEXT("Workshop"),    &EKeys::B },
 };
 
 static_assert(UE_ARRAY_COUNT(BindSpecs) == BindCount, "BindSpecs must cover every ECalBind entry.");

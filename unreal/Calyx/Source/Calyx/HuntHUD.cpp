@@ -6,6 +6,7 @@
 #include "CalyxSocial.h"
 #include "CalyxCharacter.h"
 #include "CalyxCombatComponent.h"
+#include "CalyxCraft.h"
 #include "CalyxElements.h"
 #include "CalyxFitting.h"
 #include "CalyxDesktop.h"
@@ -27,6 +28,7 @@
 #include "RoadCart.h"
 #include "ScrapHound.h"
 #include "SunreachCamp.h"
+#include "SunreachGather.h"
 #include "WeaverWorkshop.h"
 #include "CanvasItem.h"
 #include "CollisionQueryParams.h"
@@ -236,6 +238,7 @@ namespace CalyxHuntHUD
 			case ECalBind::Names:     return TEXT("H");
 			case ECalBind::Journal:   return TEXT("J");
 			case ECalBind::Map:       return TEXT("M");
+			case ECalBind::Workshop:  return TEXT("B");
 			default:                  return TEXT("?");
 			}
 		}
@@ -3351,6 +3354,8 @@ namespace CalyxHuntHUD
 		Text.Draw(ActionLabel, X + 19.f * S + DrawnKeyW, CenterY, Pt, P.Ivory, EWeight::Bold, 0.f, 0.5f, 0.65f * S, 0.85f);
 	}
 
+#include "HuntCraftHUD.inl"
+
 	/**
 	 * Compact left-aligned Weaver's Workshop fitting controls shown during UCalyxFittingComponent::IsPreviewing().
 	 * Replaces combat HUD so the camera frames the centered character model unobstructed.
@@ -3997,7 +4002,9 @@ void ACalyxHUD::DrawHUD()
 			Batch.SwapWith(State.ReusableTris);
 			const FTextDrawer Text(Canvas);
 			DrawJobPanel(Batch, Text, *Guest, *Me, State, W, H, UserScale, Now);
-			DrawProfileRewardToast(Batch, Text, ProfileState, W, H - 20.f * S, S, Now, false);
+			// The Workshop says what was made in the panel itself.
+			if (Guest->Jobs->Current() != ECalJobView::Workshop)
+				DrawProfileRewardToast(Batch, Text, ProfileState, W, H - 20.f * S, S, Now, false);
 			Batch.Flush(Canvas);
 			Batch.SwapWith(State.ReusableTris);
 		}
@@ -5420,15 +5427,21 @@ void ACalyxHUD::DrawHUD()
 
 			if (!bHasAnyFPrompt && bProfileMode)
 			{
-				bDrewTallFPrompt = bHasAnyFPrompt = DrawJobPrompt(Batch, Text, *Me, InteractKeyView, CenterX, PromptBaseY, S, Now);
+				bDrewTallFPrompt = bHasAnyFPrompt = DrawJobPrompt(Batch, Text, *Me, InteractKeyView, CenterX, PromptBaseY, S, Now)
+					|| DrawGatherPrompt(Batch, Text, *Me, InteractKeyView, CenterX, PromptBaseY, S, Now);
 			}
+			float NextPromptY = bHasAnyFPrompt ? (PromptBaseY - (bDrewTallFPrompt ? 44.f : 38.f) * S) : PromptBaseY;
 
 			if (!bInFoundry && bInLoomRange)
 			{
-				const float LoomPromptY = bHasAnyFPrompt ? (PromptBaseY - (bDrewTallFPrompt ? 44.f : 38.f) * S) : PromptBaseY;
 				DrawInteractPrompt(Batch, Text, CharKeyView,
 					bProfileMode ? TEXT("Style appearance") : TEXT("Fit woven gear"),
-					CenterX, LoomPromptY, S, Now, Colors().AmberBright);
+					CenterX, NextPromptY, S, Now, Colors().AmberBright);
+				NextPromptY -= 37.f * S;
+			}
+			if (bProfileMode && !bInFoundry && Profile->AtForge())
+			{
+				DrawWorkshopHint(Batch, Text, State.Keys.Get(ECalBind::Workshop), ProfileState.RecipesReady, CenterX, NextPromptY, S, Now);
 			}
 		}
 	}

@@ -5,7 +5,7 @@
 
 namespace CalyxGearInternal
 {
-	constexpr int32 MaxSalveStack = 10;
+	constexpr int32 MaxSalveStack = CalyxGear::MaxSalves;
 	constexpr int32 StarterSalves = 3;
 	constexpr int32 MinNameLen = 3;
 	constexpr int32 MaxNameLen = 20;
@@ -45,6 +45,8 @@ namespace CalyxGearInternal
 		{ TEXT("Shock-Maul"),         ECalSlot::Primary,   ECalWeight::None,   ECalRarity::Common, 1, 1,  2, 20, 0 },
 		{ TEXT("Pulse Staff"),        ECalSlot::Secondary, ECalWeight::None,   ECalRarity::Common, 1, 1,  0, 19, 0 },
 		{ TEXT("Mender's Staff"),     ECalSlot::Secondary, ECalWeight::None,   ECalRarity::Common, 1, 1,  0, 18, 0 },
+		// Gathered material
+		{ TEXT("Sunleaf"),            ECalSlot::None,      ECalWeight::None,   ECalRarity::Common, 1, 0,  0,  0, 0 },
 	};
 
 	static_assert(UE_ARRAY_COUNT(ItemTable) == static_cast<int32>(ECalItem::Count), "ItemTable must match ECalItem::Count");
@@ -56,6 +58,7 @@ namespace CalyxGearInternal
 	static_assert(static_cast<int32>(ECalItem::ShockMaul) == 18, "ECalItem order changed");
 	static_assert(static_cast<int32>(ECalItem::PulseStaff) == 19, "ECalItem order changed");
 	static_assert(static_cast<int32>(ECalItem::MenderStaff) == 20, "ECalItem order changed");
+	static_assert(static_cast<int32>(ECalItem::Sunleaf) == 21, "ECalItem order changed");
 	static_assert(static_cast<int32>(ECalSlot::Primary) == 1, "ECalSlot::Primary numeric value changed");
 	static_assert(static_cast<int32>(ECalSlot::Secondary) == 2, "ECalSlot::Secondary numeric value changed");
 	static_assert(CalyxRoster::WeaponCount == 5, "Update CalyxGear weapon helpers when WeaponCount changes");
@@ -452,6 +455,16 @@ namespace CalyxGear
 		return CalyxGearInternal::TryWeaponFromItem(Kind, Unused);
 	}
 
+	int32 StackLimit(ECalItem Kind)
+	{
+		switch (Kind)
+		{
+		case ECalItem::HealingSalve: return MaxSalves;
+		case ECalItem::Sunleaf:      return MaxSunleaf;
+		default:                     return 1;
+		}
+	}
+
 	ECalItem WeaponKind(ECalyxWeapon Weapon)
 	{
 		switch (Weapon)
@@ -679,6 +692,29 @@ namespace CalyxGear
 		return Count;
 	}
 
+	int32 ItemCount(const FCalProgress& State, ECalItem Kind)
+	{
+		int32 Total = 0;
+		for (const FCalItemRow& Row : State.Items)
+		{
+			if (Row.Kind == Kind)
+			{
+				Total += Row.Quantity;
+			}
+		}
+		return Total;
+	}
+
+	bool Owns(const FCalProgress& State, ECalItem Kind)
+	{
+		return CalyxGearInternal::HasCoilAnywhere(State, Kind);
+	}
+
+	int32 AddSkillXP(int32 Current, int32 Gain)
+	{
+		return CalyxGearInternal::AddClamped(Current, FMath::Max(0, Gain), LevelXP(MaxLevel));
+	}
+
 	const FCalItemRow* Find(const FCalProgress& State, const FGuid& Id)
 	{
 		if (!Id.IsValid())
@@ -735,6 +771,10 @@ namespace CalyxGear
 			|| State.MenderXP < 0
 			|| State.Shards < 0
 			|| State.Salvage < 0
+			|| State.SalvagingXP < 0
+			|| State.ForagingXP < 0
+			|| State.ForgingXP < 0
+			|| State.BrewingXP < 0
 			|| !IsLookValid(State.Look))
 		{
 			return false;
@@ -751,6 +791,7 @@ namespace CalyxGear
 		SeenIds.Reserve(State.Items.Num());
 		uint32 EquippedMask = 0;
 		int32 BagUsed = 0;
+		int32 Leaves = 0;
 		ECalItem PrimaryKind = ECalItem::None;
 		ECalItem SecondaryKind = ECalItem::None;
 
@@ -768,16 +809,18 @@ namespace CalyxGear
 			}
 
 			const FCalItemInfo& Meta = Info(Row.Kind);
-			if (Row.Kind == ECalItem::HealingSalve)
+			if (Row.Quantity < 1 || Row.Quantity > StackLimit(Row.Kind))
 			{
-				if (Row.Quantity < 1 || Row.Quantity > MaxSalveStack)
+				return false;
+			}
+			if (Row.Kind == ECalItem::Sunleaf)
+			{
+				// Each row is at most 30 here, and the early exit keeps the running total small.
+				Leaves += Row.Quantity;
+				if (Leaves > MaxSunleaf)
 				{
 					return false;
 				}
-			}
-			else if (Row.Quantity != 1)
-			{
-				return false;
 			}
 
 			if (Row.Equipped == ECalSlot::None)
@@ -1369,6 +1412,67 @@ namespace CalyxGear
 		return true;
 	}
 
+	bool AddItem(FCalProgress& State, ECalItem Kind, int32 Quantity, FString& Error)
+	{
+		using namespace CalyxGearInternal;
+
+		Error.Reset();
+		const int32 Limit = StackLimit(Kind);
+		if (!IsValidItemKind(Kind) || Quantity < 1 || Quantity > Limit)
+		{
+			Error = TEXT("Unknown item.");
+			return false;
+		}
+		if (Limit > 1 && ItemCount(State, Kind) > Limit - Quantity)
+		{
+			Error = FString::Printf(TEXT("You can only carry %d %s."), Limit, Info(Kind).Name);
+			return false;
+		}
+
+		// Work out the whole placement first so that a refusal changes nothing.
+		int32 Room = 0;
+		if (Limit > 1)
+		{
+			for (const FCalItemRow& Row : State.Items)
+			{
+				if (Row.Kind == Kind && Row.Equipped == ECalSlot::None)
+				{
+					Room += FMath::Max(0, Limit - Row.Quantity);
+				}
+			}
+		}
+		if (Room < Quantity && BagCount(State) >= BagSize)
+		{
+			Error = TEXT("Your bag is full. Make space first.");
+			return false;
+		}
+
+		int32 Left = Quantity;
+		for (FCalItemRow& Row : State.Items)
+		{
+			if (Left <= 0 || Limit <= 1)
+			{
+				break;
+			}
+			if (Row.Kind == Kind && Row.Equipped == ECalSlot::None && Row.Quantity < Limit)
+			{
+				const int32 Added = FMath::Min(Left, Limit - Row.Quantity);
+				Row.Quantity += Added;
+				Left -= Added;
+			}
+		}
+		if (Left > 0)
+		{
+			FCalItemRow Row;
+			Row.Id = MakeUniqueGuid(State);
+			Row.Kind = Kind;
+			Row.Equipped = ECalSlot::None;
+			Row.Quantity = Left;
+			State.Items.Add(MoveTemp(Row));
+		}
+		return true;
+	}
+
 	bool Award(FCalProgress& State, const FString& Kind, uint8 Parts, ECalyxWeapon Weapon, FString& Error)
 	{
 		using namespace CalyxGearInternal;
@@ -1455,6 +1559,10 @@ namespace CalyxGear
 		*XpField = AddClamped(*XpField, WeaponXpGain, MasteryXP(MaxLevel));
 		Next.Salvage = AddClamped(Next.Salvage, SalvageGain, MAX_int32);
 		Next.Shards = AddClamped(Next.Shards, ShardGain, MAX_int32);
+		if (Hunt != EHuntKind::BellowBull)
+		{
+			Next.SalvagingXP = AddSkillXP(Next.SalvagingXP, WreckSkillXP);
+		}
 
 		const int32 NewLevel = Level(Next.XP);
 

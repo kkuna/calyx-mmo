@@ -6,6 +6,8 @@
 #include "CalyxJobPanel.h"
 #include "CalyxJobs.h"
 #include "CalyxJobWorld.h"
+#include "CalyxCraft.h"
+#include "SunreachGather.h"
 #include "ReachTraversal.h"
 #include "RoadCart.h"
 #include "GameFramework/GameStateBase.h"
@@ -239,7 +241,7 @@ namespace
 		FString ActiveShotPath;
 		int32 ShotsCaptured = 0;
 
-		int32 RoadStep = 0, RoadXP = 0, RoadShards = 0;
+		int32 RoadStep = 0, RoadXP = 0, RoadShards = 0, RoadSalves = 0;
 		int32 Kit = 0, KitDown = 0, DraftRevision = 0, CastIndex = 0;
 		bool bKitReverted = false;
 		FVector FieldPlace = FVector::ZeroVector;
@@ -1184,10 +1186,10 @@ namespace
 						RoadStep, int32(PC.Jobs->Current()), int32(CalyxJobUI::Context(*Player)), *Profile->Notice()));
 				switch (RoadStep)
 				{
-				case 0: RoadXP = State.XP; RoadShards = State.Shards; Shot(TEXT("road_start.png")); break;
+				case 0: RoadXP = State.XP; RoadShards = State.Shards; RoadSalves = CalyxGear::ItemCount(State, ECalItem::HealingSalve); Shot(TEXT("road_start.png")); break;
 				case 1: Smith(); break;
 				case 2: Use(ECalJobSite::Mechanic); break;
-				case 3: if (PC.Jobs->Current() == ECalJobView::Giver && !Job) Shot(TEXT("road_offer.png")); break;
+				case 3: if (PC.Jobs->Current() == ECalJobView::Giver && !Job && Now - StageEnteredAt > 1.) Shot(TEXT("road_offer.png")); break;
 				case 4: Key(EKeys::Enter); break;
 				case 5: if (Job && State.Journal.Pinned == 1 && !PC.IsJobsOpen()) Key(EKeys::J); break;
 				case 6: if (PC.Jobs->Current() == ECalJobView::Journal) Shot(TEXT("road_journal.png")); break;
@@ -1212,15 +1214,48 @@ namespace
 				case 17: Key(EKeys::Enter); break;
 				case 18: if (!PC.IsJobsOpen() && FVector::Dist2D(Player->GetActorLocation(), CalyxJobWorld::At(ECalJobSite::Camp, World)) < 1000.) Smith(); break;
 				case 19: Use(ECalJobSite::Mechanic); break;
-				case 20: if (PC.Jobs->Current() == ECalJobView::Giver) Shot(TEXT("road_reward.png")); break;
+				case 20: if (PC.Jobs->Current() == ECalJobView::Giver && Now - StageEnteredAt > 1.) Shot(TEXT("road_reward.png")); break;
 				case 21: Key(EKeys::Enter); break;
 				case 22: if (Job && Job->Completions == 1 && PC.Jobs->ChosenId() == 2 && State.XP == RoadXP + 60 && State.Shards == RoadShards + 20)
 					Shot(TEXT("road_followup.png")); break;
 				case 23: Key(EKeys::Escape); break;
 				case 24: if (!PC.IsJobsOpen()) Stand(CalyxJobWorld::At(ECalJobSite::Lodge, World), -119); break;
 				case 25: Use(ECalJobSite::Lodge); break;
-				case 26: if (PC.Jobs->Current() == ECalJobView::Giver && PC.Jobs->ChosenId() == 3)
-					StepCapture(PC, TEXT("road_lodge.png"), TEXT("road_complete"), EStage::Complete, Now); break;
+				case 26:
+				{
+					const bool bContinue = FParse::Param(FCommandLine::Get(), TEXT("CalyxWorkshopVisit"));
+					if (PC.Jobs->Current() == ECalJobView::Giver && PC.Jobs->ChosenId() == 3
+						&& StepCapture(PC, TEXT("road_lodge.png"), TEXT("road_complete"), bContinue ? EStage::Road : EStage::Complete, Now))
+						++RoadStep;
+					break;
+				}
+				case 27: Key(EKeys::Escape); break;
+				case 28: case 31: case 34:
+				{
+					const int32 Node = RoadStep == 28 ? 1 : RoadStep == 31 ? 2 : 6;
+					const FCalGatherSpot* Spot = SunreachGather::Find(Node);
+					if (!Spot) return Finish(&PC, false, TEXT("Missing gathering place"));
+					// Approach from the side so the camera can see the plant over the shoulder.
+					const FVector2D Where = FVector2D(Spot->Feet) + FVector2D(124., 58.);
+					Stand(FVector(Where, ReachTraversal::SurfaceZ(Where)), -105., -17.);
+					break;
+				}
+				case 29: if (CalyxJobUI::GatherSpot(*Player)) Shot(TEXT("workshop_leaf.png")); break;
+				case 30: case 33: case 35: if (CalyxJobUI::GatherSpot(*Player)) Key(EKeys::F); break;
+				case 32: if (CalyxJobUI::GatherSpot(*Player) && CalyxCraft::LeafCount(State) == 2 && State.ForagingXP == 50
+					&& Profile->GatherSecondsLeft(1) > 0) Shot(TEXT("workshop_scrap.png")); break;
+				case 36: if (State.Salvage == 2 && State.SalvagingXP == 100 && Profile->GatherSecondsLeft(2) > 0
+					&& Profile->GatherSecondsLeft(6) > 0) Smith(); break;
+				case 37: if (SunreachGather::AtForge(*Player)) Key(EKeys::B); break;
+				case 38: if (PC.Jobs->Current() == ECalJobView::Workshop && PC.Jobs->RecipeId() == 1)
+					Shot(TEXT("workshop_menu.png")); break;
+				case 39: Key(EKeys::Enter); break;
+				case 40: if (State.BrewingXP == 50 && CalyxCraft::LeafCount(State) == 0
+					&& CalyxGear::ItemCount(State, ECalItem::HealingSalve) == RoadSalves + 1) Key(EKeys::Down); break;
+				case 41: if (PC.Jobs->RecipeId() == 2) Key(EKeys::Enter); break;
+				case 42: if (State.ForgingXP == 75 && State.Shards == RoadShards && State.Salvage == 0
+					&& CalyxGear::Owns(State, ECalItem::TearCoil))
+					StepCapture(PC, TEXT("workshop_made.png"), TEXT("workshop_complete"), EStage::Complete, Now); break;
 				}
 				return;
 			}

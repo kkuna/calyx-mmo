@@ -67,6 +67,7 @@ namespace CalyxActions
 		case ECalBind::Names:     return EKeys::H;
 		case ECalBind::Journal:   return EKeys::J;
 		case ECalBind::Map:       return EKeys::M;
+		case ECalBind::Workshop:  return EKeys::B;
 		default:                  return FKey();
 		}
 	}

@@ -3,7 +3,9 @@
 #include "BellowBull.h"
 #include "CalyxActionMap.h"
 #include "CalyxCharacter.h"
+#include "CalyxCraft.h"
 #include "CalyxDesktop.h"
+#include "CalyxGear.h"
 #include "CalyxJobs.h"
 #include "CalyxJobWorld.h"
 #include "CalyxPassage.h"
@@ -15,6 +17,7 @@
 #include "ReachMachine.h"
 #include "ScrapHound.h"
 #include "SignalPost.h"
+#include "SunreachGather.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 
@@ -172,6 +175,16 @@ namespace CalyxJobUI
 		return bFound && FVector::DistSquared2D(OutPlace, Seeker.GetActorLocation()) < FMath::Square(SameGround);
 	}
 
+	/** A rescue, a passage or the player's own wreck. F already did these, so they come first, in the order the server tries them. */
+	static bool HuntWantsKey(const ACalyxCharacter& Seeker)
+	{
+		const UHuntPlayerComponent* Hunt = Seeker.Hunt;
+		if (Hunt->IsRescuing() || Hunt->FindRevivePromptTarget() || Hunt->CanEnterFoundry() || Hunt->CanLeaveFoundry()) return true;
+		FVector Ignored;
+		auto IsMine = [Hunt](const auto& Wreck) { return Hunt->CanSalvage(&Wreck); };
+		return Nearest<AScrapHound>(Seeker, Ignored, IsMine) || Nearest<AReachMachine>(Seeker, Ignored, IsMine) || Nearest<ABellowBull>(Seeker, Ignored, IsMine);
+	}
+
 	ECalJobSite Context(const ACalyxCharacter& Seeker)
 	{
 		const UHuntPlayerComponent* Hunt = Seeker.Hunt;
@@ -181,12 +194,7 @@ namespace CalyxJobUI
 		const ECalJobSite Near = CalyxJobWorld::Nearby(Seeker);
 		if (Near == ECalJobSite::None) return Near;
 
-		// Everything F already did comes first, in the order the server tries it.
-		if (Hunt->IsRescuing() || Hunt->FindRevivePromptTarget() || Hunt->CanEnterFoundry() || Hunt->CanLeaveFoundry()) return ECalJobSite::None;
-		FVector Ignored;
-		auto IsMine = [Hunt](const auto& Wreck) { return Hunt->CanSalvage(&Wreck); };
-		if (Nearest<AScrapHound>(Seeker, Ignored, IsMine) || Nearest<AReachMachine>(Seeker, Ignored, IsMine) || Nearest<ABellowBull>(Seeker, Ignored, IsMine))
-			return ECalJobSite::None;
+		if (HuntWantsKey(Seeker)) return ECalJobSite::None;
 
 		const FCalJournal& Journal = Profile->Progress().Journal;
 		if (HasUse(Journal, Near)) return Near;
@@ -194,6 +202,13 @@ namespace CalyxJobUI
 		for (const ECalJobSite Other : { ECalJobSite::Mechanic, ECalJobSite::Lodge, ECalJobSite::Relay, ECalJobSite::Cart })
 			if (Other != Near && HasUse(Journal, Other) && CalyxJobWorld::CanUse(Seeker, Other)) return Other;
 		return ECalJobSite::None;
+	}
+
+	const FCalGatherSpot* GatherSpot(const ACalyxCharacter& Seeker)
+	{
+		if (!Seeker.Hunt || !Seeker.Profile || !Seeker.Profile->Playing() || !Seeker.CanAct()) return nullptr;
+		const FCalGatherSpot* Spot = SunreachGather::Nearby(Seeker);
+		return Spot && !HuntWantsKey(Seeker) && Context(Seeker) == ECalJobSite::None ? Spot : nullptr;
 	}
 
 	FCalJobLead LeadFor(const ACalyxCharacter& Seeker, const FCalJobDef& Job)
@@ -270,6 +285,11 @@ namespace
 		return C && C->Profile && C->Profile->Playing() && C->CanAct() ? C : nullptr;
 	}
 
+	ECalJobView ViewOf(ECalBind Bind)
+	{
+		return Bind == ECalBind::Map ? ECalJobView::Map : Bind == ECalBind::Workshop ? ECalJobView::Workshop : ECalJobView::Journal;
+	}
+
 	bool JobChord(const ACalyxController& PC)
 	{
 		return PC.IsInputKeyDown(EKeys::LeftAlt) || PC.IsInputKeyDown(EKeys::RightAlt)
@@ -304,6 +324,8 @@ bool FCalyxJobPanel::Tapped(const ACalyxController& PC, ECalBind Bind) const
 void FCalyxJobPanel::Open(ACalyxController& PC, ECalJobView Want, ECalJobSite At)
 {
 	const bool bWasOpen = IsOpen();
+	// An answer about a job means nothing in the Workshop, and the other way round.
+	if (bWasOpen && (View == ECalJobView::Workshop) != (Want == ECalJobView::Workshop)) Last = FRequest();
 	View = Want;
 	Site = At;
 	bAsking = false;
@@ -314,6 +336,7 @@ void FCalyxJobPanel::Open(ACalyxController& PC, ECalJobView Want, ECalJobSite At
 	if (bWasOpen) return;
 	Last = FRequest();
 	Chosen = 0;
+	RecipesRevision = INDEX_NONE; // perhaps another character since last time
 	bCursorWasFree = PC.IsCursorFree();
 	// This also lets go of the trigger, the guard and every held key.
 	if (bCursorWasFree) PC.FlushPressedKeys();
@@ -342,11 +365,11 @@ bool FCalyxJobPanel::TryOpen(ACalyxController& PC)
 {
 	const ACalyxCharacter* C = JobSeeker(PC);
 	if (IsOpen() || !C || JobChord(PC)) return false;
-	const bool bMap = Tapped(PC, ECalBind::Map);
-	if (!bMap && !Tapped(PC, ECalBind::Journal)) return false;
-	Open(PC, bMap ? ECalJobView::Map : ECalJobView::Journal);
-	if (!bMap) Chosen = C->Profile->Progress().Journal.Pinned;
-	Hold(PC, bMap ? ECalBind::Map : ECalBind::Journal);
+	const ECalBind Bind = Tapped(PC, ECalBind::Map) ? ECalBind::Map : Tapped(PC, ECalBind::Workshop) ? ECalBind::Workshop : ECalBind::Journal;
+	if (Bind == ECalBind::Journal && !Tapped(PC, Bind)) return false;
+	Open(PC, ViewOf(Bind));
+	if (Bind == ECalBind::Journal) Chosen = C->Profile->Progress().Journal.Pinned;
+	Hold(PC, Bind);
 	Rebuild(*C);
 	return true;
 }
@@ -356,7 +379,7 @@ bool FCalyxJobPanel::Interact(ACalyxController& PC)
 	const ACalyxCharacter* C = JobSeeker(PC);
 	if (!C) return false;
 	const ECalJobSite Near = CalyxJobUI::Context(*C);
-	if (Near == ECalJobSite::None) return false;
+	if (Near == ECalJobSite::None) return Gather(PC, *C);
 	if (!Tapped(PC, ECalBind::Interact)) return true;
 	if (Near == ECalJobSite::Mechanic || Near == ECalJobSite::Lodge)
 	{
@@ -373,7 +396,34 @@ bool FCalyxJobPanel::Interact(ACalyxController& PC)
 	return true;
 }
 
+/** True if a plant or pile is what F is for here, even when it has nothing to give yet. */
+bool FCalyxJobPanel::Gather(ACalyxController& PC, const ACalyxCharacter& Seeker)
+{
+	const FCalGatherSpot* Spot = CalyxJobUI::GatherSpot(Seeker);
+	if (!Spot) return false;
+	if (!Tapped(PC, ECalBind::Interact) || JobClock(PC) - UsedAt <= 0.5) return true;
+	if (Seeker.Profile->Busy() || Seeker.Profile->GatherSecondsLeft(Spot->Id) > 0.f) return true;
+	UsedAt = JobClock(PC);
+	Seeker.Profile->ServerGather(Spot->Id, Seeker.Profile->Progress().Revision);
+	return true;
+}
+
 // ------------------------------------------------------------------ what there is to choose from
+
+void FCalyxJobPanel::CheckRecipes(const FCalProgress& Player)
+{
+	if (RecipesRevision == Player.Revision && Recipes.Num() == CalyxCraft::Recipes().Num()) return;
+	RecipesRevision = Player.Revision;
+	Recipes.Reset();
+	for (const FCalRecipe& It : CalyxCraft::Recipes())
+	{
+		FCalRecipeState& Out = Recipes.AddDefaulted_GetRef();
+		Out.Id = It.Id;
+		Out.bStacks = CalyxGear::StackLimit(It.Product) > 1;
+		Out.Owned = Out.bStacks ? CalyxGear::ItemCount(Player, It.Product) : int32(CalyxGear::Owns(Player, It.Product));
+		Out.bCanMake = CalyxCraft::CanMake(Player, It.Id, Out.Why);
+	}
+}
 
 void FCalyxJobPanel::Rebuild(const ACalyxCharacter& Seeker)
 {
@@ -381,6 +431,25 @@ void FCalyxJobPanel::Rebuild(const ACalyxCharacter& Seeker)
 	RowIds.Reset();
 	Actions.Reset();
 	auto Offer = [this](ECalJobAct Act, const TCHAR* Label, int32 Id = 0, bool bEnabled = true) { Actions.Add({ Act, Label, Id, bEnabled }); };
+
+	if (View == ECalJobView::Workshop)
+	{
+		CheckRecipes(Player);
+		for (const FCalRecipeState& It : Recipes) RowIds.Add(It.Id);
+		if (!RowIds.Contains(Recipe))
+		{
+			// Start on something that can be made right now.
+			const FCalRecipeState* Ready = Recipes.FindByPredicate([](const FCalRecipeState& It) { return It.bCanMake; });
+			Recipe = Ready ? Ready->Id : RowIds.Num() ? RowIds[0] : 0;
+		}
+		const FCalRecipe* Want = CalyxCraft::Find(Recipe);
+		const FCalRecipeState* Now = StateOf(Recipe);
+		if (Want && Now)
+			Actions.Add({ ECalJobAct::Craft, FString::Printf(TEXT("%s %s"), CalyxCraft::IsBrew(*Want) ? TEXT("Brew") : TEXT("Forge"), CalyxGear::Info(Want->Product).Name),
+				Recipe, Now->bCanMake && Seeker.Profile->AtForge() });
+		Focus = 0;
+		return;
+	}
 
 	if (View == ECalJobView::Map)
 	{
@@ -449,7 +518,28 @@ void FCalyxJobPanel::Ask(ACalyxController& PC, ECalJobVerb Verb, ECalJobSite At,
 	C->Profile->ServerJob(Verb, At, Id, Last.Run);
 }
 
-/** Waits for the saved journal to show what was asked for, then gets out of the way. */
+void FCalyxJobPanel::AskCraft(ACalyxController& PC, int32 Id)
+{
+	ACalyxCharacter* C = JobSeeker(PC);
+	const FCalRecipeState* Now = StateOf(Id);
+	if (!C || !Now || !Now->bCanMake || C->Profile->Busy() || JobClock(PC) - Last.At < (Last.bWaiting ? 1.0 : 0.35)) return;
+	Last = FRequest();
+	Last.bCraft = true;
+	Last.Id = Id;
+	Last.Completions = Now->Owned;
+	Last.OldNotice = C->Profile->Notice();
+	Last.At = JobClock(PC);
+	Last.bWaiting = true;
+	Made = 0;
+	C->Profile->ServerCraft(Id, C->Profile->Progress().Revision);
+}
+
+double FCalyxJobPanel::MadeAge(const ACalyxController& PC, int32 Id) const
+{
+	return Made && Made == Id ? JobClock(PC) - MadeAt : 1000.0;
+}
+
+/** Waits for the saved progress to show what was asked for, then gets out of the way. */
 void FCalyxJobPanel::Follow(ACalyxController& PC)
 {
 	ACalyxCharacter* C = JobSeeker(PC);
@@ -457,6 +547,17 @@ void FCalyxJobPanel::Follow(ACalyxController& PC)
 	if (JobClock(PC) - Last.At > 6.0) { Last.bWaiting = false; return; }
 
 	const FCalProgress& Player = C->Profile->Progress();
+	if (Last.bCraft)
+	{
+		// The Workshop stays open, so several salves can be made in a row.
+		CheckRecipes(Player);
+		const FCalRecipeState* Now = StateOf(Last.Id);
+		if (!Now || Now->Owned <= Last.Completions) return;
+		Last.bWaiting = false;
+		Made = Last.Id;
+		MadeAt = JobClock(PC);
+		return;
+	}
 	const FCalJobRun* Run = CalyxJobs::Run(Player.Journal, Last.Id);
 	const FCalJobDef* Job = CalyxJobs::Find(Last.Id);
 	const ECalJobShelf Where = Job ? CalyxJobUI::Shelf(Player, *Job) : ECalJobShelf::Hidden;
@@ -508,6 +609,7 @@ void FCalyxJobPanel::Do(ACalyxController& PC, ECalJobAct Act, int32 Id)
 			const int32 At = Actions.IndexOfByPredicate([Id](const FCalJobButton& It) { return It.Id == Id; });
 			if (At != INDEX_NONE) Focus = At;
 		}
+		else if (View == ECalJobView::Workshop) Recipe = Id;
 		else if (Chosen != Id) { Chosen = Id; Focus = 0; bAsking = false; }
 		return;
 	case ECalJobAct::Accept:     Ask(PC, ECalJobVerb::Accept, Site, Chosen); return;
@@ -520,6 +622,8 @@ void FCalyxJobPanel::Do(ACalyxController& PC, ECalJobAct Act, int32 Id)
 	case ECalJobAct::Travel:     Ask(PC, ECalJobVerb::Travel, ECalJobSite(uint8(Id)), 0); return;
 	case ECalJobAct::Journal:    Open(PC, ECalJobView::Journal); return;
 	case ECalJobAct::Map:        Open(PC, ECalJobView::Map); return;
+	case ECalJobAct::Workshop:   Open(PC, ECalJobView::Workshop); return;
+	case ECalJobAct::Craft:      AskCraft(PC, Id); return;
 	case ECalJobAct::Close:      Close(PC); return;
 	default: return;
 	}
@@ -568,10 +672,10 @@ void FCalyxJobPanel::HandleInput(ACalyxController& PC)
 		return;
 	}
 	if (JobChord(PC)) return;
-	for (const ECalBind Bind : { ECalBind::Journal, ECalBind::Map })
+	for (const ECalBind Bind : { ECalBind::Journal, ECalBind::Map, ECalBind::Workshop })
 	{
 		if (!Tapped(PC, Bind)) continue;
-		const ECalJobView Want = Bind == ECalBind::Map ? ECalJobView::Map : ECalJobView::Journal;
+		const ECalJobView Want = ViewOf(Bind);
 		if (View == Want) Close(PC);
 		else Open(PC, Want);
 		Hold(PC, Bind);
@@ -580,14 +684,15 @@ void FCalyxJobPanel::HandleInput(ACalyxController& PC)
 	if (PC.WasInputKeyJustPressed(EKeys::Tab))
 	{
 		if (View == ECalJobView::Giver) Close(PC);
-		else Open(PC, View == ECalJobView::Map ? ECalJobView::Journal : ECalJobView::Map);
+		else Open(PC, View == ECalJobView::Journal ? ECalJobView::Map : View == ECalJobView::Map ? ECalJobView::Workshop : ECalJobView::Journal);
 		return;
 	}
 	const int32 Down = int32(PC.WasInputKeyJustPressed(EKeys::Down)) - int32(PC.WasInputKeyJustPressed(EKeys::Up));
 	const int32 Along = int32(PC.WasInputKeyJustPressed(EKeys::Right)) - int32(PC.WasInputKeyJustPressed(EKeys::Left));
 	if (Down && RowIds.Num())
 	{
-		Do(PC, ECalJobAct::Select, RowIds[FMath::Clamp(RowIds.IndexOfByKey(Chosen) + Down, 0, RowIds.Num() - 1)]);
+		const int32 Current = View == ECalJobView::Workshop ? Recipe : Chosen;
+		Do(PC, ECalJobAct::Select, RowIds[FMath::Clamp(RowIds.IndexOfByKey(Current) + Down, 0, RowIds.Num() - 1)]);
 		return;
 	}
 	if (Down || Along)

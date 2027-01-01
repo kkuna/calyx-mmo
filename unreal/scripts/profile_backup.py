@@ -190,7 +190,9 @@ V2_WEAPON_TYPES: frozenset[str] = frozenset({"spear", "bow", "maul", "pulse", "m
 REQUIRED_WEAPON_TYPES: frozenset[str] = V2_WEAPON_TYPES
 
 # Stable ECalItem IDs on disk (CalyxProfileTypes.h).
-MAX_ITEM_TEMPLATE_ID = 20
+MAX_ITEM_TEMPLATE_ID = 21
+SUNLEAF_TEMPLATE_ID = 21
+MAX_SUNLEAF = 30  # Total per character, across every stack.
 WEAPON_TEMPLATE_IDS: frozenset[int] = frozenset({1, 2, 18, 19, 20})
 ARMOR_TEMPLATE_SLOTS: dict[int, int] = {
     3: 3, 4: 3,    # Head: ReedCrown, ForgeVisor
@@ -854,6 +856,7 @@ def _validate_contents_and_summarize(
     guild_vault_count = 0
     rebuilt_by_char: dict[str, dict[int, str]] = {cid: {} for cid in char_index_by_id}
     equipped_weapons_by_char: dict[str, dict[int, int]] = {cid: {} for cid in char_index_by_id}
+    sunleaf_by_char: dict[str, int] = {cid: 0 for cid in char_index_by_id}
 
     for idx, row in enumerate(item_rows, start=1):
         (
@@ -870,6 +873,10 @@ def _validate_contents_and_summarize(
             raise DatabaseValidationError(f"Invalid rarity on items row #{idx}")
         if not isinstance(quantity, int) or quantity < 1:
             raise DatabaseValidationError(f"Invalid quantity on items row #{idx}")
+        if template_id == SUNLEAF_TEMPLATE_ID and owner_id in sunleaf_by_char:
+            sunleaf_by_char[owner_id] += quantity
+            if sunleaf_by_char[owner_id] > MAX_SUNLEAF:
+                raise DatabaseValidationError(f"Too much Sunleaf for characters row #{char_index_by_id[owner_id]}")
         if not isinstance(equipped_slot, int) or not (0 <= equipped_slot <= 7):
             raise DatabaseValidationError(f"Invalid equipped_slot on items row #{idx}")
         if not isinstance(slot_index, int) or slot_index < 0:

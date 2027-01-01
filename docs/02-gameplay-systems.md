@@ -42,6 +42,7 @@ Give the player an **Exit fullscreen** action and keep Escape and the desktop wi
 | `E` | Jump |
 | `F` | Interact with the focused NPC, resource, wreck, tower or vault. Guests can also use F to toggle a claimed mantle. Saved Seekers equip it from their inventory. |
 | `C` or `I` | Open the saved equipment sheet. Use `Tab` inside it to switch between Gear & Pack, Armory and Appearance. Edit your pair at the Sunreach loom outside combat. |
+| `B` | Open the Workshop. Choose a recipe with the arrow keys. Press `Enter` at Nell’s forge to make one. |
 | `Tab` or `Alt` | Free the cursor. Inventory (`I`), Character (`C`), Quests (`J`), Map (`M`) and Chat (`Enter`) also release the mouse. Resume from an explicit in-game action. |
 
 ---
@@ -143,7 +144,20 @@ The [Unreal job catalogue](../unreal/Calyx/Config/Jobs.json) starts with four jo
 
 ## 6. Professions, Loot & 20-Friend Economy
 
-Instead of a dead 20-person Auction House, the economy centers on **cooperative specialization & direct trading**:
+### Sunreach in the Windows build
+
+Each Seeker can gather from five stands of Sunleaf and five scrap piles. A stand yields up to two leaves and a pile yields one salvage. Each location becomes available to that Seeker again after 90 seconds. Signing out preserves the timer while the world runs. Restarting the world resets the timers. Supplies, crafted items and skill progress persist.
+
+| Recipe at Nell’s forge | Cost | Skill gain |
+| --- | --- | --- |
+| Healing Salve | 2 Sunleaf | 50 Brewing XP |
+| Tear Coil | 2 salvage and 20 shards | 75 Forging XP |
+| Focus Coil | 3 salvage and 35 shards | 90 Forging XP |
+| Foundry Cuirass | Level 2, 4 salvage and 65 shards | 150 Forging XP |
+
+Foraging and Salvaging each award 50 XP per field pickup. Salvaging a machine other than the Bellow-Bull grants 25 Salvaging XP. The Workshop points out nearby supplies and shows the four skills. You can carry up to 30 Sunleaf and 10 salves. A coil already fitted into equipment still counts as owned.
+
+The longer-term plan centers on cooperative specialization and direct trading among the 20 friends.
 
 ### 4 Tight Professions (Lv 1–20)
 1. **Salvaging (Gathering):** Harvest machine wrecks, ore veins, and Old-World scrap piles for **Metal Shards, Alloys, Lenses, and Power Cores**.

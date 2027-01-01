@@ -36,6 +36,9 @@ namespace CalyxGear
 	inline constexpr int32 BagSize = 24;
 	inline constexpr int32 MaxLevel = 20;
 	inline constexpr int32 SalveHeal = 45;
+	inline constexpr int32 MaxSalves = 10;   // Per row, and the most that loot or brewing will fill.
+	inline constexpr int32 MaxSunleaf = 30;  // Across the whole bag.
+	inline constexpr int32 WreckSkillXP = 25; // Salvaging XP inside Award for a hound, sower or fanear.
 	inline int32 SalveAmount(const FCalGearStats& Gear)
 	{
 		return FMath::Max(1, FMath::RoundToInt(float(SalveHeal) * FMath::Max(0.1f, Gear.HealingScale)));
@@ -43,6 +46,7 @@ namespace CalyxGear
 	const FCalItemInfo& Info(ECalItem Kind);
 	bool IsCoil(ECalItem Kind);
 	bool IsWeapon(ECalItem Kind);
+	int32 StackLimit(ECalItem Kind); // 1 for everything that does not stack
 	ECalItem WeaponKind(ECalyxWeapon Weapon);
 	bool IsLookValid(const FCalLook& Look);
 	bool IsValid(const FCalProgress& State);
@@ -54,6 +58,9 @@ namespace CalyxGear
 	int32 WeaponXP(const FCalProgress& State, ECalyxWeapon Weapon);
 	bool SkillUnlocked(int32 InWeaponXP, int32 Slot); // zero-based
 	int32 BagCount(const FCalProgress& State);
+	int32 ItemCount(const FCalProgress& State, ECalItem Kind); // Total quantity across rows. Ignores socketed coils.
+	bool Owns(const FCalProgress& State, ECalItem Kind); // In the bag, worn or socketed.
+	int32 AddSkillXP(int32 Current, int32 Gain); // Stops at level 20 and never lowers a saved value.
 	const FCalItemRow* Find(const FCalProgress& State, const FGuid& Id);
 	const FCalItemRow* Worn(const FCalProgress& State, ECalSlot Slot);
 	ECalyxWeapon WeaponAt(const FCalProgress& State, bool bSecondary);
@@ -68,6 +75,8 @@ namespace CalyxGear
 	// Socket indices are zero-based. Removing a coil returns one item to the bag.
 	bool Unsocket(FCalProgress& State, const FGuid& Host, int32 SocketIndex, FString& Error);
 	bool UseSalve(FCalProgress& State, FString& Error);
+	// Tops up existing stacks, then opens at most one new row. Refuses anything that does not fit whole.
+	bool AddItem(FCalProgress& State, ECalItem Kind, int32 Quantity, FString& Error);
 	bool Award(FCalProgress& State, const FString& Kind, uint8 Parts, ECalyxWeapon Weapon, FString& Error);
 	bool Award(FCalProgress& State, const FString& Kind, uint8 Parts, bool bBow, FString& Error);
 }

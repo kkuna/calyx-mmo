@@ -14,6 +14,7 @@ enum class ECalItem : uint8
 	ReedGaiters, FurnaceGreaves, ReedCharm, HoundMantle,
 	FocusCoil, FrostCoil, TearCoil, MendingCoil, HealingSalve,
 	ShockMaul, PulseStaff, MenderStaff,
+	Sunleaf = 21, // stackable crafting material
 	Count
 };
 
@@ -86,6 +87,11 @@ struct FCalProgress
 	UPROPERTY() int32 MenderXP = 0;
 	UPROPERTY() int32 Shards = 0;
 	UPROPERTY() int32 Salvage = 0;
+	// Personal skill progress. The profile store keeps one professions row per track.
+	UPROPERTY() int32 SalvagingXP = 0;
+	UPROPERTY() int32 ForagingXP = 0;
+	UPROPERTY() int32 ForgingXP = 0;
+	UPROPERTY() int32 BrewingXP = 0;
 	UPROPERTY() int32 Revision = 0;
 	UPROPERTY() TArray<FCalItemRow> Items;
 	UPROPERTY() FCalJournal Journal; // Private. Travels only inside this owner-only struct.

@@ -12,6 +12,7 @@ class USpringArmComponent;
 class UCameraComponent;
 class UStaticMeshComponent;
 class UStaticMesh;
+struct FMinimalViewInfo;
 
 /** Stock predicted movement. The one change: an about-turn always swings through the camera's forward side. */
 UCLASS()
@@ -71,6 +72,30 @@ struct FCalyxImpact
 	bool bWeak = false;
 	ECalAction Action = ECalAction::None;
 	float When = 0.f;
+};
+
+/**
+ * While Nell's offer is open, the owner's view swings round until both people stand side by side, left of the panel.
+ * It only changes the finished view. Control rotation, the boom and everything the server sees stay as they were.
+ */
+class FCalyxTalkCamera
+{
+public:
+	void Present(const ACalyxCharacter& Me, float Dt, bool bTalking, bool bHurry, FMinimalViewInfo& View);
+	void Reset() { *this = FCalyxTalkCamera(); }
+
+private:
+	struct FShot { FVector Focus = FVector::ZeroVector, Spot = FVector::ZeroVector; FRotator Look = FRotator::ZeroRotator; };
+	FShot Frame(const FVector& Mine, double LookYaw, double Away) const;
+	bool IsClear(const ACalyxCharacter& Me, const FVector& Mine, double LookYaw, double Away) const;
+	bool Choose(const ACalyxCharacter& Me, const FVector& Mine, double ViewYaw);
+
+	FVector Theirs = FVector::ZeroVector; // Nell's feet
+	double Yaw = 0, Distance = 0;         // the chosen angle, kept until the view is back with the player
+	float Swing = 0;                      // how far the view has to turn for it, degrees
+	float Blend = 0, Speed = 0;           // 0 the player's own view, 1 the conversation
+	float Reach = 1;                      // below 1 while something solid holds the camera in
+	bool bHeld = false, bRefused = false;
 };
 
 USTRUCT()
@@ -185,4 +210,5 @@ private:
 	TArray<FCalyxImpact> HitReceipts;
 	uint32 HitSerial = 0;
 	FCalyxImpactCamera ImpactCamera;
+	FCalyxTalkCamera TalkCamera;
 };

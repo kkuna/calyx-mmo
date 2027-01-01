@@ -19,6 +19,8 @@ These slots belong to the Windows user. Anyone playing on that PC can select a f
 - **Take The Empty Cart.** With a saved Seeker, follow the gold marker left through the ruined arch. Find Nell by the anvil at the forge. Press **F**, then **Enter** to accept. Approach the salvage cart with the amber lamp. Press **F** beside it, even while it rolls. If you miss it, the guard and cart return every two minutes or so.
 - **Fix the [ford relay](design/signal.md).** Press **F** by the small ring beside the ford. Everyone can see the repair. Each friend still tunes the station once to unlock it on their own map. Both errands work in either order.
 - **Return to Nell.** Open **M**, select Sunreach Camp and press **Enter** to travel. Stand on safe ground in the Reach, out of combat and clear of pursuit. At the forge, press **F** and choose **Hand in** for 60 XP and 20 shards. Open **J** to switch tracking or review a completed job.
+- **Make your first coil.** Search two scrap piles with **F**. One lies between the cookfire and the forge. The second is near the meadow beacon. Spend the two salvage and Nell’s 20 shards at her forge. Press **B**, choose **Tear Coil** and press **Enter**. Open **I**, choose your weapon and use **U** to fit the coil. It adds 12% tear against machine parts, useful for Nell’s next job.
+- **Brew a salve.** Look for a cluster of tall gold flowers near the broken camp gate. Pick it with **F**. Two Sunleaf make one Healing Salve at Nell’s forge. Use **5** when hurt. Each Seeker gets their own harvest, so friends can gather side by side.
 - **Trace the second signal.** Accept **Quiet the Fanear** and break a fan near the training court. Return to Nell for **One Cart, Two Signals**. In the west meadow, defeat a Sower you helped fight and press **F** at its wreck before it resets. Each Seeker needs a personal salvage claim for this job.
 - **Take the passage.** After handing in the Sower job, accept **An Answer in Redrock**. Use the passage at the big ring and defeat the Bellow-Bull. Nearby party members can share the kill. Claim your loot before leaving and take the return passage to report to Nell.
 - **Take a bounty.** Find the [Lodge board](design/road-cart.md) near the stash. Press **F** and accept the Scrap-Hound Bounty. Nearby party members can share hunt progress. Each Seeker takes and hands in their own job. Return for 30 XP and 10 shards each time.
@@ -55,8 +57,9 @@ These slots belong to the Windows user. Anyone playing on that PC can select a f
 | 1 · 2 · 3 · 4 with maul | Rending Cleave · Whirlwind Surge · Breaker Leap · Overdrive |
 | 1 · 2 · 3 · 4 with Pulse | Blaze Bomb · Shock Tether · Cryo Nova · Overload Beam |
 | 1 · 2 · 3 · 4 with Mender | Verdant Circle · Purge Pulse · Hunter's Mark · Revive Beacon |
-| F | Revive, cancel a rescue, use a passage, salvage, talk, check a job site or toggle a guest mantle |
+| F | Revive, cancel a rescue, use a passage, salvage, gather, talk, check a job site or toggle a guest mantle |
 | J, M | Saved Seeker's journal and map. Use the arrow keys to choose, Enter to confirm and Esc to leave. |
+| B | Browse Workshop recipes and skill progress anywhere. At Nell’s forge, choose a recipe with ↑/↓ and press Enter to make it. |
 | C, I | Character and inventory for a saved Seeker. Guests can use C near the loom. |
 | 5 | Use a Healing Salve from a saved inventory |
 | R, V, H in the sheet | Cancel the draft, change the view, hide or reveal headgear |
@@ -108,6 +111,7 @@ Run these from `game/unreal` in the Python environment used during setup. The la
 | `python.exe scripts/check_profiles.py --grouped` | Exercise slot locks, duplicate names, two characters, a test award, sockets, sign-out, restart and a late observer. Omit `--grouped` for separate client processes on a PC with more memory. |
 | `python.exe scripts/check_wardrobe.py` | Use a fresh local slot to drive creation and gear controls and capture five offscreen views. |
 | `python.exe scripts/check_wardrobe.py --road` | Use an isolated character at each job site. Check the first reward, journal, fast travel, second offer and Lodge board. |
+| `python.exe scripts/check_wardrobe.py --workshop` | Continue the same trip through gathering, brewing and forging. Check the first job pays for a Tear Coil. |
 | `python.exe scripts/check_desktop.py` | Test key remapping and simulated display rollback, focus loss and resume. Save screenshots of the menu and HUD. |
 | `python.exe scripts/check_armory.py` | Start from a two-weapon test save, check the upgrade, try all ten pairs, then restore and check the equipped slot, mastery and coils. |
 | `python.exe scripts/check_wardrobe.py --kits` | Use the character sheet to preview, undo and commit weapon changes, then capture the three new kits in action. Add `--portraits` to inspect face lighting and camera framing during creation. Add `--paired-size` for the 960×540 two-window layout. |

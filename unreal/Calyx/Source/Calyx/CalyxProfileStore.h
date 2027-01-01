@@ -30,9 +30,11 @@ public:
 	void Open(int32 Slot, FGuid Session, FCalSaveDone Done);
 	void Create(int32 Slot, FGuid Session, const FCalProgress& Initial, FCalSaveDone Done);
 	// State.Revision holds the expected previous revision. Persist the entire candidate as revision + 1.
-	// GrantKey is required for personal drops, empty for other actions. Replay returns current state + bDuplicate.
+	// GrantKey is required for personal drops, job turn-ins, "gather" and "craft" (and names starting "gather_" or
+	// "craft_"), empty for other actions. Replay returns current state + bDuplicate.
 	// Journal history only moves forward: runs and completions never drop, one run pays out once, and
-	// discoveries accumulate. A candidate that breaks this fails and returns the current state.
+	// discoveries accumulate. Profession XP never drops either. A candidate that breaks this fails and returns
+	// the current state.
 	void Commit(int32 Slot, FGuid Session, const FCalProgress& State, const FString& Action, const FString& GrantKey, FCalSaveDone Done);
 	void Checkpoint(int32 Slot, FGuid Session, const FCalCheckpoint& Value, FCalSaveDone Done = {});
 	void Close(int32 Slot, FGuid Session, FCalSaveDone Done = {});

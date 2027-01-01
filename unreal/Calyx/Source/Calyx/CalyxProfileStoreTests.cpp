@@ -1,6 +1,7 @@
 #include "CalyxProfileStore.h"
 
 #include "CalyxGear.h"
+#include "CalyxCraft.h"
 #include "CalyxJobs.h"
 #include "HAL/FileManager.h"
 #include "Misc/AutomationTest.h"
@@ -2188,6 +2189,65 @@ bool FCalyxRoadJobSaveTest::RunTest(const FString& Parameters)
 		Store.Close(2, Session);
 		Store.Flush();
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCalyxWorkshopSaveTest, "Calyx.ProfileStore.Workshop",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxWorkshopSaveTest::RunTest(const FString& Parameters)
+{
+	FTempProfileDb Temp;
+	const FCalProgress First = CalyxGear::Starter(TEXT("Tern"), MakeDistinctLook());
+	const int32 Salves = CalyxGear::ItemCount(First, ECalItem::HealingSalve);
+	FCalSaveResult Last;
+	auto Receive = [&Last](FCalSaveResult Result) { Last = MoveTemp(Result); };
+	FString Error;
+	for (int32 Visit = 0; Visit < 3; ++Visit)
+	{
+		FCalyxProfileStore Store(Temp.Path);
+		const FGuid Session = FGuid::NewGuid();
+		Store.Open(1, Session, Receive);
+		Store.Flush();
+		if (!TestTrue(TEXT("Open workshop save"), Last.bOk && Last.bExists == (Visit > 0))) return false;
+		if (Visit == 0)
+		{
+			Store.Create(1, Session, First, Receive);
+			Store.Flush();
+			if (!TestTrue(TEXT("Create field worker"), Last.bOk)) return false;
+		}
+
+		FCalProgress P = Last.State;
+		if (Visit > 0)
+		{
+			TestEqual(TEXT("Gathering skill survives relog"), P.ForagingXP, 50);
+			TestEqual(TEXT("Stored ingredients"), CalyxCraft::LeafCount(P), Visit == 1 ? 2 : 0);
+			TestEqual(TEXT("Stored salves"), CalyxGear::ItemCount(P, ECalItem::HealingSalve), Salves + Visit - 1);
+			TestEqual(TEXT("Brewing skill survives relog"), P.BrewingXP, Visit == 1 ? 0 : 50);
+		}
+		if (Visit < 2)
+		{
+			const bool bGather = Visit == 0;
+			const TCHAR* Action = bGather ? TEXT("gather") : TEXT("craft");
+			const TCHAR* Receipt = bGather ? TEXT("gather:7:1") : TEXT("craft:1:2");
+			if (!TestTrue(TEXT("Apply workshop rules"),
+				bGather ? CalyxCraft::Gather(P, true, Error) : CalyxCraft::Make(P, 1, Error))) return false;
+			Store.Commit(1, Session, P, Action, FString(), Receive);
+			Store.Flush();
+			TestFalse(TEXT("A receipt is required"), Last.bOk);
+			Store.Commit(1, Session, P, Action, Receipt, Receive);
+			Store.Flush();
+			if (!TestTrue(TEXT("Write action once"), Last.bOk && !Last.bDuplicate)) return false;
+			const FCalProgress After = Last.State;
+			Store.Commit(1, Session, P, Action, Receipt, Receive);
+			Store.Flush();
+			TestTrue(TEXT("A retry cannot pay or charge twice"), Last.bOk && Last.bDuplicate && Last.State == After);
+		}
+		Store.Close(1, Session);
+		Store.Flush();
+	}
+	TestEqual(TEXT("One receipt per action"), QueryScalarInt(Temp.Path,
+		TEXT("SELECT COUNT(*) FROM grant_receipts WHERE grant_key IN ('gather:7:1','craft:1:2');")), int64(2));
 	return true;
 }
 

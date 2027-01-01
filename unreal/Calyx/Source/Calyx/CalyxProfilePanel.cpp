@@ -308,6 +308,7 @@ namespace CalyxProfileUI
 	{
 		if (CalyxGear::IsCoil(Kind)) return TEXT("COIL");
 		if (Kind == ECalItem::HealingSalve) return TEXT("SALVE");
+		if (Kind == ECalItem::Sunleaf) return TEXT("HERB");
 		if (CalyxGear::IsWeapon(Kind)) return TEXT("WEAPON");
 		return SlotLabel(Slot);
 	}
@@ -4394,6 +4395,11 @@ private:
 					Cell.BottomText->SetText(FText::FromString(FString::Printf(TEXT("+%d HP"), CalyxGear::SalveAmount(Profile.Stats(ActiveWeapon)))));
 					Cell.BottomText->SetColorAndOpacity(P.TealBright);
 				}
+				else if (Row.Kind == ECalItem::Sunleaf)
+				{
+					Cell.BottomText->SetText(FText::FromString(TEXT("Material")));
+					Cell.BottomText->SetColorAndOpacity(P.IvoryMuted);
+				}
 				else if (CalyxGear::IsCoil(Row.Kind))
 				{
 					Cell.BottomText->SetText(FText::FromString(TEXT("Socket")));
@@ -4561,7 +4567,8 @@ private:
 			Meta.Add(CalyxProfileUI::SlotLabel(Info.Slot));
 		}
 		if (Info.Weight != ECalWeight::None) Meta.Add(FString::Printf(TEXT("%s Armor"), CalyxProfileUI::WeightName(Info.Weight)));
-		Meta.Add(FString::Printf(TEXT("Level %d%s"), Info.Level, PlayerLevel >= Info.Level ? TEXT("") : TEXT(" (Required)")));
+		if (SelRow->Kind == ECalItem::Sunleaf) Meta.Add(TEXT("Crafting material"));
+		else Meta.Add(FString::Printf(TEXT("Level %d%s"), Info.Level, PlayerLevel >= Info.Level ? TEXT("") : TEXT(" (Required)")));
 		if (Info.Armor > 0) Meta.Add(FString::Printf(TEXT("Armor %d"), Info.Armor));
 		if (Info.Power > 0) Meta.Add(FString::Printf(TEXT("Power %d"), Info.Power));
 		if (SelRow->Quantity > 1) Meta.Add(FString::Printf(TEXT("Qty %d"), SelRow->Quantity));
@@ -4617,6 +4624,15 @@ private:
 				InspReqErrorText->SetVisibility(EVisibility::Visible);
 				InspReqErrorText->SetText(FText::FromString(SalveErr));
 			}
+		}
+		else if (SelRow->Kind == ECalItem::Sunleaf)
+		{
+			// A material. Nothing to wear, use or socket, so no buttons.
+			const FString ShopKey = CalyxPrefs::Get(Profile.GetWorld()).KeyLabel(ECalBind::Workshop);
+			InspCompareText->SetVisibility(EVisibility::Visible);
+			InspCompareText->SetText(FText::FromString(FString::Printf(
+				TEXT("Brewed into Healing Salves at Nell's forge. Close your pack and press %s for the recipe."), *ShopKey)));
+			InspCompareText->SetColorAndOpacity(P.TealBright);
 		}
 		else if (bIsCoil)
 		{
@@ -7196,6 +7212,10 @@ bool FCalyxProfilePanel::FImpl::HandleInput(ACalyxController& PC, float Dt, bool
 					if (Sel->Kind == ECalItem::HealingSalve)
 					{
 						OnUseSalveClicked();
+					}
+					else if (Sel->Kind == ECalItem::Sunleaf)
+					{
+						// A material. The inspector says what it is for.
 					}
 					else if (CalyxGear::IsCoil(Sel->Kind))
 					{

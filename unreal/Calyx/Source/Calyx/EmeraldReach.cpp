@@ -10,6 +10,7 @@
 #include "SunreachCamp.h"
 #include "LodgeBoard.h"
 #include "SignalPost.h"
+#include "SunreachGather.h"
 #include "CalyxProfileComponent.h"
 #include "RoadCart.h"
 #include "SunreachPeople.h"
@@ -700,6 +701,7 @@ void ACalyxClearing::BeginPlay()
 	BuildSunreachCamp(this);
 	BuildLodgeBoard(this);
 	BuildReachSignal(this);
+	SunreachGather::Build(this);
 	SetReachSignalRestored(this, UCalyxProfileComponent::RelayRestoredIn(GetWorld()), false);
 	BuildReedbinder(this);
 	static_assert(CalyxRescue::FoundryRadiusCm == FoundryYard::CourtRadius);
@@ -786,7 +788,7 @@ void ACalyxClearing::BeginPlay()
 	Reach::Layout([&Places](Reach::EKind K, const FVector& At, const FRotator& Rot, const FVector& Scale)
 	{
 		const FVector2D Ground(At.X, At.Y);
-		if (K >= Reach::GrassA && (RoadCartRoute::Covers(Ground) || LodgeBoardCovers(Ground))) return;
+		if (K >= Reach::GrassA && (RoadCartRoute::Covers(Ground) || LodgeBoardCovers(Ground) || SunreachGather::Covers(Ground))) return;
 		Places[K][PaintAt(K, Ground)].Add(FTransform(Rot, At, Scale));
 	});
 	int32 Plants = 0, Trees = 0, Missing = 0, Unpainted = 0, Older = 0;

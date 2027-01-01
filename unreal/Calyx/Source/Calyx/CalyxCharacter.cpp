@@ -1,5 +1,6 @@
 #include "CalyxCharacter.h"
 #include "CalyxFitting.h"
+#include "CalyxJobPanel.h"
 #include "CalyxProfileComponent.h"
 #include "CalyxSocial.h"
 #include "CalyxCombatComponent.h"
@@ -17,11 +18,15 @@
 #include "HuntSoundComponent.h"
 #include "ScrapHound.h"
 #include "SeekerAppearanceComponent.h"
+#include "SunreachPeople.h"
 #include "GameFramework/RootMotionSource.h"
 #include "Camera/CameraComponent.h"
+#include "Camera/CameraTypes.h"
+#include "CollisionQueryParams.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/HitResult.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -436,12 +441,164 @@ void ACalyxCharacter::MulticastArrow_Implementation(FVector_NetQuantize Start, F
 	BattleFx->Arrow(Action, Start, End, Flight);
 }
 
+// ---------------------------------------------------------------- the view during Nell's offer
+
+namespace CalyxTalkView // named, since a unity build shares short names between files
+{
+constexpr double Fov = 72;             // across a 16:9 screen, a little longer than the 82 of normal play
+constexpr double Pitch = -9;
+constexpr double FocusUp = 108;        // above their feet
+constexpr double Middle = -0.34;       // where the two centre, -1 left edge to 1 right edge. The offer starts at 0.15 or further right
+constexpr double Apart = 115;          // how far apart they should look, cm across the view. Less than this and one hides the other
+constexpr double Narrowest = 30, Widest = 75; // degrees between the view and the line from one to the other
+constexpr double Aways[] = { 360, 300 };
+constexpr double Favour = 12;          // degrees. Near a tie, Nell goes on the left. From the camp that keeps the lit forge behind them
+constexpr double Probe = 12;           // the boom's own
+constexpr double LensRoom = 40;        // nothing solid this near the lens, so no wall or trunk fills the screen
+constexpr double Lost = 1500;          // a respawn or a passage. Never fly across the map
+
+/** Scenery only. A friend or a machine walking past must not push the camera about. */
+FCollisionResponseParams Scenery()
+{
+	FCollisionResponseParams Out;
+	Out.CollisionResponse.SetResponse(ECC_Pawn, ECR_Ignore);
+	return Out;
+}
+}
+
+/** Both people seen along LookYaw. The camera slides sideways instead of turning, so the middle of the two lands at Middle on the lens. */
+FCalyxTalkCamera::FShot FCalyxTalkCamera::Frame(const FVector& Mine, double LookYaw, double Away) const
+{
+	using namespace CalyxTalkView;
+	FShot Out;
+	Out.Look = FRotator(Pitch, LookYaw, 0);
+	Out.Focus = (Mine + Theirs) * 0.5 + FVector(0, 0, FocusUp);
+	const FVector Ahead = Out.Look.Vector(), Right = FRotationMatrix(Out.Look).GetUnitAxis(EAxis::Y);
+	const FVector Half = (Mine - Theirs) * 0.5;
+	const double Across = Half | Right, Deep = Half | Ahead;
+	const double MyDepth = FMath::Max(Away + Deep, 120.), TheirDepth = FMath::Max(Away - Deep, 120.);
+	const double Lens = FMath::Tan(FMath::DegreesToRadians(Fov * 0.5));
+	const double Aside = (Across / MyDepth - Across / TheirDepth - 2 * Middle * Lens) / (1 / MyDepth + 1 / TheirDepth);
+	Out.Spot = Out.Focus - Ahead * Away + Right * Aside;
+	return Out;
+}
+
+/** Room for the camera, and an open line to both heads and both chests. */
+bool FCalyxTalkCamera::IsClear(const ACalyxCharacter& Me, const FVector& Mine, double LookYaw, double Away) const
+{
+	using namespace CalyxTalkView;
+	const UWorld* World = Me.GetWorld();
+	const FShot Shot = Frame(Mine, LookYaw, Away);
+	const FCollisionQueryParams Params(SCENE_QUERY_STAT(CalyxTalkSight), false, &Me);
+	const FCollisionResponseParams Solid = Scenery();
+	if (World->SweepTestByChannel(Shot.Focus, Shot.Spot, FQuat::Identity, ECC_Camera, FCollisionShape::MakeSphere(Probe), Params, Solid)) return false;
+	// Slim posts and trunks let the camera pass but still hide people. Hanging cloth stops only the camera. So ask for both.
+	for (const ECollisionChannel Channel : { ECC_Camera, ECC_Visibility })
+	{
+		if (World->OverlapBlockingTestByChannel(Shot.Spot, FQuat::Identity, Channel, FCollisionShape::MakeSphere(LensRoom), Params, Solid)) return false;
+		for (const FVector& Feet : { Mine, Theirs })
+			for (const double Up : { 112., 156. })
+				if (World->SweepTestByChannel(Feet + FVector(0, 0, Up), Shot.Spot, FQuat::Identity, Channel, FCollisionShape::MakeSphere(5.f), Params, Solid)) return false;
+	}
+	return true;
+}
+
+/** The clear angle that turns the player's own view least. False leaves that view alone. */
+bool FCalyxTalkCamera::Choose(const ACalyxCharacter& Me, const FVector& Mine, double ViewYaw)
+{
+	using namespace CalyxTalkView;
+	const FVector Line = Theirs - Mine;
+	const double Gap = Line.Size2D();
+	if (Gap < 20) return false;
+	const double Along = Line.Rotation().Yaw, Now = FRotator::NormalizeAxis(ViewYaw - Along);
+	const double Least = FMath::Clamp(FMath::RadiansToDegrees(FMath::Asin(FMath::Min(1., Apart / Gap))), Narrowest, Widest);
+	for (const double Away : Aways)
+	{
+		double Best = UE_BIG_NUMBER;
+		for (const double Side : { 1., -1. }) // 1 puts Nell on the left
+		{
+			// A view that already shows both keeps its angle. Otherwise the smallest turn comes first.
+			for (const double Off : { FMath::Clamp(Side * Now, Least, Widest), Least, (Least + Widest) * 0.5, Widest })
+			{
+				const double Turn = FMath::Abs(FRotator::NormalizeAxis(Side * Off - Now)), Cost = Turn + (Side < 0 ? Favour : 0);
+				if (Cost >= Best || !IsClear(Me, Mine, Along + Side * Off, Away)) continue;
+				Best = Cost;
+				Yaw = FRotator::NormalizeAxis(Along + Side * Off);
+				Swing = float(Turn);
+				Distance = Away;
+			}
+		}
+		if (Best < UE_BIG_NUMBER) return true;
+	}
+	return false;
+}
+
+void FCalyxTalkCamera::Present(const ACalyxCharacter& Me, float Dt, bool bTalking, bool bHurry, FMinimalViewInfo& View)
+{
+	using namespace CalyxTalkView;
+	const UWorld* World = Me.GetWorld();
+	if (!World) return;
+	const FVector Mine = Me.GetActorLocation() - FVector(0, 0, Me.GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	if (!bTalking) bHeld = bRefused = false;
+	else if (!bHeld && !bRefused)
+	{
+		if (Blend > 0.f) bHeld = IsClear(Me, Mine, Yaw, Distance); // opened again on the way back: same angle, so nothing jumps
+		else
+		{
+			Theirs = SunreachMechanicStand();
+			bHeld = Choose(Me, Mine, View.Rotation.Yaw);
+			bRefused = !bHeld;
+		}
+	}
+	if (!bHeld && Blend <= 0.f && Reach >= 1.f) return;
+
+	// A critically damped spring, solved exactly: it starts and ends at rest, turns back without a jerk and ignores the frame rate.
+	const float Goal = bHeld ? 1.f : 0.f;
+	const float Rate = bHeld ? FMath::GetMappedRangeValueClamped(FVector2f(40.f, 140.f), FVector2f(8.f, 5.5f), Swing) : bHurry ? 22.f : 10.f;
+	if (Dt > 0.f)
+	{
+		const float Off = Blend - Goal, Push = Speed + Rate * Off, Keep = FMath::Exp(-Rate * Dt);
+		Blend = FMath::Clamp(Goal + (Off + Push * Dt) * Keep, 0.f, 1.f);
+		Speed = (Speed - Rate * Push * Dt) * Keep;
+		if (FMath::Abs(Blend - Goal) < 5e-4f && FMath::Abs(Speed) < 0.01f) { Blend = Goal; Speed = 0.f; }
+	}
+
+	const FShot Shot = Frame(Mine, Yaw, Distance);
+	if (FVector::DistSquared(View.Location, Shot.Focus) > FMath::Square(Lost) || FVector::DistSquared2D(Mine, Theirs) > FMath::Square(Lost))
+	{
+		Reset();
+		return;
+	}
+	// Both views as an angle and an offset round the same point between the two. The camera then swings about them and never cuts through.
+	const FVector From = View.Rotation.UnrotateVector(View.Location - Shot.Focus), To = Shot.Look.UnrotateVector(Shot.Spot - Shot.Focus);
+	const FRotator Look = View.Rotation + (Shot.Look - View.Rotation).GetNormalized() * Blend;
+	const FVector Spot = Shot.Focus + Look.RotateVector(FMath::Lerp(From, To, double(Blend)));
+
+	// The boom has cleared its own end and Choose the other. This covers the way between, in at once and out gently.
+	const FVector Root = FMath::Lerp(Me.Boom->GetComponentLocation(), Shot.Focus, double(Blend));
+	const FCollisionQueryParams Params(SCENE_QUERY_STAT(CalyxTalkCamera), false, &Me);
+	FHitResult Hit;
+	const bool bHit = World->SweepSingleByChannel(Hit, Root, Spot, FQuat::Identity, ECC_Camera, FCollisionShape::MakeSphere(Probe), Params, Scenery());
+	const float Room = bHit && !Hit.bStartPenetrating ? Hit.Time : 1.f;
+	Reach = Room < Reach ? Room : FMath::Lerp(Room, Reach, FMath::Exp(-7.f * Dt));
+	View.Location = FMath::Lerp(Root, Spot, double(Reach));
+	View.Rotation = Look;
+	View.FOV = FMath::Lerp(View.FOV, float(Fov), Blend);
+	if (!bHeld && Blend <= 0.f && Room - Reach < 2e-3f) Reset();
+}
+
 void ACalyxCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 {
 	Super::CalcCamera(DeltaTime, OutResult);
 	if (!IsLocallyControlled()) return;
 	const ACalyxController* PC = Cast<ACalyxController>(GetController());
 	const bool bStaged = (PC && PC->PreviewProfile(OutResult)) || (Fitting && Fitting->PreviewCamera(OutResult));
+	if (bStaged) TalkCamera.Reset();
+	else
+	{
+		const bool bTalking = PC && PC->Jobs && PC->Jobs->Current() == ECalJobView::Giver && PC->Jobs->Giver() == ECalJobSite::Mechanic;
+		TalkCamera.Present(*this, DeltaTime, bTalking, bAiming || Combat->IsDrawing() || Combat->IsSecondaryCharging(), OutResult);
+	}
 	ImpactCamera.Present(*this, DeltaTime, bStaged, OutResult);
 }
 

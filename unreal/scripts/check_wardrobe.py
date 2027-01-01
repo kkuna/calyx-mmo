@@ -17,6 +17,7 @@ Verifies real local UI keyboard controls + Slate text entry across:
   5. With --kits, change both slots at the loom and check Whirlwind, Blaze and Circle in the clearing.
 
 With --road, visit the smith, cart, relay and Lodge after creation instead of checking the wardrobe.
+With --workshop, continue the road trip through gathering, brewing and forging.
 """
 import argparse
 import hashlib
@@ -98,7 +99,37 @@ def _validate_png(path, run_started, expected_size=DEFAULT_SIZE):
     return (width, height, stat.st_size, digest), None
 
 
-def run(test_id=None, timeout=150, kits=False, paired_size=False, portraits=False, road=False):
+def _check_workshop_save(db_file):
+    """Read the isolated, closed save once, independently of the client's HUD."""
+    from contextlib import closing
+    import sqlite3
+
+    with closing(sqlite3.connect(db_file.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        receipts = db.execute(
+            "SELECT a.action, a.grant_key, a.xp, a.shards, a.salvage "
+            "FROM audit_log a JOIN grant_receipts g ON a.character_id=g.character_id "
+            "AND a.revision=g.revision AND a.grant_key=g.grant_key AND a.action=g.action "
+            "WHERE a.action IN ('job_turnin','gather','craft') ORDER BY a.revision"
+        ).fetchall()
+        if [r[1].rsplit(':', 1)[0] for r in receipts] != [
+            "job:1", "gather:1", "gather:2", "gather:6", "craft:1", "craft:2"
+        ]:
+            return "expected one receipted hand-in, three gathers and two crafts"
+        if receipts[0][2:4] != (60, 20) or receipts[-1][2:] != (60, 0, 0):
+            return "workshop final balance does not match the first job and recipe costs"
+        xp = dict(db.execute("SELECT profession_type, xp FROM professions"))
+        if any(xp.get(k) != v for k, v in (("foraging", 50), ("salvaging", 100), ("brewing", 50), ("relic_forging", 75))):
+            return "skill XP in the save differs from gathering, brewing or forging"
+        # Stable ECalItem IDs for Tear Coil, Healing Salve and Sunleaf.
+        items = dict(db.execute("SELECT template_id, SUM(quantity) FROM items GROUP BY template_id"))
+        if (items.get(15), items.get(17), items.get(21, 0)) != (1, 4, 0):
+            return "unexpected coil, salve or Sunleaf count in the saved bag"
+    print("Workshop save OK. Six receipts, four skill tracks, salves and Tear Coil verified.", flush=True)
+    return None
+
+
+def run(test_id=None, timeout=150, kits=False, paired_size=False, portraits=False, road=False, workshop=False):
+    road = road or workshop
     if road and (kits or portraits):
         raise ValueError("Use --road separately from --kits and --portraits.")
     size = PAIRED_SIZE if paired_size else DEFAULT_SIZE
@@ -145,6 +176,10 @@ def run(test_id=None, timeout=150, kits=False, paired_size=False, portraits=Fals
             f"road_{name}.png" for name in "start offer journal lamp ford repair map reward followup lodge".split()
         )
         milestones = REQUIRED_MILESTONES[:6] + ("WARDROBECHECK MILESTONE road_complete", "WARDROBECHECK PASS ")
+        if workshop:
+            args.append("-CalyxWorkshopVisit")
+            expected_shots += tuple(f"workshop_{name}.png" for name in ("leaf", "scrap", "menu", "made"))
+            milestones += ("WARDROBECHECK MILESTONE workshop_complete",)
     if portraits:
         args.append("-CalyxWardrobePortraits")
         expected_shots += ("portrait_torso.png", "portrait_face.png")
@@ -178,6 +213,11 @@ def run(test_id=None, timeout=150, kits=False, paired_size=False, portraits=Fals
 
     if not db_file.is_file() or db_file.stat().st_size == 0:
         faults.append(f"isolated test DB missing or empty: {db_file}")
+
+    if workshop and not faults:
+        fault = _check_workshop_save(db_file)
+        if fault:
+            faults.append(fault)
 
     digests = {}
     for name in expected_shots:
@@ -216,5 +256,6 @@ if __name__ == "__main__":
     parser.add_argument("--paired-size", action="store_true", help="Check the 960x540 window used by Play Together.")
     parser.add_argument("--portraits", action="store_true", help="Compare two looks, verify the portrait light leaves with the close view.")
     parser.add_argument("--road", action="store_true", help="Take The Empty Cart through to hand-in and check the Lodge board.")
+    parser.add_argument("--workshop", action="store_true", help="Continue --road to gather supplies, brew a salve and forge a Tear Coil.")
     opts = parser.parse_args()
-    run(test_id=opts.test_id, timeout=opts.timeout, kits=opts.kits, paired_size=opts.paired_size, portraits=opts.portraits, road=opts.road)
+    run(test_id=opts.test_id, timeout=opts.timeout, kits=opts.kits, paired_size=opts.paired_size, portraits=opts.portraits, road=opts.road, workshop=opts.workshop)

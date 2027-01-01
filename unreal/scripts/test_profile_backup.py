@@ -712,6 +712,23 @@ class TestProfileBackup(unittest.TestCase):
                 pb.backup_database(bad_fk, out)
             self.assertFalse(out.exists())
 
+    def test_sunleaf_limit_counts_all_stacks_per_seeker(self):
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "gathered.sqlite"
+            with closing(sqlite3.connect(str(src), isolation_level=None)) as writer:
+                _init_calyx_schema(writer, wal=False)
+                _seed_slot(writer, slot=1, char_name=CANARY_CHAR_NAME_1, session_digest=CANARY_SESSION_DIGEST_1)
+                _seed_slot(writer, slot=2, char_name=CANARY_CHAR_NAME_2, session_digest=CANARY_SESSION_DIGEST_2)
+                writer.execute("UPDATE items SET template_id=21, quantity=29 WHERE owner_type='inventory'")
+                writer.execute(
+                    "INSERT INTO items (uid,owner_type,owner_id,template_id,rarity,quantity,coils_json,equipped_slot,slot_index) "
+                    "VALUES ('00000000-0000-4000-8004-000000000001','inventory','local_char_01',21,0,1,'[]',0,4)"
+                )
+                self.assertTrue(pb.verify_database(src).schema_ok)
+                writer.execute("UPDATE items SET quantity=2 WHERE owner_id='local_char_01' AND slot_index=4")
+                with self.assertRaisesRegex(pb.DatabaseValidationError, "Too much Sunleaf"):
+                    pb.verify_database(src)
+
     def test_reject_calyx_domain_content_violations(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

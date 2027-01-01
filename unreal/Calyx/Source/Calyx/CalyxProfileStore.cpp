@@ -29,6 +29,7 @@ constexpr int32 MaxActionLength = 64;
 constexpr int32 MaxGrantKeyLength = 128;
 constexpr int32 MaxCheckpointHp = 1000000;
 constexpr float MaxCheckpointStamina = 1000.0f;
+constexpr int64 MaxStoredSunleaf = 30; // Total carried by one character, across every stack.
 constexpr double MaxCheckpointCoord = 1.0e7;
 constexpr int32 AppearanceSchemaVersion = 1;
 constexpr int32 MasterySchemaVersion = 2; // Five weapon mastery tracks.
@@ -54,6 +55,20 @@ constexpr FWeaponMasteryBinding WeaponMasteryBindings[CalyxRoster::WeaponCount] 
 };
 
 static_assert(UE_ARRAY_COUNT(WeaponMasteryBindings) == CalyxRoster::WeaponCount, "WeaponMasteryBindings must match CalyxRoster::WeaponCount");
+
+struct FProfessionBinding
+{
+	const TCHAR* DbKey;
+	int32 FCalProgress::* XpMember;
+};
+
+// Stable keys in the professions table. Rows with any other key are never read into a character or changed.
+constexpr FProfessionBinding ProfessionBindings[] = {
+	{ TEXT("salvaging"),     &FCalProgress::SalvagingXP },
+	{ TEXT("foraging"),      &FCalProgress::ForagingXP  },
+	{ TEXT("relic_forging"), &FCalProgress::ForgingXP   },
+	{ TEXT("brewing"),       &FCalProgress::BrewingXP   },
+};
 
 int32 FindMasteryBindingByKey(const FString& WeaponType)
 {
@@ -119,10 +134,14 @@ bool ActionRequiresGrantKey(const FString& Action)
 		Lower == TEXT("personal_drop") ||
 		Lower == TEXT("hunt_award") ||
 		Lower == TEXT("job_turnin") ||
+		Lower == TEXT("gather") ||
+		Lower == TEXT("craft") ||
 		Lower.StartsWith(TEXT("award_")) ||
 		Lower.StartsWith(TEXT("grant_")) ||
 		Lower.StartsWith(TEXT("drop_")) ||
-		Lower.StartsWith(TEXT("loot_"));
+		Lower.StartsWith(TEXT("loot_")) ||
+		Lower.StartsWith(TEXT("gather_")) ||
+		Lower.StartsWith(TEXT("craft_"));
 }
 
 FString MakeAccountId(int32 Slot)
@@ -904,6 +923,50 @@ bool AdvanceJournal(const FCalJournal& Current, FCalJournal& Candidate, FString&
 	return true;
 }
 
+int64 CountStoredSunleaf(const FCalProgress& State)
+{
+	int64 Total = 0;
+	for (const FCalItemRow& Row : State.Items)
+	{
+		if (Row.Kind == ECalItem::Sunleaf)
+		{
+			Total += Row.Quantity;
+		}
+	}
+	return Total;
+}
+
+// Profession XP is never spent, so a candidate holding less than the save was built from incomplete state.
+bool KeepsProfessionXp(const FCalProgress& Current, const FCalProgress& Candidate)
+{
+	for (const FProfessionBinding& Binding : ProfessionBindings)
+	{
+		if (Candidate.*(Binding.XpMember) < Current.*(Binding.XpMember))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+// The audit row has its own columns for shards and salvage. This adds Sunleaf and profession changes, old:new.
+void AppendFieldSummary(const FCalProgress& Current, const FCalProgress& Candidate, FString& Summary)
+{
+	auto Add = [&Summary](const TCHAR* Key, int64 Old, int64 New)
+	{
+		if (Old != New)
+		{
+			Summary += FString::Printf(TEXT("%s%s:%lld:%lld"), Summary.IsEmpty() ? TEXT("") : TEXT(" "), Key,
+				static_cast<long long>(Old), static_cast<long long>(New));
+		}
+	};
+	Add(TEXT("sunleaf"), CountStoredSunleaf(Current), CountStoredSunleaf(Candidate));
+	for (const FProfessionBinding& Binding : ProfessionBindings)
+	{
+		Add(Binding.DbKey, Current.*(Binding.XpMember), Candidate.*(Binding.XpMember));
+	}
+}
+
 struct FEquipmentSnapshot
 {
 	FString PrimaryWeaponUid;
@@ -1037,6 +1100,14 @@ bool ValidateProgressState(
 			return false;
 		}
 	}
+	for (const FProfessionBinding& Binding : ProfessionBindings)
+	{
+		if (OutCleanState.*(Binding.XpMember) < 0)
+		{
+			OutError = TEXT("Negative profession XP");
+			return false;
+		}
+	}
 
 	// Defense-in-depth item, slot, weapon pairing, coil, UUID and bag checks before authoritative gear validation.
 	TSet<FGuid> SeenIds;
@@ -1138,6 +1209,12 @@ bool ValidateProgressState(
 				return false;
 			}
 		}
+	}
+
+	if (CountStoredSunleaf(OutCleanState) > MaxStoredSunleaf)
+	{
+		OutError = TEXT("Too much Sunleaf");
+		return false;
 	}
 
 	if (PrimaryWeaponKind == ECalItem::None || SecondaryWeaponKind == ECalItem::None)
@@ -2037,6 +2114,47 @@ ELookupStatus LoadCharacterForAccount(
 		}
 	}
 
+	// Load professions. A missing row means no XP yet, and keys this build does not know are left alone.
+	{
+		FCalSqlStatement Stmt = Db.PrepareStatement(
+			TEXT("SELECT level, xp FROM professions WHERE character_id = ?1 AND profession_type = ?2;"));
+		if (!Stmt.IsValid())
+		{
+			OutErr.Message = TEXT("Failed to prepare professions query");
+			return ELookupStatus::Error;
+		}
+		for (const FProfessionBinding& Binding : ProfessionBindings)
+		{
+			OutState.*(Binding.XpMember) = 0;
+			if (!Stmt.SetBindingValueByIndex(1, OutCharacterId) || !Stmt.SetBindingValueByIndex(2, Binding.DbKey))
+			{
+				OutErr.Message = TEXT("Failed to bind professions query");
+				return ELookupStatus::Error;
+			}
+			const EStepStatus Step = StepStatement(Db, Stmt, OutErr);
+			if (Step == EStepStatus::Row)
+			{
+				int32 StoredLevel = 0;
+				int32 StoredXp = 0;
+				if (!Stmt.GetColumnValueByIndex(0, StoredLevel) ||
+					!Stmt.GetColumnValueByIndex(1, StoredXp) ||
+					StoredLevel < 1 || StoredLevel > CalyxGear::MaxLevel ||
+					StoredXp < 0)
+				{
+					Stmt.Reset();
+					OutErr.Message = TEXT("Corrupted professions row");
+					return ELookupStatus::Error;
+				}
+				OutState.*(Binding.XpMember) = StoredXp;
+			}
+			Stmt.Reset();
+			if (Step != EStepStatus::Row && Step != EStepStatus::Done)
+			{
+				return ELookupStatus::Error;
+			}
+		}
+	}
+
 	// Load normalized item rows in deterministic slot_index order.
 	{
 		FCalSqlStatement Stmt = Db.PrepareStatement(
@@ -2190,23 +2308,38 @@ bool UpsertAllWeaponMasteries(FCalSqlDatabase& Db, const FString& CharacterId, c
 	return true;
 }
 
-bool SeedDefaultProfessions(FCalSqlDatabase& Db, const FString& CharacterId, FDbError& OutErr)
+// Previous is null for a new character, which gets all four rows. Otherwise only tracks that changed are written,
+// so an unrelated commit leaves an older save's rows, or their absence, exactly as they were.
+bool SaveProfessions(
+	FCalSqlDatabase& Db,
+	const FString& CharacterId,
+	const FCalProgress& State,
+	const FCalProgress* Previous,
+	FDbError& OutErr)
 {
-	static const TCHAR* ProfessionNames[] = {
-		TEXT("salvaging"),
-		TEXT("foraging"),
-		TEXT("relic_forging"),
-		TEXT("brewing"),
-	};
-
-	for (const TCHAR* Prof : ProfessionNames)
+	for (const FProfessionBinding& Binding : ProfessionBindings)
 	{
+		const int32 Xp = State.*(Binding.XpMember);
+		if (Previous && Previous->*(Binding.XpMember) == Xp)
+		{
+			continue;
+		}
+		const int32 SkillLevel = FMath::Clamp(CalyxGear::Level(Xp), 1, CalyxGear::MaxLevel);
 		FCalSqlStatement Stmt = Db.PrepareStatement(
-			TEXT("INSERT OR IGNORE INTO professions (character_id, profession_type, level, xp) VALUES (?1, ?2, 1, 0);"));
-		if (!Stmt.IsValid() ||
-			!Stmt.SetBindingValueByIndex(1, CharacterId) ||
-			!Stmt.SetBindingValueByIndex(2, Prof) ||
-			!StepDone(Db, Stmt, OutErr))
+			TEXT("INSERT INTO professions (character_id, profession_type, level, xp) VALUES (?1, ?2, ?3, ?4) ")
+			TEXT("ON CONFLICT(character_id, profession_type) DO UPDATE SET level = excluded.level, xp = excluded.xp;"));
+		const bool bBound =
+			Stmt.IsValid() &&
+			Stmt.SetBindingValueByIndex(1, CharacterId) &&
+			Stmt.SetBindingValueByIndex(2, Binding.DbKey) &&
+			Stmt.SetBindingValueByIndex(3, SkillLevel) &&
+			Stmt.SetBindingValueByIndex(4, Xp);
+		if (!bBound)
+		{
+			OutErr.Message = TEXT("Failed to bind professions statement");
+			return false;
+		}
+		if (!StepDone(Db, Stmt, OutErr))
 		{
 			return false;
 		}
@@ -2874,7 +3007,7 @@ private:
 		uint32 WorldRelays = 0;
 		// Persist all five mastery tracks and exact caller items (no extra weapon items synthesized).
 		if (!UpsertAllWeaponMasteries(Db, CharacterId, CleanState, DbErr) ||
-			!SeedDefaultProfessions(Db, CharacterId, DbErr) ||
+			!SaveProfessions(Db, CharacterId, CleanState, nullptr, DbErr) ||
 			!ReplaceCharacterItems(Db, CharacterId, CleanState.Items, DbErr) ||
 			!SaveJournal(Db, CharacterId, CleanState.Journal, DbErr) ||
 			!AddWorldRelays(Db, CleanState.Journal.Discovered, NowUtc, WorldRelays, DbErr) ||
@@ -2921,7 +3054,7 @@ private:
 		}
 		if (GrantKey.IsEmpty() && ActionRequiresGrantKey(Action))
 		{
-			Out.Error = TEXT("GrantKey is required for personal drops and job turn-ins");
+			Out.Error = TEXT("GrantKey is required for personal drops, job turn-ins, gathering and crafting");
 			return Out;
 		}
 
@@ -3021,8 +3154,17 @@ private:
 			return Out;
 		}
 
-		FString JournalSummary;
-		if (!AdvanceJournal(CurrentState.Journal, CleanState.Journal, JournalSummary))
+		if (!KeepsProfessionXp(CurrentState, CleanState))
+		{
+			Out.bExists = true;
+			Out.Error = TEXT("Your skills have changed. Please try again.");
+			Out.State = MoveTemp(CurrentState);
+			Out.Checkpoint = CurrentCheckpoint;
+			return Out;
+		}
+
+		FString AuditSummary;
+		if (!AdvanceJournal(CurrentState.Journal, CleanState.Journal, AuditSummary))
 		{
 			Out.bExists = true;
 			Out.Error = TEXT("Your journal has changed. Please try again.");
@@ -3030,6 +3172,8 @@ private:
 			Out.Checkpoint = CurrentCheckpoint;
 			return Out;
 		}
+
+		AppendFieldSummary(CurrentState, CleanState, AuditSummary);
 
 		// Check name uniqueness if the character name changed.
 		{
@@ -3104,6 +3248,7 @@ private:
 		// Progress, rewards, discoveries and the repaired world land together or not at all.
 		uint32 WorldRelays = 0;
 		if (!UpsertAllWeaponMasteries(Db, CharacterId, CleanState, DbErr) ||
+			!SaveProfessions(Db, CharacterId, CleanState, &CurrentState, DbErr) ||
 			!ReplaceCharacterItems(Db, CharacterId, CleanState.Items, DbErr) ||
 			(!(CleanState.Journal == CurrentState.Journal) && !SaveJournal(Db, CharacterId, CleanState.Journal, DbErr)) ||
 			!AddWorldRelays(Db, CleanState.Journal.Discovered, NowUtc, WorldRelays, DbErr))
@@ -3131,7 +3276,7 @@ private:
 			}
 		}
 
-		if (!AppendAuditLog(Db, NowUtc, AccountId, CharacterId, Action, GrantKey, CleanState, JournalSummary, DbErr) ||
+		if (!AppendAuditLog(Db, NowUtc, AccountId, CharacterId, Action, GrantKey, CleanState, AuditSummary, DbErr) ||
 			!RenewActiveSession(Db, AccountId, Digest, NowUtc, ExpiresUtc, DbErr))
 		{
 			Out.Error = DbErr.Message;
