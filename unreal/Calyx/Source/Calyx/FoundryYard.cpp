@@ -21,7 +21,7 @@ const FPart Parts[] = {
 	{ TEXT("Cliff4"), true }, { TEXT("Cliff5"), true }, { TEXT("Cliff6"), true }, { TEXT("Cliff7"), true }, { TEXT("High0"), true },
 	{ TEXT("Far0"), true }, { TEXT("Far1"), true }, { TEXT("Far2"), true }, { TEXT("Far3"), true }, { TEXT("Far4"), true }, { TEXT("Far5"), true },
 	{ TEXT("Hall"), true }, { TEXT("Kilns"), true }, { TEXT("Bellows"), true }, { TEXT("BellowsTorn"), true }, { TEXT("Pipes"), true }, { TEXT("Fallen"), true },
-	{ TEXT("Ruins"), true }, { TEXT("Gate"), true }, { TEXT("Cloth"), true },
+	{ TEXT("Ruins"), true }, { TEXT("Gate"), true }, { TEXT("Lute"), false }, { TEXT("Cloth"), true },
 };
 /** Nothing of the yard is drawn from further away than this, so it costs the Reach nothing, 1.8 km off. */
 constexpr float DrawWithin = 60000.f;

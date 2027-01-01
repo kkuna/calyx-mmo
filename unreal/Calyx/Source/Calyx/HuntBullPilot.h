@@ -11,8 +11,8 @@ class UWorld;
  * Opt-in via `-HuntTest -HuntBull` (compiled out of Shipping / non-editor builds).
  * Reuses the existing one-process bundled-real-UE-client mechanism (HuntClientGroup)
  * and drives each client exclusively through normal ACalyxController::InputKey
- * inputs (WASD, MouseX/MouseY, Q, RMB, LMB, 1-4, Space, LeftShift) — zero cheats,
- * zero direct authority damage, zero shortcuts.
+ * inputs (WASD, MouseX/MouseY, Q, RMB, LMB, 1-4, Space, LeftShift, F) — zero cheats,
+ * zero direct authority damage, zero direct grants, zero teleports, zero shortcuts.
  */
 namespace HuntBullPilot
 {
@@ -48,8 +48,10 @@ namespace HuntBullPilot
 	void RunClient(ACalyxController* Controller, float Elapsed, float Dt);
 
 	/**
-	 * Returns true on the main client world (never on guest worlds) once boss defeat
-	 * has been observed long enough for all 20 clients to record death and Down01 settle.
+	 * Returns true on the main client world (never on guest worlds) once every local
+	 * client world in this process has observed boss defeat, claimed salvage, and
+	 * received owner-replicated salvage (+ settle grace), or once the post-kill claim
+	 * wait cap elapses (strictly before the 25s wreck reset and bounded by HuntDuration).
 	 */
 	bool ShouldMainClientExit(const ACalyxController* Controller, float Elapsed);
 #else

@@ -139,6 +139,7 @@
 /Game/Hunt/Foundry/Meshes/SM_FoundryHall
 /Game/Hunt/Foundry/Meshes/SM_FoundryHigh0
 /Game/Hunt/Foundry/Meshes/SM_FoundryKilns
+/Game/Hunt/Foundry/Meshes/SM_FoundryLute
 /Game/Hunt/Foundry/Meshes/SM_FoundryPaving
 /Game/Hunt/Foundry/Meshes/SM_FoundryPipes
 /Game/Hunt/Foundry/Meshes/SM_FoundryRockA

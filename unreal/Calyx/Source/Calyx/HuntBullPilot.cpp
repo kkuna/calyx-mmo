@@ -12,8 +12,11 @@
 #include "HuntClientGroup.h"
 #include "HuntPlayerComponent.h"
 
+#include "CollisionQueryParams.h"
+#include "CollisionShape.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
+#include "Engine/HitResult.h"
 #include "Engine/NetConnection.h"
 #include "Engine/NetDriver.h"
 #include "Engine/World.h"
@@ -34,11 +37,14 @@ namespace
 	constexpr float SampleIntervalSec = 0.10f;
 	constexpr float MinEdgeSampleGapSec = 0.02f;
 	constexpr float NetStatsIntervalSec = 1.0f;
-	constexpr float PostKillExitGraceSec = 3.5f;
+	constexpr float PostClaimSettleSec = 1.8f;
+	constexpr float PostClaimMultiProcSettleSec = 3.2f;
+	constexpr float PostKillClaimMaxWaitSec = 19.0f; // strictly < BellowBullRules::ResetDelaySec (25.0s)
 
 	// Foundry combat floor clamps: strictly inside 2900 cm yard and outside arrival alcove (localX <= -1820).
 	constexpr double SpawnRingRadiusCm = 1650.0;
 	constexpr float CombatFloorRadiusCm = 2200.f;
+	constexpr float ClaimFloorRadiusCm = 2550.f;
 	constexpr float SafeAlcoveMinFightX = -1600.f;
 
 	enum class EBullPilotPhase : uint8
@@ -46,18 +52,20 @@ namespace
 		Init,
 		SwapToBow,
 		Engage,
-		VictoryHold,
+		ClaimSalvage,
+		ClaimedHold,
 	};
 
 	const TCHAR* PhaseName(EBullPilotPhase Phase)
 	{
 		switch (Phase)
 		{
-		case EBullPilotPhase::Init:        return TEXT("init");
-		case EBullPilotPhase::SwapToBow:   return TEXT("swap_bow");
-		case EBullPilotPhase::Engage:      return TEXT("engage");
-		case EBullPilotPhase::VictoryHold: return TEXT("victory_hold");
-		default:                           return TEXT("unknown");
+		case EBullPilotPhase::Init:         return TEXT("init");
+		case EBullPilotPhase::SwapToBow:    return TEXT("swap_bow");
+		case EBullPilotPhase::Engage:       return TEXT("engage");
+		case EBullPilotPhase::ClaimSalvage: return TEXT("claim_salvage");
+		case EBullPilotPhase::ClaimedHold:  return TEXT("claimed_hold");
+		default:                            return TEXT("unknown");
 		}
 	}
 
@@ -102,6 +110,24 @@ namespace
 		int32 ShotsWithoutHit = 0;
 		float DeathObservedAt = -1.f;
 
+		// Post-kill salvage approach, F retries, and owner-replicated receipt tracking
+		int32 InitialSalvage = 0;
+		bool bCapturedInitialSalvage = false;
+		bool bClaimed = false;
+		float ClaimObservedAt = -1.f;
+		float SalvageGainFirstAt = -1.f;
+		int32 ClaimAttempts = 0;
+		float NextClaimTapAt = -10.f;
+		bool bClaimGoalValid = false;
+		FVector ClaimGoalPos = FVector::ZeroVector;
+		FVector ClaimGoalBullPos = FVector::ZeroVector;
+		float ClaimRetryAngleDeg = 0.f;
+		FVector ClaimStallAnchor = FVector::ZeroVector;
+		float ClaimStallAnchorAt = -10.f;
+		float ClaimSlideUntil = -10.f;
+		float ClaimSlideSign = 1.f;
+		FVector ClaimSlideDir = FVector::ZeroVector;
+
 		// ~10 Hz + edge-triggered snapshot state
 		float NextSampleAt = 0.f;
 		float LastSampleAt = -10.f;
@@ -110,6 +136,8 @@ namespace
 		int32 SampledScaled = INDEX_NONE;
 		int32 SampledDead = INDEX_NONE;
 		int32 SampledWeapon = INDEX_NONE;
+		int32 SampledSalvage = INDEX_NONE;
+		int32 SampledHasRight = INDEX_NONE;
 		FString SampledPhase;
 	};
 
@@ -118,6 +146,7 @@ namespace
 		TWeakObjectPtr<UWorld> World;
 		float NextNetStatsAt = 0.f;
 		bool bEmittedKillTally = false;
+		bool bEmittedClaimTally = false;
 		bool bEmittedNetConfig = false;
 	};
 
@@ -329,6 +358,144 @@ namespace
 		return FVector(ArenaCenter.X + Local.X, ArenaCenter.Y + Local.Y, ArenaCenter.Z);
 	}
 
+	/**
+	 * Validates that a post-kill salvage claim spot is inside the flat Foundry yard,
+	 * outside the safe arrival alcove (so F never triggers passage), within legal claim
+	 * radius, free of static walls/boulders, and has unobstructed ECC_WorldStatic LOS
+	 * matching ABellowBull::HasClaimLineOfSight.
+	 */
+	bool IsClaimPointClearAndVisible(
+		const UWorld* World,
+		const ACalyxCharacter* Me,
+		const ABellowBull* Bull,
+		const FVector& CandidatePos,
+		const FVector& ArenaCenter)
+	{
+		if (!World || !IsValid(Me) || !IsValid(Bull))
+		{
+			return false;
+		}
+		if (FVector::Dist2D(CandidatePos, ArenaCenter) > ClaimFloorRadiusCm)
+		{
+			return false;
+		}
+		if (BellowBullRules::IsInArrivalAlcove(CandidatePos, ArenaCenter)
+			|| (CandidatePos.X - ArenaCenter.X) <= SafeAlcoveMinFightX)
+		{
+			return false;
+		}
+		const FVector BullPos = Bull->GetActorLocation();
+		const float DistToBull = FVector::Dist2D(CandidatePos, BullPos);
+		if (DistToBull < 180.f || DistToBull > (ABellowBull::LootClaimRadius - 60.f))
+		{
+			return false;
+		}
+
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(HuntBullClaimSpot), false);
+		Params.AddIgnoredActor(Me);
+		Params.AddIgnoredActor(Bull);
+		const FCollisionObjectQueryParams StaticObj(ECC_WorldStatic);
+
+		// Ensure player capsule can stand cleanly at CandidatePos without wedging into rim rock.
+		const FVector CapsuleCenter = CandidatePos + FVector(0.f, 0.f, 105.f);
+		if (World->OverlapAnyTestByObjectType(
+			CapsuleCenter,
+			FQuat::Identity,
+			StaticObj,
+			FCollisionShape::MakeCapsule(44.f, 52.f),
+			Params))
+		{
+			return false;
+		}
+
+		// Match ABellowBull::HasClaimLineOfSight: +40 cm player height to +60 cm bull height against ECC_WorldStatic.
+		const FVector From = CandidatePos + FVector(0.f, 0.f, 40.f);
+		const FVector To = BullPos + FVector(0.f, 0.f, 60.f);
+		FHitResult Hit;
+		return !World->LineTraceSingleByObjectType(Hit, From, To, StaticObj, Params);
+	}
+
+	/**
+	 * Resolves a reachable, visible, near-side salvage claim point around the dead Alpha Bellow-Bull
+	 * staggered across three rings inside the 520 cm claim radius so up to 20 players spread cleanly.
+	 */
+	FVector ResolveBullClaimGoal(
+		const UWorld* World,
+		const ACalyxCharacter* Me,
+		const ABellowBull* Bull,
+		int32 Seat,
+		float RetryAngleOffsetDeg,
+		float TightenCm)
+	{
+		const FVector ArenaCenter = Bull->ArenaCenterLocation();
+		const FVector BullPos = Bull->GetActorLocation();
+		const FVector MyPos = Me->GetActorLocation();
+
+		const int32 RingIdx = FMath::Clamp(Seat / 8, 0, 2);
+		const float BaseR = 235.f + static_cast<float>(RingIdx) * 85.f; // 235, 320, 405 cm (< 520 cm)
+		const float DesiredR = FMath::Clamp(BaseR - TightenCm, 190.f, ABellowBull::LootClaimRadius - 80.f);
+
+		FVector Approach = MyPos - BullPos;
+		Approach.Z = 0.0;
+		const float ApproachYaw = Approach.IsNearlyZero()
+			? (180.f + static_cast<float>(Seat) * 18.f)
+			: Approach.Rotation().Yaw;
+
+		FVector BullLocal = BullPos - ArenaCenter;
+		BullLocal.Z = 0.0;
+		const float BullR = static_cast<float>(BullLocal.Size2D());
+
+		float AnchorYaw = ApproachYaw;
+		if (BullR > 1550.f)
+		{
+			// Corpse is near the outer rim: bias to the open inward-facing near side so nobody
+			// walks behind the corpse toward perimeter rocks or out-of-LOS wall edges.
+			const float InwardYaw = (-BullLocal).Rotation().Yaw;
+			const float RelYaw = FMath::Clamp(FRotator::NormalizeAxis(ApproachYaw - InwardYaw), -90.f, 90.f);
+			const float SeatSpread = static_cast<float>((Seat % 5) - 2) * 14.f;
+			AnchorYaw = InwardYaw + FMath::Clamp(RelYaw + SeatSpread, -105.f, 105.f);
+		}
+		else
+		{
+			AnchorYaw = ApproachYaw + static_cast<float>((Seat % 5) - 2) * 12.f;
+		}
+		AnchorYaw += RetryAngleOffsetDeg;
+
+		auto MakePoint = [&](float YawDeg, float RadiusCm) -> FVector
+		{
+			const float Rad = FMath::DegreesToRadians(YawDeg);
+			return FVector(
+				BullPos.X + FMath::Cos(Rad) * RadiusCm,
+				BullPos.Y + FMath::Sin(Rad) * RadiusCm,
+				ArenaCenter.Z);
+		};
+
+		static const float AngleOffsets[] = {
+			0.f, 24.f, -24.f, 48.f, -48.f, 75.f, -75.f, 105.f, -105.f, 140.f, -140.f, 180.f
+		};
+		const float CandidateRadii[] = { DesiredR, 260.f, 205.f };
+
+		for (float R : CandidateRadii)
+		{
+			for (float Offset : AngleOffsets)
+			{
+				const FVector Cand = MakePoint(AnchorYaw + Offset, R);
+				if (IsClaimPointClearAndVisible(World, Me, Bull, Cand, ArenaCenter))
+				{
+					return Cand;
+				}
+			}
+		}
+
+		// Final inward fallback strictly inside claim radius and combat floor.
+		FVector InwardDir = (ArenaCenter - BullPos).GetSafeNormal2D();
+		if (InwardDir.IsNearlyZero())
+		{
+			InwardDir = FVector(-1.f, 0.f, 0.f);
+		}
+		return ClampToCombatFloor(BullPos + InwardDir * 225.f, ArenaCenter);
+	}
+
 	FVector ComputeSeparationVector(const UWorld* World, const ACalyxCharacter* Me, float MinSepCm)
 	{
 		FVector Push = FVector::ZeroVector;
@@ -467,16 +634,21 @@ namespace
 		{
 			const FString MeName = Me ? EscapeJson(Me->SeatName()) : FString(TEXT("?"));
 			const UCalyxMovement* MoveComp = Me ? Cast<UCalyxMovement>(Me->GetCharacterMovement()) : nullptr;
+			const UHuntPlayerComponent* MeComp = Me ? Me->Hunt.Get() : nullptr;
 			const int32 Corrections = MoveComp ? MoveComp->Corrections : 0;
 			const float LargestCorr = MoveComp ? MoveComp->LargestCorrection : 0.f;
+			const int32 MySalvage = MeComp ? MeComp->Salvage : 0;
+			const int32 MyRight = (MeComp && Bull && MeComp->HasUnclaimedSalvage(Bull)) ? 1 : 0;
 			Out += FString::Printf(
-				TEXT("\"role\":\"client\",\"me\":\"%s\",\"elapsed\":%.3f,\"phase\":\"%s\",\"ms\":%.2f,\"corr\":%d,\"corrMax\":%.1f"),
+				TEXT("\"role\":\"client\",\"me\":\"%s\",\"elapsed\":%.3f,\"phase\":\"%s\",\"ms\":%.2f,\"corr\":%d,\"corrMax\":%.1f,\"mySalvage\":%d,\"myRight\":%d"),
 				*MeName,
 				Elapsed,
 				PilotState ? PhaseName(PilotState->Phase) : TEXT("none"),
 				FrameMs,
 				Corrections,
-				LargestCorr);
+				LargestCorr,
+				MySalvage,
+				MyRight);
 		}
 
 		if (Bull)
@@ -527,18 +699,40 @@ namespace
 			{
 				Out += TEXT(",");
 			}
-			Out += FString::Printf(
-				TEXT("\"%s\":{\"seat\":%d,\"p\":[%.1f,%.1f],\"yaw\":%.1f,\"hp\":%d,\"wp\":%d,\"aim\":%d,\"atk\":%d,\"down\":%d,\"contrib\":%d}"),
-				*EscapeJson(C->SeatName()),
-				static_cast<int32>(C->Seat),
-				P.X, P.Y,
-				C->GetActorRotation().Yaw,
-				Comp ? Comp->Hp : -1,
-				static_cast<int32>(C->Weapon),
-				C->bAiming ? 1 : 0,
-				static_cast<int32>(C->LastAttack.Serial),
-				(Comp && Comp->IsDowned()) ? 1 : 0,
-				Contrib);
+			if (bIsServer)
+			{
+				const int32 SalvageVal = Comp ? Comp->Salvage : 0;
+				const int32 HasRightVal = (Comp && Bull && Comp->HasUnclaimedSalvage(Bull)) ? 1 : 0;
+				Out += FString::Printf(
+					TEXT("\"%s\":{\"seat\":%d,\"p\":[%.1f,%.1f],\"yaw\":%.1f,\"hp\":%d,\"wp\":%d,\"aim\":%d,\"atk\":%d,\"down\":%d,\"contrib\":%d,\"salvage\":%d,\"hasRight\":%d}"),
+					*EscapeJson(C->SeatName()),
+					static_cast<int32>(C->Seat),
+					P.X, P.Y,
+					C->GetActorRotation().Yaw,
+					Comp ? Comp->Hp : -1,
+					static_cast<int32>(C->Weapon),
+					C->bAiming ? 1 : 0,
+					static_cast<int32>(C->LastAttack.Serial),
+					(Comp && Comp->IsDowned()) ? 1 : 0,
+					Contrib,
+					SalvageVal,
+					HasRightVal);
+			}
+			else
+			{
+				Out += FString::Printf(
+					TEXT("\"%s\":{\"seat\":%d,\"p\":[%.1f,%.1f],\"yaw\":%.1f,\"hp\":%d,\"wp\":%d,\"aim\":%d,\"atk\":%d,\"down\":%d,\"contrib\":%d}"),
+					*EscapeJson(C->SeatName()),
+					static_cast<int32>(C->Seat),
+					P.X, P.Y,
+					C->GetActorRotation().Yaw,
+					Comp ? Comp->Hp : -1,
+					static_cast<int32>(C->Weapon),
+					C->bAiming ? 1 : 0,
+					static_cast<int32>(C->LastAttack.Serial),
+					(Comp && Comp->IsDowned()) ? 1 : 0,
+					Contrib);
+			}
 		}
 		Out += TEXT("}");
 
@@ -562,6 +756,9 @@ namespace
 		const int32 CurScaled = Bull ? Bull->ScaledPlayers() : INDEX_NONE;
 		const int32 CurDead = Bull ? (Bull->IsDead() ? 1 : 0) : INDEX_NONE;
 		const int32 CurWp = Me ? static_cast<int32>(Me->Weapon) : INDEX_NONE;
+		const UHuntPlayerComponent* MeComp = Me ? Me->Hunt.Get() : nullptr;
+		const int32 CurSalvage = MeComp ? MeComp->Salvage : INDEX_NONE;
+		const int32 CurHasRight = (MeComp && Bull && MeComp->HasUnclaimedSalvage(Bull)) ? 1 : 0;
 		const FString CurPhase = Bull ? Bull->CurrentPhaseName() : TEXT("none");
 
 		const bool bChanged =
@@ -570,6 +767,8 @@ namespace
 			|| CurScaled != State.SampledScaled
 			|| CurDead != State.SampledDead
 			|| CurWp != State.SampledWeapon
+			|| CurSalvage != State.SampledSalvage
+			|| CurHasRight != State.SampledHasRight
 			|| CurPhase != State.SampledPhase;
 
 		const bool bPeriodicDue = Elapsed >= State.NextSampleAt;
@@ -590,6 +789,8 @@ namespace
 		State.SampledScaled = CurScaled;
 		State.SampledDead = CurDead;
 		State.SampledWeapon = CurWp;
+		State.SampledSalvage = CurSalvage;
+		State.SampledHasRight = CurHasRight;
 		State.SampledPhase = CurPhase;
 	}
 
@@ -783,25 +984,38 @@ void EmitServerTally(UWorld* World, bool bFinal)
 	}
 
 	int64 TotalContrib = 0;
+	int64 TotalSalvage = 0;
+	int32 ClaimedCount = 0;
 	FString MapJson;
+	FString SalvageJson;
 	MapJson.Reserve(512);
+	SalvageJson.Reserve(512);
 	for (int32 I = 0; I < Players.Num(); ++I)
 	{
 		const ACalyxCharacter* C = Players[I];
 		const int32 Contrib = Bull->ContributionOf(ResolveStableGuestId(C));
+		const int32 SalvageVal = C->Hunt ? C->Hunt->Salvage : 0;
 		TotalContrib += Contrib;
+		TotalSalvage += SalvageVal;
+		if (SalvageVal > 0)
+		{
+			++ClaimedCount;
+		}
 		if (I > 0)
 		{
 			MapJson += TEXT(",");
+			SalvageJson += TEXT(",");
 		}
-		MapJson += FString::Printf(TEXT("\"%s\":%d"), *EscapeJson(C->SeatName()), Contrib);
+		const FString SeatEsc = EscapeJson(C->SeatName());
+		MapJson += FString::Printf(TEXT("\"%s\":%d"), *SeatEsc, Contrib);
+		SalvageJson += FString::Printf(TEXT("\"%s\":%d"), *SeatEsc, SalvageVal);
 	}
 
 	FCalyxTelemetry::Event(
 		World,
 		TEXT("bull_tally"),
 		FString::Printf(
-			TEXT("\"final\":%d,\"epoch\":%u,\"scaled\":%d,\"maxHp\":%d,\"hp\":%d,\"dead\":%d,\"broken\":%u,\"participants\":%d,\"totalContrib\":%lld,\"players\":{%s}"),
+			TEXT("\"final\":%d,\"epoch\":%u,\"scaled\":%d,\"maxHp\":%d,\"hp\":%d,\"dead\":%d,\"broken\":%u,\"participants\":%d,\"totalContrib\":%lld,\"claimed\":%d,\"totalSalvage\":%lld,\"players\":{%s},\"salvage\":{%s}"),
 			bFinal ? 1 : 0,
 			Bull->Epoch(),
 			Bull->ScaledPlayers(),
@@ -811,7 +1025,10 @@ void EmitServerTally(UWorld* World, bool bFinal)
 			static_cast<uint32>(Bull->BrokenMask()),
 			Bull->ParticipantCount(),
 			TotalContrib,
-			*MapJson));
+			ClaimedCount,
+			TotalSalvage,
+			*MapJson,
+			*SalvageJson));
 }
 
 void SampleServer(UWorld* World, float Elapsed)
@@ -848,6 +1065,33 @@ void SampleServer(UWorld* World, float Elapsed)
 			EmitServerNetStats(World, false);
 		}
 	}
+
+	if (!GServerState.bEmittedClaimTally)
+	{
+		if (const ABellowBull* Bull = FindBull(World); Bull && Bull->IsDead())
+		{
+			int32 ActivePlayers = 0;
+			int32 ClaimedPlayers = 0;
+			for (TActorIterator<ACalyxCharacter> It(World); It; ++It)
+			{
+				if (IsValid(*It) && !It->IsActorBeingDestroyed())
+				{
+					++ActivePlayers;
+					if (It->Hunt && It->Hunt->Salvage > 0)
+					{
+						++ClaimedPlayers;
+					}
+				}
+			}
+			const int32 TargetClaims = FMath::Max(Bull->ParticipantCount(), ActivePlayers);
+			if (TargetClaims > 0 && ClaimedPlayers >= TargetClaims)
+			{
+				GServerState.bEmittedClaimTally = true;
+				EmitServerTally(World, false);
+				EmitServerNetStats(World, false);
+			}
+		}
+	}
 }
 
 bool ShouldMainClientExit(const ACalyxController* Controller, float Elapsed)
@@ -861,9 +1105,56 @@ bool ShouldMainClientExit(const ACalyxController* Controller, float Elapsed)
 	{
 		return false;
 	}
-	if (const FClientPilotState* State = GClientStates.Find(const_cast<ACalyxController*>(Controller)))
+	const FClientPilotState* MainState = GClientStates.Find(const_cast<ACalyxController*>(Controller));
+	if (!MainState || MainState->DeathObservedAt < 0.f)
 	{
-		return State->DeathObservedAt >= 0.f && (Elapsed - State->DeathObservedAt) >= PostKillExitGraceSec;
+		return false;
+	}
+
+	// Hard post-kill safety cap strictly below BellowBullRules::ResetDelaySec (25s) so the
+	// wreck does not despawn/reset before exiting; overall trial is also capped by HuntDuration().
+	const float SinceDeath = Elapsed - MainState->DeathObservedAt;
+	if (SinceDeath >= PostKillClaimMaxWaitSec)
+	{
+		return true;
+	}
+
+	int32 ExtraClients = 0;
+	FParse::Value(FCommandLine::Get(), TEXT("HuntExtraClients="), ExtraClients);
+	const int32 ExpectedLocalClients = 1 + FMath::Clamp(ExtraClients, 0, 19);
+
+	int32 TotalPlayers = 1;
+	FParse::Value(FCommandLine::Get(), TEXT("HuntPlayers="), TotalPlayers);
+	TotalPlayers = FMath::Clamp(TotalPlayers, ExpectedLocalClients, 20);
+
+	int32 ValidLocalCount = 0;
+	int32 ClaimedLocalCount = 0;
+	float LatestClaimAt = -1.f;
+	for (const TPair<TWeakObjectPtr<ACalyxController>, FClientPilotState>& Pair : GClientStates)
+	{
+		if (!Pair.Key.IsValid())
+		{
+			continue;
+		}
+		++ValidLocalCount;
+		if (Pair.Value.bClaimed)
+		{
+			++ClaimedLocalCount;
+			LatestClaimAt = FMath::Max(LatestClaimAt, Pair.Value.ClaimObservedAt);
+		}
+	}
+
+	if (ValidLocalCount >= ExpectedLocalClients
+		&& ClaimedLocalCount >= ValidLocalCount
+		&& LatestClaimAt >= 0.f)
+	{
+		const float SettleSec = (ExpectedLocalClients < TotalPlayers)
+			? PostClaimMultiProcSettleSec
+			: PostClaimSettleSec;
+		if ((Elapsed - LatestClaimAt) >= SettleSec)
+		{
+			return true;
+		}
 	}
 	return false;
 }
@@ -911,11 +1202,17 @@ void RunClient(ACalyxController* Controller, float Elapsed, float Dt)
 	}
 
 	const int32 Seat = FMath::Clamp(static_cast<int32>(Me->Seat), 0, 19);
+	if (!State.bCapturedInitialSalvage)
+	{
+		State.InitialSalvage = Me->Hunt ? Me->Hunt->Salvage : 0;
+		State.bCapturedInitialSalvage = true;
+	}
 	if (!State.bSlotInit)
 	{
 		const int32 Slot = (Seat % 2 == 1) ? ((Seat + 1) / 2) : (-Seat / 2);
 		State.BaseAngleDeg = 180.f + static_cast<float>(Slot) * 18.f;
 		State.RingRadiusCm = 1180.f + static_cast<float>(Seat % 4) * 135.f; // 11.8m .. 15.85m
+		State.ClaimSlideSign = (Seat % 2 == 0) ? 1.f : -1.f;
 		State.bSlotInit = true;
 	}
 
@@ -949,15 +1246,182 @@ void RunClient(ACalyxController* Controller, float Elapsed, float Dt)
 	}
 	State.bWasAiming = Me->bAiming;
 
-	// If boss is dead, release combat inputs and hold cleanly so every client records death.
+	// Post-kill phase: walk/spread via real WASD+Shift to reachable visible near-side loot spots,
+	// tap real F to claim salvage (retrying with slight alternate approach if needed), and wait for
+	// owner-replicated Salvage + cleared wreck right before stepping out of the way.
 	if (Bull->IsDead())
 	{
 		if (State.DeathObservedAt < 0.f)
 		{
 			State.DeathObservedAt = Elapsed;
+			State.ClaimStallAnchor = Me->GetActorLocation();
+			State.ClaimStallAnchorAt = Elapsed;
+			State.NextClaimTapAt = Elapsed + 0.35f + static_cast<float>(Seat % 5) * 0.04f;
 		}
-		EnterPhase(World, Me, State, EBullPilotPhase::VictoryHold, Elapsed);
-		ReleaseAllKeys(Controller, State);
+
+		// Always release combat attack/aim inputs once boss is dead.
+		if (State.bHoldingDraw)
+		{
+			HoldKey(Controller, State, EKeys::LeftMouseButton, false);
+			State.bHoldingDraw = false;
+		}
+		HoldKey(Controller, State, EKeys::RightMouseButton, false);
+
+		const FVector ArenaCenter = Bull->ArenaCenterLocation();
+		const FVector MyPos = Me->GetActorLocation();
+		const FVector BullPos = Bull->GetActorLocation();
+		const FVector CorpseAim = BullPos + FVector(0.f, 0.f, 60.f);
+		const float DistToBull = FVector::Dist2D(MyPos, BullPos);
+		const UHuntPlayerComponent* Comp = Me->Hunt.Get();
+
+		const bool bHasGain = Comp && (Comp->Salvage > State.InitialSalvage);
+		const bool bStillHasRight = Comp && Comp->HasUnclaimedSalvage(Bull);
+		if (bHasGain && State.SalvageGainFirstAt < 0.f)
+		{
+			State.SalvageGainFirstAt = Elapsed;
+		}
+		const bool bClaimConfirmed = bHasGain && (!bStillHasRight || (Elapsed - State.SalvageGainFirstAt) >= 0.40f);
+
+		if (bClaimConfirmed)
+		{
+			if (!State.bClaimed)
+			{
+				State.bClaimed = true;
+				State.ClaimObservedAt = Elapsed;
+				EmitAction(
+					World,
+					Me,
+					EBullPilotPhase::ClaimedHold,
+					TEXT("claim_ok"),
+					*FString::Printf(TEXT("salvage=%d_attempts=%d"), Comp ? Comp->Salvage : 0, State.ClaimAttempts));
+			}
+			EnterPhase(World, Me, State, EBullPilotPhase::ClaimedHold, Elapsed);
+
+			// Step back gently to an outer standoff ring for ~1.1s so latecomers have room, then hold still.
+			const float HoldElapsed = Elapsed - State.PhaseEnteredAt;
+			if (HoldElapsed < 1.15f && DistToBull < 560.f)
+			{
+				FVector OutDir = (MyPos - BullPos).GetSafeNormal2D();
+				if (OutDir.IsNearlyZero())
+				{
+					const float A = FMath::DegreesToRadians(State.BaseAngleDeg);
+					OutDir = FVector(FMath::Cos(A), FMath::Sin(A), 0.f);
+				}
+				const FVector StandOff = ClampToCombatFloor(BullPos + OutDir * 580.f, ArenaCenter);
+				FVector ToStandOff = StandOff - MyPos;
+				ToStandOff.Z = 0.f;
+				FVector MoveDir = (ToStandOff.Size() > 55.f) ? ToStandOff.GetSafeNormal2D() : FVector::ZeroVector;
+				MoveDir += ComputeSeparationVector(World, Me, 120.f) * 0.55f;
+
+				float DummyYaw = 0.f, DummyPitch = 0.f;
+				AimAtPoint(Controller, Me, CorpseAim, SafeDt, DummyYaw, DummyPitch);
+				HoldKey(Controller, State, EKeys::LeftShift, false);
+				SteerWithWASD(Controller, State, MoveDir);
+			}
+			else
+			{
+				ReleaseAllKeys(Controller, State);
+			}
+			return;
+		}
+
+		EnterPhase(World, Me, State, EBullPilotPhase::ClaimSalvage, Elapsed);
+
+		// Wait calmly if downed or actively channeling a teammate revive (do not tap F to cancel rescue).
+		if (Comp && (Comp->IsDefeated() || Comp->IsRescuing()))
+		{
+			ReleaseAllKeys(Controller, State);
+			return;
+		}
+
+		if (!State.bClaimGoalValid || FVector::DistSquared2D(BullPos, State.ClaimGoalBullPos) > 400.f)
+		{
+			const float TightenCm = FMath::Min(static_cast<float>(State.ClaimAttempts) * 24.f, 72.f);
+			State.ClaimGoalPos = ResolveBullClaimGoal(World, Me, Bull, Seat, State.ClaimRetryAngleDeg, TightenCm);
+			State.ClaimGoalBullPos = BullPos;
+			State.bClaimGoalValid = true;
+		}
+
+		FVector ToGoal = State.ClaimGoalPos - MyPos;
+		ToGoal.Z = 0.f;
+		const float GoalErr = ToGoal.Size();
+
+		// Lightweight rim-stall monitor: if blocked while approaching, slide inward/perpendicular briefly.
+		if (GoalErr > 90.f && (Elapsed - State.ClaimStallAnchorAt) >= 0.55f)
+		{
+			const float MovedCm = FVector::Dist2D(MyPos, State.ClaimStallAnchor);
+			if (MovedCm < 25.f && Elapsed >= State.ClaimSlideUntil)
+			{
+				const FVector ToCenter = (ArenaCenter - MyPos).GetSafeNormal2D();
+				const FVector Toward = ToGoal / GoalErr;
+				const FVector Perp(-Toward.Y * State.ClaimSlideSign, Toward.X * State.ClaimSlideSign, 0.f);
+				State.ClaimSlideDir = (Perp * 0.75f + ToCenter * 0.55f).GetSafeNormal2D();
+				State.ClaimSlideUntil = Elapsed + 0.45f;
+				State.ClaimSlideSign = -State.ClaimSlideSign;
+				State.ClaimRetryAngleDeg = FMath::Clamp(State.ClaimRetryAngleDeg + State.ClaimSlideSign * 26.f, -120.f, 120.f);
+				State.bClaimGoalValid = false;
+				EmitAction(World, Me, State.Phase, TEXT("claim_detour"), TEXT("stall_slide"));
+			}
+			State.ClaimStallAnchor = MyPos;
+			State.ClaimStallAnchorAt = Elapsed;
+		}
+
+		FVector WishMoveDir = FVector::ZeroVector;
+		bool bWantSprint = false;
+		if (Elapsed < State.ClaimSlideUntil)
+		{
+			WishMoveDir = State.ClaimSlideDir;
+			bWantSprint = true;
+		}
+		else
+		{
+			if (GoalErr > 55.f)
+			{
+				WishMoveDir = ToGoal / GoalErr;
+			}
+			const float SepWeight = (DistToBull <= 360.f) ? 0.35f : 0.70f;
+			WishMoveDir += ComputeSeparationVector(World, Me, 105.f) * SepWeight;
+			bWantSprint = (GoalErr > 220.f) && (DistToBull > 420.f);
+		}
+
+		float DummyYaw = 0.f, DummyPitch = 0.f;
+		AimAtPoint(Controller, Me, CorpseAim, SafeDt, DummyYaw, DummyPitch);
+
+		// Tap real F once inside legal claim radius + LOS (or once client CanSalvage prompt is active).
+		const float SinceDeath = Elapsed - State.DeathObservedAt;
+		const bool bInClaimRangeAndLOS = (Comp && Comp->CanSalvage(Bull))
+			|| (DistToBull <= (ABellowBull::LootClaimRadius - 35.f)
+				&& FMath::Abs(MyPos.Z - BullPos.Z) <= (ABellowBull::MaxLootClaimDeltaZCm - 20.f)
+				&& Bull->HasClaimLineOfSight(Me));
+		if (SinceDeath >= 0.35f
+			&& bInClaimRangeAndLOS
+			&& Me->CanAct()
+			&& !Me->IsDodging()
+			&& Elapsed >= State.NextClaimTapAt)
+		{
+			TapKey(Controller, State, EKeys::F);
+			++State.ClaimAttempts;
+			EmitAction(World, Me, State.Phase, TEXT("tap_F"), TEXT("claim"));
+			State.NextClaimTapAt = Elapsed + 0.65f + static_cast<float>(Seat % 4) * 0.04f;
+
+			// If prior F tap(s) did not complete (e.g. packet loss or marginal edge), shift to a fresh visible spot.
+			if (State.ClaimAttempts >= 2)
+			{
+				const float Sign = (State.ClaimAttempts % 2 == 1) ? 1.f : -1.f;
+				const int32 Step = FMath::Min(3, State.ClaimAttempts / 2);
+				State.ClaimRetryAngleDeg = FMath::Clamp(Sign * 28.f * static_cast<float>(Step), -110.f, 110.f);
+				State.bClaimGoalValid = false;
+				EmitAction(
+					World,
+					Me,
+					State.Phase,
+					TEXT("retry_claim_spot"),
+					*FString::Printf(TEXT("attempt_%d_d%.0f"), State.ClaimAttempts, DistToBull));
+			}
+		}
+
+		HoldKey(Controller, State, EKeys::LeftShift, bWantSprint);
+		SteerWithWASD(Controller, State, WishMoveDir);
 		return;
 	}
 

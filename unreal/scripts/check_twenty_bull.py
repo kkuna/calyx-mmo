@@ -31,6 +31,8 @@ HP_PER_EXTRA_PLAYER = 750
 HP_PER_GROUP_PLAYER = 150
 VALVE_HP_RATIO = 0.22
 VALVE_MIN_HP = 260
+LOOT_CLAIM_RADIUS_CM = 520.0
+ELIGIBLE_PART_MASK = 0x03
 MAX_RAW_PLAYER_HIT = 120  # Real max single raw damage is <= 80 (empowered slam) / 46 (bow).
 
 BAD_LOG_PATTERNS = (
@@ -47,6 +49,12 @@ def scale_max_hp(players: int) -> int:
 
 def scale_valve_hp(max_hp: int) -> int:
     return max(VALVE_MIN_HP, int(round(max_hp * VALVE_HP_RATIO)))
+
+
+def expected_salvage_units(broken_mask: int) -> int:
+    """Mirrors FCalHuntLedger::ComputeSalvageUnits: 1 base + 1 per broken valve bit (0x01, 0x02)."""
+    masked = int(broken_mask) & ELIGIBLE_PART_MASK
+    return 1 + (1 if (masked & 0x01) else 0) + (1 if (masked & 0x02) else 0)
 
 
 def expected_seats(players: int) -> list[str]:
@@ -693,6 +701,287 @@ def verify_run(
         "; ".join(wp_failures[:5])
         if wp_failures
         else f"all {players} seats swapped to bow, agree={rnd(wp_agree_pct, 2)}%",
+    )
+
+    # 8b. Authoritative server salvage claims (exactly once per participant with exact amount)
+    kill_broken_raw = first_kill.get("broken", 0) if first_kill else 0
+    want_parts = (int(kill_broken_raw) & ELIGIBLE_PART_MASK) if isinstance(kill_broken_raw, int) else 0
+    want_gain = expected_salvage_units(want_parts)
+    want_total_salvage = players * want_gain
+
+    salvage_events = [
+        e for e in server_raw["lines"]
+        if e.get("ev") == "salvage"
+        and e.get("kind") == "bellow_bull"
+        and (reset_after_kill is None or e["wall"] < reset_after_kill["wall"])
+    ]
+    claim_events = [
+        e for e in server_raw["lines"]
+        if e.get("ev") == "claim"
+        and e.get("kind") == "bellow_bull"
+        and (reset_after_kill is None or e["wall"] < reset_after_kill["wall"])
+    ]
+
+    salvage_count_by_seat: dict[str, int] = {s: 0 for s in want_seats}
+    salvage_gain_by_seat: dict[str, int] = {s: 0 for s in want_seats}
+    salvage_total_by_seat: dict[str, int] = {s: 0 for s in want_seats}
+    salvage_wall_by_seat: dict[str, float] = {}
+    unknown_salvage_tags: list[str] = []
+    premature_salvage: list[dict] = []
+    salvage_amount_mismatches: list[dict] = []
+    claim_delays_s: list[float] = []
+
+    for ev in salvage_events:
+        wall = ev.get("wall")
+        if first_kill is None or not isinstance(wall, (int, float)) or wall < first_kill["wall"] - 0.005:
+            premature_salvage.append({"who": ev.get("who"), "t": ev.get("t")})
+        seat = bull_tag_to_seat(ev.get("who"))
+        if seat not in salvage_count_by_seat:
+            unknown_salvage_tags.append(str(ev.get("who")))
+            continue
+        salvage_count_by_seat[seat] += 1
+        gain = ev.get("gain")
+        total = ev.get("total")
+        parts = ev.get("parts")
+        if isinstance(gain, int):
+            salvage_gain_by_seat[seat] += gain
+        if isinstance(total, int):
+            salvage_total_by_seat[seat] = total
+        if seat not in salvage_wall_by_seat and isinstance(wall, (int, float)):
+            salvage_wall_by_seat[seat] = wall
+            if first_kill is not None:
+                claim_delays_s.append(wall - first_kill["wall"])
+        if parts != want_parts or gain != want_gain or total != want_gain:
+            salvage_amount_mismatches.append({
+                "seat": seat,
+                "parts": parts,
+                "gain": gain,
+                "total": total,
+                "expectedParts": want_parts,
+                "expectedGain": want_gain,
+            })
+
+    claim_count_by_seat: dict[str, int] = {s: 0 for s in want_seats}
+    unknown_claim_tags: list[str] = []
+    premature_claims: list[dict] = []
+    claim_meta_mismatches: list[dict] = []
+    for ev in claim_events:
+        wall = ev.get("wall")
+        if first_kill is None or not isinstance(wall, (int, float)) or wall < first_kill["wall"] - 0.005:
+            premature_claims.append({"who": ev.get("who"), "t": ev.get("t")})
+        seat = bull_tag_to_seat(ev.get("who"))
+        if seat not in claim_count_by_seat:
+            unknown_claim_tags.append(str(ev.get("who")))
+            continue
+        claim_count_by_seat[seat] += 1
+        if (kill_epoch is not None and ev.get("epoch") != kill_epoch) or ev.get("broken") != want_parts:
+            claim_meta_mismatches.append({
+                "seat": seat,
+                "epoch": ev.get("epoch"),
+                "expectedEpoch": kill_epoch,
+                "broken": ev.get("broken"),
+                "expectedBroken": want_parts,
+            })
+
+    missing_salvage_seats = [s for s in want_seats if salvage_count_by_seat[s] == 0]
+    duplicate_salvage_seats = [s for s in want_seats if salvage_count_by_seat[s] > 1]
+    missing_claim_seats = [s for s in want_seats if claim_count_by_seat[s] == 0]
+    duplicate_claim_seats = [s for s in want_seats if claim_count_by_seat[s] > 1]
+    total_salvage_granted = sum(salvage_gain_by_seat.values())
+    total_salvage_reported = sum(salvage_total_by_seat.values())
+
+    # Cross-check server bull_tally salvage map (when present) and post-kill yard containment.
+    server_tally_salvage_errors: list[str] = []
+    salvage_tallies = [te for te in tally_events if isinstance(te.get("salvage"), dict)]
+    if salvage_tallies:
+        best_salvage_tally = max(
+            salvage_tallies,
+            key=lambda te: (te.get("claimed") or 0, te.get("totalSalvage") or 0),
+        )
+        t_salvage = best_salvage_tally.get("salvage") or {}
+        if best_salvage_tally.get("claimed") != players:
+            server_tally_salvage_errors.append(
+                f"bull_tally claimed={best_salvage_tally.get('claimed')}!={players}"
+            )
+        if best_salvage_tally.get("totalSalvage") != want_total_salvage:
+            server_tally_salvage_errors.append(
+                f"bull_tally totalSalvage={best_salvage_tally.get('totalSalvage')}!={want_total_salvage}"
+            )
+        bad_tally_seats = [s for s in want_seats if t_salvage.get(s) != want_gain]
+        if bad_tally_seats:
+            server_tally_salvage_errors.append(f"bull_tally bad salvage for {bad_tally_seats[:5]}")
+
+    post_kill_out_of_yard = 0
+    if first_kill is not None:
+        for s in s_bull_samples:
+            if s["wall"] < first_kill["wall"]:
+                continue
+            pts = [p["p"] for p in (s.get("players") or {}).values() if isinstance(p.get("p"), list)]
+            if any(not is_in_foundry_yard(pt) for pt in pts):
+                post_kill_out_of_yard += 1
+
+    metrics["salvage_claims"] = {
+        "expected_parts_mask": want_parts,
+        "expected_gain_per_player": want_gain,
+        "expected_total_salvage": want_total_salvage,
+        "server_salvage_events": len(salvage_events),
+        "server_claim_events": len(claim_events),
+        "unique_claimers": sum(1 for s in want_seats if salvage_count_by_seat[s] > 0),
+        "total_salvage_granted": total_salvage_granted,
+        "total_salvage_reported": total_salvage_reported,
+        "missing_seats": missing_salvage_seats,
+        "duplicate_seats": duplicate_salvage_seats,
+        "missing_claim_events": missing_claim_seats,
+        "duplicate_claim_events": duplicate_claim_seats,
+        "premature_events": premature_salvage + premature_claims,
+        "unknown_tags": unknown_salvage_tags + unknown_claim_tags,
+        "amount_mismatches": salvage_amount_mismatches,
+        "claim_meta_mismatches": claim_meta_mismatches,
+        "tally_errors": server_tally_salvage_errors,
+        "post_kill_out_of_yard_samples": post_kill_out_of_yard,
+        "gain_by_seat": salvage_gain_by_seat,
+        "total_by_seat": salvage_total_by_seat,
+        "claim_time_after_kill_s": {
+            "first": rnd(min(claim_delays_s), 2) if claim_delays_s else None,
+            "median": rnd(pct(claim_delays_s, 0.5), 2) if claim_delays_s else None,
+            "max": rnd(max(claim_delays_s), 2) if claim_delays_s else None,
+        },
+    }
+
+    server_salvage_ok = (
+        first_kill is not None
+        and len(salvage_events) == players
+        and len(claim_events) == players
+        and not missing_salvage_seats
+        and not duplicate_salvage_seats
+        and not missing_claim_seats
+        and not duplicate_claim_seats
+        and not premature_salvage
+        and not premature_claims
+        and not unknown_salvage_tags
+        and not unknown_claim_tags
+        and not salvage_amount_mismatches
+        and not claim_meta_mismatches
+        and total_salvage_granted == want_total_salvage
+        and total_salvage_reported == want_total_salvage
+        and not server_tally_salvage_errors
+        and post_kill_out_of_yard == 0
+    )
+    salvage_issues = []
+    if missing_salvage_seats:
+        salvage_issues.append(f"missing={missing_salvage_seats[:5]}")
+    if duplicate_salvage_seats:
+        salvage_issues.append(f"duplicate={duplicate_salvage_seats[:5]}")
+    if missing_claim_seats or duplicate_claim_seats:
+        salvage_issues.append(
+            f"claimEvs={len(claim_events)}/{players}(miss={len(missing_claim_seats)},dup={len(duplicate_claim_seats)})"
+        )
+    if premature_salvage or premature_claims:
+        salvage_issues.append(f"premature={len(premature_salvage) + len(premature_claims)}")
+    if unknown_salvage_tags or unknown_claim_tags:
+        salvage_issues.append(f"unknownTags={(unknown_salvage_tags + unknown_claim_tags)[:3]}")
+    if salvage_amount_mismatches:
+        salvage_issues.append(f"amountMismatch={salvage_amount_mismatches[:2]}")
+    if claim_meta_mismatches:
+        salvage_issues.append(f"claimMetaMismatch={claim_meta_mismatches[:2]}")
+    if server_tally_salvage_errors:
+        salvage_issues.append(f"tally={server_tally_salvage_errors[:2]}")
+    if post_kill_out_of_yard:
+        salvage_issues.append(f"outOfYard={post_kill_out_of_yard}")
+
+    record(
+        "server_salvage_claims",
+        server_salvage_ok,
+        (
+            f"salvageEvents={len(salvage_events)}/{players}, claimEvents={len(claim_events)}/{players}, "
+            f"each={want_gain} (parts=0x{want_parts:02x}), total={total_salvage_granted}/{want_total_salvage}, "
+            f"postKillClaim={rnd(min(claim_delays_s), 2)}..{rnd(max(claim_delays_s), 2)}s "
+            f"(med={rnd(pct(claim_delays_s, 0.5), 2)}s)"
+        )
+        if server_salvage_ok
+        else (
+            f"salvageEvents={len(salvage_events)}/{players}, claimEvents={len(claim_events)}/{players}, "
+            f"total={total_salvage_granted}/{want_total_salvage}"
+            + (f", {', '.join(salvage_issues)}" if salvage_issues else "")
+        ),
+    )
+
+    # 8c. Owner-replicated salvage and cleared wreck rights across all N clients (via real F taps)
+    client_salvage_failures: list[str] = []
+    client_final_salvage: dict[str, int] = {}
+    client_f_taps_by_seat: dict[str, int] = {}
+    salvage_rep_lags_ms: list[float] = []
+
+    for c in clients:
+        seat = c["me"] or f"client{c['idx']}"
+        f_taps = [
+            e for e in c["lines"]
+            if e.get("ev") == "hunt_action"
+            and e.get("action") == "tap_F"
+            and e.get("detail") == "claim"
+        ]
+        client_f_taps_by_seat[seat] = len(f_taps)
+        salv_samples = [s for s in c["samples"] if isinstance(s.get("mySalvage"), int)]
+        if not f_taps:
+            client_salvage_failures.append(f"{seat}(no_tap_F)")
+        if not salv_samples:
+            client_salvage_failures.append(f"{seat}(no_mySalvage_samples)")
+            client_final_salvage[seat] = 0
+            continue
+
+        vals = [s["mySalvage"] for s in salv_samples]
+        mono_inc = all(b >= a for a, b in zip(vals, vals[1:]))
+        final_salv = vals[-1]
+        max_salv = max(vals)
+        final_right = salv_samples[-1].get("myRight")
+        client_final_salvage[seat] = final_salv
+
+        first_claimed_sample = next((s for s in salv_samples if s["mySalvage"] == want_gain), None)
+        s_wall = salvage_wall_by_seat.get(seat)
+        rep_lag_ms = (
+            (first_claimed_sample["wall"] - s_wall) * 1000.0
+            if (first_claimed_sample is not None and s_wall is not None)
+            else None
+        )
+        if rep_lag_ms is not None:
+            salvage_rep_lags_ms.append(rep_lag_ms)
+
+        lag_ok = rep_lag_ms is not None and -250.0 <= rep_lag_ms <= 2500.0
+        if not mono_inc or max_salv != want_gain or final_salv != want_gain or final_right != 0 or not lag_ok:
+            client_salvage_failures.append(
+                f"{seat}(mono={mono_inc},final={final_salv}/{want_gain},max={max_salv},"
+                f"right={final_right},lag={rnd(rep_lag_ms, 0)}ms)"
+            )
+
+    client_salvage_sum = sum(client_final_salvage.values())
+    clients_replicated = sum(1 for s in want_seats if client_final_salvage.get(s) == want_gain)
+    clients_tapped_f = sum(1 for s in want_seats if client_f_taps_by_seat.get(s, 0) >= 1)
+    metrics["client_salvage_replication"] = {
+        "clients_replicated": clients_replicated,
+        "clients_tapped_f": clients_tapped_f,
+        "expected_total_salvage": want_total_salvage,
+        "total_client_salvage_sum": client_salvage_sum,
+        "salvage_by_client": client_final_salvage,
+        "f_taps_by_client": client_f_taps_by_seat,
+        "replication_lag_ms_median": rnd(pct(salvage_rep_lags_ms, 0.5), 1),
+        "replication_lag_ms_max": rnd(max(salvage_rep_lags_ms) if salvage_rep_lags_ms else None, 1),
+        "failures": client_salvage_failures,
+    }
+    record(
+        "client_salvage_replication",
+        first_kill is not None
+        and not client_salvage_failures
+        and clients_replicated == players
+        and clients_tapped_f == players
+        and client_salvage_sum == want_total_salvage,
+        "; ".join(client_salvage_failures[:5])
+        if client_salvage_failures
+        else (
+            f"all {players} clients tapped F and replicated salvage={want_gain} "
+            f"(sum={client_salvage_sum}/{want_total_salvage}, rightsCleared=True, "
+            f"lagMed={rnd(pct(salvage_rep_lags_ms, 0.5), 1)}ms, "
+            f"lagMax={rnd(max(salvage_rep_lags_ms) if salvage_rep_lags_ms else None, 1)}ms)"
+        ),
     )
 
     # 9. Server tick interval, active work time, and network traffic metrics

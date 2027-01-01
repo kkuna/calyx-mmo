@@ -94,7 +94,9 @@ The multiplayer hunt can group headless clients into separate worlds in one proc
 
 One headless editor server runs the encounter. One other process hosts 20 separate client worlds with 20 gameplay connections. Each client uses a different player and sends its own inputs. The server and clients stay on loopback. The packet simulation adds 60 ms per direction and 1% loss in the example above.
 
-In the first Foundry run, all 20 clients saw the group. Each player landed at least 11 hits. The Bull scaled to 18,050 HP, lost both valves and died after 276 hits. The server averaged 59.79 ticks per second across 823 intervals. The 99th percentile interval was 18.1 ms. During the measured 14.8 seconds the Unreal network driver sent an average of 248 KiB/s and received 46 KiB/s across all clients. This uses changes in byte counters after joining, before any provider overhead. This short run checks replication, scaling and combat. The three-player check separately verifies salvage and rescue. To assess a hosted release, repeat with a packaged dedicated server, a weaker second PC, normal client rendering, a real network and a long session.
+In `redrock-group20-claim-a`, 20 simulated players landed 276 hits on one 18,050 HP Bull, broke both valves and won. Each player interacted with the wreck and received three salvage. The server recorded exactly 20 claims. The typical delay from grant to client display was 91 ms and the slowest was 110 ms. All 14 checks passed.
+
+The server averaged 59.81 ticks per second across 864 intervals. The 99th percentile interval was 18.7 ms. Across 15.46 seconds after joining, Unreal counted 237 KiB/s outbound and 39 KiB/s inbound on average, before provider overhead. This short local test uses guest characters. Repeat with a packaged dedicated server, a weaker second PC, normal client rendering, a real network and a long session before relying on these numbers for hosting.
 
 Each run writes a summary, per-process telemetry, logs and memory samples under `results/`. Renderer cost, travel across the internet and sustained server capacity remain separate measurements.
 
