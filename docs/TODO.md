@@ -53,7 +53,7 @@ Settled on 1 January 2027, all as recommended.
 
 ## In progress
 
-Two helpers are working: planting the Reach, on its last checks, and parallel Unreal runs. Each line below is marked **(now)** further down.
+One helper is working: parallel Unreal runs. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. Bull valve commissions, choose-after-you-see retuning and the temper rule are done and committed. Save format 6
 2. **World stage 2:** done and committed
@@ -198,7 +198,14 @@ Two helpers are working: planting the Reach, on its last checks, and parallel Un
 - [x] World stage 2: the whole 1.4 km valley is rough walkable ground, with roads, river, lake, passes and plain shapes for landmarks ([how it works](../unreal/design/valley.md)). Every road walked (16 of 16), navigation 35 of 35, 20 players on a headless server at 60 updates a second. No slowdown at Sunreach or the western road. Walking times came within four seconds of the plan, so 1.4 km stays
 - [ ] Valley follow-ups:
   - [ ] Painted map for the whole valley. Today it covers only the first region and hides players beyond it
-  - [ ] **(now)** Plant the whole Emerald Reach: grass, flowers, brush and trees by slope, water, shade and distance to a road, with the ground colour blended under them. Machines already stand out there on bare ground. Limits: no new view slower than Sunreach, no existing view more than 0.3 ms slower, level start at most a second longer. Also find out why the steep northern banks look almost black
+  - [x] The whole Emerald Reach is planted from rules in code ([how it works](../unreal/design/planting.md)): woods in clumps with glades, reeds by the water, scree on steep banks, old plough rows at Sower Fields. 844 oaks, 2,450 pines, 1,448 bushes, 664,628 grass plants streamed round the camera. A headless server creates none of it. Rules 165 of 165, navigation 35 of 35, 16 roads
+  - [x] The steep banks looked almost black because ground colours were converted to light twice, so rock reflected 2% instead of 12%. Corrected for the Reach
+  - [x] Unreal was ignoring our lighter versions of all 33 plant models and halving the full ones. Repaired, and trees have a fourth, lighter version from 140 m. The hill view went from 12.3 to 10.8 ms (another game was open for both readings)
+  - [ ] Frame times on a quiet PC. With another game open, the new views were no slower than town, but the western road averaged 0.8 to 0.9 ms slower and the 0.3 ms limit for older views could not be judged. Measure the western road first
+  - [ ] The same double colour conversion is still in the ground of Redrock, Frostveil and the Crater (`M_ValleyGround`, `M_ScanValley`). Fix it, and remove the Reach's compensation, when those regions are planted
+  - [ ] Grass looks silvery against the low sun and its clumps are darker than the turf; one soft change of ground tone shows where the first region ends; the waterfall is a flat white sheet
+  - [ ] The 20-player check needs more time for the Scrap-Hound's new health; a 48-second run ends before it dies
+  - [ ] Landmarks are still plain blocks and now stand out more than anything else. Start with the Broken Overpass and the Aqueduct Gate, then the waterfall
   - [ ] The skyline east of town is emptier without the painted cliff, and the stones on the hill by the aqueduct look evenly scattered
   - [ ] Two long, empty stretches to shorten or give a stop: the High road above the overpass (1:20) and the Ash stair (1:28)
   - [ ] Spread 20 players across the regions, and test a packaged server. Server memory rose from about 1.6 GB to 2.0 GB
