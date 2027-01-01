@@ -23,6 +23,7 @@ const hud = mountHud(document.querySelector<HTMLElement>('#hud')!, {
   reset: () => game?.reset(),
   fit: (crown, guards) => game?.fit(crown, guards),
   turn: direction => game?.turn(direction),
+  inspect: view => game?.inspect(view),
   closeFitting: keep => game?.closeFitting(keep),
   configure(patch) {
     const previousQuality = settings.quality

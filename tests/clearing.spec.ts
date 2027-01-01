@@ -2,7 +2,7 @@ import { readdirSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
 import type { MovementState } from '@calyx/shared'
 import { BEACONS, REEDBINDER_SITE } from '@calyx/shared/arena'
-import type { Outfit } from '../apps/client/src/engine/fitting'
+import type { FittingView, Outfit } from '../apps/client/src/engine/fitting'
 
 declare global {
   interface Window {
@@ -17,12 +17,25 @@ declare global {
       outfit: Outfit
       preview: Outfit | null
       facing: number
+      fittingView: FittingView
+      fov: number
     }
   }
 }
 
 const snapshot = (page: Page) => page.evaluate(() => window.calyxSnapshot())
 const settings = (page: Page) => page.getByRole('button', { name: 'Open settings' })
+
+async function checkLens(page: Page, name: FittingView) {
+  await expect.poll(() => page.evaluate(async name => {
+    const a = window.calyxSnapshot()
+    if (a.fittingView !== name || !a.preview || a.visibility < 0.99) return false
+    if (name === 'outfit' ? a.fov < 50 : name === 'face' ? a.fov > 17 : a.fov < 18 || a.fov > 26) return false
+    for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame)
+    const b = window.calyxSnapshot()
+    return Math.abs(a.fov - b.fov) < 0.01 && Math.abs(a.facing - b.facing) < 0.002
+  }, name), { intervals: [100, 150, 250] }).toBe(true)
+}
 
 // Turn through the same input path used to walk the trail. Leave the character facing
 // the direction of the last stride so the two views also exercise a stationary orbit.
@@ -115,8 +128,10 @@ test('follow the creek, climb the steps and awaken the ring', async ({ page }, i
 
 test('follow the eastern path into the workshop and return to the overlook', async ({ page }, info) => {
   const model = page.waitForResponse(r => r.url().endsWith('/models/waystation.glb'))
+  const head = page.waitForResponse(r => r.url().endsWith('/models/seeker-head.glb'))
   const errors = await load(page)
   expect((await model).ok()).toBe(true)
+  expect((await head).ok()).toBe(true)
   const initial = await snapshot(page)
   await page.keyboard.press('Enter')
   await page.waitForFunction(() => document.pointerLockElement === document.getElementById('game'))
@@ -143,11 +158,22 @@ test('follow the eastern path into the workshop and return to the overlook', asy
   await page.waitForFunction(() => !document.pointerLockElement && !window.calyxSnapshot().active)
   const crown = fitting.getByRole('switch', { name: /Reed crown/i })
   const guards = fitting.getByRole('switch', { name: /Spool guards/i })
+  const full = fitting.getByRole('button', { name: 'View full outfit' })
+  const face = fitting.getByRole('button', { name: 'View face and crown' })
+  const arms = fitting.getByRole('button', { name: 'View forearms and guards' })
   await expect(crown).toBeFocused()
   await expect(guards).not.toBeChecked()
+  await expect(full).toHaveAttribute('aria-pressed', 'true')
+  await page.keyboard.press('v')
+  await expect(face).toHaveAttribute('aria-pressed', 'true')
+  await checkLens(page, 'face')
+  await page.screenshot({ path: info.outputPath('portrait.png') })
+  await expect(crown).toBeFocused()
   await page.keyboard.press('Space')
   await expect(crown).toBeChecked()
   await expect(guards).not.toBeChecked()
+  await checkLens(page, 'face')
+  await page.screenshot({ path: info.outputPath('crown.png') })
   const first = await snapshot(page)
   expect(first.preview).toEqual({ crown: true, guards: false })
   expect(first.outfit).toEqual({ crown: false, guards: false })
@@ -156,7 +182,11 @@ test('follow the eastern path into the workshop and return to the overlook', asy
   await guards.click()
   await expect(guards).toBeChecked()
   await expect(crown).toBeChecked()
-  await page.waitForFunction(() => window.calyxSnapshot().visibility > 0.99)
+  await arms.click()
+  await checkLens(page, 'guards')
+  await page.screenshot({ path: info.outputPath('guards.png') })
+  await full.click()
+  await checkLens(page, 'outfit')
   await page.screenshot({ path: info.outputPath('fitting.png') })
   await fitting.getByRole('button', { name: 'Wear', exact: true }).click()
   await expect(fitting).toBeHidden()
@@ -168,12 +198,16 @@ test('follow the eastern path into the workshop and return to the overlook', asy
   expect(worn.cameraYaw).toBe(platform.cameraYaw)
   await page.keyboard.press('c')
   await expect(crown).toBeChecked()
+  await expect(full).toHaveAttribute('aria-pressed', 'true')
+  await face.click()
+  await checkLens(page, 'face')
   await crown.click()
   await expect(crown).not.toBeChecked()
   await expect(guards).toBeChecked()
   await page.keyboard.press('Escape')
   await expect(fitting).toBeHidden()
   await page.waitForFunction(() => window.calyxSnapshot().active)
+  await page.waitForFunction(fov => Math.abs(window.calyxSnapshot().fov - fov) < 0.05, initial.fov)
   expect((await snapshot(page)).outfit).toEqual(worn.outfit)
   await walkTo(page, { x: 11.1, z: 6.1 })
   await expect(prompt).toBeHidden()
@@ -191,16 +225,18 @@ test('follow the eastern path into the workshop and return to the overlook', asy
   expect(errors).toEqual([])
 })
 
-test('a missing workshop shows a recoverable asset error', async ({ page }) => {
-  await page.route('**/models/waystation.glb', route => route.fulfill({ status: 503 }), { times: 1 })
-  await page.goto('/?inspect')
-  const dialog = page.getByRole('alertdialog')
-  await expect(dialog).toContainText('workshop model')
-  await expect(dialog).not.toContainText('WebGL')
-  await dialog.getByRole('button', { name: 'Reload', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Click to begin playing' })).toBeVisible()
-  await expect(dialog).toBeHidden()
-})
+for (const [file, label] of [['waystation', 'workshop model'], ['seeker-head', 'Seeker']]) {
+  test(`a missing ${label} shows a recoverable asset error`, async ({ page }) => {
+    await page.route(`**/models/${file}.glb`, route => route.fulfill({ status: 503 }), { times: 1 })
+    await page.goto('/?inspect')
+    const dialog = page.getByRole('alertdialog')
+    await expect(dialog).toContainText(label)
+    await expect(dialog).not.toContainText('WebGL')
+    await dialog.getByRole('button', { name: 'Reload', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Click to begin playing' })).toBeVisible()
+    await expect(dialog).toBeHidden()
+  })
+}
 
 test('walk, jog, sprint, jump, dodge, wake the first relay and release the mouse', async ({ page }, info) => {
   const errors = await load(page)
@@ -398,22 +434,36 @@ test('the first gesture enables local audio and the creek changes footsteps and 
   const samples = readdirSync(new URL('../apps/client/public/sfx/', import.meta.url))
     .filter(name => name.endsWith('.ogg'))
   await page.waitForFunction(count => window.audioProbe.decoded === count, samples.length, { timeout: 10_000 })
+  await page.keyboard.down('x')
   await page.keyboard.down('w')
+  await page.waitForFunction(() => window.calyxSnapshot().z < 11.5)
+  await page.keyboard.up('x')
+  await page.waitForFunction(() => window.calyxSnapshot().z < 2)
+  await page.keyboard.down('Shift')
   await page.waitForFunction(() => window.calyxSnapshot().z < -8, undefined, { timeout: 10_000 })
+  await page.keyboard.up('Shift')
   await page.keyboard.up('w')
   await page.waitForFunction(() => window.calyxSnapshot().speed < 0.03)
   expect((await snapshot(page)).y).toBeLessThan(-0.05)
   const played = await page.evaluate(() => window.audioProbe.played)
   expect(played).toContain('ambience_forest.ogg')
   expect(played).toContain('ambience_creek.ogg')
-  expect(played).toContain('impact_soft_1.ogg')
+  expect(played).toContain('relay_catch.ogg')
+  expect(played.some(name => name.startsWith('step_trail_'))).toBe(true)
   expect(played.some(name => name.startsWith('step_grass_'))).toBe(true)
   expect(played.some(name => name.startsWith('step_water_'))).toBe(true)
+  const boots = played.filter(name => name.startsWith('step_grass_'))
+  expect(new Set(boots.slice(0, 5)).size).toBe(5)
+  expect(boots.every((name, i) => name !== boots[i - 1])).toBe(true)
   await page.keyboard.press('e')
   await page.waitForFunction(() => !window.calyxSnapshot().grounded)
   await page.waitForFunction(() => window.calyxSnapshot().grounded)
   await page.waitForFunction(() => window.audioProbe.played.some(name => name.startsWith('land_water_')))
   await page.screenshot({ path: info.outputPath('creek.png') })
+  await walkTo(page, { x: -5.36, z: -6.5 })
+  await page.waitForFunction(() => window.audioProbe.played.includes('reedbinder_lift.ogg'))
+  await lookToward(page, Math.PI / 2)
+  expect(await page.evaluate(() => window.audioProbe.played.filter(name => name === 'reedbinder_lift.ogg'))).toHaveLength(1)
   await page.keyboard.press('Tab')
   await page.waitForFunction(() => window.audioProbe.context?.state === 'suspended')
   expect(errors).toEqual([])

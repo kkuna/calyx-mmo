@@ -1,14 +1,15 @@
 import {
   BEACONS, Movement, REEDBINDER_SITE, RelayTrail, SPAWN, STEP, buildArena, groundHeight, initPhysics,
+  trailDistance,
 } from '@calyx/shared'
 import { createReedbinder } from '../entities/Reedbinder'
-import { createSeeker, type SeekerPose } from '../entities/Seeker'
+import { createSeeker, loadSeekerHead, type SeekerPose } from '../entities/Seeker'
 import type { HudHandle, Settings } from '../ui'
 import { createWorld } from '../world'
 import { loadWaystation } from '../world/waystation'
 import { createAudio } from './audio'
 import { Controls } from './controls'
-import { Fitting } from './fitting'
+import { Fitting, type FittingView } from './fitting'
 import { bindInput } from './input'
 import { createTraversalFx } from './traversalFx'
 import { createView, type ViewPose } from './view'
@@ -29,12 +30,12 @@ export async function createGame(
 
   try {
     const arena = buildArena()
-    const loading = Promise.all([initPhysics(), loadWaystation(arena.layout.waystation)])
+    const loading = Promise.all([initPhysics(), loadWaystation(arena.layout.waystation), loadSeekerHead()])
     const spawn = { ...SPAWN, y: groundHeight(SPAWN.x, SPAWN.z) + 0.05 }
     const trail = new RelayTrail(BEACONS)
     const controls = new Controls()
     const fitting = new Fitting(arena.layout.waystation)
-    const [, workshop] = await loading
+    const [, workshop, head] = await loading
     const player = new Movement(arena, spawn)
     cleanup.push(() => player.dispose())
     const state = player.state
@@ -44,7 +45,7 @@ export async function createGame(
     const world = createWorld(view.scene, arena)
     cleanup.push(() => world.dispose())
     world.setQuality(settings.quality)
-    const hero = createSeeker(view.scene)
+    const hero = createSeeker(view.scene, head)
     cleanup.push(() => hero.dispose())
     const reedbinder = createReedbinder(view.scene, REEDBINDER_SITE)
     cleanup.push(() => reedbinder.dispose())
@@ -62,6 +63,11 @@ export async function createGame(
     let lastFrame = 0
     let frameId = 0
     let onStone = false
+
+    function resize() {
+      view.resize()
+      fitting.resize(canvas.clientWidth, canvas.clientHeight)
+    }
 
     function reset() {
       fitting.reset()
@@ -102,12 +108,11 @@ export async function createGame(
       camera.grounded = pose.grounded = state.grounded
       camera.roll = pose.roll = state.roll < 0 ? -1 :
         Math.max(previous.roll, 0) * (1 - t) + state.roll * t
-      camera.yaw = fitting.preview ? fitting.cameraYaw : controls.yaw
-      camera.pitch = fitting.preview ? -0.105 : controls.pitch
-      pose.visibility = view.update(camera, dt, elapsed)
       const turn = state.yaw - previous.yaw
-      pose.yaw = fitting.preview ? fitting.facing(dt) :
-        previous.yaw + Math.atan2(Math.sin(turn), Math.cos(turn)) * t
+      fitting.update(camera, controls.yaw, controls.pitch,
+        previous.yaw + Math.atan2(Math.sin(turn), Math.cos(turn)) * t, dt)
+      pose.visibility = view.update(camera, dt, elapsed)
+      pose.yaw = fitting.facing
       pose.verticalSpeed = state.verticalSpeed
       // Drop a short ray from the feet so the contact shadow lands on steps as well as grass.
       pose.groundY = pose.grounded ? pose.y :
@@ -115,7 +120,10 @@ export async function createGame(
       const footfall = hero.update(pose, dt)
       effects.update(dt, pose, onStone, footfall)
       if (footfall !== 0) {
-        audio.footstep(footfall, pose.speed, onStone, pose.y < arena.layout.waterLevel - 0.03)
+        const wet = pose.y < arena.layout.waterLevel - 0.03
+        // Only sample the path at a real foot plant. Blend across the worn grassy edge.
+        const path = wet || onStone ? 0 : Math.max(0, Math.min(1, 0.5 - trailDistance(pose.x, pose.z) * 1.6))
+        audio.footstep(footfall, pose.speed, onStone, wet, path)
       }
       reedbinder.update(elapsed, dt, pose.x, pose.z)
       world.update(elapsed, dt, trail.mask)
@@ -126,7 +134,7 @@ export async function createGame(
       hud.update({
         yaw: controls.yaw, targetBearing: trail.bearing, distance: Math.round(trail.distance),
         collected: trail.collected, target: trail.target, stamina: Math.floor(state.stamina),
-        nearLoom: fitting.available(state), fitting: fitting.preview,
+        nearLoom: fitting.available(state), fitting: fitting.preview, fittingView: fitting.view,
       })
     }
 
@@ -150,7 +158,7 @@ export async function createGame(
     }
 
     reset()
-    view.resize()
+    resize()
     updateScene(STEP)
     await view.warmup()
     view.render()
@@ -159,7 +167,7 @@ export async function createGame(
       audio.setActive(active && settings.audio)
       hud.update({ locked: active })
     }, () => {
-      if (!fitting.open(state)) return
+      if (!fitting.open(state, camera, (yaw, pitch) => view.canOrbit(camera, yaw, pitch))) return
       input.setEnabled(false)
       syncHud()
     })
@@ -176,7 +184,7 @@ export async function createGame(
     cleanup.push(() => input.dispose())
     const events = new AbortController()
     const { signal } = events
-    window.addEventListener('resize', () => view.resize(), { signal })
+    window.addEventListener('resize', resize, { signal })
     document.addEventListener('visibilitychange', () => { lastFrame = 0 }, { signal })
     // A GPU reset should keep the current run. Three restores its resources first,
     // then we warm the scene again before accepting an explicit resume gesture.
@@ -231,6 +239,7 @@ export async function createGame(
           camera: view.camera.position.toArray(), visibility: pose.visibility,
           visited: trail.mask, bearing: trail.bearing, distance: trail.distance,
           outfit: fitting.worn, preview: fitting.preview, facing: pose.yaw,
+          fittingView: fitting.view, fov: view.camera.fov,
         }),
       })
       cleanup.push(() => { Reflect.deleteProperty(window, 'calyxSnapshot') })
@@ -246,6 +255,10 @@ export async function createGame(
         syncHud()
       },
       turn: (direction: -1 | 1) => fitting.rotate(direction),
+      inspect(next: FittingView) {
+        fitting.inspect(next)
+        syncHud()
+      },
       closeFitting,
       reset() {
         reset()

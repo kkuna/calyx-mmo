@@ -19,7 +19,8 @@ import { ResolutionGovernor } from './resolutionGovernor';
 import { Sky } from './sky';
 import { SunRig } from './sunRig';
 
-export type { SphereCast, ViewPose } from './cameraRig';
+export { Glide } from './glide';
+export type { Lens, SphereCast, ViewPose } from './cameraRig';
 export type { ViewQuality } from './presets';
 export { SUN_DIRECTION } from './atmosphere';
 
@@ -28,6 +29,8 @@ export interface View {
   readonly camera: PerspectiveCamera;
   /** Moves camera, sky and shadows; returns hero visibility from 0 (hide) to 1. */
   update(pose: ViewPose, dt: number, timeSeconds: number): number;
+  /** Whether the camera can orbit from this pose to another angle without being pushed in. */
+  canOrbit(pose: ViewPose, yaw: number, pitch: number): boolean;
   render(): void;
   /** Compiles shaders and uploads all assets. Call after the world and hero are in the scene. */
   warmup(): Promise<void>;
@@ -148,6 +151,8 @@ export function createView(canvas: HTMLCanvasElement, cast: SphereCast, quality:
       sky.update(timeSeconds);
       return visibility;
     },
+
+    canOrbit: (pose, yaw, pitch) => rig.canOrbit(pose, yaw, pitch),
 
     render() {
       if (disposed) return;

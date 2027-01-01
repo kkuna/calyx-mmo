@@ -1,4 +1,5 @@
 import type { PerspectiveCamera } from 'three';
+import { Glide } from './glide';
 
 export type SphereCast = (
   x: number,
@@ -10,6 +11,18 @@ export type SphereCast = (
   maxDistance: number,
   radius: number,
 ) => number;
+
+/** A closer framing of the hero. The rig glides to it and back along its usual collision sweeps. */
+export interface Lens {
+  /** Height above the feet, in metres, at the middle of the frame. */
+  height: number;
+  /** Metres from the hero to the camera. */
+  distance: number;
+  /** Vertical field of view in degrees. */
+  fov: number;
+  /** Where the hero stands across the frame: -1 at the left edge, 1 at the right. */
+  x: number;
+}
 
 export interface ViewPose {
   /** Feet position in metres. */
@@ -25,6 +38,10 @@ export interface ViewPose {
   grounded: boolean;
   /** Dodge-roll progress from 0 to 1, or -1 when not rolling. */
   roll: number;
+  /** Leave out for the gameplay camera. */
+  lens?: Lens | null;
+  /** Arrive at this pose at once, as on a teleport. */
+  cut?: boolean;
 }
 
 /**
@@ -49,6 +66,7 @@ const MAX_PITCH = 1.4;
 const TELEPORT_DISTANCE = 4;
 
 const damp = (rate: number, dt: number): number => 1 - Math.exp(-rate * dt);
+const halfTan = (degrees: number): number => Math.tan((degrees * Math.PI) / 360);
 const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
 const smoothstep = (lo: number, hi: number, v: number): number => {
   const t = clamp((v - lo) / (hi - lo), 0, 1);
@@ -65,7 +83,8 @@ export class CameraRig {
   private y = 0;
   private z = 0;
   private shoulder = 1;
-  private boom = BOOM_LENGTH;
+  /** Share of the boom that is clear of geometry. */
+  private boom = 1;
   private clearTime = 1;
   private sprint = 0;
   private rollDip = 0;
@@ -76,6 +95,11 @@ export class CameraRig {
   private visibility = 1;
   private radius = 0.25;
   private aspectFov = BASE_FOV;
+  /** Departures from the gameplay framing. Zoom is the logarithm of the change in frame size. */
+  private readonly rise = new Glide();
+  private readonly side = new Glide();
+  private readonly reach = new Glide();
+  private readonly zoom = new Glide();
   private started = false;
 
   constructor(
@@ -97,14 +121,33 @@ export class CameraRig {
     this.applyFov();
   }
 
+  /** Whether the gameplay camera can orbit to another angle without geometry pushing it in on the way. */
+  canOrbit(pose: ViewPose, yaw: number, pitch: number): boolean {
+    const radius = this.radius + 0.1;
+    const y = pose.y + PIVOT_HEIGHT;
+    const clear = (x: number, z: number, dx: number, dy: number, dz: number, length: number): boolean =>
+      this.cast(x, y, z, dx, dy, dz, length, radius) > length - 1e-3;
+    const steps = Math.ceil(Math.abs(yaw - pose.yaw) / 0.07) + 1;
+    for (let i = 0; i <= steps; i++) {
+      const a = pose.yaw + ((yaw - pose.yaw) * i) / steps;
+      const b = pose.pitch + ((pitch - pose.pitch) * i) / steps;
+      const s = Math.sin(a), c = Math.cos(a), level = Math.cos(b);
+      if (!clear(pose.x, pose.z, c, 0, -s, SHOULDER_OFFSET)) return false;
+      const x = pose.x + c * SHOULDER_OFFSET, z = pose.z - s * SHOULDER_OFFSET;
+      if (!clear(x, z, s * level, -Math.sin(b), c * level, BOOM_LENGTH)) return false;
+    }
+    return true;
+  }
+
   /** Moves the camera and returns hero visibility from 0 to 1. */
   update(pose: ViewPose, frameDt: number): number {
     const dt = clamp(frameDt, 0, 0.1);
     const jump = Math.hypot(pose.x - this.x, pose.y - this.y, pose.z - this.z);
-    const snap = !this.started || jump > TELEPORT_DISTANCE;
+    const snap = !this.started || pose.cut === true || jump > TELEPORT_DISTANCE;
 
     this.follow(pose, dt, snap);
     this.animate(pose, dt, snap);
+    this.focus(pose.lens ?? null, dt, snap);
     this.place(pose, dt, snap);
     this.started = true;
     return this.visibility;
@@ -161,6 +204,23 @@ export class CameraRig {
     this.landingVelocity = (this.landingVelocity - omega * drive) * decay;
   }
 
+  private focus(lens: Lens | null, dt: number, snap: boolean): void {
+    let rise = 0, side = 0, reach = 0, zoom = 0;
+    if (lens) {
+      zoom = Math.log(halfTan(lens.fov) / halfTan(BASE_FOV));
+      rise = lens.height - PIVOT_HEIGHT;
+      // Step aside rather than turn, so the hero is seen square on wherever they stand in the frame.
+      const halfWidth = halfTan(this.aspectFov) * Math.exp(zoom) * this.camera.aspect * lens.distance;
+      side = -lens.x * halfWidth - SHOULDER_OFFSET;
+      reach = lens.distance - BOOM_LENGTH;
+    }
+    const step = snap ? Infinity : dt;
+    this.rise.to(rise, step);
+    this.side.to(side, step);
+    this.reach.to(reach, step);
+    this.zoom.to(zoom, step);
+  }
+
   private place(pose: ViewPose, dt: number, snap: boolean): void {
     const { camera, cast, radius } = this;
     const pitch = clamp(pose.pitch, -MAX_PITCH, MAX_PITCH);
@@ -170,11 +230,12 @@ export class CameraRig {
 
     // Sweep one: from inside the hero out to the shoulder pivot.
     const startY = pose.y + CAST_START_HEIGHT;
-    let armX = this.x + cosYaw * SHOULDER_OFFSET - pose.x;
-    const pivotHeight = PIVOT_HEIGHT + LOOK_UP_LIFT * smoothstep(-0.05, 0.6, pitch);
+    const shoulder = SHOULDER_OFFSET + this.side.value;
+    let armX = this.x + cosYaw * shoulder - pose.x;
+    const pivotHeight = PIVOT_HEIGHT + this.rise.value + LOOK_UP_LIFT * smoothstep(-0.05, 0.6, pitch);
     let armY = this.y + pivotHeight - this.rollDip + this.landing - startY;
-    let armZ = this.z - sinYaw * SHOULDER_OFFSET - pose.z;
-    const armLength = Math.hypot(armX, armY, armZ);
+    let armZ = this.z - sinYaw * shoulder - pose.z;
+    const armLength = Math.max(1e-4, Math.hypot(armX, armY, armZ));
     armX /= armLength;
     armY /= armLength;
     armZ /= armLength;
@@ -191,8 +252,9 @@ export class CameraRig {
     const backX = sinYaw * cosPitch;
     const backY = -Math.sin(pitch);
     const backZ = cosYaw * cosPitch;
-    const boomHit = cast(pivotX, pivotY, pivotZ, backX, backY, backZ, BOOM_LENGTH + SKIN, radius);
-    const boomLimit = clamp(boomHit - SKIN, 0, BOOM_LENGTH);
+    const length = BOOM_LENGTH + this.reach.value;
+    const boomHit = cast(pivotX, pivotY, pivotZ, backX, backY, backZ, length + SKIN, radius);
+    const boomLimit = clamp((boomHit - SKIN) / length, 0, 1);
     this.clearTime += dt;
     if (snap || boomLimit < this.boom) {
       this.boom = boomLimit;
@@ -203,9 +265,9 @@ export class CameraRig {
     }
 
     camera.position.set(
-      pivotX + backX * this.boom,
-      pivotY + backY * this.boom,
-      pivotZ + backZ * this.boom,
+      pivotX + backX * length * this.boom,
+      pivotY + backY * length * this.boom,
+      pivotZ + backZ * length * this.boom,
     );
     camera.rotation.set(pitch, pose.yaw, 0);
     this.applyFov();
@@ -224,7 +286,9 @@ export class CameraRig {
   }
 
   private applyFov(): void {
-    const fov = this.aspectFov + SPRINT_FOV * this.sprint;
+    const wide = this.aspectFov + SPRINT_FOV * this.sprint;
+    const zoom = this.zoom.value;
+    const fov = zoom === 0 ? wide : (Math.atan(halfTan(wide) * Math.exp(zoom)) * 360) / Math.PI;
     if (Math.abs(fov - this.camera.fov) < 0.002) return;
     this.camera.fov = fov;
     this.camera.updateProjectionMatrix();

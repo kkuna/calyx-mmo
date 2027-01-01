@@ -3,17 +3,24 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 
-// The workshop is a runtime dependency. A missing public asset would otherwise
-// pass Vite's module check and surface only when the first player tries to join.
-const model = readFileSync('dist/models/waystation.glb')
-assert.equal(model.toString('ascii', 0, 4), 'glTF')
-assert.equal(model.readUInt32LE(4), 2)
-assert.equal(model.readUInt32LE(8), model.length)
-assert.equal(model.toString('ascii', 16, 20), 'JSON')
-const gltf = JSON.parse(model.toString('utf8', 20, 20 + model.readUInt32LE(12)))
-assert.ok(gltf.meshes.length > 0 && gltf.images.length > 0, 'Workshop is missing geometry or materials')
-for (const resource of [...gltf.buffers, ...gltf.images]) {
-  assert.ok(!resource.uri, 'The workshop must include every mesh and texture in its GLB')
+// Public assets bypass Vite's module checks. Fail the build if either model is
+// missing, corrupted or relies on an external mesh or texture.
+for (const name of ['waystation', 'seeker-head']) {
+  const model = readFileSync(`dist/models/${name}.glb`)
+  assert.equal(model.toString('ascii', 0, 4), 'glTF', name)
+  assert.equal(model.readUInt32LE(4), 2, name)
+  assert.equal(model.readUInt32LE(8), model.length, name)
+  assert.equal(model.toString('ascii', 16, 20), 'JSON', name)
+  const gltf = JSON.parse(model.toString('utf8', 20, 20 + model.readUInt32LE(12)))
+  assert.ok(gltf.meshes?.length && gltf.images?.length, `${name} is missing geometry or materials`)
+  for (const resource of [...gltf.buffers, ...gltf.images]) {
+    assert.ok(!resource.uri, `${name} must include every mesh and texture in its GLB`)
+  }
+  if (name === 'seeker-head') {
+    const material = gltf.materials[gltf.meshes[0].primitives[0].material]
+    assert.ok(material.pbrMetallicRoughness.baseColorTexture, 'The Seeker needs a colour map')
+    assert.ok(material.normalTexture, 'The Seeker needs a normal map')
+  }
 }
 
 // Count all shipped files, even optional fonts and sounds that load only on play.

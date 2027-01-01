@@ -4,15 +4,25 @@ import {
   type MouseEvent,
   type PointerEvent,
 } from 'react';
+import type { FittingView } from '../../engine/fitting';
 import '../wardrobe.css';
 
 export interface WardrobeProps {
   crown: boolean;
   guards: boolean;
+  view: FittingView;
   onFit: (crown: boolean, guards: boolean) => void;
   onTurn: (step: -1 | 1) => void;
+  onInspect: (view: FittingView) => void;
   onClose: (keep: boolean) => void;
 }
+
+// Only the type is imported, which keeps the engine out of the first download.
+const VIEWS: readonly { view: FittingView; label: string; name: string }[] = [
+  { view: 'outfit', label: 'Outfit', name: 'View full outfit' },
+  { view: 'face', label: 'Face', name: 'View face and crown' },
+  { view: 'guards', label: 'Arms', name: 'View forearms and guards' },
+];
 
 const FOCUSABLE_SELECTOR = 'button:not([disabled]):not([tabindex="-1"])';
 
@@ -249,12 +259,17 @@ export function FittingPrompt() {
  * Right-aligned desktop fitting panel for the weaver's loom.
  * Keeps the center-left character unobstructed and traps keyboard navigation while open.
  */
-export function Wardrobe({ crown, guards, onFit, onTurn, onClose }: WardrobeProps) {
+export function Wardrobe({ crown, guards, view, onFit, onTurn, onInspect, onClose }: WardrobeProps) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const onTurnRef = useRef(onTurn);
   const onCloseRef = useRef(onClose);
+  const nextViewRef = useRef(() => {});
   onTurnRef.current = onTurn;
   onCloseRef.current = onClose;
+  nextViewRef.current = () => {
+    const index = VIEWS.findIndex((option) => option.view === view);
+    onInspect(VIEWS[(index + 1) % VIEWS.length].view);
+  };
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -320,6 +335,12 @@ export function Wardrobe({ crown, guards, onFit, onTurn, onClose }: WardrobeProp
         ) {
           event.preventDefault();
           onTurnRef.current(1);
+          return;
+        }
+
+        if (event.code === 'KeyV') {
+          event.preventDefault();
+          if (!event.repeat) nextViewRef.current();
           return;
         }
 
@@ -449,6 +470,22 @@ export function Wardrobe({ crown, guards, onFit, onTurn, onClose }: WardrobeProp
               {guards ? 'Worn' : 'Removed'}
             </span>
           </button>
+        </div>
+
+        <div className="calyx-wardrobe-view-bar" role="group" aria-label="Preview view">
+          {VIEWS.map((option) => (
+            <button
+              key={option.view}
+              type="button"
+              aria-label={option.name}
+              aria-pressed={view === option.view}
+              className="calyx-wardrobe-view-btn"
+              onClick={() => onInspect(option.view)}
+            >
+              {option.label}
+            </button>
+          ))}
+          <kbd className="calyx-wardrobe-kbd" title="Next view">V</kbd>
         </div>
 
         <div className="calyx-wardrobe-turn-bar" role="group" aria-label="Turn preview">

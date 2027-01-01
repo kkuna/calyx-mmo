@@ -16,6 +16,7 @@ export function HudApp() {
   const ready = useHudStore((s) => s.ready);
   const error = useHudStore((s) => s.error);
   const fitting = useHudStore((s) => s.fitting);
+  const view = useHudStore((s) => s.fittingView);
   const showPrompt = useHudStore((s) => s.nearLoom && s.locked);
   const actions = useHudActions();
   const gearButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -25,7 +26,14 @@ export function HudApp() {
   return (
     <div className="calyx-hud pointer-events-none fixed inset-0 z-20 overflow-hidden select-none">
       {showPlayHud && fitting && (
-        <Wardrobe {...fitting} onFit={actions.fit} onTurn={actions.turn} onClose={actions.closeFitting} />
+        <Wardrobe
+          {...fitting}
+          view={view}
+          onFit={actions.fit}
+          onTurn={actions.turn}
+          onInspect={(next) => actions.inspect?.(next)}
+          onClose={actions.closeFitting}
+        />
       )}
       {showPlayHud && !fitting && (
         <>
