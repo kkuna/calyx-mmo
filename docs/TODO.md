@@ -44,13 +44,16 @@ Settled on 1 January 2027, all as recommended.
 - **Glancing blows, not misses:** agreed by the owner.
 - **Weapon pace:** attacks go at the weapon's pace, skills share a one-second cooldown, a bow must be drawn, and aiming slows you to a walk instead of rooting you. See [Combat pacing](12-combat-pacing.md). The owner asked for the idea to be thought through; the no-rooting choice is Claude's, say so to change it.
 - **Fab downloads resume:** the account question was settled on 1 January 2027 (same account; the editor's search is at fault). A listing the owner confirms in the website library may be downloaded through the editor. (Owner and Claude.)
+- **Exposed is 1.3, not 1.5:** one Seeker kept a machine Exposed for half a fight or more, so the bonus was nearly permanent. (Claude, 1 January 2027, from the tuning measurements.)
+- **Machine health is set for quick players:** scripted Seekers play almost perfectly, so measured fights sit at the short end of each range and a person takes longer. (Tuning builder, agreed by Claude.)
+- **The Bellow-Bull alone stays at 6,000 health for now.** It is short at 97 s, but the test wore starting gear; it is timed in level 6 gear before it changes. (Claude.)
 - **Trees:** the valley keeps its present trees. Scanned trees are used only as a few accents near paths, after measuring. (Settled by Claude on 1 January 2027 from the trial's numbers.)
 - **Planting before landmarks:** the Reach is planted with the plants the game already has, by rules in code, before the level is moved to placed actors and World Partition. (Settled by Claude on 1 January 2027.)
 - **Tempering small pieces:** a temper never charges for a level that adds nothing. One press goes to the next level that improves a stat, at the summed price. Power is unchanged. (Decided by Claude while the owner was away; say so to change it.)
 
 ## In progress
 
-Three helpers are working: machine tuning and planting the Reach, both on their last checks, and parallel Unreal runs. Each line below is marked **(now)** further down.
+Two helpers are working: planting the Reach, on its last checks, and parallel Unreal runs. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. Bull valve commissions, choose-after-you-see retuning and the temper rule are done and committed. Save format 6
 2. **World stage 2:** done and committed
@@ -138,6 +141,9 @@ Three helpers are working: machine tuning and planting the Reach, both on their 
   - [x] Exposed lowered from 1.5 to 1.3. One Seeker keeps a Scrap-Hound Exposed for 45% to 70% of a fight
   - [x] The Scrap-Hound's second Jaw Swipe lands 0.64 s after the first, with a tell in between
   - [ ] The Arc-Spear takes 35 s against a lone Fanear, five past the range; the bow and the maul take 15 s
+  - [ ] **(now)** The server slowed in the last 20-player hunt with the valley full: 49 updates a second and 17.8 ms of work per update, against 60 updates and about 6 ms earlier the same evening. Another game was open, the run used three client processes instead of one, and planting and machine tuning were both new. Repeat it with planting on and off to find the cause
+  - [ ] Focused Pulse now counts as a heavy hit and breaks a bow draw. Decide after playing whether that is wanted
+  - [ ] Skills add 35% to 38% to basic attacks, slightly over the intended third
 - [ ] Mixed-role balance in larger groups and on different PCs
 
 **Part 9 — Quests, bounties and relays.** First jobs, the journal, the map and one relay work.
