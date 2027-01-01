@@ -1,6 +1,6 @@
 # The training automaton
 
-The practice machine at the hunting ground, as rigid parts moved in code. The design comes from the paused [browser build](../../README.md#threejs-reference). `apps/client/src/world/training/model.ts` still sculpts it, so nothing was redesigned: a straw archery boss lashed over an old machine's hip and winch, with a husk crown round the lamp that marks its weakpoint. All of it is original project work.
+The practice machine at the hunting ground, as rigid parts moved in code. The design comes from the paused [browser build](../../apps/README.md). `apps/client/src/world/training/model.ts` still sculpts it, so nothing was redesigned: a straw archery boss lashed over an old machine's hip and winch, with a husk crown round the lamp that marks its weakpoint. All of it is original project work.
 
 ## Calls
 

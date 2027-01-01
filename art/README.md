@@ -8,7 +8,7 @@ Check the closest existing design before using credits. A different hood, a crac
 | Carried weapons | [Bow and quiver](../unreal/design/armory.md) and [maul and staves](../unreal/design/implements.md) | Keep the grip, striking point and mount on the back. Check both weapon slots. |
 | Walking, running and attacks | [Foot contact](../unreal/design/footing.md), [combat poses](../unreal/design/battle-pose.md) and [motion candidates](#movement-and-weapon-animations) | Match the UE5 mannequin, preserve planted feet and time contact to the weapon data. |
 | A new machine | The [Fanear](../unreal/design/fanear.md), [Sower](../unreal/design/sower.md) and [Bellow-Bull](../unreal/design/bull.md) notes, with their build and check scripts | A recognizable job and enough space for the mechanism to travel. Put pivots on real bearings. |
-| Timber, cloth, rope and metal | [Blender workshop kit](waystation/README.md), made for the [browser build](../README.md#threejs-reference) and reused in Unreal | Reuse the material sheets and building tools. Derive solid supports and camera collision from the same measurements as the visible model. |
+| Timber, cloth, rope and metal | [Blender workshop kit](waystation/README.md), made for the [browser build](../apps/README.md) and reused in Unreal | Reuse the material sheets and building tools. Derive solid supports and camera collision from the same measurements as the visible model. |
 | Faces and surface detail | [First Seeker sculpt](seeker/README.md) | Measure eye spacing, lid travel, neck seam and hair clearance. Keep fine relief in maps. |
 
 ## Ready-made character options

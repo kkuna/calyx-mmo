@@ -1,6 +1,6 @@
 # The Reedbinder
 
-A peaceful creek machine, at work beside the relay path. It is the same machine as in the paused [browser build](../../README.md#threejs-reference): its `model.ts` and `rig.ts` build it, and the result is exported. Everything is original project work. It has no health, no loot and no quest.
+A peaceful creek machine, at work beside the relay path. It is the same machine as in the paused [browser build](../../apps/README.md): its `model.ts` and `rig.ts` build it, and the result is exported. Everything is original project work. It has no health, no loot and no quest.
 
 It stands 95 cm deep in the creek, binding reeds into a floating mat with copper thread. Three stitches, then it turns to the reeds on its left, chooses one, tugs it free, carries it back and pats it into the seam. Walk up and it lifts its bill from the water, swings round and looks you in the face. Come close and it bends out towards you. After a while it goes back to work.
 

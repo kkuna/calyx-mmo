@@ -1,6 +1,6 @@
 # The weavers' fitting
 
-Two cosmetic pieces for the Seeker, carried over from the paused [browser build](../../README.md#threejs-reference): the **woven reed crown** and the **pair of copper spool guards**. Both go on over the dyed drape, with or without the jaw-spring mantle.
+Two cosmetic pieces for the Seeker, carried over from the paused [browser build](../../apps/README.md): the **woven reed crown** and the **pair of copper spool guards**. Both go on over the dyed drape, with or without the jaw-spring mantle.
 
 ## Where it lives
 

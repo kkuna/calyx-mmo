@@ -4,7 +4,7 @@ Calyx is a third-person action game for up to 20 friends, made in Unreal Engine 
 
 ## Start here
 
-1. **[Main readme](../README.md)**: what is in the repository, and what each contributor has to fetch for themselves.
+1. **[Main readme](../README.md)**: what the game is, what is in the repository, and what each contributor has to fetch for themselves.
 2. **[Unreal setup](../unreal/README.md)**: get it running, play it, and find the check for what you change.
 3. **[AGENTS.md](../AGENTS.md)**: how people and their agents share this repository. Read it before your first commit.
 4. **[Where the move to Unreal stands](08-unreal-migration.md)**: one page on what is done and what is still open.
@@ -49,7 +49,7 @@ The code and its data files say what the game does today. The to-do list and the
 | [Design notes](../unreal/design/) | One note for each piece of the game: how it works, its measurements and how to rebuild it | Current for the piece it names |
 | [Art guide](../art/README.md) | Making models, free assets, and art that is not in Git | Current |
 | [Research](research/README.md) | Studies for Calyx, and a general survey of large online games | Background |
-| [Browser build](../README.md#threejs-reference) | The first version of the game, under `apps/`, `packages/` and `tests/` | Paused. A reference for looks and behaviour |
+| [Browser build](../apps/README.md) | The first version of the game, under `apps/`, `packages/` and `tests/` | Paused. A reference for looks and behaviour |
 
 ## When you change something
 

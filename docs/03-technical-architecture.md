@@ -19,7 +19,7 @@
 | Appearance | [Seeker variants](../unreal/Calyx/Source/Calyx/SeekerKin.cpp), [wardrobe](../unreal/Calyx/Source/Calyx/SeekerWardrobe.cpp), [loom](../unreal/Calyx/Source/Calyx/CalyxFitting.cpp) and weapon attachments | Guests get an outfit by seat. A saved Seeker chooses one and can restyle in Sunreach. |
 | Delivery | [Game](../unreal/Calyx/Source/Calyx.Target.cs), [editor](../unreal/Calyx/Source/CalyxEditor.Target.cs) and [server](../unreal/Calyx/Source/CalyxServer.Target.cs) build targets, [Windows packaging](../unreal/scripts/package.ps1) | The server target needs an engine source build and has not been checked on a host. |
 
-An earlier [browser build](../README.md#threejs-reference) is paused and kept as a visual and behaviour reference. Nothing in the Unreal game needs it to run.
+An earlier [browser build](../apps/README.md) is paused and kept as a visual and behaviour reference. Nothing in the Unreal game needs it to run.
 
 ## 2. Ownership and data flow
 

@@ -1,6 +1,6 @@
 # The relay and its trail
 
-The practice trail at the hunting ground, carried over from the paused [browser build](../../README.md#threejs-reference): three guide beacons, woken by walking up to them, and the broken ring that answers. Local to each player. Nothing is saved, replicated or solid.
+The practice trail at the hunting ground, carried over from the paused [browser build](../../apps/README.md): three guide beacons, woken by walking up to them, and the broken ring that answers. Local to each player. Nothing is saved, replicated or solid.
 
 ## Mechanics
 

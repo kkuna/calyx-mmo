@@ -9,7 +9,7 @@ Both look the same at every quality. The weapons themselves do not: see [Looks f
 - **Bow in hand:** it folds, swings round her side in 0.3 s and hangs beside the quiver, over the slung spear.
 - **Charge:** conduits fill outward from the hub, on both faces, so she can read it from behind. A caught blow runs out along them. Pulse Taunt also lights the edges.
 
-The shapes start from the shield of the paused [browser build](../../README.md#threejs-reference) (`apps/client/src/entities/seeker/shield.ts`). The worked back, conduits, bracket, post, bar and quiver are new. Nothing was generated or bought.
+The shapes start from the shield of the paused [browser build](../../apps/README.md) (`apps/client/src/entities/seeker/shield.ts`). The worked back, conduits, bracket, post, bar and quiver are new. Nothing was generated or bought.
 
 ## Rebuild
 

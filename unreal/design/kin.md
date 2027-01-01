@@ -6,7 +6,7 @@ Twenty friends used to share one face. Now seat 0 is still the first Seeker, on 
 
 | Part | Choices | Where |
 | --- | --- | --- |
-| Face | Broad, Long, Square, Almond, Heart. Real geometry, reshaped from the Seeker's sculpt with the ranges of `identity/face.ts` in the paused [browser build](../../README.md#threejs-reference) | `SKM_KinHead_*` |
+| Face | Broad, Long, Square, Almond, Heart. Real geometry, reshaped from the Seeker's sculpt with the ranges of `identity/face.ts` in the paused [browser build](../../apps/README.md) | `SKM_KinHead_*` |
 | Hair | the sculpt's knot, cropped curls, a tied puff, a pinned coil, a short plait | `SKM_KinHair_*` |
 | Complexion | seven skin and lip pairs from `identity/traits.ts`; the second and third were moved slightly towards red, since they turned khaki on this sculpt | material |
 | Hair colour, iris | nine and six | material |

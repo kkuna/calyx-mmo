@@ -1,6 +1,6 @@
 # 08 — Where the move to Unreal stands
 
-**The move is done.** Calyx is built in [Unreal Engine 5.9](../unreal/Calyx/Calyx.uproject) with C++, and all new work goes there. It began as a browser game. That build is [paused and kept as a reference](../README.md#threejs-reference) for looks and behaviour. The Unreal game does not need it to run, and nothing new is added to it.
+**The move is done.** Calyx is built in [Unreal Engine 5.9](../unreal/Calyx/Calyx.uproject) with C++, and all new work goes there. It began as a browser game. That build is [paused and kept as a reference](../apps/README.md) for looks and behaviour. The Unreal game does not need it to run, and nothing new is added to it.
 
 **What came across.** The valley route, guest play and chat, the spear and bow, the training target and the sound recordings came first. Many models began as the browser build's shapes, and the [design notes](../unreal/design/) say so where it matters for rebuilding one. Saved characters, loot, jobs, crafting, the town, the other three weapons, most machines and the wider valley exist only in Unreal.
 
