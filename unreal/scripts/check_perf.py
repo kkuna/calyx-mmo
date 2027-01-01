@@ -18,8 +18,11 @@ import psutil
 
 from local_runtime import CACHE, LocalRuntime, ROOT
 
-# Inside the west gate looking down the lane, the hunting ground and the highway past the ford.
-PLACES = {"town": "-1300,-2250,-1", "arena": "-1000,0,0", "west": "-4200,-300,180"}
+# Inside the west gate looking down the lane, the hunting ground and the highway past the ford. Then the rest of the Reach: the herd in
+# the Sower Fields from the meadow path, the overpass from the High road, the head of the lake, the whole valley from Surveyor's Hill,
+# and the Aqueduct Gate from the East road.
+PLACES = {"town": "-1300,-2250,-1", "arena": "-1000,0,0", "west": "-4200,-300,180", "fields": "-15800,8500,130", "overpass": "-19500,-4800,-138",
+          "lake": "6200,16500,66", "hill": "13000,-11700,143", "gate": "26200,1400,14"}
 STAGE, COOKED, STAGED = CACHE / "perfstage", CACHE / "perfcook", CACHE / "staged/Windows"
 SHIP = "Calyx/Binaries/Win64/Calyx-Win64-Shipping.exe"
 
@@ -172,12 +175,12 @@ def build():
         kept.replace(ship)
 
 
-def run(places, sets, size, seconds, shots, read, extra):
+def run(places, sets, size, seconds, shots, read, extra, kept=""):
     out = ROOT / "results" / time.strftime("perf-%Y%m%d-%H%M%S")
     steps = (places.count(";") + 1) * (sets.count(";") + 1)
     with LocalRuntime(out) as rt:
         rt.check_memory(3400)
-        exe = stage()
+        exe = CACHE / kept / SHIP if kept else stage()
         game = rt.children["perf"] = subprocess.Popen([
             str(exe), "/Game/Calyx/Clearing", "-RenderOffscreen", "-windowed", "-ForceRes",
             f"-ResX={size[0]}", f"-ResY={size[1]}", "-HuntPlayers=1", "-CalyxPerf", "-nosound", "-NoSplash",
@@ -191,6 +194,8 @@ def run(places, sets, size, seconds, shots, read, extra):
 
         def done():
             others.sample()
+            if len(others.samples) % 5 == 0 and playing():  # both games share the graphics card, so the numbers would mean nothing
+                raise SystemExit("The player opened Calyx during the measurement. Nothing was recorded. Measure again later.")
             return game.poll() is not None
         rt.until(done, 150 + steps * (seconds + 7), f"Timed out. See {out / 'perf.log'}")
     print("Peak", rt.peak_private_mib, "MiB, least commit free", rt.min_commit_mib)
@@ -339,6 +344,7 @@ if __name__ == "__main__":
     a.add_argument("--shots", action="store_true", help="keep a picture of each still view")
     a.add_argument("--build", action="store_true")
     a.add_argument("--cook", action="store_true")
+    a.add_argument("--kept", default="", help="measure a copy of cache/perfstage made earlier, such as perfstage-before, just as it is")
     a.add_argument("--no-run", action="store_true")
     a.add_argument("--start", choices=("player", "again", "fresh"), help="instead: open the game once and show what it does to saved graphics settings")
     a.add_argument("--quiet", action="store_true", help="start only once other programs are calm, for p99 and hitches")
@@ -352,4 +358,4 @@ if __name__ == "__main__":
     if o.start:
         patiently(lambda: start_settings(o.start), o.wait)
     elif not o.no_run:
-        patiently(lambda: (o.quiet and quiet(), run(views(o.views), o.sets, o.size, o.seconds, o.shots, o.read, o.extra)), o.wait)
+        patiently(lambda: (o.quiet and quiet(), run(views(o.views), o.sets, o.size, o.seconds, o.shots, o.read, o.extra, o.kept)), o.wait)

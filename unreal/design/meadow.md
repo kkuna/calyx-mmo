@@ -1,6 +1,6 @@
 # The near meadow
 
-Finer grass and wildflowers for the walkable valley. They replace the look of six kinds of plant in [the Reach](reach.md). Everything is original and built locally.
+Finer grass and wildflowers for the first region. The rest of the Emerald Reach wears the same meshes under [its own rules](planting.md). They replace the look of six kinds of plant in [the Reach](reach.md). Everything is original and built locally.
 
 ## What changed
 
@@ -21,7 +21,7 @@ Paths, wind, cull distances and material are as before. The meadow now runs 84 m
 | `scripts/meadow_layout.py` | Writes out every clump with its variant and colouring. Holds the LOD distances |
 | `scripts/meadow_check.py` | Offline checks, under a minute |
 | `scripts/meadow_preview.py` | Offline before and after at the game camera. Uses the GPU |
-| `EmeraldReach.cpp` | `Variant`, `Drifts` and `Grasses` place plants. `Meadow` and `MeshesFor` choose meshes |
+| `EmeraldReach.cpp` | `Variant`, `Drifts` and `MeadowCell` place plants, and `ReachMeadow.cpp` draws the squares round the camera. `Meadow` and `MeshesFor` choose meshes |
 
 ## Rules to keep
 

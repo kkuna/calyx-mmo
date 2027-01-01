@@ -3,15 +3,19 @@
     python scripts/reach_layout.py --old          once the C++ layout of the first region has changed
     <blender>/5.3/python/bin/python.exe scripts/valley_ground.py ground
     python scripts/reach_layout.py
+    python scripts/planting_check.py              where the woods and the old fields are, for the ground's colours
     <blender>/5.3/python/bin/python.exe scripts/valley_ground.py mesh
     python scripts/local_runtime.py valley_import.py
     python scripts/check_navigation.py --bake
+
+When only colours changed, run the last three without `ground`, with valley_colour_import.py in place of valley_import.py and no bake.
 
 `ground` writes Calyx/Content/Hunt/Valley/Valley.ground: a height every 2 m, how far inside the walkable ground each point is, how far from
 a road, the walls behind the closing banks, and the roads themselves. CalyxValley.h reads it. `mesh` turns it into assets/valley/mesh.
 In here distances are metres east and north, as on the map. See design/valley.md.
 """
 from pathlib import Path
+import hashlib
 import json
 import math
 import struct
@@ -360,7 +364,7 @@ def paint(z, steep, near, half, river, edge, soft):
     c = c * (1 - east) + dry * east
     rock = np.broadcast_to(hexes("7d776b")[0], c.shape) * (1 - east) + hexes("8a5138")[0] * east
     track = np.broadcast_to(hexes("8b7a5c")[0], c.shape)
-    for k, (a, b, stone, way) in {"reach": ("71823f", "8d8f4c", "7d776b", "8b7a5c"), "redrock": ("b87450", "cf9a6c", "8c4a30", "dcb588"),
+    for k, (a, b, stone, way) in {"reach": ("71823f", "8d8f4c", "a89e88", "9c8863"), "redrock": ("b87450", "cf9a6c", "8c4a30", "dcb588"),
                                  "frost": ("d7dfe3", "eef1f2", "77818a", "a7a198"), "crater": ("433d43", "5c4b4d", "2b272c", "85726c")}.items():
         a, b, stone, way = hexes(a, b, stone, way)
         m = np.clip(soft[k] * 1.35 - .15, 0, 1)[..., None]
@@ -375,12 +379,25 @@ def paint(z, steep, near, half, river, edge, soft):
     way = (1 - smooth(half - .2, half + 1.8, near + 1.1 * (g2[..., 0] - .5)))[..., None]
     c = c * (1 - way) + track * (.92 + .16 * g2) * way
     turf = np.clip(soft["reach"] * 1.6 - .2, 0, 1)[..., None] * (1 - cliff) * (1 - bed) * (1 - way)
+    # Under the planted woods lies old litter, and the old fields are straw between the rows. ReachPlanting.inl says where, so the ground
+    # changes with the plants. Both keep some turf, so neither ends in a line.
+    planted = WORK / "planting.bin"
+    if planted.exists():
+        shade, field = (np.fromfile(planted, "<f4").reshape(ROWS, COLS, 2)[..., k][..., None] * turf for k in (0, 1))
+        ragged = .55 + .9 * g2
+        for amount, tone, most in ((shade, "6a5c40", .72), (field, "98874d", .50)):
+            m = np.clip(amount * ragged, 0, 1) * most
+            c, turf = np.where(m > 0, c * (1 - m / most) + hexes(tone)[0] * (.9 + .2 * g1) * (m / most), c), turf * (1 - m)
+    else:
+        print("No planting.bin: run planting_check.py first, or the ground under the woods stays turf")
     return np.concatenate([np.clip(c, 0, 1), turf], -1)
 
 
 def mesh():
     import reach_build as B
     MESH.mkdir(parents=True, exist_ok=True)
+    marks = lambda: {f.name.split(".")[0]: hashlib.md5(f.read_bytes()).hexdigest() for f in MESH.glob("*.reach")}
+    before = marks()
     for f in MESH.glob("*.reach"):
         f.unlink()
     d = np.load(WORK / "ground.npz")
@@ -501,6 +518,10 @@ def mesh():
     shapes(B)
     first_region(B)
     size = sum(f.stat().st_size for f in MESH.glob("*.reach"))
+    after, todo = marks(), WORK / "changed.txt"           # what valley_colour_import.py has to bring in
+    changed = {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)}
+    todo.write_text("\n".join(sorted(changed | set(todo.read_text().split() if todo.exists() else []))))
+    print(len(changed), "pieces differ from the last time")
     print(f"{drawn} pieces drawn, {solid} solid, {size / 1e6:.0f} MB in assets/valley/mesh, {time.time() - T0:.0f} s")
 
 

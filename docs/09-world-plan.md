@@ -105,7 +105,7 @@ The code still creates the whole world when the level starts. The bare valley fi
 | **Placed objects** | Listed in `EmeraldReach.cpp`, `WestReachArt.cpp` and `CalyxValley.cpp` | Bake the lists into level actors with fixed names. After that, edit in the level. Do this at the start of stage 3 |
 | **Streaming** | None. Everything is loaded | World Partition on clients, 128 m cells, full detail to about 380 m. Landmarks always loaded. The ground is already cut into 128 m pieces. It needs the level actors first |
 | **Distance** | Nanite for the ground, one simple shape per landmark | HLOD for buildings, rocks and woods |
-| **Planting** | First region only | PCG run in the editor and saved with fixed seeds. Rules for water, slope, shade and distance to a path |
+| **Planting** | [The whole Emerald Reach](../unreal/design/planting.md), worked out at the start from rules with fixed seeds: water, slope, height, distance to a road and to machines. Grass is placed only round the player. No saved PCG: the rules also give the server its solid trunks | The same rules for Redrock, Frostveil and the Crater, with their own plants |
 | **Server** | Loads the whole valley's collision | The same. Twenty players will be in four places at once, and machines need ground under them |
 | **Navigation** | Saved ahead of time for everything outside the first region. Inside it, still built at start | Save the first region too, once its buildings stop changing. Gates and breakable walls change it locally |
 | **Network** | Machines are sent to everyone, wherever they are | Limit each actor by distance, before machines live in two regions. A player in Redrock shouldn't receive a fight in Frostveil |

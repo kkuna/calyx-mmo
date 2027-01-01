@@ -9,6 +9,7 @@ import glob, json, os, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 CPP = os.path.join(ROOT, 'Calyx', 'Source', 'Calyx', 'EmeraldReach.cpp')
+REAL = CPP  # meadow_layout.py may point CPP at another version. The headers beside it stay these
 OUT = os.path.join(ROOT, 'assets', 'reach', 'layout')
 VALLEY = os.path.join(ROOT, 'Calyx', 'Content', 'Hunt', 'Valley', 'Valley.ground')
 
@@ -79,7 +80,8 @@ def block():
         west += header.read().split('// >>> town layout')[1].split('// <<< town layout')[0]
     with open(os.path.join(os.path.dirname(CPP), 'CalyxValley.h'), encoding='utf-8') as header:
         west += header.read().split('// >>> valley layout')[1].split('// <<< valley layout')[0]
-    return west + s.split('// >>> layout')[1].split('// <<< layout')[0]
+    with open(os.path.join(os.path.dirname(REAL), 'ReachPlanting.inl'), encoding='utf-8') as rules:
+        return west + s.split('// >>> layout')[1].split('// <<< layout')[0].replace('#include "ReachPlanting.inl"', rules.read())
 
 def kinds():
     body = block().split('enum EKind : int32')[1].split('{')[1].split('}')[0]

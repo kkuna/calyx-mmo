@@ -1,3 +1,4 @@
+#include "CalyxMachineGroup.h"
 #include "ReachNavigation.h"
 #include "ReachTraversal.h"
 #include "WestReach.h"
@@ -128,6 +129,38 @@ bool FReachNavigationPathFollowerMathTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Fresh path has no waypoints"), Path.HasPath());
 	TestFalse(TEXT("Fresh path is not blocked"), Path.IsBlocked());
 
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FReachPlantingClearingsTest,
+	"Calyx.Planting.Clearings",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FReachPlantingClearingsTest::RunTest(const FString& Parameters)
+{
+	// Machines need room to stand, turn and be read. A machine that moved needs its clearing moved with it: Clearings in ReachPlanting.inl.
+	struct FTall { FVector2D At; double Wide; };
+	TArray<FTall> Tall;
+	for (const FReachSolid& Solid : ReachSolids())
+		if (Solid.Shape == EReachShape::Trunk) Tall.Add({ FVector2D(Solid.At.GetLocation()), Solid.Half.X });
+		else if (Solid.Shape == EReachShape::Hull && Solid.Hull && FCString::Strstr(Solid.Hull, TEXT("Boulder"))) Tall.Add({ FVector2D(Solid.At.GetLocation()), 118.0 * Solid.At.GetScale3D().X });
+	TestTrue(TEXT("The whole Reach is planted"), Tall.Num() > 2000);
+
+	double Least = UE_BIG_NUMBER;
+	for (const FCalPlacement& Row : CalyxPlacements::All())
+	{
+		if (Row.X > -10000 && Row.X < 6000 && FMath::Abs(Row.Y) < 6000) continue; // the first region's own, tuned among its trees: they look for open ground themselves
+		for (int32 Member = 0; Member < Row.Count; ++Member)
+		{
+			const FVector2D Spot = CalyxGroups::Spot(FVector2D(Row.X, Row.Y), Row.YawDeg, Row.SpacingCm, Row.Count, Member);
+			double Nearest = UE_BIG_NUMBER;
+			for (const FTall& It : Tall) Nearest = FMath::Min(Nearest, (It.At - Spot).Size() - It.Wide);
+			TestTrue(FString::Printf(TEXT("%s, machine %d, has 6 m of open ground (%.0f cm)"), Row.Id, Member + 1, Nearest), Nearest >= 600.0);
+			Least = FMath::Min(Least, Nearest);
+		}
+	}
+	AddInfo(FString::Printf(TEXT("%d trees and boulders. The nearest to a machine is %.0f cm away"), Tall.Num(), Least));
 	return true;
 }
 

@@ -1,6 +1,6 @@
 # The whole valley, in rough form
 
-The ground for all four regions of [the plan](../../docs/09-world-plan.md), 1,440 by 1,360 m. You can walk every road on the map from Sunreach. Past the first region there is no planting, no machine and no job yet. Plain shapes stand where the landmarks will be, at their real size, so distances and sightlines can be judged before anyone builds art.
+The ground for all four regions of [the plan](../../docs/09-world-plan.md), 1,440 by 1,360 m. You can walk every road on the map from Sunreach. [Woods, meadow and reeds](planting.md) cover the Emerald Reach, and [machines](population.md) live in it. Redrock, Frostveil and the Crater are still bare. Plain shapes stand where the landmarks will be, at their real size, so distances and sightlines can be judged before anyone builds art.
 
 ## Walk it
 
@@ -38,6 +38,7 @@ After changing the plan's points or anything in `valley_ground.py`, from `unreal
 python scripts/reach_layout.py --old            # the first region's own heights
 python scripts/valley_ground.py ground          # * prints each road's slope and room
 python scripts/reach_layout.py                  # where the two grounds meet
+python scripts/planting_check.py                # where the woods and old fields are, for the ground's colours
 python scripts/valley_ground.py mesh            # *
 python scripts/local_runtime.py valley_import.py
 python scripts/check_navigation.py --bake       # under a minute
@@ -47,7 +48,7 @@ python scripts/check_valley.py
 
 Moving a solid object anywhere outside the first region needs the last three. The server compares what stands there with what the navigation was built round. If they differ it logs an error and machines stay in the first region. Players can still walk everywhere.
 
-If only the colours of the first region's ground changed, run `reach_ground_import.py` instead of `valley_import.py`. It touches nothing solid. [The scanned ground](scanned-ground.md) is drawn over all of this on machines that have it.
+If only the colours of the first region's ground changed, run `reach_ground_import.py` instead of `valley_import.py`. If only the colours of the valley's pieces changed, run `valley_colour_import.py`. Neither touches anything solid. [The scanned ground](scanned-ground.md) is drawn over all of this on machines that have it.
 
 ## Where the old ground meets the new
 
@@ -82,4 +83,4 @@ Nearly all of the extra memory arrives while the server loads the 93 collision p
 - Roads climb at most 18 percent and trails 30. `valley_ground.py` cuts and fills until they do.
 - Every pass is at least 20 m wide.
 - New landmarks go in `MakeMarks` in `CalyxValley.cpp` until they have art. The Ash stair's gates stay last in that list, so that no other solid changes its network name when they open.
-- The combat ground texture, the painted map and the planting still stop at the first region. Each needs extending before machines live further out.
+- The combat ground texture and the painted map still stop at the first region. The planting covers the Emerald Reach and stops at the passes.

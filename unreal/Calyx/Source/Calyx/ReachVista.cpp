@@ -375,7 +375,9 @@ bool Keep(const FPiece& P)
 	const bool bIvy = P.Kind >= 12, bPlant = P.Kind >= 6 && P.Kind < 10;
 	if (bIvy || !Valley::Covers(At)) return true;
 	if (bPlant) return Valley::RoadDistance(At) > 300;
-	return !Valley::Contains(At, -400);
+	if (Valley::Contains(At, -400)) return false;
+	// The table spreads its loose stones evenly over the hillsides. Left in falls with bare bank between them, they look as if they came from somewhere.
+	return P.Kind < 3 || P.Kind > 5 || FMath::PerlinNoise2D(At * 0.0011 + FVector2D(3.3, 8.1)) > 0.08f;
 }
 
 UStaticMesh* Mesh(const TCHAR* Name)
