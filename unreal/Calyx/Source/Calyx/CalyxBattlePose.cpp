@@ -71,6 +71,7 @@ const FKey Dome[] = { // the butt goes to ground and the shield over everyone
 	{ 3.5f, { 0, 2, -15.5f, 8, -5,     18, -4, 0, 9,      -34, 24, -49.5f, 0, 87,   -70, -40, -60,   -8, 30, 26, 0, 52,      85, 15, -50,    0 } },
 	{ 4, { 0, 1, -8, 9, -3,         24, -5, 0, 3,      -31, 12, -42, -2, 50,     -55, -60, -50,   -5, 36, 2, -7, 26,      80, 0, -60,     0.3f } },
 };
+// A skill arrow is nocked at 0 and fully drawn by 1, when it leaves. An ordinary arrow has no wind-up: its draw is BowNocked to BowDrawn.
 // Bow columns: right palm is measured from the nock, then 1 = on the string, 1 = fingers open. Left hand angles are cant and lift of the bow.
 const FKey BowNocked = { 0, { 0, 0, -3, 8, 0, 32, -4, 0, 0, 0, 0, 0, 1, 0, -72, -62, -64, 1, 61, -6, 14, 0, 75, -10, -55, 1 } };
 const FKey BowDrawn =  { 0, { 0, -1, -4.5f, 14, 0, 52, -1, 0, -2, 0, 0, 0, 1, 0, -72, -62, -46, -7, 72, 11, 9, 0, 75, -10, -55, 1 } };
@@ -81,24 +82,32 @@ const FKey Arrow[] = { // the bow rolls forward in an open hand while the back c
 	{ 4, { 0, 0, -3, 8, 0, 38, -3, 0, 0, -14, -10, -18, 0.6f, 0.5f, -72, -60, -69, 1, 65, -4, 8, -12, 75, -10, -55, 0.8f } },
 };
 const FKey Fire[] = { // flicked up off the release
+	{ 0, { 0, 0, -3, 8, 0, 32, -4, 0, 0, 0, 0, 0, 1, 0, -72, -62, -64, 1, 61, -6, 14, 0, 75, -10, -55, 1 } },
+	{ 0.8f, { 0, 1, -6, 14, -1, 54, -4, 0, -2, 0, 0, 0, 1, 0, -72, -62, -46, -7, 72, 9, 12, -3, 75, -10, -55, 1 } },
 	{ 1, { 0, 1, -6, 14, -1, 54, -4, 0, -2, 0, 0, 0, 1, 0, -72, -62, -46, -7, 72, 9, 12, -3, 75, -10, -55, 1 } },
 	{ 1.6f, { 0, -2, -4, 14, 1, 58, 3, 0, -1, -7, -13, 3, 1, 1, -72, -60, -30, -7, 72, 14, 2, 11, 75, -10, -55, 1 } },
 	{ 3, { 0, -1, -4, 13, 0, 55, 1, 0, -1, -13, -15, -2, 1, 1, -72, -62, -42, -7, 71, 12, -4, 4, 75, -10, -55, 1 } },
 	{ 4, { 0, 0, -3, 8, 0, 38, -3, 0, 0, -14, -10, -18, 0.6f, 0.5f, -72, -60, -69, 1, 65, -4, 8, -8, 75, -10, -55, 0.8f } },
 };
 const FKey Frost[] = { // low and very still, only the string hand moves
+	{ 0, { 0, 0, -3, 8, 0, 32, -4, 0, 0, 0, 0, 0, 1, 0, -72, -62, -64, 1, 61, -6, 14, 0, 75, -10, -55, 1 } },
+	{ 0.8f, { 0, 0, -10, 15, -2, 54, -5, 0, -3, 0, 0, 0, 1, 0, -72, -62, -48, -7, 72, 9, 6, 0, 75, -10, -55, 1 } },
 	{ 1, { 0, 0, -10, 15, -2, 54, -5, 0, -3, 0, 0, 0, 1, 0, -72, -62, -48, -7, 72, 9, 6, 0, 75, -10, -55, 1 } },
 	{ 1.6f, { 0, 0, -10.5f, 15, -2, 55, -5, 0, -3, -4, -8, 0, 1, 1, -72, -62, -48, -7, 72.5f, 9, 5, -2, 75, -10, -55, 1 } },
 	{ 3.3f, { 0, 0, -10, 15, -2, 55, -5, 0, -3, -8, -12, -3, 1, 1, -72, -62, -52, -7, 72, 9, 4, -4, 75, -10, -55, 1 } },
 	{ 4, { 0, 0, -5, 9, 0, 40, -4, 0, 0, -14, -10, -18, 0.6f, 0.5f, -72, -60, -69, 1, 65, -4, 8, -8, 75, -10, -55, 0.8f } },
 };
 const FKey Tear[] = { // a heavy load: the whole body takes the kick
+	{ 0, { 0, 0, -3, 8, 0, 32, -4, 0, 0, 0, 0, 0, 1, 0, -72, -62, -64, 1, 61, -6, 14, 0, 75, -10, -55, 1 } },
+	{ 0.8f, { 0, 4, -9, 14, -3, 54, -8, 0, 0, 0, 0, 0, 1, 0, -72, -62, -46, -7, 72, 9, 10, -2, 75, -10, -55, 1 } },
 	{ 1, { 0, 4, -9, 14, -3, 54, -8, 0, 0, 0, 0, 0, 1, 0, -72, -62, -46, -7, 72, 9, 10, -2, 75, -10, -55, 1 } },
 	{ 1.7f, { 0, -9, -8, 18, 4, 62, 9, 2, -4, -10, -15, 1, 1, 1, -72, -58, -30, -3, 67, 15, -4, 17, 75, -10, -50, 1 } },
 	{ 3, { 0, -6, -9, 16, 2, 57, 4, 1, -2, -14, -15, -5, 1, 1, -72, -62, -46, -7, 67, 9, -2, 5, 75, -10, -55, 1 } },
 	{ 4, { 0, -1, -4, 9, 0, 40, -2, 0, 0, -14, -10, -18, 0.6f, 0.5f, -72, -60, -69, 1, 65, -4, 8, -8, 75, -10, -55, 0.8f } },
 };
 const FKey Volley[] = { // leaned back and loosed high
+	{ 0, { 0, 0, -3, 8, 0, 32, -4, 0, 0, 0, 0, 0, 1, 0, -72, -62, -64, 1, 61, -6, 14, 0, 75, -10, -55, 1 } },
+	{ 0.8f, { 0, -4, -7, 15, 2, 52, 8, 0, 4, 0, 0, 0, 1, 0, -72, -60, -59, -7, 67, 20, 16, 20, 75, -10, -55, 1 } },
 	{ 1, { 0, -4, -7, 15, 2, 52, 8, 0, 4, 0, 0, 0, 1, 0, -72, -60, -59, -7, 67, 20, 16, 20, 75, -10, -55, 1 } },
 	{ 1.7f, { 0, -5, -6, 15, 3, 57, 10, 0, 5, -7, -12, -2, 1, 1, -72, -60, -59, -7, 68, 22, 8, 25, 75, -10, -55, 1 } },
 	{ 3, { 0, -4, -6, 14, 2, 55, 7, 0, 3, -12, -14, -8, 1, 1, -72, -62, -64, -7, 68, 18, 2, 12, 75, -10, -55, 1 } },
@@ -167,30 +176,34 @@ void FBattleLayer::Step(const FCalyxPoseInput& In, bool bBow, float Dt)
 	// The old motion probe never sends any of these, and keeps the pose it was measured with.
 	if (In.Action != ECalAction::None || In.Guard > 0.01f || In.bDrawing) bKit = true;
 
+	// Ages run on the table's clock, so a slower or faster attack plays the same poses over its own time.
+	const float Pace = FMath::Clamp(In.ActionPace, 0.25f, 4.f), Fed = FMath::Max(In.ActionAge, 0.f) * Pace;
+
 	// ---- the action, and the follow-through this layer plays by itself once the input has moved on
-	if (bMine && !bBroken && (In.Action != FedAct || In.ActionAge + 0.02f < FedAge))
+	if (bMine && !bBroken && (In.Action != FedAct || Fed + 0.02f < FedAge))
 	{
 		FBattlePose Start;
 		// Another player's action can arrive a little way in. Carry on from there.
-		CalyxBattle::Sample(CalyxWeapons::Get(In.Action), CalyxBattle::Moves[(int32)In.Action], FMath::Max(In.ActionAge, 0.f), Start);
+		CalyxBattle::Sample(CalyxWeapons::Get(In.Action), CalyxBattle::Moves[(int32)In.Action], Fed, Start);
 		for (int32 C = 0; C < FBattlePose::Num; ++C) From.V[C] = Weight > 0 ? Pose.V[C] - Start.V[C] : 0.f;
 		FromWeight = Weight - 1;
 		Hold = HoldV = 0; // all of it is in From now, and the string may already be loose
 		FromTime = 0;
-		DrawnAt = In.Action == ECalAction::Arrow ? FMath::Max(Draw, 0.35f) : 0.9f; // the other arrows are loosed without a draw
+		DrawnAt = In.Action == ECalAction::Arrow ? FMath::Max(Draw, 0.35f) : Fed < CalyxWeapons::Get(In.Action).WindupSec ? In.Draw : 0.9f;
 		FromDraw = Weight > 0 ? Draw - DrawnAt : 0.f;
 		Act = In.Action;
-		Age = FMath::Max(In.ActionAge, 0.f);
+		Age = Fed;
 		Cut = 1;
 	}
-	else if (bMine && In.ActionAge >= 0) Age = In.ActionAge;
-	else Age += Dt;
+	else if (bMine && In.ActionAge >= 0) Age = Fed;
+	else Age += Dt * Pace;
 	const FCalMove& Move = CalyxWeapons::Get(Act);
 	if (Act != ECalAction::None && (bBroken || (!bMine && Age < Move.DurationSec * 0.85f) || (bDrawing && Age > Move.RecoveryStartSec) || Cut < 1)) Cut = FMath::Max(Cut - Dt * 12, 0.f);
 	FedAct = bMine ? In.Action : ECalAction::None;
-	FedAge = bMine ? In.ActionAge : -1.f;
+	FedAge = bMine ? Fed : -1.f;
 
 	FBattlePose Blow;
+	if (bBow && bMine && Act == In.Action && Age < Move.WindupSec) DrawnAt = In.Draw; // where it is let go from is where the draw had got to
 	float BlowDraw = DrawnAt;
 	Clip = 0;
 	if (Act != ECalAction::None)
