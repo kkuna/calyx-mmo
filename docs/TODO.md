@@ -8,11 +8,9 @@ Last updated: 1 January 2027
 
 ## Waiting on a decision
 
-- [ ] **Page file.** Raise it to 32–64 GB so more than one Unreal run fits in memory at a time. It needs administrator rights, so it's yours to do: System > About > Advanced system settings > Performance > Advanced > Virtual memory, custom size 32768 to 65536 MB on C:, then restart.
-- [ ] **Enemy roster.** The [plan](10-enemy-roster.md) is written. Five choices in it are yours; all have a recommendation:
+- [ ] **Enemy roster.** The [plan](10-enemy-roster.md) is written. Four choices in it are still yours; all have a recommendation:
   - [ ] Add the Lantern Crane, a machine that calls others and is not in the world bible? Recommended: yes
   - [ ] A beaten Raider drops their weapon and runs? Recommended: yes
-  - [ ] Level gaps are numbers only, with no hidden penalty? Recommended: yes
   - [ ] Machines are shorter-tempered nearer the Crater, and calm down after the finale? Recommended: yes
   - [ ] Rename "Ravager-Walker" and the "Alpha Stalker" bounty, which borrow Horizon machine names? Recommended: yes
 
@@ -27,15 +25,20 @@ Settled on 1 January 2027, all as recommended.
 - **Passes between regions:** open, with tougher machines as the barrier. Only the Ash stair waits for the finale.
 - **Redrock Foundry:** moves to the end of the road in world stage 4.
 - **Gear looks:** Tripo for hard pieces (weapons, helms, plate). Soft pieces (cloth, leather, capes) stay on the existing wardrobe route.
+- **Page file:** raised to 32–64 GB by the owner. Windows can now commit 65 GB, so more than one Unreal run fits in memory. The scripts still allow one at a time.
+- **Level gaps:** a real penalty, not numbers only. Blows glance off a machine above your level and it hits harder; two levels above means level up elsewhere first. See [Levels and experience](11-levels-and-experience.md).
+- **Levelling pace:** about 40 hours to level 20, up from 15–25. Experience from machines, jobs, and a little from crafting, gathering and discoveries. Parties share.
 - **Tempering small pieces:** a temper never charges for a level that adds nothing. One press goes to the next level that improves a stat, at the summed price. Power is unchanged. (Decided by Claude while the owner was away; say so to change it.)
 
 ## In progress
 
-Two helpers are working. Each line below is marked **(now)** further down.
+Three helpers are working. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. A second helper is on Bull valve commissions, better retuning and the temper rule
 2. **World stage 2:** done and committed
-5. **Enemies step A:** placing machines from a table, levels, groups, and filling the Reach
+5. **Enemies step A:** placing machines from a table, levels, the level-gap rule, groups, and filling the Reach
+6. **Fab search:** free ground, trees, rocks, ruins and whole environments to adjust, for world stage 3 onward
+7. **Levels and experience:** [rules written](11-levels-and-experience.md). The build starts when the economy helper finishes, because both change the same files
 3. **Gear looks:** done and committed for all five weapons, the helm and the pauldrons
 4. **Screens and small fixes:** done and committed
 
@@ -104,7 +107,14 @@ Two helpers are working. Each line below is marked **(now)** further down.
 - [x] Jobs pay rolled gear
 - [x] Job rewards can't be rerolled by abandoning and re-accepting
 - [ ] In-game check of job rewards
-- [ ] The rest of the level 1–20 campaign
+- [ ] Levels and experience, following the [rules](11-levels-and-experience.md). Waits for the economy helper:
+  - [ ] New level table from the time targets (about 40 hours), saved characters keep their level
+  - [ ] Machine experience by level, kind and tier, scaled by the level gap; paid at the kill, not at the wreck
+  - [ ] Party sharing within 60 m, measured from the highest level near the kill
+  - [ ] Jobs re-priced in kills' worth; small experience for crafting, gathering, landmarks and Relays
+  - [ ] Experience log and report by source and level, like the shard one
+  - [ ] Update section 4 of [gameplay systems](02-gameplay-systems.md), which still says 15–25 hours and full experience for everyone
+- [ ] The rest of the level 1–20 campaign. Forty hours of levels needs jobs and machines in every region
 - [ ] Further routes and relays
 - [ ] Full party and restart verification
 
@@ -150,6 +160,7 @@ Two helpers are working. Each line below is marked **(now)** further down.
 - [ ] World stage 4: Redrock (Sunk Street, tower, Raider Yard, Foundry at the end of the road)
 - [ ] Enemies, following the [roster plan](10-enemy-roster.md):
   - [ ] **(now)** Step A: placement table, levels and tiers as data, sleep and distance, groups. Fill the Reach with herds, packs and pairs. No new art
+  - [ ] **(now)** Level-gap rule: glancing blows and harder hits against machines above you, level colour on the name plate
   - [ ] Part rows for Nell for every machine, once commissions are in
   - [ ] Step B: Alpha Scrap-Hound at the West Depot, and the pass guard at the Aqueduct Gate
   - [ ] Step C: projectiles and call for help, Shatter-Raiders, Lantern Crane, ordinary Bellow-Bulls
@@ -221,6 +232,7 @@ The game lagged at 2560×1440 on Epic. Measured cause: the graphics card is the 
 - [ ] Staff follow-ups: the casting pose hides the heads of both staffs; check the looks on the gear screen, at night and in other regions
 - [ ] Gear models per quality for the full set, if the tests hold up
 - [ ] Looks: dyes, appearance over gear, trophies
+- [ ] **(now)** Look on Fab for free ground materials, rocks, ruins, whole environments to take apart, and world-building tools, as well as the list below. Results go in [art/README.md](../art/README.md)
 - [ ] Look on Fab for Nanite pines and oaks (trees are most of the remaining shadow cost), a timber village kit, sandstone cliffs for Redrock, and snow and ice rocks for Frostveil
 
 ### Look polish

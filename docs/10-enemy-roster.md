@@ -59,10 +59,12 @@ A tier is a set of changes applied to any machine. It is data, so each tier mult
 
 ## Levels
 
-- **A machine takes the level of the place it stands in.** The same Scrap-Hound is level 2 at the hunting ground and level 7 at the Aqueduct Gate. Health and damage grow with level.
-- **Target to tune toward:** a machine four levels above you takes about twice as long to bring down and kills you in about half as many hits.
-- **No hidden penalty for the gap.** Only the numbers differ. A careful level 3 friend can slip past a level 7 pack, which is what open passes are for.
-- **Show the level.** A machine well above you shows its level in a warning colour before you are close enough to wake it.
+The full rule, with the experience side, is in [Levels and experience](11-levels-and-experience.md).
+
+- **A machine takes the level of the place it stands in.** The same Scrap-Hound is level 2 at the hunting ground and level 7 at the Aqueduct Gate. Health and damage grow with level at the pace a player grows, so a machine of your own level is a fair fight anywhere.
+- **The gap does the rest.** Against a machine above your level your blows glance and it hits harder: 90% of your damage at one level above, 55% at two, 30% at three, 10% at four or more. Two above means bring friends or level up first. Three above is not a solo fight.
+- **Passes stay open.** A careful level 3 friend can slip past a level 7 pack, which is what open passes are for. They cannot fight through it.
+- **Show the level.** A machine above you shows its level in a warning colour before you are close enough to wake it.
 
 ## Temper
 
@@ -178,6 +180,6 @@ Step A is the one to start. It turns a handful of hand-placed machines into a po
 
 1. **Add the Lantern Crane?** It is the only machine here that is not in the world bible. Recommended: yes. Nothing else rewards striking first or choosing a target, and it fits a valley whose trouble is a signal.
 2. **What happens to a beaten Raider?** Recommended: they drop their weapon and run. These are Redrock people with a grievance, and the story ends with them and Sunreach sharing a valley.
-3. **Level gaps.** Recommended: numbers only, no hidden penalty, as above.
+3. **Level gaps.** Decided on 1 January 2027: a real penalty. Blows glance off a machine above your level and it hits harder, as set out in [Levels and experience](11-levels-and-experience.md).
 4. **Temper follows the Signal, and calms after the finale.** Recommended: yes.
 5. **Names to change.** The story draft's "Ravager-Walker" and the bounty example "Alpha Stalker" in [02](02-gameplay-systems.md) borrow names from Horizon's own machines. This plan calls the first one the Walker until it has a name of its own, and the second should become a Veil Lynx bounty.

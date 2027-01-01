@@ -1,0 +1,141 @@
+# Levels and experience
+
+How hard a machine is when it is above your level, how long each of the 20 levels takes, and where experience comes from. Decided on 1 January 2027. The numbers are first targets to tune against real play.
+
+Related: the [enemy roster](10-enemy-roster.md) says which machine stands where and at what level. The [gameplay systems](02-gameplay-systems.md) cover jobs, crafting and parties.
+
+## Short version
+
+- **A machine two levels above you is a reason to go and level somewhere else.** Your blows glance off it and it hits you much harder. Three above is not a solo fight.
+- **Level 20 takes about 40 hours**, up from the 15–25 first planned. Early levels take 20–75 minutes each. The last ones take over three hours each.
+- **Experience comes from hunting and jobs, with a little from everything else.** About 55% from machines, 35% from jobs, 10% from crafting, gathering and discoveries.
+- **A party shares.** Every member near the kill is paid, whoever struck the blow, so the healer levels with the group.
+- **Machines far below you pay almost nothing.** You cannot level at the hunting ground forever.
+
+## Fighting above your level
+
+A machine's own health and damage grow with its level at the same pace a player grows. At your own level a Scrap-Hound is about as long a fight at level 12 as at level 2. What makes a higher machine dangerous is the gap.
+
+The gap is the machine's level minus your own. The server works it out for each player, so two friends of different levels hitting the same machine see different numbers.
+
+| Machine is | Your damage, part damage and status build-up | Its damage to you | Level shown in | What it means |
+| --- | ---: | ---: | --- | --- |
+| Your level or lower | 100% | 100% | Normal | A fair fight |
+| 1 above | 90% | 110% | Yellow | Harder, and worth it |
+| 2 above | 55% | 145% | Orange | Bring friends, or level up first |
+| 3 above | 30% | 190% | Red | Not a solo fight |
+| 4 or more above | 10%, no part breaks, no status | 250% | Red with a skull | Walk around it |
+
+- **Blows glance; they do not miss.** You aim every swing and arrow yourself. A spear that visibly lands and does nothing looks like a fault in the game. A glancing blow lands, shows a grey "Glancing" number and sounds duller.
+- **The level is always on show.** The colour warns you before you are close enough to wake the machine.
+- **Nothing extra for fighting below you.** A weaker machine's own numbers are low enough.
+- **Passes stay open.** A careful level 3 friend can still slip past a level 7 pack. They cannot fight through it.
+- **Healing and shields ignore the gap.** A lower friend can still support a higher party, at the risk of being hit.
+
+## How long a level takes
+
+Target time for a player who mixes jobs with hunting machines of their own level.
+
+| Levels | Region | Minutes for each level | Hours for the stretch |
+| --- | --- | --- | ---: |
+| 1 to 6 | Emerald Reach | 20, 30, 45, 60, 75 | 4 |
+| 6 to 12 | Redrock Ruins | 85, 95, 105, 115, 125, 135 | 11 |
+| 12 to 17 | Frostveil Ridge | 145, 155, 165, 175, 185 | 14 |
+| 17 to 20 | Signal Crater | 200, 215, 230 | 11 |
+| | | **Total** | **about 40** |
+
+The experience each level needs is worked out from these times, not the other way round. A machine of your own level pays 40 + 10 × its level. One such kill every two and a half minutes, with hunting making up 55% of income, gives:
+
+| To reach | Experience for that level | To reach | Experience for that level |
+| ---: | ---: | ---: | ---: |
+| 2 | 725 | 12 | 14,725 |
+| 3 | 1,300 | 13 | 16,875 |
+| 4 | 2,300 | 14 | 19,175 |
+| 5 | 3,500 | 15 | 21,600 |
+| 6 | 4,900 | 16 | 24,175 |
+| 7 | 6,175 | 17 | 26,900 |
+| 8 | 7,600 | 18 | 30,550 |
+| 9 | 9,175 | 19 | 34,400 |
+| 10 | 10,875 | 20 | 38,475 |
+| 11 | 12,725 | **All 19** | **286,150** |
+
+Today the whole table adds up to 85,025 and a Scrap-Hound alone pays 110, so the first levels pass in a few kills.
+
+- **Forty hours needs forty hours of things to do.** The Reach has six jobs and four machines today. The slower pace only feels right once each region has its machines and its jobs. Until then the Reach is tuned and the later levels are numbers.
+- **Measure it.** Every gain of experience is logged with its source, the same way shards are. A report shows experience an hour by source and level, and the table is corrected from real evenings.
+- **Saved characters keep their level.** When the table changes, a character keeps its level and the same share of the way to the next one.
+- **Dying costs no experience.**
+- **Weapon mastery keeps its own pace for now.** It is a separate track and is reviewed after this one has been played.
+
+## Where experience comes from
+
+### Machines
+
+A machine of your level pays 40 + 10 × its level, times a weight for its kind. A Sower is worth less than a Scrap-Hound.
+
+| What | Pays |
+| --- | --- |
+| Ordinary machine | 1 kill's worth |
+| Corrupted | 1.5 |
+| Alpha | 3 |
+| Apex | 4 |
+| Bellow-Bull and other bosses | A set amount for each, about 8 for the Bull |
+| Each part broken | +10%, up to +30% |
+
+The gap changes the payment too. It is measured from the highest level in the party.
+
+| Machine is | Pays |
+| --- | ---: |
+| 2 or more above | 120% |
+| 1 above | 110% |
+| Same level, or 1 below | 100% |
+| 2 below | 80% |
+| 3 below | 55% |
+| 4 below | 30% |
+| 5 or more below | 10%, level shown in grey |
+
+Experience arrives at the moment of the kill. Salvage, shards and gear still wait at the wreck.
+
+### Jobs
+
+Jobs are the second large source and the reason to move through a region rather than stand in one spot.
+
+- An ordinary job pays about 6 to 10 kills' worth at the job's level.
+- The last job of a region's story pays about 20.
+- The repeatable hunt at the Lodge pays about 3.
+- A job far below your level pays on the same falling scale as machines.
+
+### Everything else
+
+Small on purpose. Together these should make up about a tenth of a level.
+
+| What | Pays |
+| --- | --- |
+| Making a recipe for the first time | 2 kills' worth at the recipe's level |
+| Every craft after that, and each temper or retune | A tenth of a kill at the recipe's or item's level |
+| Picking Sunleaf or stripping a scrap pile | A twentieth of a kill at the region's level |
+| Finding a landmark or tuning a Relay for the first time | 2 to 3 kills' worth at the region's level |
+
+Crafting and gathering pay by the level of the recipe or the region, not yours, so brewing salves at level 15 does not move the bar.
+
+## Parties
+
+- **Everyone near is paid.** A party member within 60 m of the kill gets experience, whether or not they struck it. Healing and shielding count as being there.
+- **The share shrinks a little with size.** Machines gain health for every extra player, so a party still levels somewhat faster than the same players apart.
+
+| Party members near the kill | Each gets |
+| ---: | ---: |
+| 1 | 100% |
+| 2 | 85% |
+| 3 | 75% |
+| 4 | 70% |
+| 5 or more | 65% |
+
+- **A high friend cannot carry a low one to 20.** The payment is measured from the highest level near the kill. A level 14 walking a level 5 through Redrock earns both of them a trickle.
+- **Playing a little above yourself with friends is the fast way up.** A level 5 in a party of level 7s, fighting level 7 machines, glances and gets hit hard, and is paid on the level 7 scale.
+- **Players outside the party** who damaged the machine are paid as if alone, by their own level. Nobody loses a kill to a stranger.
+- **Jobs keep their own rule:** kills and part breaks count for party members within 30 m.
+
+## Later, if needed
+
+- **Rested bonus.** Time away from the game builds a pool, and kills pay half as much again until it runs out. It helps friends who play one evening a week keep near those who play five. Left out of the first build. Add it if levels in the group drift far apart.
