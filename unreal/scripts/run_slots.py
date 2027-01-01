@@ -35,7 +35,7 @@ WAIT_MINUTES = 90
 TOKEN = "CALYX_TURN"  # Set for the children of a job that runs alone, so a build inside packaging does not wait for its own parent.
 
 # Most MiB one process was seen to commit and to hold in RAM. Measured on 1 January 2027, see design/parallel-runs.md.
-DRAWN, PLAIN = (8300, 4000), (2400, 1700)
+DRAWN, PLAIN = (8300, 4000), (2400, 2200)
 KEEP_COMMIT, KEEP_RAM = 4096, 3584  # Left for everything else on the PC when a run starts.
 
 
