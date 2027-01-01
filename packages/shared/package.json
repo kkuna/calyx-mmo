@@ -6,7 +6,10 @@
   "exports": {
     ".": "./src/index.ts",
     "./arena": "./src/arena.ts",
-    "./protocol": "./src/protocol.ts"
+    "./protocol": "./src/protocol.ts",
+    "./combat-types": "./src/combat/types.ts",
+    "./catalog": "./src/combat/catalog.ts",
+    "./training": "./src/combat/training.ts"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "0.21.0"

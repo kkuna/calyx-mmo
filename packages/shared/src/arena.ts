@@ -70,6 +70,8 @@ export interface Arena {
 }
 
 export const SPAWN: { x: number; z: number } = { x: 0, z: 14 }
+/** Shared by the practice post collider, its visible rig and combat hit tests. */
+export const TRAINING_SITE = { x: -4.2, z: 5.4 } as const
 
 export const BEACONS: readonly { x: number; z: number }[] = [
   { x: 0.7, z: 3 }, // beside the path, straight ahead of spawn
@@ -757,6 +759,18 @@ export function buildArena(): Arena {
   const bed = groundHeight(site.x, site.z) - 0.1
   const top = site.waterLevel + 2.05
   box(site.x, (top + bed) / 2, site.z, 1.15, (top - bed) / 2, 0.62, site.yaw)
+
+  // Waist-height practice post on the meadow west of the trail: blocks walking inside
+  // the dummy in both physics worlds while keeping chest/head shots and camera clear.
+  const postGround = groundHeight(TRAINING_SITE.x, TRAINING_SITE.z)
+  const postBase = postGround - 0.16
+  const postTop = postGround + 0.92
+  cylinder({
+    ...TRAINING_SITE,
+    y: (postBase + postTop) / 2,
+    radius: 0.26,
+    halfHeight: (postTop - postBase) / 2,
+  })
 
   cached = {
     vertices, indices, obstacles,

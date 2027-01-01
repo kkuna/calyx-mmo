@@ -1,0 +1,188 @@
+{
+  "tickMs": 50,
+  "inputBufferMs": 180,
+  "swapDurationMs": 500,
+  "autoHolsterMs": 5000,
+  "rollIFrameTicks": 7,
+  "fighter": {
+    "maxHp": 100,
+    "regenDelayMs": 4000,
+    "regenPerTick": 1,
+    "nonlethalRecoveryMs": 1500,
+    "hurtDurationMs": 200
+  },
+  "target": {
+    "maxHp": 500,
+    "respawnMs": 4000,
+    "engageTimeoutMs": 9000,
+    "pulseCooldownMs": 2600,
+    "pulseDamage": 25,
+    "exposedMultiplier": 1.5,
+    "quietHealDelayMs": 2000,
+    "disengageHealPerTick": 3
+  },
+  "weapons": {
+    "spear": {
+      "name": "Arc-Spear & Kinetic Shield",
+      "role": "Vanguard",
+      "comboResetMs": 750,
+      "guard": {
+        "raiseMs": 150,
+        "damageMultiplier": 0.2,
+        "blockChargeGain": 30
+      },
+      "combo": [
+        {
+          "action": "thrust1",
+          "damage": 22,
+          "reach": 2.7,
+          "halfAngle": 0.58,
+          "windupMs": 100,
+          "activeMs": 50,
+          "recoveryMs": 200,
+          "chainMs": 300,
+          "chargeGain": 8
+        },
+        {
+          "action": "thrust2",
+          "damage": 26,
+          "reach": 2.85,
+          "halfAngle": 0.62,
+          "windupMs": 100,
+          "activeMs": 50,
+          "recoveryMs": 200,
+          "chainMs": 300,
+          "chargeGain": 10
+        },
+        {
+          "action": "thrust3",
+          "damage": 42,
+          "reach": 3.2,
+          "halfAngle": 0.72,
+          "windupMs": 150,
+          "activeMs": 50,
+          "recoveryMs": 300,
+          "chainMs": 500,
+          "chargeGain": 16
+        }
+      ],
+      "skills": [
+        {
+          "name": "Shock Lunge",
+          "action": "lunge",
+          "cooldownMs": 5500,
+          "damage": 48,
+          "reach": 3.4,
+          "halfAngle": 0.75,
+          "windupMs": 150,
+          "activeMs": 50,
+          "recoveryMs": 250,
+          "chargeGain": 18
+        },
+        {
+          "name": "Pulse Taunt",
+          "action": "taunt",
+          "cooldownMs": 8000,
+          "damage": 18,
+          "radius": 6.5,
+          "windupMs": 100,
+          "activeMs": 50,
+          "recoveryMs": 250,
+          "shieldMs": 2600,
+          "chargeGain": 15
+        },
+        {
+          "name": "Arc Slam",
+          "action": "slam",
+          "cooldownMs": 7000,
+          "damage": 55,
+          "empoweredChargeCost": 30,
+          "empoweredBonusDamage": 25,
+          "reach": 3.9,
+          "halfAngle": 1.05,
+          "windupMs": 200,
+          "activeMs": 50,
+          "recoveryMs": 300,
+          "exposedMs": 5000,
+          "staggerDelayMs": 2200,
+          "chargeGain": 12
+        },
+        {
+          "name": "Aegis Dome",
+          "action": "dome",
+          "cooldownMs": 12000,
+          "radius": 4.5,
+          "durationMs": 3500,
+          "windupMs": 150,
+          "activeMs": 50,
+          "recoveryMs": 250
+        }
+      ]
+    },
+    "bow": {
+      "name": "Hunter Bow",
+      "role": "Precision",
+      "draw": {
+        "fullDrawMs": 650,
+        "minTapDraw": 0.1,
+        "minDamage": 20,
+        "maxDamage": 46,
+        "minSpeed": 30,
+        "maxSpeed": 42,
+        "weakMultiplier": 1.8,
+        "zoomWeakMultiplier": 2.0,
+        "looseDurationMs": 250,
+        "looseRecoveryStartMs": 100
+      },
+      "skills": [
+        {
+          "name": "Fire Arrow",
+          "action": "fire",
+          "cooldownMs": 6000,
+          "damage": 36,
+          "speed": 38,
+          "durationMs": 300,
+          "recoveryStartMs": 100,
+          "burnDamage": 12,
+          "burnIntervalMs": 750,
+          "burnTicks": 4
+        },
+        {
+          "name": "Frost Arrow",
+          "action": "frost",
+          "cooldownMs": 7000,
+          "damage": 32,
+          "speed": 36,
+          "durationMs": 300,
+          "recoveryStartMs": 100,
+          "exposedMs": 6000,
+          "chillDelayMs": 250
+        },
+        {
+          "name": "Tearblast Shot",
+          "action": "tear",
+          "cooldownMs": 8500,
+          "damage": 42,
+          "blastDamage": 34,
+          "blastDelayMs": 350,
+          "speed": 34,
+          "durationMs": 350,
+          "recoveryStartMs": 100,
+          "exposedMs": 4000,
+          "staggerDelayMs": 1800
+        },
+        {
+          "name": "Volley Rain",
+          "action": "volley",
+          "cooldownMs": 10000,
+          "damage": 24,
+          "speeds": [38, 35, 32],
+          "yawOffsets": [0, 0.025, -0.025],
+          "pitchOffsets": [0, 0.01, 0.01],
+          "durationMs": 400,
+          "recoveryStartMs": 150
+        }
+      ]
+    }
+  }
+}

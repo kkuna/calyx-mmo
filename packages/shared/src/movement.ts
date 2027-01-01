@@ -38,6 +38,7 @@ import {
   decrementTimer,
   rollSpeedAt,
   stepYaw,
+  wrapAngle,
   yawFromDirection,
   yawToQuatY,
 } from './math/movementMath';
@@ -93,6 +94,8 @@ const CAST_COLLISION_GROUPS = (0xffff << 16) | GROUP_ENV;
 const ZERO_GRAVITY = { x: 0, y: 0, z: 0 } as const;
 const UP_VECTOR = { x: 0, y: 1, z: 0 } as const;
 const IDENTITY_ROTATION = { x: 0, y: 0, z: 0, w: 1 } as const;
+/** Initial horizontal burst speed (m/s) for grounded spear lunge (~1.85m slide under ground friction). */
+const LUNGE_SPEED = 13.2;
 
 let physicsInitPromise: Promise<void> | null = null;
 
@@ -577,6 +580,18 @@ export class Movement {
     this.state.verticalSpeed = this.grounded ? 0 : this.vy;
     this.state.grounded = this.grounded;
     this.state.stamina = this.stamina;
+  }
+
+  lunge(yaw: number): void {
+    if (this.disposed || !this.grounded || this.rolling) return;
+    const angle = Number.isFinite(yaw) ? wrapAngle(yaw) : this.yaw;
+    const vx = -Math.sin(angle) * LUNGE_SPEED;
+    const vz = -Math.cos(angle) * LUNGE_SPEED;
+    this.vx = vx === 0 ? 0 : vx;
+    this.vz = vz === 0 ? 0 : vz;
+    this.yaw = angle === 0 ? 0 : angle;
+    this.state.yaw = this.yaw;
+    this.state.speed = LUNGE_SPEED;
   }
 
   reset(spawn: { x: number; y: number; z: number }): void {
