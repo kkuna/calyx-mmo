@@ -6,6 +6,8 @@
 #include "TimerManager.h"
 #include "CalyxWeaponKind.h"
 #include "CalyxGear.h"
+#include "CalyxJournalTypes.h"
+#include "CalyxProfileTypes.h"
 #include "CalyxProfileComponent.generated.h"
 
 class ACalyxCharacter;
@@ -17,6 +19,10 @@ class UCalyxProfileWorldSubsystem;
 
 UENUM()
 enum class ECalProfileStep : uint8 { Guest, Choose, Loading, Create, Ready, Playing, Failed };
+
+// The ford Relay as everyone sees it. Repaired means it happened since this world started, so people already here may watch it.
+UENUM()
+enum class ECalRelay : uint8 { Broken, Restored, Repaired };
 
 // Lives on the persistent pawn, so reconnecting the controller cannot replace the profile.
 // The owner alone receives the inventory. Others see only the committed outfit (including the public weapon pair).
@@ -34,7 +40,8 @@ public:
 	bool Enabled() const { return Phase != ECalProfileStep::Guest; }
 	bool Playing() const { return Phase == ECalProfileStep::Playing; }
 	bool AllowsPlay() const { return !Enabled() || Playing(); }
-	bool Busy() const { return bPending || Phase == ECalProfileStep::Loading; }
+	// A background save of job credit holds other writes on the server. The owner's controls never flicker for it.
+	bool Busy() const { return bPending || bSavingCredit || Phase == ECalProfileStep::Loading; }
 	bool HasPendingWeaponChange() const { return bPendingWeaponChange; }
 	int32 LocalSlot() const { return Slot; }
 	const FCalProgress& Progress() const { return State; }
@@ -51,6 +58,12 @@ public:
 	void EndPreview();
 	bool ServerAward(const FString& Key, const FString& Kind, uint8 Parts, TFunction<void(bool)> Finished,
 		TOptional<ECalyxWeapon> EarnedWith = {});
+	// Authority only. Credit for something this Seeker really did, or a party member did nearby. Safe to call during a save.
+	void ServerJobEvent(ECalJobEvent Event, FName Target, int32 Count = 1);
+	// The ford Relay works again, for everyone. Each Seeker's own discovery stays private in Progress().Journal.
+	bool RelayRestored() const { return Relay != ECalRelay::Broken; }
+	// For scenery that is built after the state arrived.
+	static bool RelayRestoredIn(const UWorld* World);
 	void ServerCheckpoint();
 	void ServerClose();
 #if WITH_EDITOR
@@ -69,6 +82,8 @@ public:
 	UFUNCTION(Server, Reliable) void ServerUnsocket(FGuid Host, int32 SocketIndex);
 	UFUNCTION(Server, Reliable) void ServerUseSalve();
 	UFUNCTION(Server, Reliable) void ServerSignOut();
+	// SeenRun is the run the player was looking at, 0 if never accepted. Travel needs only a Site: Camp or Relay.
+	UFUNCTION(Server, Reliable) void ServerJob(ECalJobVerb Verb, ECalJobSite Site, int32 Id, int32 SeenRun);
 
 private:
 	friend class UCalyxProfileWorldSubsystem;
@@ -79,7 +94,10 @@ private:
 	UPROPERTY(ReplicatedUsing=OnRep_Outfit) FCalOutfit Outfit;
 	UPROPERTY(Replicated) FString Feedback;
 	UPROPERTY(Replicated) bool bPending = false;
+	UPROPERTY(ReplicatedUsing=OnRep_Relay) ECalRelay Relay = ECalRelay::Broken;
 	UFUNCTION() void OnRep_Outfit();
+	UFUNCTION() void OnRep_Relay();
+	UFUNCTION(Client, Reliable) void ClientTraveled(FRotator View);
 	UFUNCTION() void HandleControllerChanged(APawn* Pawn, AController* OldController, AController* NewController);
 	bool bPreview = false;
 	FCalOutfit PreviewOutfit;
@@ -99,11 +117,25 @@ private:
 	FRotator FacingForSafeRestore(const FVector& Location) const;
 	bool ChooseSafeRestoreLocation(FVector& OutLocation, FRotator& OutRotation) const;
 	bool TryTeleportToSafeRestoreLocation(FVector& OutLocation, FRotator& OutRotation);
+	bool TryArrive(const FVector& Spot, const FRotator& Facing, FVector& OutLocation);
 	void ApplyAppearance(const FCalOutfit& InOutfit);
 	void ApplyConfirmedOutfit();
 	void ApplyCommittedState(const FCalProgress& Committed);
 	void SyncActiveWeaponAfterCommit(ECalyxWeapon OldPrimary, ECalyxWeapon OldSecondary);
-	void CommitCandidate(const FCalProgress& Candidate, const FString& Action, const FString& GrantKey, TFunction<void(bool)> OnResolved = {});
+	void CommitCandidate(const FCalProgress& Candidate, const FString& Action, const FString& GrantKey, TFunction<void(bool)> OnResolved = {}, int32 Credits = 0);
+
+	void Refuse(const FString& Why);
+	void Travel(ECalJobSite Site);
+	bool IsHunted() const;
+	bool AddWaitingCredit(FCalProgress& Progress, int32 First = 0) const;
+	void SaveJobCredit(TFunction<void(bool)> OnResolved = {});
+	void SaveJobCreditBeforeClose();
+	bool HoldForCredit(TUniqueFunction<void()> Action);
+	void ContinueAfterSave(bool bSaved);
+	void ForgetJobWork();
+	void SetRelay(ECalRelay Now);
+	void ShowRelay(bool bPlay) const;
+
 	void BeginOpenSlot(int32 Number);
 	void BeginConfirmedSessionClose(uint64 Token, int32 RequestSlot, const FGuid& RequestSession, TFunction<void(bool, const FString&)> OnClosed);
 	void FinishSignOutToChoose();
@@ -133,6 +165,23 @@ private:
 	bool bSigningOut = false;
 	bool bSignOutCheckpointConfirmed = false;
 	FTimerHandle CheckpointTimer;
+
+	// Server-only job credit. It waits here while another save is running, oldest first, and leaves once it is on disk.
+	struct FJobCredit
+	{
+		ECalJobEvent Event = ECalJobEvent::Kill;
+		FName Target;
+		int32 Count = 1;
+	};
+	TArray<FJobCredit> JobCredit;
+	// One player action that arrived during a background credit save. It is checked again from scratch when it runs.
+	TUniqueFunction<void()> Held;
+	// What the running save will leave on disk if it succeeds, and how many of the waiting credits it already holds.
+	TOptional<FCalProgress> Writing;
+	int32 WritingCredits = 0;
+	bool bSavingCredit = false;
+	int32 CreditRetries = 0;
+	FTimerHandle CreditRetryTimer;
 };
 
 /**
@@ -165,6 +214,9 @@ public:
 	void ReleaseSlot(int32 InSlot, const UCalyxProfileComponent* OwnerComp);
 	bool OwnsSlot(int32 InSlot, const UCalyxProfileComponent* OwnerComp) const;
 
+	// Shared Relay bits only ever add up. bJustHappened is false for what was already on disk.
+	void PublishWorldRelays(uint32 Relays, bool bJustHappened);
+
 	static bool IsWorldProfileModeAllowed(const UWorld* World);
 	static bool ResolveDatabasePath(FString& OutPath, FString& OutError);
 
@@ -183,6 +235,8 @@ private:
 	TSet<TWeakObjectPtr<UCalyxProfileComponent>> RegisteredComponents;
 	TMap<int32, FTimerHandle> PendingCloseTimers;
 	TSharedPtr<struct FCalDetachedCloseQueue> DetachedCloseQueue;
+	uint32 WorldRelays = 0;
+	ECalRelay FordRelay = ECalRelay::Broken;
 	FString DatabasePath;
 	FString DbConfigError;
 	bool bConfigEvaluated = false;

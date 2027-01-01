@@ -4,6 +4,7 @@
 #include "CalyxCombatComponent.h"
 #include "CalyxCombatStats.h"
 #include "CalyxFitting.h"
+#include "CalyxJobWorld.h"
 #include "CalyxRescue.h"
 #include "CalyxSocial.h"
 #include "CalyxWorld.h"
@@ -1237,6 +1238,8 @@ void AScrapHound::EnterPhase(EScrapHoundPhase NewPhase, float DurationSeconds, b
 		TEXT("\"from\":\"%s\",\"to\":\"%s\",\"hp\":%d,\"maxHp\":%d,\"jawHp\":%d,\"maxJawHp\":%d,\"broken\":%d,\"players\":%d,\"reset\":%d"),
 		PhaseName(OldPhase), PhaseName(NewPhase), Hp, MaxHp, JawHp, MaxJawHp, IsJawBroken() ? 1 : 0, ScaledPlayerCount, bFromReset ? 1 : 0));
 
+	if (NewPhase == EScrapHoundPhase::Dead && OldPhase != EScrapHoundPhase::Dead)
+		CalyxJobWorld::Credit(*this, Participants, ECalJobEvent::Kill, TEXT("hound"));
 	ForceNetUpdate();
 }
 

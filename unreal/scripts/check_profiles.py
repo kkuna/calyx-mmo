@@ -1,4 +1,4 @@
-"""Two-phase desktop UE 5.9 network integration check for Calyx local profiles (schema v2 / 5 tracks).
+"""Two-phase desktop UE 5.9 network integration check for Calyx local profiles (schema v3 / 5 tracks).
 
 Runs on a real private loopback dedicated server via scripts/local_runtime.py using an isolated
 test database under Saved/ProfileTests/<uniqueAlphanumericID>/Reach.sqlite (never touches any
@@ -16,7 +16,7 @@ user profile DB or external service):
   remote peer reacquisition on re-entry, settle at distinct grounded Reach checkpoints with distinct
   active weapon slots (1 vs 0), and leave for clean server shutdown.
 - Between phases & Phase 2: Reads committed SQLite rows on an isolated read-only snapshot copy for
-  BOTH Slot 1 and Slot 2 (strict schema v2 user_version=2, all 5 weapon_mastery tracks, exact shards,
+  BOTH Slot 1 and Slot 2 (strict schema v3 user_version=3, all 5 weapon_mastery tracks, exact shards,
   XP, mastery, salvage, revision, checkpoint positions, vitals accounting for natural out-of-combat
   stamina regeneration, active_weapon slot index 0/1, distinct equipped gear, zero unselected Part 8
   weapons, and exact stable item UUIDs/slots/coils), restarts a fresh dedicated server on the SAME
@@ -84,7 +84,7 @@ SLOT_HEAD = 3
 SLOT_GLOVES = 5
 SLOT_BACK = 7
 
-EXPECTED_SCHEMA_VERSION = 2
+EXPECTED_SCHEMA_VERSION = 3
 V2_WEAPON_TRACKS = ("spear", "bow", "maul", "pulse", "mender")
 
 
@@ -161,7 +161,7 @@ def _equipped_by_slot(items_list):
 
 
 def _read_sqlite_slots_readonly(db_file, snapshot_dir, slots=(1, 2)):
-    """Read from a verified, consistent SQLite v2 snapshot including committed WAL records."""
+    """Read from a verified, consistent SQLite v3 snapshot including committed WAL records."""
     from profile_backup import backup_database
     snapshot_dir.mkdir(parents=True, exist_ok=True)
     snap_db = snapshot_dir / "Reach.sqlite"
@@ -358,7 +358,7 @@ def _verify_persistence_triad(p1_snaps, sql_p1, p2_snaps):
             raise SystemExit(f"Expected distinct persisted gear in slot {slot_id}: slot1={eq1[slot_id]} slot2={eq2[slot_id]}")
 
     print(
-        f"Verified exact Phase 1 -> SQLite v2 (5 mastery tracks) -> Phase 2 persistence & distinct gear for both slots: "
+        f"Verified exact Phase 1 -> SQLite v3 (5 mastery tracks) -> Phase 2 persistence & distinct gear for both slots: "
         f"slot1(shards={sql_p1[1]['shards']}, activeSlot=1[Secondary:Bow+FocusCoil], head=ForgeVisor[shown], gloves=BullGauntlets, back=HoundMantle, items={len(sql_p1[1]['items'])}, pos={sql_p1[1]['pos']}), "
         f"slot2(shards={sql_p1[2]['shards']}, activeSlot=0[Primary:Spear], head=ReedCrown[hidden], gloves=CopperGuards, back=ReedCharm, items={len(sql_p1[2]['items'])}, pos={sql_p1[2]['pos']})",
         flush=True,
@@ -773,7 +773,7 @@ def run(lag=50, render=False, test_id=None, grouped=False):
         raise SystemExit(f"Phase 2 Slot 3 late observer had unexpected new-track mastery XP: {sql_p2[3]}")
     if any(it["kind"] in UNSELECTED_PART8_WEAPONS for it in sql_p2[3]["items"]):
         raise SystemExit(f"Phase 2 Slot 3 late observer had unexpected unselected Part 8 weapon items: {sql_p2[3]['items']}")
-    print(f"Verified isolated DB after Phase 2 (v2 5-track + Slot 1 hidden-yet-equipped ForgeVisor/weapon + Slot 3): {db_file} ({db_file.stat().st_size} bytes)", flush=True)
+    print(f"Verified isolated DB after Phase 2 (v3 5-track + Slot 1 hidden-yet-equipped ForgeVisor/weapon + Slot 3): {db_file} ({db_file.stat().st_size} bytes)", flush=True)
 
     print("Part 6 local profile network integration check passed:", out1, out2, flush=True)
 

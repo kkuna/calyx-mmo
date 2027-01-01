@@ -3,6 +3,7 @@
 #include "CalyxCharacter.h"
 #include "CalyxCombatComponent.h"
 #include "CalyxCombatStats.h"
+#include "CalyxJobWorld.h"
 #include "CalyxMachineData.h"
 #include "CalyxSocial.h"
 #include "CalyxWorld.h"
@@ -1493,6 +1494,8 @@ void ABellowBull::EnterPhase(EBellowBullPhase NewPhase, float DurationSeconds, b
 
 	// A break must remove its query shapes before the next player's arrow lands.
 	if (HasActorBegunPlay()) UpdateRig(0.f);
+	if (NewPhase == EBellowBullPhase::Dead && OldPhase != EBellowBullPhase::Dead)
+		CalyxJobWorld::Credit(*this, Participants, ECalJobEvent::Kill, TEXT("bull"));
 	ForceNetUpdate();
 }
 

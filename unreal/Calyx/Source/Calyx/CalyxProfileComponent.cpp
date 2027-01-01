@@ -4,18 +4,24 @@
 #include "Calyx.h"
 #include "CalyxCharacter.h"
 #include "CalyxCombatComponent.h"
+#include "CalyxJobs.h"
+#include "CalyxJobWorld.h"
 #include "CalyxSupportComponent.h"
 #include "CalyxPassage.h"
 #include "CalyxProfileStore.h"
 #include "CalyxRescue.h"
 #include "CalyxSocial.h"
+#include "CalyxWorld.h"
 #include "HuntPlayerComponent.h"
 #include "ReachMachine.h"
 #include "ReachTraversal.h"
 #include "ScrapHound.h"
 #include "SeekerAppearanceComponent.h"
+#include "SignalPost.h"
+#include "SunreachCamp.h"
 #include "WeaverWorkshop.h"
 
+#include "Camera/PlayerCameraManager.h"
 #include "CollisionQueryParams.h"
 #include "Components/CapsuleComponent.h"
 #include "CoreGlobals.h"
@@ -84,6 +90,37 @@ const FVector2D CampRestoreOffsets[] = {
 	FVector2D(340.0, 520.0),    // Open meadow east of workshop terrace
 	FVector2D(480.0, 200.0),    // Sheltered meadow east of terrace
 };
+
+constexpr int32 MaxWaitingCredit = 256;
+constexpr double MaxArrivalStepCm = 60.0; // never on top of a roof or a boulder
+
+// The near bank of the ford, all in sight of the tuning station. Nobody lands on the crossing. From signal.md.
+const FVector2D RelayArrivals[] = {
+	{ 2610, 373 }, { 2611, 257 }, { 2610, 489 }, { 2610, 605 }, { 2510, 315 },
+	{ 2510, 431 }, { 2510, 547 }, { 2610, 721 }, { 2410, 373 }, { 2510, 663 },
+	{ 2410, 489 }, { 2410, 605 }, { 2610, 837 }, { 2510, 779 }, { 2309, 431 },
+	{ 2409, 721 }, { 2309, 547 }, { 2309, 663 }, { 2610, 953 }, { 2510, 895 },
+};
+
+const TCHAR* JobAction(ECalJobVerb Verb)
+{
+	switch (Verb)
+	{
+	case ECalJobVerb::Accept:  return TEXT("job_accept");
+	case ECalJobVerb::TurnIn:  return TEXT("job_turnin");
+	case ECalJobVerb::Pin:     return TEXT("job_pin");
+	case ECalJobVerb::Unpin:   return TEXT("job_unpin");
+	case ECalJobVerb::Abandon: return TEXT("job_abandon");
+	case ECalJobVerb::Use:     return TEXT("job_use");
+	default:                   return nullptr;
+	}
+}
+
+// Salvage kinds and job targets share their names, apart from the Bull.
+FName CollectTarget(const FString& Kind)
+{
+	return Kind == TEXT("bellow_bull") ? FName(TEXT("bull")) : FName(*Kind);
+}
 
 bool IsAsciiAlphaNum(TCHAR Ch)
 {
@@ -584,6 +621,8 @@ void UCalyxProfileWorldSubsystem::Initialize(FSubsystemCollectionBase& Collectio
 	DetachedCloseQueue.Reset();
 	PendingCloseTimers.Reset();
 	ActiveSlotSessions.Reset();
+	WorldRelays = 0;
+	FordRelay = ECalRelay::Broken;
 }
 
 void UCalyxProfileWorldSubsystem::OnWorldBeginPlay(UWorld& InWorld)
@@ -926,6 +965,28 @@ void UCalyxProfileWorldSubsystem::UnregisterComponent(UCalyxProfileComponent* Co
 	}
 }
 
+void UCalyxProfileWorldSubsystem::PublishWorldRelays(uint32 Relays, bool bJustHappened)
+{
+	const uint32 Added = Relays & ~WorldRelays;
+	if (bShuttingDown || Added == 0)
+	{
+		return;
+	}
+	WorldRelays |= Added;
+	if (!(Added & CalyxJobs::FordRelay))
+	{
+		return;
+	}
+	FordRelay = bJustHappened ? ECalRelay::Repaired : ECalRelay::Restored;
+	for (const TWeakObjectPtr<UCalyxProfileComponent>& Comp : RegisteredComponents)
+	{
+		if (Comp.IsValid())
+		{
+			Comp->SetRelay(FordRelay);
+		}
+	}
+}
+
 void UCalyxProfileWorldSubsystem::PruneStaleSlots()
 {
 	TArray<TPair<int32, FGuid>> OrphanedSessions;
@@ -1152,6 +1213,7 @@ void UCalyxProfileComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(UCalyxProfileComponent, Outfit);
+	DOREPLIFETIME(UCalyxProfileComponent, Relay);
 	DOREPLIFETIME_CONDITION(UCalyxProfileComponent, Phase, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(UCalyxProfileComponent, Slot, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(UCalyxProfileComponent, State, COND_OwnerOnly);
@@ -1193,6 +1255,7 @@ void UCalyxProfileComponent::BeginPlay()
 		if (Sub && Sub->IsProfileModeEnabled())
 		{
 			Sub->RegisterComponent(this);
+			Relay = Sub->FordRelay;
 			Slot = 0;
 			State = FCalProgress();
 			Outfit = FCalOutfit();
@@ -1234,6 +1297,10 @@ void UCalyxProfileComponent::BeginPlay()
 	if (!IsNetMode(NM_DedicatedServer) && Outfit.bActive && !bPreview)
 	{
 		ApplyConfirmedOutfit();
+	}
+	if (RelayRestored())
+	{
+		ShowRelay(false);
 	}
 }
 
@@ -1413,7 +1480,24 @@ void UCalyxProfileComponent::HandleControllerChanged(APawn* /*Pawn*/, AControlle
 bool UCalyxProfileComponent::ServerAward(const FString& Key, const FString& Kind, uint8 Parts, TFunction<void(bool)> Finished,
 	TOptional<ECalyxWeapon> EarnedWith)
 {
-	if (!HasOwnerAuthority() || !Playing() || Busy())
+	if (!HasOwnerAuthority() || !Playing())
+	{
+		return false;
+	}
+	if (bSavingCredit)
+	{
+		// A friend's kill must not swallow this press. Finished still hears the outcome exactly once.
+		TSharedRef<TFunction<void(bool)>> Tell = MakeShared<TFunction<void(bool)>>(MoveTemp(Finished));
+		return HoldForCredit([this, Key, Kind, Parts, Tell, EarnedWith]()
+		{
+			auto Done = [Tell](bool bCommitted) { if (*Tell) (*Tell)(bCommitted); };
+			if (!ServerAward(Key, Kind, Parts, Done, EarnedWith))
+			{
+				Done(false);
+			}
+		});
+	}
+	if (Busy())
 	{
 		return false;
 	}
@@ -1442,8 +1526,7 @@ bool UCalyxProfileComponent::ServerAward(const FString& Key, const FString& Kind
 		return false;
 	}
 	FString StoreError;
-	FCalyxProfileStore* Store = Sub->GetStore(StoreError);
-	if (!Store)
+	if (!Sub->GetStore(StoreError))
 	{
 		Feedback = StoreError.IsEmpty() ? TEXT("Profile storage is unavailable.") : StoreError;
 		ForceOwnerNetUpdate();
@@ -1451,6 +1534,8 @@ bool UCalyxProfileComponent::ServerAward(const FString& Key, const FString& Kind
 	}
 
 	FCalProgress Candidate = State;
+	const int32 Credits = JobCredit.Num();
+	AddWaitingCredit(Candidate);
 	const ECalyxWeapon ActiveWeapon = EarnedWith.Get(ResolveActiveWeapon(OwnerChar->Weapon, State));
 	FString AwardError;
 	if (!CalyxGear::Award(Candidate, Kind, Parts, ActiveWeapon, AwardError))
@@ -1459,6 +1544,8 @@ bool UCalyxProfileComponent::ServerAward(const FString& Key, const FString& Kind
 		ForceOwnerNetUpdate();
 		return false;
 	}
+	// Same transaction and receipt as the loot, so a replayed claim can never count twice.
+	CalyxJobs::Advance(Candidate, ECalJobEvent::Collect, CollectTarget(Kind));
 	if (!CalyxGear::IsValid(Candidate))
 	{
 		Feedback = TEXT("Reward validation failed.");
@@ -1466,58 +1553,8 @@ bool UCalyxProfileComponent::ServerAward(const FString& Key, const FString& Kind
 		return false;
 	}
 
-	bPending = true;
-	Feedback.Reset();
-	const uint64 Token = ++OpGeneration;
-	const int32 RequestSlot = Slot;
-	const FGuid RequestSession = Session;
-	ForceOwnerNetUpdate();
-
-	TSharedPtr<TFunction<void(bool)>> CallbackBox;
-	if (Finished) CallbackBox = MakeShared<TFunction<void(bool)>>(MoveTemp(Finished));
-	TWeakObjectPtr<UCalyxProfileComponent> WeakSelf(this);
-
-	Store->Commit(RequestSlot, RequestSession, Candidate, TEXT("award"), Key,
-		[WeakSelf, Token, RequestSlot, RequestSession, CallbackBox](FCalSaveResult Result)
-		{
-			UCalyxProfileComponent* Self = WeakSelf.Get();
-			if (!Self || !Self->IsCallbackCurrent(Token, RequestSlot, RequestSession))
-			{
-				if (Self && IsValid(Self->GetOwner()))
-				{
-					const UWorld* World = Self->GetWorld();
-					if (World && !World->bIsTearingDown && CallbackBox && *CallbackBox)
-					{
-						(*CallbackBox)(false);
-					}
-				}
-				return;
-			}
-
-			Self->bPending = false;
-			Self->bPendingWeaponChange = false;
-			if (Result.bOk && CalyxGear::IsValid(Result.State))
-			{
-				// Update committed Progress() first; integration owner reads Progress().Salvage in Finished(true).
-				Self->ApplyCommittedState(Result.State);
-				Self->Feedback.Reset();
-				Self->ForceOwnerNetUpdate();
-				if (CallbackBox && *CallbackBox)
-				{
-					(*CallbackBox)(true);
-				}
-			}
-			else
-			{
-				Self->Feedback = Result.Error.IsEmpty() ? TEXT("Could not save reward.") : Result.Error;
-				Self->ForceOwnerNetUpdate();
-				if (CallbackBox && *CallbackBox)
-				{
-					(*CallbackBox)(false);
-				}
-			}
-		});
-
+	// Finished(true) runs after the committed Progress() is in place. HuntPlayerComponent reads Progress().Salvage there.
+	CommitCandidate(Candidate, TEXT("award"), Key, MoveTemp(Finished), Credits);
 	return true;
 }
 
@@ -1755,6 +1792,7 @@ void UCalyxProfileComponent::BeginOpenSlot(int32 Number)
 	State = FCalProgress();
 	Outfit = FCalOutfit();
 	bPendingWeaponChange = false;
+	ForgetJobWork();
 	if (ACalyxCharacter* OwnerChar = GetOwnerCharacter(); IsValid(OwnerChar))
 	{
 		OwnerChar->Weapon = ECalyxWeapon::Spear;
@@ -1788,6 +1826,10 @@ void UCalyxProfileComponent::BeginOpenSlot(int32 Number)
 				Self->Feedback = Result.Error.IsEmpty() ? TEXT("Could not open local profile.") : Result.Error;
 				Self->ForceOwnerNetUpdate();
 				return;
+			}
+			if (UCalyxProfileWorldSubsystem* LocalSub = Self->GetProfileSubsystem())
+			{
+				LocalSub->PublishWorldRelays(Result.WorldRelays, false);
 			}
 
 			if (!Result.bExists)
@@ -1918,6 +1960,10 @@ void UCalyxProfileComponent::ServerCreate_Implementation(const FString& Name, FC
 				return;
 			}
 
+			if (UCalyxProfileWorldSubsystem* LocalSub = Self->GetProfileSubsystem())
+			{
+				LocalSub->PublishWorldRelays(Result.WorldRelays, false);
+			}
 			Self->ApplyCommittedState(Result.State);
 			Self->LastSafeCheckpoint = Self->MakeDefaultSafeCheckpoint();
 			Self->CheckpointSequence = FMath::Max<int64>(0, Result.Checkpoint.Sequence);
@@ -1968,6 +2014,10 @@ void UCalyxProfileComponent::ServerStyle_Implementation(FCalLook Look)
 {
 	FString BaseError;
 	if (!ValidateServerRpc(BaseError))
+	{
+		return;
+	}
+	if (HoldForCredit([this, Look]() { ServerStyle_Implementation(Look); }))
 	{
 		return;
 	}
@@ -2030,6 +2080,10 @@ void UCalyxProfileComponent::ServerEquip_Implementation(FGuid Item, bool bWear)
 {
 	FString BaseError;
 	if (!ValidateServerRpc(BaseError))
+	{
+		return;
+	}
+	if (HoldForCredit([this, Item, bWear]() { ServerEquip_Implementation(Item, bWear); }))
 	{
 		return;
 	}
@@ -2107,6 +2161,10 @@ void UCalyxProfileComponent::ServerSetWeaponSlot_Implementation(ECalyxWeapon Wea
 {
 	FString BaseError;
 	if (!ValidateServerRpc(BaseError))
+	{
+		return;
+	}
+	if (HoldForCredit([this, Weapon, bSecondary]() { ServerSetWeaponSlot_Implementation(Weapon, bSecondary); }))
 	{
 		return;
 	}
@@ -2189,6 +2247,10 @@ void UCalyxProfileComponent::ServerSocket_Implementation(FGuid Host, FGuid Coil)
 	{
 		return;
 	}
+	if (HoldForCredit([this, Host, Coil]() { ServerSocket_Implementation(Host, Coil); }))
+	{
+		return;
+	}
 	if (Busy() || Phase != ECalProfileStep::Playing)
 	{
 		return;
@@ -2238,6 +2300,10 @@ void UCalyxProfileComponent::ServerUnsocket_Implementation(FGuid Host, int32 Soc
 	{
 		return;
 	}
+	if (HoldForCredit([this, Host, SocketIndex]() { ServerUnsocket_Implementation(Host, SocketIndex); }))
+	{
+		return;
+	}
 	if (Busy() || Phase != ECalProfileStep::Playing)
 	{
 		return;
@@ -2284,6 +2350,10 @@ void UCalyxProfileComponent::ServerUseSalve_Implementation()
 {
 	FString BaseError;
 	if (!ValidateServerRpc(BaseError))
+	{
+		return;
+	}
+	if (HoldForCredit([this]() { ServerUseSalve_Implementation(); }))
 	{
 		return;
 	}
@@ -2360,6 +2430,10 @@ void UCalyxProfileComponent::ServerSignOut_Implementation()
 	{
 		return;
 	}
+	if (HoldForCredit([this]() { ServerSignOut_Implementation(); }))
+	{
+		return;
+	}
 	// Reject UI sign-out while another async profile write or load is in flight.
 	if (Busy())
 	{
@@ -2387,6 +2461,30 @@ void UCalyxProfileComponent::ServerSignOut_Implementation()
 			Feedback = TEXT("Cannot sign out during combat.");
 			ForceOwnerNetUpdate();
 			return;
+		}
+		if (!JobCredit.IsEmpty())
+		{
+			// Job credit is still waiting to be saved. Leave once it is on disk, or stay and say so.
+			SaveJobCredit([WeakSelf = TWeakObjectPtr<UCalyxProfileComponent>(this)](bool bSaved)
+			{
+				UCalyxProfileComponent* Self = WeakSelf.Get();
+				if (!Self)
+				{
+					return;
+				}
+				if (bSaved)
+				{
+					Self->ServerSignOut_Implementation();
+				}
+				else
+				{
+					Self->Refuse(TEXT("Could not save your job progress. Please try signing out again."));
+				}
+			});
+			if (!JobCredit.IsEmpty())
+			{
+				return;
+			}
 		}
 	}
 
@@ -2590,6 +2688,7 @@ void UCalyxProfileComponent::BeginConfirmedSessionClose(
 void UCalyxProfileComponent::FinishSignOutToChoose()
 {
 	StopCheckpointTimer();
+	ForgetJobWork();
 	bSigningOut = false;
 	bSignOutCheckpointConfirmed = false;
 	bPending = false;
@@ -2635,6 +2734,374 @@ void UCalyxProfileComponent::FinishSignOutToChoose()
 
 	ApplyConfirmedOutfit();
 	ForceOwnerNetUpdate();
+}
+
+// ---- Jobs ----
+
+void UCalyxProfileComponent::ServerJob_Implementation(ECalJobVerb Verb, ECalJobSite Site, int32 Id, int32 SeenRun)
+{
+	FString Error;
+	if (!ValidateServerRpc(Error) || !Playing())
+	{
+		return;
+	}
+	if (HoldForCredit([this, Verb, Site, Id, SeenRun]() { ServerJob_Implementation(Verb, Site, Id, SeenRun); }))
+	{
+		return;
+	}
+	if (Busy())
+	{
+		return;
+	}
+	const ACalyxCharacter* OwnerChar = GetOwnerCharacter();
+	if (!OwnerChar->CanAct())
+	{
+		Refuse(TEXT("You can't do that while defeated."));
+		return;
+	}
+	if (Verb == ECalJobVerb::Travel)
+	{
+		Travel(Site);
+		return;
+	}
+	const TCHAR* Action = JobAction(Verb);
+	if (!Action)
+	{
+		return;
+	}
+
+	// Pin, unpin and abandon work from the journal anywhere. The rest happen face to face.
+	if (Verb == ECalJobVerb::Accept || Verb == ECalJobVerb::TurnIn || Verb == ECalJobVerb::Use)
+	{
+		if (Verb == ECalJobVerb::Use && Site != ECalJobSite::Cart && Site != ECalJobSite::Relay)
+		{
+			return;
+		}
+		if (!CalyxJobWorld::CanUse(*OwnerChar, Site))
+		{
+			Refuse(TEXT("Move closer."));
+			return;
+		}
+		if (IsInCombat())
+		{
+			Refuse(TEXT("Finish the fight first."));
+			return;
+		}
+	}
+
+	// Credit earned before this press counts before it, in the same transaction.
+	FCalProgress Candidate = State;
+	const int32 Credits = JobCredit.Num();
+	AddWaitingCredit(Candidate);
+	if (!CalyxJobs::Act(Candidate, Verb, Site, Id, SeenRun, Error))
+	{
+		Refuse(Error.IsEmpty() ? TEXT("That job has changed. Check your journal.") : Error);
+		return;
+	}
+	if (Candidate == State)
+	{
+		Refuse(FString());
+		return;
+	}
+	if (!CalyxGear::IsValid(Candidate))
+	{
+		Refuse(TEXT("Could not update that job."));
+		return;
+	}
+
+	// One receipt per character, job and run. Even a turn-in whose reply was lost can only pay once.
+	const FString Receipt = Verb == ECalJobVerb::TurnIn ? FString::Printf(TEXT("job:%d:%d"), Id, SeenRun) : FString();
+	CommitCandidate(Candidate, Action, Receipt, {}, Credits);
+}
+
+void UCalyxProfileComponent::ServerJobEvent(ECalJobEvent Event, FName Target, int32 Count)
+{
+	if (!HasOwnerAuthority() || !Playing() || !Session.IsValid() || Target.IsNone() || Count <= 0)
+	{
+		return;
+	}
+	if (JobCredit.Num() >= MaxWaitingCredit)
+	{
+		UE_LOG(LogCalyx, Warning, TEXT("CalyxProfile: slot %d has too much unsaved job credit, dropping %s"), Slot, *Target.ToString());
+		return;
+	}
+	JobCredit.Add({ Event, Target, Count });
+	// After a failed save the retry timer carries it, so a busy disk is not asked again for every kill.
+	if (CreditRetries == 0)
+	{
+		SaveJobCredit();
+	}
+}
+
+bool UCalyxProfileComponent::AddWaitingCredit(FCalProgress& Progress, int32 First) const
+{
+	bool bChanged = false;
+	for (int32 Index = First; Index < JobCredit.Num(); ++Index)
+	{
+		const FJobCredit& Credit = JobCredit[Index];
+		bChanged |= CalyxJobs::Advance(Progress, Credit.Event, Credit.Target, Credit.Count);
+	}
+	return bChanged;
+}
+
+void UCalyxProfileComponent::SaveJobCredit(TFunction<void(bool)> OnResolved)
+{
+	if (JobCredit.IsEmpty() || !Playing() || Busy())
+	{
+		return;
+	}
+	FCalProgress Candidate = State;
+	if (!AddWaitingCredit(Candidate))
+	{
+		// No active job wanted any of it.
+		JobCredit.Reset();
+		CreditRetries = 0;
+		return;
+	}
+	bSavingCredit = true;
+	CommitCandidate(Candidate, TEXT("job_progress"), FString(), MoveTemp(OnResolved), JobCredit.Num());
+}
+
+void UCalyxProfileComponent::SaveJobCreditBeforeClose()
+{
+	UCalyxProfileWorldSubsystem* Sub = GetProfileSubsystem();
+	FCalyxProfileStore* Store = Sub ? Sub->Store.Get() : nullptr;
+	if (!Store || JobCredit.IsEmpty() || !Playing() || !Session.IsValid())
+	{
+		return;
+	}
+	// The store works in order. Build on the running save: if that one fails, this one is refused and nothing is invented.
+	FCalProgress Last = Writing.Get(State);
+	if (AddWaitingCredit(Last, Writing ? WritingCredits : 0))
+	{
+		Store->Commit(Slot, Session, Last, TEXT("job_progress"), FString(), {});
+	}
+}
+
+bool UCalyxProfileComponent::HoldForCredit(TUniqueFunction<void()> Action)
+{
+	if (!bSavingCredit || Held)
+	{
+		return false;
+	}
+	Held = MoveTemp(Action);
+	return true;
+}
+
+void UCalyxProfileComponent::ContinueAfterSave(bool bSaved)
+{
+	TUniqueFunction<void()> Next = MoveTemp(Held);
+	Held.Reset();
+	if (Next)
+	{
+		Next();
+	}
+	if (JobCredit.IsEmpty() || !Playing() || Busy())
+	{
+		return;
+	}
+	if (bSaved)
+	{
+		SaveJobCredit();
+		return;
+	}
+	if (UWorld* World = GetWorld(); World && !World->bIsTearingDown)
+	{
+		const float Delay = FMath::Min(30.f, float(1 << FMath::Min(CreditRetries, 5)));
+		++CreditRetries;
+		World->GetTimerManager().SetTimer(CreditRetryTimer, FTimerDelegate::CreateWeakLambda(this, [this]() { SaveJobCredit(); }), Delay, false);
+	}
+}
+
+void UCalyxProfileComponent::ForgetJobWork()
+{
+	JobCredit.Reset();
+	Held.Reset();
+	Writing.Reset();
+	bSavingCredit = false;
+	CreditRetries = 0;
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(CreditRetryTimer);
+	}
+}
+
+void UCalyxProfileComponent::Refuse(const FString& Why)
+{
+	Feedback = Why;
+	ForceOwnerNetUpdate();
+}
+
+// ---- Travel ----
+
+bool UCalyxProfileComponent::IsHunted() const
+{
+	const ACalyxCharacter* OwnerChar = GetOwnerCharacter();
+	for (TActorIterator<AScrapHound> It(GetWorld()); It; ++It)
+	{
+		if (It->HasAggroOn(OwnerChar))
+		{
+			return true;
+		}
+	}
+	for (TActorIterator<AReachMachine> It(GetWorld()); It; ++It)
+	{
+		if (It->HasAggroOn(OwnerChar))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+void UCalyxProfileComponent::Travel(ECalJobSite Site)
+{
+	ACalyxCharacter* OwnerChar = GetOwnerCharacter();
+	UHuntPlayerComponent* Hunt = OwnerChar->Hunt;
+	UCharacterMovementComponent* Move = OwnerChar->GetCharacterMovement();
+	const bool bRelay = Site == ECalJobSite::Relay;
+	if (!bRelay && Site != ECalJobSite::Camp)
+	{
+		return;
+	}
+	if (bRelay && !(State.Journal.Discovered & CalyxJobs::FordRelay))
+	{
+		Refuse(TEXT("Visit the ford Relay first."));
+		return;
+	}
+	float Radius = CalyxRescue::DefaultCapsuleRadiusCm;
+	float HalfHeight = CalyxRescue::DefaultCapsuleHalfHeightCm;
+	GetCharacterCapsuleDimensions(OwnerChar, Radius, HalfHeight);
+	if (!IsSafeReachLocation(OwnerChar->GetActorLocation(), Radius))
+	{
+		Refuse(TEXT("Return to Emerald Reach before travelling."));
+		return;
+	}
+	if (IsInCombat() || IsHunted())
+	{
+		Refuse(TEXT("You can't travel while machines are after you."));
+		return;
+	}
+	if (!Move->IsMovingOnGround())
+	{
+		Refuse(TEXT("Stand on solid ground to travel."));
+		return;
+	}
+	if (Hunt->GetClockTime() - Hunt->Passage.LastPassageTime < CalyxPassage::PassageCooldownSec)
+	{
+		return;
+	}
+
+	OwnerChar->SetSprinting(false);
+	OwnerChar->SetAiming(false);
+	OwnerChar->StopJumping();
+	OwnerChar->Combat->CancelInput();
+	Move->StopMovementImmediately();
+
+	// Everyone tries their own seat first, so a party that travels together does not fight over one spot.
+	constexpr int32 Spots = UE_ARRAY_COUNT(RelayArrivals);
+	static_assert(Spots == SunreachArrivals);
+	const FVector Station = ReachSignalMarker();
+	for (int32 Index = 0; Index < Spots; ++Index)
+	{
+		const int32 Spot = (OwnerChar->Seat + Index) % Spots;
+		const FTransform Camp = SunreachCampSpawn(Spot);
+		const FVector2D XY = bRelay ? RelayArrivals[Spot] : FVector2D(Camp.GetLocation());
+		FVector Ground;
+		if (!ResolveSafeGround(XY, Radius, HalfHeight, Ground)
+			|| FMath::Abs(Ground.Z - HalfHeight - ReachTraversal::SurfaceZ(XY)) > MaxArrivalStepCm)
+		{
+			continue;
+		}
+		const double Yaw = bRelay ? (Station - Ground).Rotation().Yaw : Camp.Rotator().Yaw;
+		FVector Landed;
+		if (!TryArrive(Ground, FRotator(0.0, Yaw, 0.0), Landed))
+		{
+			continue;
+		}
+
+		Move->StopMovementImmediately();
+		Hunt->Passage.LastPassageTime = Hunt->GetClockTime();
+		const FRotator View(CalyxPassage::ArrivalViewPitchDeg, Yaw, 0.0);
+		AController* Controller = OwnerChar->GetController();
+		Controller->SetControlRotation(View);
+		Controller->ClientSetRotation(View);
+		ClientTraveled(View);
+
+		// Checked ground, so it is safe to come back to even if they quit before the next checkpoint.
+		LastSafeCheckpoint.At = Landed;
+		ServerCheckpoint();
+		FCalyxTelemetry::Event(GetWorld(), TEXT("travel"), FString::Printf(TEXT("\"slot\":%d,\"to\":\"%s\",\"p\":[%.1f,%.1f,%.1f]"),
+			Slot, bRelay ? TEXT("relay") : TEXT("camp"), Landed.X, Landed.Y, Landed.Z));
+		Refuse(FString());
+		return;
+	}
+	Refuse(TEXT("There is no safe place to arrive right now. Try again soon."));
+}
+
+void UCalyxProfileComponent::ClientTraveled_Implementation(FRotator View)
+{
+	ACalyxCharacter* OwnerChar = GetOwnerCharacter();
+	if (!IsValid(OwnerChar))
+	{
+		return;
+	}
+	OwnerChar->SetSprinting(false);
+	OwnerChar->SetAiming(false);
+	OwnerChar->StopJumping();
+	OwnerChar->Combat->CancelInput();
+	OwnerChar->GetCharacterMovement()->StopMovementImmediately();
+	if (APlayerController* PC = Cast<APlayerController>(OwnerChar->GetController()))
+	{
+		PC->SetControlRotation(View);
+		if (PC->PlayerCameraManager)
+		{
+			PC->PlayerCameraManager->SetGameCameraCutThisFrame();
+		}
+	}
+}
+
+// ---- The ford Relay ----
+
+void UCalyxProfileComponent::SetRelay(ECalRelay Now)
+{
+	if (Relay == Now)
+	{
+		return;
+	}
+	Relay = Now;
+	ForceOwnerNetUpdate();
+	ShowRelay(Now == ECalRelay::Repaired);
+}
+
+void UCalyxProfileComponent::OnRep_Relay()
+{
+	// The first state of a pawn arrives before BeginPlay. Only a change after that is something this player was here for.
+	ShowRelay(HasBegunPlay() && Relay == ECalRelay::Repaired);
+}
+
+void UCalyxProfileComponent::ShowRelay(bool bPlay) const
+{
+	if (IsNetMode(NM_DedicatedServer))
+	{
+		return;
+	}
+	for (TActorIterator<ACalyxClearing> It(GetWorld()); It; ++It)
+	{
+		SetReachSignalRestored(*It, RelayRestored(), bPlay);
+	}
+}
+
+bool UCalyxProfileComponent::RelayRestoredIn(const UWorld* World)
+{
+	for (TActorIterator<ACalyxCharacter> It(World); It; ++It)
+	{
+		if (It->Profile && It->Profile->RelayRestored())
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 // ---- Private Implementation Helpers ----
@@ -3112,9 +3579,6 @@ bool UCalyxProfileComponent::TryTeleportToSafeRestoreLocation(FVector& OutLocati
 	TArray<FVector2D> Candidates;
 	GatherSafeRestoreCandidates(Candidates, Radius);
 
-	const FVector PriorLocation = OwnerChar->GetActorLocation();
-	const FRotator PriorRotation = OwnerChar->GetActorRotation();
-
 	for (const FVector2D& CandidateXY : Candidates)
 	{
 		FVector Resolved = FVector::ZeroVector;
@@ -3122,26 +3586,42 @@ bool UCalyxProfileComponent::TryTeleportToSafeRestoreLocation(FVector& OutLocati
 		{
 			continue;
 		}
-
 		const FRotator Facing = FacingForSafeRestore(Resolved);
-		if (!OwnerChar->TeleportTo(Resolved, Facing, /*bIsATest=*/false, /*bNoCheck=*/false))
+		if (TryArrive(Resolved, Facing, OutLocation))
 		{
-			continue;
+			OutRotation = Facing;
+			return true;
 		}
-
-		const FVector Landed = OwnerChar->GetActorLocation();
-		if (!IsSafeReachLocation(Landed, Radius) || FVector::DistSquared2D(Landed, Resolved) > 150.0 * 150.0)
-		{
-			OwnerChar->TeleportTo(PriorLocation, PriorRotation, /*bIsATest=*/false, /*bNoCheck=*/true);
-			continue;
-		}
-
-		OutLocation = Landed;
-		OutRotation = Facing;
-		return true;
 	}
 
 	return false;
+}
+
+bool UCalyxProfileComponent::TryArrive(const FVector& Spot, const FRotator& Facing, FVector& OutLocation)
+{
+	ACalyxCharacter* OwnerChar = GetOwnerCharacter();
+	if (!IsValid(OwnerChar))
+	{
+		return false;
+	}
+	float Radius = CalyxRescue::DefaultCapsuleRadiusCm;
+	float HalfHeight = CalyxRescue::DefaultCapsuleHalfHeightCm;
+	GetCharacterCapsuleDimensions(OwnerChar, Radius, HalfHeight);
+
+	const FVector PriorLocation = OwnerChar->GetActorLocation();
+	const FRotator PriorRotation = OwnerChar->GetActorRotation();
+	if (!OwnerChar->TeleportTo(Spot, Facing, /*bIsATest=*/false, /*bNoCheck=*/false))
+	{
+		return false;
+	}
+	const FVector Landed = OwnerChar->GetActorLocation();
+	if (!IsSafeReachLocation(Landed, Radius) || FVector::DistSquared2D(Landed, Spot) > 150.0 * 150.0)
+	{
+		OwnerChar->TeleportTo(PriorLocation, PriorRotation, /*bIsATest=*/false, /*bNoCheck=*/true);
+		return false;
+	}
+	OutLocation = Landed;
+	return true;
 }
 
 void UCalyxProfileComponent::ApplyAppearance(const FCalOutfit& InOutfit)
@@ -3218,7 +3698,9 @@ void UCalyxProfileComponent::SyncActiveWeaponAfterCommit(ECalyxWeapon OldPrimary
 	LastSafeCheckpoint.bSecondary = bActiveIsSecondary;
 }
 
-void UCalyxProfileComponent::CommitCandidate(const FCalProgress& Candidate, const FString& Action, const FString& GrantKey, TFunction<void(bool)> OnResolved)
+// Credits is how many waiting job credits the candidate already includes. They are dropped once this save is on disk.
+void UCalyxProfileComponent::CommitCandidate(const FCalProgress& Candidate, const FString& Action, const FString& GrantKey,
+	TFunction<void(bool)> OnResolved, int32 Credits)
 {
 	UCalyxProfileWorldSubsystem* Sub = GetProfileSubsystem();
 	FString StoreError;
@@ -3226,17 +3708,28 @@ void UCalyxProfileComponent::CommitCandidate(const FCalProgress& Candidate, cons
 	if (!Store || !Sub->OwnsSlot(Slot, this) || !Session.IsValid())
 	{
 		bPendingWeaponChange = false;
-		Feedback = StoreError.IsEmpty() ? TEXT("Profile storage is unavailable.") : StoreError;
+		if (!bSavingCredit)
+		{
+			Feedback = StoreError.IsEmpty() ? TEXT("Profile storage is unavailable.") : StoreError;
+		}
+		bSavingCredit = false;
 		ForceOwnerNetUpdate();
 		if (OnResolved)
 		{
 			OnResolved(false);
 		}
+		ContinueAfterSave(false);
 		return;
 	}
 
-	bPending = true;
-	Feedback.Reset();
+	if (!bSavingCredit)
+	{
+		bPending = true;
+		Feedback.Reset();
+	}
+	Writing = Candidate;
+	Writing->Revision = Candidate.Revision + 1;
+	WritingCredits = Credits;
 	const uint64 Token = ++OpGeneration;
 	const int32 RequestSlot = Slot;
 	const FGuid RequestSession = Session;
@@ -3245,10 +3738,17 @@ void UCalyxProfileComponent::CommitCandidate(const FCalProgress& Candidate, cons
 	TSharedPtr<TFunction<void(bool)>> CallbackBox;
 	if (OnResolved) CallbackBox = MakeShared<TFunction<void(bool)>>(MoveTemp(OnResolved));
 	TWeakObjectPtr<UCalyxProfileComponent> WeakSelf(this);
+	TWeakObjectPtr<UCalyxProfileWorldSubsystem> WeakSub(Sub);
 
 	Store->Commit(RequestSlot, RequestSession, Candidate, Action, GrantKey,
-		[WeakSelf, Token, RequestSlot, RequestSession, CallbackBox](FCalSaveResult Result)
+		[WeakSelf, WeakSub, Token, RequestSlot, RequestSession, CallbackBox, Credits](FCalSaveResult Result)
 		{
+			// The Relay is repaired for everyone, even if whoever did it left before the save came back.
+			if (UCalyxProfileWorldSubsystem* World = WeakSub.Get(); World && Result.bOk)
+			{
+				World->PublishWorldRelays(Result.WorldRelays, true);
+			}
+
 			UCalyxProfileComponent* Self = WeakSelf.Get();
 			if (!Self || !Self->IsCallbackCurrent(Token, RequestSlot, RequestSession))
 			{
@@ -3263,27 +3763,45 @@ void UCalyxProfileComponent::CommitCandidate(const FCalProgress& Candidate, cons
 				return;
 			}
 
+			const bool bCreditOnly = Self->bSavingCredit;
+			const bool bSaved = Result.bOk && CalyxGear::IsValid(Result.State);
 			Self->bPending = false;
+			Self->bSavingCredit = false;
 			Self->bPendingWeaponChange = false;
-			if (Result.bOk && CalyxGear::IsValid(Result.State))
+			Self->Writing.Reset();
+			if (bSaved)
 			{
-				Self->ApplyCommittedState(Result.State);
-				Self->Feedback.Reset();
-				if (CallbackBox && *CallbackBox)
+				// Credit changes only the journal. It must not close somebody's wardrobe preview or wipe a notice.
+				if (bCreditOnly)
 				{
-					(*CallbackBox)(true);
+					Self->State = Result.State;
 				}
-				Self->ForceOwnerNetUpdate();
+				else
+				{
+					Self->ApplyCommittedState(Result.State);
+					Self->Feedback.Reset();
+				}
+				// A replayed receipt saved nothing new, so any credit it carried still has to go.
+				if (!Result.bDuplicate)
+				{
+					Self->JobCredit.RemoveAt(0, FMath::Min(Credits, Self->JobCredit.Num()));
+				}
+				Self->CreditRetries = 0;
+			}
+			else if (bCreditOnly)
+			{
+				UE_LOG(LogCalyx, Warning, TEXT("CalyxProfile: slot %d job credit not saved yet (%s)"), RequestSlot, *Result.Error);
 			}
 			else
 			{
 				Self->Feedback = Result.Error.IsEmpty() ? TEXT("Could not save change.") : Result.Error;
-				if (CallbackBox && *CallbackBox)
-				{
-					(*CallbackBox)(false);
-				}
-				Self->ForceOwnerNetUpdate();
 			}
+			if (CallbackBox && *CallbackBox)
+			{
+				(*CallbackBox)(bSaved);
+			}
+			Self->ForceOwnerNetUpdate();
+			Self->ContinueAfterSave(bSaved);
 		});
 }
 
@@ -3529,6 +4047,8 @@ void UCalyxProfileComponent::ForceOwnerNetUpdate() const
 void UCalyxProfileComponent::CloseActiveSession(bool bSaveFinalCheckpoint)
 {
 	StopCheckpointTimer();
+	SaveJobCreditBeforeClose();
+	ForgetJobWork();
 	++OpGeneration;
 	bPending = false;
 	bPendingWeaponChange = false;
@@ -3572,6 +4092,8 @@ void UCalyxProfileComponent::CloseActiveSession(bool bSaveFinalCheckpoint)
 void UCalyxProfileComponent::ServerCloseForWorldShutdown()
 {
 	StopCheckpointTimer();
+	SaveJobCreditBeforeClose();
+	ForgetJobWork();
 	++OpGeneration;
 	bPending = false;
 	bPendingWeaponChange = false;

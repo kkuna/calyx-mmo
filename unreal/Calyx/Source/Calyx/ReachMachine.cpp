@@ -4,6 +4,7 @@
 #include "CalyxCombatComponent.h"
 #include "CalyxCombatStats.h"
 #include "CalyxFitting.h"
+#include "CalyxJobWorld.h"
 #include "CalyxRescue.h"
 #include "CalyxSocial.h"
 #include "CalyxWorld.h"
@@ -1244,6 +1245,10 @@ int32 AReachMachine::ServerHit(
 			TEXT("\"kind\":\"%s\",\"part\":\"%s\",\"bit\":%d,\"by\":\"%s\",\"broken\":%u,\"hp\":%d,\"maxHp\":%d,\"epoch\":%u"),
 			KindTag(MachineKind), BrokenPartName, BrokenPartIdx, *ByTag,
 			static_cast<uint32>(RepBrokenMask), CurrentHp, CurrentMaxHp, EncounterEpoch));
+
+		// Both of a Fanear's breakable parts are fans.
+		if (MachineKind == ECalMachine::Fanear)
+			CalyxJobWorld::Credit(*this, Participants, ECalJobEvent::BreakPart, TEXT("fanear_fan"));
 	}
 
 	// Handle lethal hit cleanly before status/AI transitions.
@@ -1780,6 +1785,9 @@ void AReachMachine::EnterPhase(EReachMachinePhase NewPhase, float DurationSecond
 		KindTag(MachineKind), PhaseName(OldPhase), PhaseName(NewPhase),
 		CurrentHp, CurrentMaxHp, static_cast<uint32>(RepBrokenMask), ScaledPlayerCount, bFromReset ? 1 : 0, EncounterEpoch));
 
+	// Every way of falling comes through here, a fuel rupture too.
+	if (NewPhase == EReachMachinePhase::Dead && OldPhase != EReachMachinePhase::Dead)
+		CalyxJobWorld::Credit(*this, Participants, ECalJobEvent::Kill, KindTag(MachineKind));
 	ForceNetUpdate();
 }
 

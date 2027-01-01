@@ -1,0 +1,135 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "CalyxJournalTypes.h"
+#include "CalyxPreferences.h"
+#include "InputCoreTypes.h"
+
+class ACalyxCharacter;
+class ACalyxController;
+class UWorld;
+struct FCalJobDef;
+struct FCalJobGoal;
+struct FCalProgress;
+
+/** How a job looks to this player. Listed in the order the journal shows them. */
+enum class ECalJobShelf : uint8 { Ready, Active, Offered, Done, Hidden };
+
+/** What the game points the player towards: the pinned job, or the first job worth hearing about. */
+struct FCalJobLead
+{
+	const FCalJobDef* Job = nullptr;
+	ECalJobShelf Shelf = ECalJobShelf::Hidden;
+	/** The nearest unfinished goal. INDEX_NONE when the next step is a person or a board. */
+	int32 Goal = INDEX_NONE;
+	ECalJobSite Site = ECalJobSite::None;
+	FVector Place = FVector::ZeroVector;
+	bool bHasPlace = false;
+};
+
+/** Read-only answers shared by the keys, the HUD and the panel, so that a prompt always matches what F does. */
+namespace CalyxJobUI
+{
+	ECalJobShelf Shelf(const FCalProgress& Player, const FCalJobDef& Job);
+	int32 Count(const FCalJournal& Journal, const FCalJobDef& Job, int32 Goal);
+	/** '!' for a job to take, '?' for one to hand in, 0 for neither. */
+	TCHAR MarkFor(const FCalProgress& Player, ECalJobSite Giver);
+	const TCHAR* SiteName(ECalJobSite Site);
+	/** Where to float a marker. */
+	FVector Above(ECalJobSite Site, const UWorld* World);
+	/** Where a goal can be done now. False when there is no such place on this map. */
+	bool PlaceOf(const ACalyxCharacter& Seeker, const FCalJobGoal& Goal, FVector& OutPlace);
+	/** The job site that F would use. None while a rescue, a passage or a wreck comes first. */
+	ECalJobSite Context(const ACalyxCharacter& Seeker);
+	/** The next step of one job. */
+	FCalJobLead LeadFor(const ACalyxCharacter& Seeker, const FCalJobDef& Job);
+	FCalJobLead Lead(const ACalyxCharacter& Seeker);
+	bool KnowsRelay(const FCalJournal& Journal);
+}
+
+enum class ECalJobView : uint8 { Closed, Giver, Journal, Map };
+
+enum class ECalJobAct : uint8 { None, Select, Accept, TurnIn, Pin, Unpin, AskAbandon, Abandon, Keep, Travel, Journal, Map, Close };
+
+struct FCalJobButton
+{
+	ECalJobAct Act = ECalJobAct::None;
+	FString Label;
+	int32 Id = 0;
+	bool bEnabled = true;
+};
+
+/**
+ * The job offer, the journal and the map: what is open, what is chosen and what the keys and mouse do to it.
+ * HuntJobsHUD.inl draws it on the HUD canvas and reports where the clickable parts are. It never changes saved state itself.
+ * One per human controller.
+ */
+class FCalyxJobPanel
+{
+public:
+	bool IsOpen() const { return View != ECalJobView::Closed; }
+	/** Closes the panel if its player can no longer use it. Call before the other panels get their turn. */
+	void Sync(ACalyxController& PC);
+	/** Only while open. Owns every key and click. */
+	void HandleInput(ACalyxController& PC);
+	/** J and M from normal play. True if the panel opened. */
+	bool TryOpen(ACalyxController& PC);
+	/** F from normal play. True if a job site took it, so nothing else should. */
+	bool Interact(ACalyxController& PC);
+	/** Lists the jobs and buttons for what is open now. The HUD calls it too, so a change shows on the same frame. */
+	void Rebuild(const ACalyxCharacter& Seeker);
+
+	// For drawing.
+	ECalJobView Current() const { return View; }
+	ECalJobSite Giver() const { return Site; }
+	const TArray<int32>& Rows() const { return RowIds; }
+	const TArray<FCalJobButton>& Buttons() const { return Actions; }
+	int32 ChosenId() const { return Chosen; }
+	int32 FocusedButton() const { return Focus; }
+	bool IsAsking() const { return bAsking; }
+	bool IsHovered(ECalJobAct Act, int32 Id) const { return HoverAct == Act && HoverId == Id; }
+	/** A short reply from the server to the last request, or empty. */
+	FString Reply(const ACalyxController& PC) const;
+	void BeginHits() { Hits.Reset(); }
+	void AddHit(const FBox2D& Box, ECalJobAct Act, int32 Id) { Hits.Add({ Box, Act, Id }); }
+
+private:
+	struct FHit { FBox2D Box; ECalJobAct Act = ECalJobAct::None; int32 Id = 0; };
+	struct FRequest
+	{
+		ECalJobVerb Verb = ECalJobVerb::Use;
+		int32 Id = 0, Run = 0, Completions = 0;
+		FVector From = FVector::ZeroVector;
+		FString OldNotice;
+		double At = -100;
+		bool bWaiting = false;
+	};
+
+	void Open(ACalyxController& PC, ECalJobView Want, ECalJobSite At = ECalJobSite::None);
+	void Close(ACalyxController& PC);
+	void Do(ACalyxController& PC, ECalJobAct Act, int32 Id);
+	void Ask(ACalyxController& PC, ECalJobVerb Verb, ECalJobSite At, int32 Id);
+	void Follow(ACalyxController& PC);
+	void Hold(const ACalyxController& PC, ECalBind Bind);
+	bool Tapped(const ACalyxController& PC, ECalBind Bind) const;
+	void WatchHeldKey(const ACalyxController& PC);
+
+	ECalJobView View = ECalJobView::Closed;
+	ECalJobSite Site = ECalJobSite::None;
+	TArray<int32> RowIds;
+	TArray<FCalJobButton> Actions;
+	TArray<FHit> Hits;
+	int32 Chosen = 0, Focus = 0;
+	bool bAsking = false, bCursorWasFree = false;
+	FRequest Last;
+	double OpenedAt = -100, UsedAt = -100;
+
+	ECalJobAct HoverAct = ECalJobAct::None, PressAct = ECalJobAct::None;
+	int32 HoverId = 0, PressId = 0;
+	FVector2D Mouse = FVector2D(-1, -1);
+
+	// The key that opened or closed the panel repeats while it is held. It counts again only after it has been let go.
+	FKey Held;
+	double HeldAt = -100;
+	uint64 HeldFrame = 0;
+};

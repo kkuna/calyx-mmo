@@ -6,7 +6,7 @@ Desktop-only operational tool for a Calyx world owner to:
    ``-wal``/``-shm`` files and never mutating the source database.
 2. Verify any Calyx profile database or backup read-only (``PRAGMA integrity_check``,
    ``PRAGMA foreign_key_check``, expected Calyx schema tables/columns/indexes, row counts,
-   and Calyx domain invariants across both v1 Part 6 and v2 Part 8 five-track saves).
+   and Calyx domain invariants across v1 two-track, v2 five-track and v3 journal saves).
 3. Rehearse restoring a verified backup into ANOTHER brand-new SQLite database file using
    ``sqlite3.Connection.backup()``, then verify full count and content-digest parity.
 
@@ -46,7 +46,11 @@ SIDECAR_SUFFIXES: tuple[str, ...] = ("-wal", "-shm", "-journal")
 DEFAULT_BACKUP_PAGES = 100
 DEFAULT_BACKUP_SLEEP_MS = 25.0
 DEFAULT_BUSY_TIMEOUT_MS = 5000
-MAX_SUPPORTED_SCHEMA_VERSION = 2
+MAX_SUPPORTED_SCHEMA_VERSION = 3
+JOURNAL_SCHEMA_VERSION = 3
+MAX_JOURNAL_JOBS = 64
+MAX_JOB_GOALS = 8
+MAX_UINT32 = 0xFFFFFFFF
 
 PRIVACY_NOTICE = (
     "Database and backup files are private (including account and session records); "
@@ -150,13 +154,26 @@ REQUIRED_SCHEMA: dict[str, tuple[str, ...]] = {
     ),
 }
 
+# Added in version 3. Older saves and their automatic snapshots do not have these.
+JOURNAL_SCHEMA: dict[str, tuple[str, ...]] = {
+    "journals": ("character_id", "pinned", "discovered"),
+    "journal_jobs": (
+        "character_id",
+        "job_id",
+        "slot_index",
+        "state",
+        "run",
+        "completions",
+        "counts_json",
+    ),
+    "world_state": ("id", "relays", "updated_utc"),
+}
+
 REQUIRED_INDEXES: tuple[str, ...] = (
     "idx_sessions_active_account",
     "idx_items_owner",
     "idx_items_equipped_slot",
 )
-
-TABLE_ORDER: tuple[str, ...] = tuple(REQUIRED_SCHEMA.keys())
 
 ARMOR_SLOT_KEYS: dict[int, str] = {
     3: "head",
@@ -207,6 +224,9 @@ class TableCounts:
     items: int
     grant_receipts: int
     audit_log: int
+    journals: int = 0
+    journal_jobs: int = 0
+    world_state: int = 0
 
 
 @dataclass(frozen=True)
@@ -219,6 +239,7 @@ class ContentSummary:
     total_salvage: int
     max_character_revision: int
     content_sha256: str
+    world_relays: int = 0
 
 
 @dataclass(frozen=True)
@@ -450,14 +471,18 @@ def _has_five_track_mastery_ddl(table_sql: str) -> bool:
     return all(f"'{w}'" in table_sql for w in V2_WEAPON_TYPES)
 
 
-def _expected_weapon_types_for_schema(conn: sqlite3.Connection) -> frozenset[str]:
+def _schema_version(conn: sqlite3.Connection) -> int:
     uv_row = conn.execute("PRAGMA user_version;").fetchone()
     user_version = int(uv_row[0]) if uv_row and uv_row[0] is not None else 0
     if user_version < 0 or user_version > MAX_SUPPORTED_SCHEMA_VERSION:
         raise DatabaseValidationError(
             f"Unsupported Calyx profile schema version: {user_version}"
         )
+    return user_version
 
+
+def _expected_weapon_types_for_schema(conn: sqlite3.Connection) -> frozenset[str]:
+    user_version = _schema_version(conn)
     ddl_row = conn.execute(
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'weapon_mastery';"
     ).fetchone()
@@ -466,7 +491,7 @@ def _expected_weapon_types_for_schema(conn: sqlite3.Connection) -> frozenset[str
 
     if user_version >= 2 and not has_five_tracks:
         raise DatabaseValidationError(
-            "Schema version 2 is inconsistent with weapon_mastery constraint"
+            f"Schema version {user_version} is inconsistent with weapon_mastery constraint"
         )
     if user_version >= 2 or has_five_tracks:
         return V2_WEAPON_TYPES
@@ -492,15 +517,20 @@ def _validate_schema(conn: sqlite3.Connection) -> tuple[str, ...]:
             f"Failed to read SQLite schema catalog: {exc}"
         ) from exc
 
-    missing_tables = [t for t in TABLE_ORDER if t not in existing_tables]
+    schema = dict(REQUIRED_SCHEMA)
+    if _schema_version(conn) >= JOURNAL_SCHEMA_VERSION:
+        schema.update(JOURNAL_SCHEMA)
+    table_order = tuple(schema)
+
+    missing_tables = [t for t in table_order if t not in existing_tables]
     if missing_tables:
         raise DatabaseValidationError(
             f"Database is not a valid Calyx profile store; missing required table(s): {', '.join(missing_tables)}"
         )
 
-    for table_name in TABLE_ORDER:
-        required_cols = REQUIRED_SCHEMA[table_name]
-        # Table names come strictly from the hardcoded REQUIRED_SCHEMA constant.
+    for table_name in table_order:
+        required_cols = schema[table_name]
+        # Table names come strictly from the hardcoded schema constants.
         cols = {
             row[1]
             for row in conn.execute(f'PRAGMA table_info("{table_name}");').fetchall()
@@ -520,7 +550,7 @@ def _validate_schema(conn: sqlite3.Connection) -> tuple[str, ...]:
     # Validate schema version consistency with weapon_mastery CHECK constraint.
     _expected_weapon_types_for_schema(conn)
 
-    return TABLE_ORDER
+    return table_order
 
 
 def _validate_integrity_and_foreign_keys(conn: sqlite3.Connection) -> None:
@@ -555,6 +585,78 @@ def _update_digest(hasher: "hashlib._Hash", tag: str, row: tuple[Any, ...]) -> N
     payload = json.dumps([tag, list(row)], separators=(",", ":"), ensure_ascii=True)
     hasher.update(payload.encode("utf-8"))
     hasher.update(b"\n")
+
+
+def _is_int_between(val: Any, low: int, high: int) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool) and low <= val <= high
+
+
+def _validate_journals(
+    conn: sqlite3.Connection,
+    hasher: "hashlib._Hash",
+    char_index_by_id: dict[str, int],
+) -> tuple[int, int, int, int]:
+    """Check journals, job runs and world state. Returns their row counts and the world relay mask."""
+    max_int32 = 0x7FFFFFFF
+    journal_rows = conn.execute(
+        "SELECT character_id, pinned, discovered FROM journals ORDER BY character_id ASC;"
+    ).fetchall()
+    discovered_by_anyone = 0
+    pins: dict[str, int] = {}
+    for idx, row in enumerate(journal_rows, start=1):
+        char_id, pinned, discovered = row
+        if not _is_int_between(pinned, 0, max_int32) or not _is_int_between(discovered, 0, MAX_UINT32):
+            raise DatabaseValidationError(f"Invalid values on journals row #{idx}")
+        discovered_by_anyone |= discovered
+        if pinned:
+            pins[char_id] = pinned
+        _update_digest(hasher, "journals", row)
+    if {row[0] for row in journal_rows} != set(char_index_by_id):
+        raise DatabaseValidationError("Every character must have exactly one journal")
+
+    job_rows = conn.execute(
+        "SELECT character_id, job_id, slot_index, state, run, completions, counts_json "
+        "FROM journal_jobs ORDER BY character_id ASC, slot_index ASC, job_id ASC;"
+    ).fetchall()
+    for idx, row in enumerate(job_rows, start=1):
+        char_id, job_id, slot_index, state, run, completions, counts_json = row
+        if (
+            not _is_int_between(job_id, 1, max_int32)
+            or not _is_int_between(slot_index, 0, MAX_JOURNAL_JOBS - 1)
+            or not _is_int_between(state, 0, 3)
+            or not _is_int_between(run, 0, max_int32)
+        ):
+            raise DatabaseValidationError(f"Invalid values on journal_jobs row #{idx}")
+        # Active (1) and ready (2) runs are still open. Every closed run pays out at most once.
+        is_open = state in (1, 2)
+        closed_runs = run - 1 if is_open else run
+        if not _is_int_between(completions, 1 if state == 3 else 0, closed_runs):
+            raise DatabaseValidationError(f"Run and completion mismatch on journal_jobs row #{idx}")
+        try:
+            goal_counts = json.loads(counts_json) if isinstance(counts_json, str) else None
+        except json.JSONDecodeError as exc:
+            raise DatabaseValidationError(f"Malformed counts_json on journal_jobs row #{idx}") from exc
+        if (
+            not isinstance(goal_counts, list)
+            or len(goal_counts) > MAX_JOB_GOALS
+            or (is_open and not goal_counts)
+            or not all(_is_int_between(c, 0, max_int32) for c in goal_counts)
+        ):
+            raise DatabaseValidationError(f"Invalid counts_json on journal_jobs row #{idx}")
+        if is_open and pins.get(char_id) == job_id:
+            del pins[char_id]
+        _update_digest(hasher, "journal_jobs", row)
+    if pins:
+        raise DatabaseValidationError("A pinned job is not in progress")
+
+    world_rows = conn.execute("SELECT id, relays, updated_utc FROM world_state ORDER BY id ASC;").fetchall()
+    if len(world_rows) != 1 or world_rows[0][0] != 1 or not _is_int_between(world_rows[0][1], 0, MAX_UINT32):
+        raise DatabaseValidationError("world_state must hold exactly one valid row")
+    relays = world_rows[0][1]
+    if discovered_by_anyone & ~relays:
+        raise DatabaseValidationError("A discovered relay is missing from world_state")
+    _update_digest(hasher, "world_state", world_rows[0])
+    return len(journal_rows), len(job_rows), len(world_rows), relays
 
 
 def _validate_contents_and_summarize(
@@ -892,6 +994,13 @@ def _validate_contents_and_summarize(
             raise DatabaseValidationError(f"Invalid item_count on audit_log row #{idx}")
         _update_digest(hasher, "audit_log", row)
 
+    # 9. Journals and world state (version 3 and later). Digests of older saves stay unchanged.
+    journal_count = job_count = world_count = world_relays = 0
+    if _schema_version(conn) >= JOURNAL_SCHEMA_VERSION:
+        journal_count, job_count, world_count, world_relays = _validate_journals(
+            conn, hasher, char_index_by_id
+        )
+
     counts = TableCounts(
         accounts=len(acct_rows),
         sessions=len(session_rows),
@@ -901,6 +1010,9 @@ def _validate_contents_and_summarize(
         items=len(item_rows),
         grant_receipts=len(receipt_rows),
         audit_log=len(audit_rows),
+        journals=journal_count,
+        journal_jobs=job_count,
+        world_state=world_count,
     )
     summary = ContentSummary(
         equipped_items=equipped_count,
@@ -911,6 +1023,7 @@ def _validate_contents_and_summarize(
         total_salvage=total_salvage,
         max_character_revision=max_revision,
         content_sha256=hasher.hexdigest(),
+        world_relays=world_relays,
     )
     return counts, summary
 
@@ -1102,7 +1215,8 @@ def _format_counts_line(counts: TableCounts) -> str:
         f"accounts={counts.accounts}, characters={counts.characters}, "
         f"weapon_mastery={counts.weapon_mastery}, professions={counts.professions}, "
         f"items={counts.items}, grant_receipts={counts.grant_receipts}, "
-        f"audit_log={counts.audit_log}, sessions={counts.sessions}"
+        f"audit_log={counts.audit_log}, sessions={counts.sessions}, "
+        f"journals={counts.journals}, journal_jobs={counts.journal_jobs}"
     )
 
 

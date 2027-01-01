@@ -1,6 +1,7 @@
 #include "CalyxProfileStore.h"
 
 #include "CalyxGear.h"
+#include "CalyxJobs.h"
 #include "HAL/FileManager.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/DateTime.h"
@@ -35,7 +36,7 @@ struct FTempProfileDb
 
 		// Clean up any pre-migration backup snapshots created alongside this temporary DB.
 		const FString Dir = FPaths::GetPath(Path);
-		const FString Pattern = FPaths::GetCleanFilename(Path) + TEXT(".pre-v2.bak*");
+		const FString Pattern = FPaths::GetCleanFilename(Path) + TEXT(".pre-v*.bak*");
 		TArray<FString> Backups;
 		Fm.FindFiles(Backups, *FPaths::Combine(Dir, Pattern), true, false);
 		for (const FString& Name : Backups)
@@ -553,13 +554,13 @@ bool FCalyxProfileStoreLifecycleTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Open empty slot succeeded"), OpenRes.bOk);
 		TestFalse(TEXT("Empty slot reports bExists=false"), OpenRes.bExists);
 
-		// Verify WAL mode, schema version 2, normalized tables, and hashed session token (raw Guid never persisted).
+		// Verify WAL mode, schema version 3, normalized tables, and hashed session token (raw Guid never persisted).
 		TestEqual(TEXT("SQLite journal_mode is WAL"), QueryScalarString(TempDb.Path, TEXT("PRAGMA journal_mode;")).ToLower(), FString(TEXT("wal")));
-		TestEqual(TEXT("Fresh DB schema user_version is 2"), QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(2));
+		TestEqual(TEXT("Fresh DB schema user_version is 3"), QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(3));
 		static const TCHAR* RequiredTables[] = {
 			TEXT("accounts"), TEXT("sessions"), TEXT("characters"),
 			TEXT("weapon_mastery"), TEXT("professions"), TEXT("items"),
-			TEXT("grant_receipts"), TEXT("audit_log")
+			TEXT("grant_receipts"), TEXT("audit_log"), TEXT("journals"), TEXT("journal_jobs"), TEXT("world_state")
 		};
 		for (const TCHAR* Table : RequiredTables)
 		{
@@ -1712,7 +1713,7 @@ bool FCalyxProfileStoreV1MigrationAndFiveTrackRoundTripTest::RunTest(const FStri
 				.Contains(TEXT("'maul'"), ESearchCase::CaseSensitive));
 
 		// Verify migrated live DB schema, version, and indexes.
-		TestEqual(TEXT("Migrated DB user_version is 2"), QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(2));
+		TestEqual(TEXT("Migrated DB user_version is 3"), QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(3));
 		const FString MigratedMasterySql = QueryScalarString(TempDb.Path, TEXT("SELECT sql FROM sqlite_master WHERE type='table' AND name='weapon_mastery';"));
 		TestTrue(TEXT("Migrated weapon_mastery CHECK allows maul/pulse/mender"),
 			MigratedMasterySql.Contains(TEXT("'maul'"), ESearchCase::CaseSensitive)
@@ -1834,7 +1835,7 @@ bool FCalyxProfileStoreV1MigrationAndFiveTrackRoundTripTest::RunTest(const FStri
 		TestTrue(TEXT("Displaced Bow kept original Guid in bag with TearCoil"),
 			BagBow != nullptr && BagBow->Equipped == ECalSlot::None && BagBow->Coils.Num() == 1 && BagBow->Coils[0] == ECalItem::TearCoil);
 
-		// Confirm reopening an already-migrated v2 DB did NOT create a second pre-v2 backup.
+		// Confirm reopening an already-migrated v3 DB did NOT create a second pre-v2 backup.
 		TestFalse(TEXT("Reopening migrated v2 DB does not create duplicate backup"),
 			IFileManager::Get().FileExists(*(TempDb.Path + TEXT(".pre-v2.bak.2.sqlite"))));
 	}
@@ -1850,7 +1851,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 bool FCalyxProfileStoreFailedMigrationRollbackTest::RunTest(const FString& Parameters)
 {
 	// Case A: Mid-transaction abort at the final statement of the v1->v2 migration transaction
-	// (after weapon_mastery rebuild, 3-track backfill, and PRAGMA user_version = 2) must roll back DDL + DML completely.
+	// (after weapon_mastery rebuild, 3-track backfill, journal setup and PRAGMA user_version = 3) must roll back DDL + DML completely.
 	{
 		FTempProfileDb TempDb;
 		FV1SeededIds V1Ids;
@@ -1918,8 +1919,8 @@ bool FCalyxProfileStoreFailedMigrationRollbackTest::RunTest(const FString& Param
 			RecoveredStore.Open(1, FGuid::NewGuid(), [&](FCalSaveResult Res) { RetryOpen = MoveTemp(Res); });
 			RecoveredStore.Flush();
 			TestTrue(TEXT("Retry migration succeeded cleanly after rollback"), RetryOpen.bOk && RetryOpen.bExists);
-			TestEqual(TEXT("Recovered DB user_version is now 2"),
-				QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(2));
+			TestEqual(TEXT("Recovered DB user_version is now 3"),
+				QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(3));
 			TestEqual(TEXT("Recovered SpearXP=210"), RetryOpen.State.SpearXP, 210);
 			TestEqual(TEXT("Recovered BowXP=95"), RetryOpen.State.BowXP, 95);
 			TestEqual(TEXT("Recovered MaulXP=0"), RetryOpen.State.MaulXP, 0);
@@ -2057,7 +2058,7 @@ bool FCalyxProfileStoreStrictStoredIdentityVerificationTest::RunTest(const FStri
 			Db.Close();
 		}
 		{
-			AddExpectedMessage(TEXT("FCalyxProfileStore schema initialization failed: Unsupported profile database schema version 99 (max supported 2)"),
+			AddExpectedMessage(TEXT("FCalyxProfileStore schema initialization failed: Unsupported profile database schema version 99 (max supported 3)"),
 				ELogVerbosity::Error, EAutomationExpectedMessageFlags::Contains, 1, false);
 			FCalyxProfileStore Store(TempDb.Path);
 			FCalSaveResult Res;
@@ -2069,6 +2070,107 @@ bool FCalyxProfileStoreStrictStoredIdentityVerificationTest::RunTest(const FStri
 			QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(99));
 	}
 
+	return true;
+}
+
+// Exercise the real store against the previous five-track save layout without opening a player's database.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCalyxRoadJobSaveTest, "Calyx.ProfileStore.RoadJobs",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxRoadJobSaveTest::RunTest(const FString& Parameters)
+{
+	FTempProfileDb Temp;
+	const FCalProgress First = CalyxGear::Starter(TEXT("Nerin"), MakeDistinctLook());
+	FCalSaveResult Last;
+	auto Receive = [&Last](FCalSaveResult Result) { Last = MoveTemp(Result); };
+	{
+		FCalyxProfileStore Store(Temp.Path);
+		const FGuid Session = FGuid::NewGuid();
+		Store.Open(1, Session, Receive);
+		Store.Flush();
+		if (!TestTrue(TEXT("Open empty save"), Last.bOk && !Last.bExists)) return false;
+		Store.Create(1, Session, First, Receive);
+		Store.Flush();
+		if (!TestTrue(TEXT("Create original character"), Last.bOk)) return false;
+		Store.Close(1, Session);
+		Store.Flush();
+	}
+	{
+		FCalSqlDatabase Db;
+		if (!TestTrue(TEXT("Reproduce the previous schema in the fixture"),
+			Db.Open(*Temp.Path, ECalSqlOpenMode::ReadWrite)
+			&& ExecRawSql(Db, TEXT("DROP TABLE journal_jobs;"))
+			&& ExecRawSql(Db, TEXT("DROP TABLE journals;"))
+			&& ExecRawSql(Db, TEXT("DROP TABLE world_state;"))
+			&& ExecRawSql(Db, TEXT("PRAGMA user_version = 2;")))) return false;
+	}
+	using V = ECalJobVerb;
+	using S = ECalJobSite;
+	FString Error;
+	{
+		FCalyxProfileStore Store(Temp.Path);
+		const FGuid Session = FGuid::NewGuid();
+		Store.Open(1, Session, Receive);
+		Store.Flush();
+		if (!TestTrue(TEXT("Upgraded character keeps its gear and mastery"), Last.bOk && Last.State == First)) return false;
+		TestEqual(TEXT("The separately readable recovery snapshot retains v2"),
+			QueryScalarInt(Temp.Path + TEXT(".pre-v3.bak.sqlite"), TEXT("PRAGMA user_version;")), int64(2));
+
+		FCalProgress P = Last.State;
+		if (!TestTrue(TEXT("Mechanic offers a job"), CalyxJobs::Act(P, V::Accept, S::Mechanic, 1, 0, Error))) return false;
+		if (!TestTrue(TEXT("Check cargo"), CalyxJobs::Act(P, V::Use, S::Cart, 0, 0, Error))) return false;
+		TestFalse(TEXT("Must also visit the ford"), CalyxJobs::Act(P, V::TurnIn, S::Mechanic, 1, 1, Error));
+		Store.Commit(1, Session, P, TEXT("job_use"), FString(), Receive);
+		Store.Flush();
+		if (!TestTrue(TEXT("Partial progress saved"), Last.bOk && Last.State.Journal == P.Journal)) return false;
+		Store.Close(1, Session);
+		Store.Flush();
+	}
+	{
+		FCalyxProfileStore Store(Temp.Path);
+		const FGuid Session = FGuid::NewGuid();
+		Store.Open(1, Session, Receive);
+		Store.Flush();
+		FCalProgress P = Last.State;
+		if (!TestTrue(TEXT("Come back to the same pinned job"), Last.bOk && P.Journal.Pinned == 1)) return false;
+		if (!TestTrue(TEXT("Register ford"), CalyxJobs::Act(P, V::Use, S::Relay, 0, 0, Error))) return false;
+		TestFalse(TEXT("The board cannot pay for mechanic work"), CalyxJobs::Act(P, V::TurnIn, S::Lodge, 1, 1, Error));
+		if (!TestTrue(TEXT("Return to mechanic"), CalyxJobs::Act(P, V::TurnIn, S::Mechanic, 1, 1, Error))) return false;
+		const FCalJobDef* Road = CalyxJobs::Find(1);
+		if (!TestTrue(TEXT("Correct reward and next offer"), Road && P.XP == First.XP + Road->RewardXP
+			&& P.Shards == First.Shards + Road->RewardShards && CalyxJobs::Available(P, 2))) return false;
+		Store.Commit(1, Session, P, TEXT("job_turnin"), TEXT("job:1:1"), Receive);
+		Store.Flush();
+		if (!TestTrue(TEXT("Turn-in paid with shared restore"), Last.bOk && Last.WorldRelays == CalyxJobs::FordRelay)) return false;
+		const FCalProgress Paid = Last.State;
+		Store.Commit(1, Session, P, TEXT("job_turnin"), TEXT("job:1:1"), Receive);
+		Store.Flush();
+		TestTrue(TEXT("Retry returns same saved reward"), Last.bOk && Last.bDuplicate && Last.State == Paid);
+		Store.Close(1, Session);
+		Store.Flush();
+	}
+	{
+		FCalyxProfileStore Store(Temp.Path);
+		const FGuid Session = FGuid::NewGuid();
+		Store.Open(2, Session, Receive);
+		Store.Flush();
+		if (!TestTrue(TEXT("World repair survives a restart for a new arrival"), Last.bOk && !Last.bExists && Last.WorldRelays == CalyxJobs::FordRelay)) return false;
+		FCalProgress Late = CalyxGear::Starter(TEXT("Renna"), MakeDistinctLook());
+		Store.Create(2, Session, Late, Receive);
+		Store.Flush();
+		TestTrue(TEXT("The new player has no discovery or payout"), Last.bOk && Last.State.Journal.Discovered == 0 && Last.State.Journal.Jobs.IsEmpty());
+		TestTrue(TEXT("Visit before taking the job"), CalyxJobs::Act(Late, V::Use, S::Relay, 0, 0, Error)
+			&& CalyxJobs::Act(Late, V::Accept, S::Mechanic, 1, 0, Error)
+			&& CalyxJobs::Act(Late, V::Use, S::Cart, 0, 0, Error)
+			&& CalyxJobs::Act(Late, V::TurnIn, S::Mechanic, 1, 1, Error));
+		TestTrue(TEXT("Accept and complete a bounty"), CalyxJobs::Act(Late, V::Accept, S::Lodge, 3, 0, Error)
+			&& CalyxJobs::Advance(Late, ECalJobEvent::Kill, TEXT("hound"))
+			&& CalyxJobs::Act(Late, V::TurnIn, S::Lodge, 3, 1, Error));
+		TestTrue(TEXT("Start a new bounty"), CalyxJobs::Act(Late, V::Accept, S::Lodge, 3, 1, Error));
+		TestFalse(TEXT("Old request cannot abandon the new run"), CalyxJobs::Act(Late, V::Abandon, S::None, 3, 1, Error));
+		Store.Close(2, Session);
+		Store.Flush();
+	}
 	return true;
 }
 

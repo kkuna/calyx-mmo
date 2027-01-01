@@ -92,6 +92,7 @@ def verify(timeout, *, profiles=False):
         CLIENT,
         STAGE / "Engine/Config/StagedBuild_Calyx.ini",
         STAGE / "Calyx/AssetRegistry.bin",
+        STAGE / "Calyx/Config/Jobs.json",
         STAGE / "Calyx/Content/Calyx/Clearing.umap",
     ]
     # A runtime LoadObject by path can succeed in the editor and silently disappear
@@ -103,6 +104,9 @@ def verify(timeout, *, profiles=False):
     missing = [str(p) for p in required if not p.is_file()]
     if missing:
         raise SystemExit(f"Staged Shipping client is incomplete. Missing: {', '.join(missing)}")
+
+    if (STAGE / "Calyx/Config/Jobs.json").read_bytes() != (ROOT / "Calyx/Config/Jobs.json").read_bytes():
+        raise SystemExit("The staged job catalogue is stale. Stage the game again.")
 
     out = ROOT / "results" / time.strftime("package-%Y%m%d-%H%M%S")
     out.mkdir(parents=True, exist_ok=False)

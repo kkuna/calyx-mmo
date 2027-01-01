@@ -2,6 +2,7 @@
 
 #include "Calyx.h"
 #include "CalyxGear.h"
+#include "CalyxJobs.h"
 #include "Async/Async.h"
 #include "HAL/CriticalSection.h"
 #include "HAL/Event.h"
@@ -30,7 +31,9 @@ constexpr int32 MaxCheckpointHp = 1000000;
 constexpr float MaxCheckpointStamina = 1000.0f;
 constexpr double MaxCheckpointCoord = 1.0e7;
 constexpr int32 AppearanceSchemaVersion = 1;
-constexpr int32 ProfileSchemaVersion = 2;
+constexpr int32 MasterySchemaVersion = 2; // Five weapon mastery tracks.
+constexpr int32 ProfileSchemaVersion = 3; // Journals and the shared world state.
+constexpr const TCHAR* SetSchemaVersionSql = TEXT("PRAGMA user_version = 3;");
 constexpr int32 SessionTtlDays = 7;
 constexpr const TCHAR* MemoryDbPath = TEXT(":memory:");
 constexpr const TCHAR* DefaultZoneId = TEXT("emerald_reach");
@@ -115,6 +118,7 @@ bool ActionRequiresGrantKey(const FString& Action)
 		Lower == TEXT("loot") ||
 		Lower == TEXT("personal_drop") ||
 		Lower == TEXT("hunt_award") ||
+		Lower == TEXT("job_turnin") ||
 		Lower.StartsWith(TEXT("award_")) ||
 		Lower.StartsWith(TEXT("grant_")) ||
 		Lower.StartsWith(TEXT("drop_")) ||
@@ -375,9 +379,10 @@ bool PathOrSidecarExists(const FString& BasePath)
 		|| Fm.FileExists(*(BasePath + TEXT("-journal")));
 }
 
-bool PickPreMigrationBackupPath(const FString& DbFileName, FString& OutBackupPath)
+bool PickPreMigrationBackupPath(const FString& DbFileName, int64 FromVersion, FString& OutBackupPath)
 {
-	const FString Base = DbFileName + TEXT(".pre-v2.bak");
+	// Named after the first upgrade the save still needs, so a two-weapon save keeps its .pre-v2 name.
+	const FString Base = DbFileName + (FromVersion < MasterySchemaVersion ? TEXT(".pre-v2.bak") : TEXT(".pre-v3.bak"));
 	const FString First = Base + TEXT(".sqlite");
 	if (!PathOrSidecarExists(First))
 	{
@@ -396,9 +401,9 @@ bool PickPreMigrationBackupPath(const FString& DbFileName, FString& OutBackupPat
 	return false;
 }
 
-bool CreatePreMigrationBackup(FCalSqlDatabase& Db, const FString& DbFileName, FString& OutBackupPath, FDbError& OutErr)
+bool CreatePreMigrationBackup(FCalSqlDatabase& Db, const FString& DbFileName, int64 FromVersion, FString& OutBackupPath, FDbError& OutErr)
 {
-	if (!PickPreMigrationBackupPath(DbFileName, OutBackupPath))
+	if (!PickPreMigrationBackupPath(DbFileName, FromVersion, OutBackupPath))
 	{
 		OutErr.Message = TEXT("Unable to allocate unique pre-migration backup path");
 		return false;
@@ -423,8 +428,9 @@ bool CreatePreMigrationBackup(FCalSqlDatabase& Db, const FString& DbFileName, FS
 	return true;
 }
 
-bool VerifyRequiredTablesExist(FCalSqlDatabase& Db, FDbError& OutErr)
+bool VerifyRequiredTablesExist(FCalSqlDatabase& Db, FDbError& OutErr, bool bWithJournal = false)
 {
+	constexpr int32 JournalTableCount = 3; // The last entries below, absent before version 3.
 	static const TCHAR* RequiredTables[] = {
 		TEXT("accounts"),
 		TEXT("sessions"),
@@ -434,10 +440,15 @@ bool VerifyRequiredTablesExist(FCalSqlDatabase& Db, FDbError& OutErr)
 		TEXT("items"),
 		TEXT("grant_receipts"),
 		TEXT("audit_log"),
+		TEXT("journals"),
+		TEXT("journal_jobs"),
+		TEXT("world_state"),
 	};
 
-	for (const TCHAR* TableName : RequiredTables)
+	const int32 TableCount = static_cast<int32>(UE_ARRAY_COUNT(RequiredTables)) - (bWithJournal ? 0 : JournalTableCount);
+	for (int32 Index = 0; Index < TableCount; ++Index)
 	{
+		const TCHAR* TableName = RequiredTables[Index];
 		FCalSqlStatement Stmt = Db.PrepareStatement(
 			TEXT("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1;"));
 		int64 Found = 0;
@@ -762,9 +773,9 @@ FString SerializeCoilsJson(const TArray<ECalItem>& Coils)
 	return Out;
 }
 
-bool ParseCoilsJson(const FString& Json, TArray<ECalItem>& OutCoils)
+bool ParseIntListJson(const FString& Json, TArray<int32>& OutValues)
 {
-	OutCoils.Reset();
+	OutValues.Reset();
 	int32 Pos = 0;
 	SkipWs(Json, Pos);
 	if (Pos >= Json.Len() || Json[Pos] != TEXT('['))
@@ -784,18 +795,11 @@ bool ParseCoilsJson(const FString& Json, TArray<ECalItem>& OutCoils)
 	for (;;)
 	{
 		int32 Val = 0;
-		if (!ParseJsonUInt(Json, Pos, Val) ||
-			Val <= static_cast<int32>(ECalItem::None) ||
-			Val >= static_cast<int32>(ECalItem::Count))
+		if (!ParseJsonUInt(Json, Pos, Val))
 		{
 			return false;
 		}
-		const ECalItem Coil = static_cast<ECalItem>(Val);
-		if (!CalyxGear::IsCoil(Coil))
-		{
-			return false;
-		}
-		OutCoils.Add(Coil);
+		OutValues.Add(Val);
 
 		SkipWs(Json, Pos);
 		if (Pos < Json.Len() && Json[Pos] == TEXT(','))
@@ -813,6 +817,91 @@ bool ParseCoilsJson(const FString& Json, TArray<ECalItem>& OutCoils)
 
 	SkipWs(Json, Pos);
 	return Pos == Json.Len();
+}
+
+bool ParseCoilsJson(const FString& Json, TArray<ECalItem>& OutCoils)
+{
+	OutCoils.Reset();
+	TArray<int32> Values;
+	if (!ParseIntListJson(Json, Values))
+	{
+		return false;
+	}
+	for (const int32 Val : Values)
+	{
+		if (Val <= static_cast<int32>(ECalItem::None) ||
+			Val >= static_cast<int32>(ECalItem::Count) ||
+			!CalyxGear::IsCoil(static_cast<ECalItem>(Val)))
+		{
+			return false;
+		}
+		OutCoils.Add(static_cast<ECalItem>(Val));
+	}
+	return true;
+}
+
+FString SerializeCountsJson(const TArray<int32>& Counts)
+{
+	FString Out = TEXT("[");
+	for (int32 i = 0; i < Counts.Num(); ++i)
+	{
+		if (i > 0)
+		{
+			Out.AppendChar(TEXT(','));
+		}
+		Out.AppendInt(Counts[i]);
+	}
+	Out.AppendChar(TEXT(']'));
+	return Out;
+}
+
+// Runs already finished, turned in or abandoned. Each of them can have paid out at most once.
+int32 ClosedRuns(const FCalJobRun& Job)
+{
+	const bool bOpen = Job.State == ECalJobState::Active || Job.State == ECalJobState::Ready;
+	return bOpen ? Job.Run - 1 : Job.Run;
+}
+
+// Carries discoveries over and refuses a candidate that forgets history or pays one run twice.
+bool AdvanceJournal(const FCalJournal& Current, FCalJournal& Candidate, FString& OutSummary)
+{
+	OutSummary.Reset();
+	const uint32 NewDiscoveries = Candidate.Discovered & ~Current.Discovered;
+	Candidate.Discovered |= Current.Discovered;
+
+	for (const FCalJobRun& Old : Current.Jobs)
+	{
+		const FCalJobRun* New = Candidate.Jobs.FindByPredicate([&Old](const FCalJobRun& Job) { return Job.Id == Old.Id; });
+		if (!New)
+		{
+			if (Old.Run > 0)
+			{
+				return false;
+			}
+			continue;
+		}
+		const int32 Closed = ClosedRuns(*New) - ClosedRuns(Old);
+		const int32 Paid = New->Completions - Old.Completions;
+		if (New->Run < Old.Run || Closed < 0 || Paid < 0 || Paid > Closed)
+		{
+			return false;
+		}
+	}
+
+	for (const FCalJobRun& New : Candidate.Jobs)
+	{
+		const FCalJobRun* Old = Current.Jobs.FindByPredicate([&New](const FCalJobRun& Job) { return Job.Id == New.Id; });
+		if (New.Completions > (Old ? Old->Completions : 0))
+		{
+			OutSummary += FString::Printf(TEXT("turned_in:%d:%d "), New.Id, New.Run);
+		}
+	}
+	if (NewDiscoveries != 0)
+	{
+		OutSummary += FString::Printf(TEXT("discovered:%u"), NewDiscoveries);
+	}
+	OutSummary.TrimEndInline();
+	return true;
 }
 
 struct FEquipmentSnapshot
@@ -1074,7 +1163,8 @@ bool ValidateProgressState(
 		return false;
 	}
 
-	return true;
+	// Structure only. This runs on the writer thread and never touches the job catalogue.
+	return CalyxJobs::Valid(OutCleanState.Journal, OutError);
 }
 
 bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemory, FDbError& OutErr)
@@ -1156,6 +1246,7 @@ bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemo
 	const bool bBrandNewDb = (ExistingTableCount == 0 && UserVersion == 0);
 	bool bNeedsMigration = false;
 	bool bNeedsMasteryRebuild = false;
+	static_assert(ProfileSchemaVersion == 3, "Update SetSchemaVersionSql and the migration steps together");
 
 	if (!bBrandNewDb)
 	{
@@ -1165,13 +1256,13 @@ bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemo
 			return false;
 		}
 		const bool bHasFiveTracks = HasFiveTrackMasteryConstraint(WeaponMasterySql);
-		if (UserVersion == ProfileSchemaVersion && !bHasFiveTracks)
+		if (UserVersion >= MasterySchemaVersion && !bHasFiveTracks)
 		{
-			OutErr.Message = TEXT("Profile schema version 2 is inconsistent with weapon_mastery constraint");
+			OutErr.Message = TEXT("Profile schema version is inconsistent with weapon_mastery constraint");
 			return false;
 		}
 		bNeedsMasteryRebuild = !bHasFiveTracks;
-		bNeedsMigration = (UserVersion < ProfileSchemaVersion) || bNeedsMasteryRebuild;
+		bNeedsMigration = UserVersion < ProfileSchemaVersion;
 	}
 
 	if (bNeedsMigration && !bIsMemory)
@@ -1181,7 +1272,7 @@ bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemo
 			return false;
 		}
 		FString BackupPath;
-		if (!CreatePreMigrationBackup(Db, FileName, BackupPath, OutErr))
+		if (!CreatePreMigrationBackup(Db, FileName, UserVersion, BackupPath, OutErr))
 		{
 			return false;
 		}
@@ -1303,6 +1394,37 @@ bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemo
 		TEXT(");"),
 	};
 
+	// Added in version 3. Created exactly once, so an existing save can never have a lost journal
+	// quietly replaced with an empty one.
+	static const TCHAR* JournalStatements[] = {
+		TEXT("CREATE TABLE journals (")
+		TEXT("character_id TEXT PRIMARY KEY REFERENCES characters(id) ON DELETE CASCADE, ")
+		TEXT("pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned >= 0), ")
+		TEXT("discovered INTEGER NOT NULL DEFAULT 0 CHECK (discovered >= 0 AND discovered <= 4294967295)")
+		TEXT(");"),
+
+		TEXT("CREATE TABLE journal_jobs (")
+		TEXT("character_id TEXT NOT NULL REFERENCES journals(character_id) ON DELETE CASCADE, ")
+		TEXT("job_id INTEGER NOT NULL CHECK (job_id >= 1), ")
+		TEXT("slot_index INTEGER NOT NULL CHECK (slot_index >= 0 AND slot_index < 64), ")
+		TEXT("state INTEGER NOT NULL CHECK (state >= 0 AND state <= 3), ")
+		TEXT("run INTEGER NOT NULL CHECK (run >= 0), ")
+		TEXT("completions INTEGER NOT NULL CHECK (completions >= 0 AND completions <= run), ")
+		TEXT("counts_json TEXT NOT NULL DEFAULT '[]', ")
+		TEXT("PRIMARY KEY (character_id, job_id)")
+		TEXT(");"),
+
+		// One row for the whole world. Relay bits are only ever added.
+		TEXT("CREATE TABLE world_state (")
+		TEXT("id INTEGER PRIMARY KEY CHECK (id = 1), ")
+		TEXT("relays INTEGER NOT NULL DEFAULT 0 CHECK (relays >= 0 AND relays <= 4294967295), ")
+		TEXT("updated_utc TEXT NOT NULL DEFAULT ''")
+		TEXT(");"),
+
+		TEXT("INSERT INTO journals (character_id) SELECT id FROM characters;"),
+		TEXT("INSERT INTO world_state (id) VALUES (1);"),
+	};
+
 	static const TCHAR* IndexStatements[] = {
 		TEXT("CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_active_account ")
 		TEXT("ON sessions(account_id) WHERE revoked_at IS NULL;"),
@@ -1328,7 +1450,14 @@ bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemo
 				return false;
 			}
 		}
-		if (!ExecNoRows(Db, TEXT("PRAGMA user_version = 2;"), OutErr))
+		for (const TCHAR* Sql : JournalStatements)
+		{
+			if (!ExecNoRows(Db, Sql, OutErr))
+			{
+				return false;
+			}
+		}
+		if (!ExecNoRows(Db, SetSchemaVersionSql, OutErr))
 		{
 			return false;
 		}
@@ -1340,80 +1469,106 @@ bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemo
 			return false;
 		}
 
-		// Ensure existing v1 characters have intact spear + bow mastery rows and no unknown weapon_type identities.
-		int64 MissingV1MasteryChars = 0;
-		if (!QueryPragmaInt(
-			Db,
-			TEXT("SELECT COUNT(*) FROM characters c ")
-			TEXT("WHERE (SELECT COUNT(*) FROM weapon_mastery m ")
-			TEXT("WHERE m.character_id = c.id AND m.weapon_type IN ('spear', 'bow')) != 2;"),
-			MissingV1MasteryChars,
-			OutErr))
+		if (UserVersion < MasterySchemaVersion)
 		{
-			return false;
-		}
-		if (MissingV1MasteryChars != 0)
-		{
-			OutErr.Message = TEXT("Pre-migration v1 database has characters missing required spear/bow weapon_mastery rows");
-			return false;
-		}
-
-		int64 UnknownMasteryRows = 0;
-		if (!QueryPragmaInt(
-			Db,
-			TEXT("SELECT COUNT(*) FROM weapon_mastery ")
-			TEXT("WHERE weapon_type NOT IN ('spear', 'bow', 'maul', 'pulse', 'mender');"),
-			UnknownMasteryRows,
-			OutErr))
-		{
-			return false;
-		}
-		if (UnknownMasteryRows != 0)
-		{
-			OutErr.Message = TEXT("Pre-migration database contains unrecognized weapon_mastery weapon_type identities");
-			return false;
-		}
-
-		if (bNeedsMasteryRebuild)
-		{
-			// weapon_mastery is a leaf table (nothing references it via FK), so rebuilding it with
-			// foreign_keys=ON stays fully atomic inside BEGIN IMMEDIATE and enforces every FK + CHECK.
-			static const TCHAR* RebuildStatements[] = {
-				TEXT("CREATE TABLE weapon_mastery_v2 (")
-				TEXT("character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE, ")
-				TEXT("weapon_type TEXT NOT NULL CHECK (weapon_type IN ('spear', 'bow', 'maul', 'pulse', 'mender')), ")
-				TEXT("level INTEGER NOT NULL DEFAULT 1 CHECK (level >= 1 AND level <= 20), ")
-				TEXT("xp INTEGER NOT NULL DEFAULT 0 CHECK (xp >= 0), ")
-				TEXT("PRIMARY KEY (character_id, weapon_type)")
-				TEXT(");"),
-
-				TEXT("INSERT INTO weapon_mastery_v2 (character_id, weapon_type, level, xp) ")
-				TEXT("SELECT character_id, weapon_type, level, xp FROM weapon_mastery;"),
-
-				TEXT("DROP TABLE weapon_mastery;"),
-
-				TEXT("ALTER TABLE weapon_mastery_v2 RENAME TO weapon_mastery;"),
-			};
-			for (const TCHAR* Sql : RebuildStatements)
+			// Ensure existing v1 characters have intact spear + bow mastery rows and no unknown weapon_type identities.
+			int64 MissingV1MasteryChars = 0;
+			if (!QueryPragmaInt(
+				Db,
+				TEXT("SELECT COUNT(*) FROM characters c ")
+				TEXT("WHERE (SELECT COUNT(*) FROM weapon_mastery m ")
+				TEXT("WHERE m.character_id = c.id AND m.weapon_type IN ('spear', 'bow')) != 2;"),
+				MissingV1MasteryChars,
+				OutErr))
 			{
-				if (!ExecNoRows(Db, Sql, OutErr))
+				return false;
+			}
+			if (MissingV1MasteryChars != 0)
+			{
+				OutErr.Message = TEXT("Pre-migration v1 database has characters missing required spear/bow weapon_mastery rows");
+				return false;
+			}
+
+			int64 UnknownMasteryRows = 0;
+			if (!QueryPragmaInt(
+				Db,
+				TEXT("SELECT COUNT(*) FROM weapon_mastery ")
+				TEXT("WHERE weapon_type NOT IN ('spear', 'bow', 'maul', 'pulse', 'mender');"),
+				UnknownMasteryRows,
+				OutErr))
+			{
+				return false;
+			}
+			if (UnknownMasteryRows != 0)
+			{
+				OutErr.Message = TEXT("Pre-migration database contains unrecognized weapon_mastery weapon_type identities");
+				return false;
+			}
+
+			if (bNeedsMasteryRebuild)
+			{
+				// weapon_mastery is a leaf table (nothing references it via FK), so rebuilding it with
+				// foreign_keys=ON stays fully atomic inside BEGIN IMMEDIATE and enforces every FK + CHECK.
+				static const TCHAR* RebuildStatements[] = {
+					TEXT("CREATE TABLE weapon_mastery_v2 (")
+					TEXT("character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE, ")
+					TEXT("weapon_type TEXT NOT NULL CHECK (weapon_type IN ('spear', 'bow', 'maul', 'pulse', 'mender')), ")
+					TEXT("level INTEGER NOT NULL DEFAULT 1 CHECK (level >= 1 AND level <= 20), ")
+					TEXT("xp INTEGER NOT NULL DEFAULT 0 CHECK (xp >= 0), ")
+					TEXT("PRIMARY KEY (character_id, weapon_type)")
+					TEXT(");"),
+
+					TEXT("INSERT INTO weapon_mastery_v2 (character_id, weapon_type, level, xp) ")
+					TEXT("SELECT character_id, weapon_type, level, xp FROM weapon_mastery;"),
+
+					TEXT("DROP TABLE weapon_mastery;"),
+
+					TEXT("ALTER TABLE weapon_mastery_v2 RENAME TO weapon_mastery;"),
+				};
+				for (const TCHAR* Sql : RebuildStatements)
+				{
+					if (!ExecNoRows(Db, Sql, OutErr))
+					{
+						return false;
+					}
+				}
+			}
+
+			// Backfill the three new Part 8 mastery tracks at level 1, xp 0 without synthesizing any new items.
+			static const TCHAR* NewMasteryKeys[] = { TEXT("maul"), TEXT("pulse"), TEXT("mender") };
+			for (const TCHAR* Key : NewMasteryKeys)
+			{
+				FCalSqlStatement BackfillStmt = Db.PrepareStatement(
+					TEXT("INSERT OR IGNORE INTO weapon_mastery (character_id, weapon_type, level, xp) ")
+					TEXT("SELECT id, ?1, 1, 0 FROM characters;"));
+				if (!BackfillStmt.IsValid() ||
+					!BackfillStmt.SetBindingValueByIndex(1, Key) ||
+					!StepDone(Db, BackfillStmt, OutErr))
 				{
 					return false;
 				}
 			}
-		}
 
-		// Backfill the three new Part 8 mastery tracks at level 1, xp 0 without synthesizing any new items.
-		static const TCHAR* NewMasteryKeys[] = { TEXT("maul"), TEXT("pulse"), TEXT("mender") };
-		for (const TCHAR* Key : NewMasteryKeys)
-		{
-			FCalSqlStatement BackfillStmt = Db.PrepareStatement(
-				TEXT("INSERT OR IGNORE INTO weapon_mastery (character_id, weapon_type, level, xp) ")
-				TEXT("SELECT id, ?1, 1, 0 FROM characters;"));
-			if (!BackfillStmt.IsValid() ||
-				!BackfillStmt.SetBindingValueByIndex(1, Key) ||
-				!StepDone(Db, BackfillStmt, OutErr))
+			// Verify every character has all five tracks inside the transaction before committing.
+			int64 CharCount = 0;
+			int64 MasteryCount = 0;
+			int64 IncompleteChars = 0;
+			if (!QueryPragmaInt(Db, TEXT("SELECT COUNT(*) FROM characters;"), CharCount, OutErr) ||
+				!QueryPragmaInt(Db, TEXT("SELECT COUNT(*) FROM weapon_mastery;"), MasteryCount, OutErr) ||
+				!QueryPragmaInt(
+					Db,
+					TEXT("SELECT COUNT(*) FROM characters c ")
+					TEXT("WHERE (SELECT COUNT(*) FROM weapon_mastery m ")
+					TEXT("WHERE m.character_id = c.id ")
+					TEXT("AND m.weapon_type IN ('spear', 'bow', 'maul', 'pulse', 'mender')) != 5;"),
+					IncompleteChars,
+					OutErr))
 			{
+				return false;
+			}
+			if (IncompleteChars != 0 || MasteryCount != CharCount * CalyxRoster::WeaponCount)
+			{
+				OutErr.Message = TEXT("Post-migration weapon_mastery row consistency check failed");
 				return false;
 			}
 		}
@@ -1427,39 +1582,28 @@ bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemo
 			}
 		}
 
-		// Verify post-migration consistency inside the transaction before committing.
-		int64 CharCount = 0;
-		int64 MasteryCount = 0;
-		int64 IncompleteChars = 0;
-		if (!VerifyRequiredTablesExist(Db, OutErr) ||
+		// Every existing character starts with an empty journal. Nothing else in the save changes.
+		for (const TCHAR* Sql : JournalStatements)
+		{
+			if (!ExecNoRows(Db, Sql, OutErr))
+			{
+				return false;
+			}
+		}
+		if (!VerifyRequiredTablesExist(Db, OutErr, true) ||
 			!VerifyRequiredIndexesExist(Db, OutErr) ||
 			!CheckForeignKeysClean(Db, OutErr) ||
-			!QueryPragmaInt(Db, TEXT("SELECT COUNT(*) FROM characters;"), CharCount, OutErr) ||
-			!QueryPragmaInt(Db, TEXT("SELECT COUNT(*) FROM weapon_mastery;"), MasteryCount, OutErr) ||
-			!QueryPragmaInt(
-				Db,
-				TEXT("SELECT COUNT(*) FROM characters c ")
-				TEXT("WHERE (SELECT COUNT(*) FROM weapon_mastery m ")
-				TEXT("WHERE m.character_id = c.id ")
-				TEXT("AND m.weapon_type IN ('spear', 'bow', 'maul', 'pulse', 'mender')) != 5;"),
-				IncompleteChars,
-				OutErr))
-		{
-			return false;
-		}
-		if (IncompleteChars != 0 || MasteryCount != CharCount * CalyxRoster::WeaponCount)
-		{
-			OutErr.Message = TEXT("Post-migration weapon_mastery row consistency check failed");
-			return false;
-		}
-
-		if (!ExecNoRows(Db, TEXT("PRAGMA user_version = 2;"), OutErr))
+			!ExecNoRows(Db, SetSchemaVersionSql, OutErr))
 		{
 			return false;
 		}
 	}
 	else
 	{
+		if (!VerifyRequiredTablesExist(Db, OutErr, true))
+		{
+			return false;
+		}
 		for (const TCHAR* Sql : SchemaStatements)
 		{
 			if (!ExecNoRows(Db, Sql, OutErr))
@@ -1467,8 +1611,7 @@ bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemo
 				return false;
 			}
 		}
-		if (!VerifyRequiredTablesExist(Db, OutErr) ||
-			!VerifyRequiredIndexesExist(Db, OutErr) ||
+		if (!VerifyRequiredIndexesExist(Db, OutErr) ||
 			!CheckForeignKeysClean(Db, OutErr))
 		{
 			return false;
@@ -1575,6 +1718,165 @@ bool ExpireStaleSessionsForAccount(
 		return false;
 	}
 	return StepDone(Db, Stmt, OutErr);
+}
+
+bool LoadJournal(FCalSqlDatabase& Db, const FString& CharacterId, FCalJournal& OutJournal, FDbError& OutErr)
+{
+	OutJournal = FCalJournal{};
+	{
+		FCalSqlStatement Stmt = Db.PrepareStatement(
+			TEXT("SELECT pinned, discovered FROM journals WHERE character_id = ?1;"));
+		if (!Stmt.IsValid() || !Stmt.SetBindingValueByIndex(1, CharacterId))
+		{
+			OutErr.Message = TEXT("Failed to prepare journal query");
+			return false;
+		}
+		const EStepStatus Step = StepStatement(Db, Stmt, OutErr);
+		int64 Discovered = 0;
+		const bool bRead = Step == EStepStatus::Row &&
+			Stmt.GetColumnValueByIndex(0, OutJournal.Pinned) &&
+			Stmt.GetColumnValueByIndex(1, Discovered) &&
+			Discovered >= 0 && Discovered <= static_cast<int64>(TNumericLimits<uint32>::Max());
+		Stmt.Reset();
+		if (!bRead)
+		{
+			if (OutErr.Message.IsEmpty())
+			{
+				OutErr.Message = TEXT("Missing or corrupted journal");
+			}
+			return false;
+		}
+		OutJournal.Discovered = static_cast<uint32>(Discovered);
+	}
+
+	FCalSqlStatement Stmt = Db.PrepareStatement(
+		TEXT("SELECT job_id, state, run, completions, counts_json FROM journal_jobs WHERE character_id = ?1 ORDER BY slot_index ASC;"));
+	if (!Stmt.IsValid() || !Stmt.SetBindingValueByIndex(1, CharacterId))
+	{
+		OutErr.Message = TEXT("Failed to prepare journal jobs query");
+		return false;
+	}
+	for (;;)
+	{
+		const EStepStatus Step = StepStatement(Db, Stmt, OutErr);
+		if (Step != EStepStatus::Row)
+		{
+			Stmt.Reset();
+			return Step == EStepStatus::Done;
+		}
+		FCalJobRun Job;
+		int32 StateInt = 0;
+		FString CountsJson;
+		if (!Stmt.GetColumnValueByIndex(0, Job.Id) ||
+			!Stmt.GetColumnValueByIndex(1, StateInt) ||
+			!Stmt.GetColumnValueByIndex(2, Job.Run) ||
+			!Stmt.GetColumnValueByIndex(3, Job.Completions) ||
+			!Stmt.GetColumnValueByIndex(4, CountsJson) ||
+			StateInt < 0 || StateInt > static_cast<int32>(ECalJobState::Completed) ||
+			!ParseIntListJson(CountsJson, Job.Counts))
+		{
+			Stmt.Reset();
+			OutErr.Message = TEXT("Corrupted journal job");
+			return false;
+		}
+		Job.State = static_cast<ECalJobState>(StateInt);
+		OutJournal.Jobs.Add(MoveTemp(Job));
+	}
+}
+
+bool SaveJournal(FCalSqlDatabase& Db, const FString& CharacterId, const FCalJournal& Journal, FDbError& OutErr)
+{
+	{
+		FCalSqlStatement Stmt = Db.PrepareStatement(
+			TEXT("INSERT INTO journals (character_id, pinned, discovered) VALUES (?1, ?2, ?3) ")
+			TEXT("ON CONFLICT(character_id) DO UPDATE SET pinned = excluded.pinned, discovered = excluded.discovered;"));
+		if (!Stmt.IsValid() ||
+			!Stmt.SetBindingValueByIndex(1, CharacterId) ||
+			!Stmt.SetBindingValueByIndex(2, Journal.Pinned) ||
+			!Stmt.SetBindingValueByIndex(3, static_cast<int64>(Journal.Discovered)))
+		{
+			OutErr.Message = TEXT("Failed to prepare journal save");
+			return false;
+		}
+		if (!StepDone(Db, Stmt, OutErr))
+		{
+			return false;
+		}
+	}
+	{
+		FCalSqlStatement Stmt = Db.PrepareStatement(TEXT("DELETE FROM journal_jobs WHERE character_id = ?1;"));
+		if (!Stmt.IsValid() || !Stmt.SetBindingValueByIndex(1, CharacterId))
+		{
+			OutErr.Message = TEXT("Failed to prepare journal jobs replacement");
+			return false;
+		}
+		if (!StepDone(Db, Stmt, OutErr))
+		{
+			return false;
+		}
+	}
+	for (int32 i = 0; i < Journal.Jobs.Num(); ++i)
+	{
+		const FCalJobRun& Job = Journal.Jobs[i];
+		FCalSqlStatement Stmt = Db.PrepareStatement(
+			TEXT("INSERT INTO journal_jobs (character_id, job_id, slot_index, state, run, completions, counts_json) ")
+			TEXT("VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7);"));
+		if (!Stmt.IsValid() ||
+			!Stmt.SetBindingValueByIndex(1, CharacterId) ||
+			!Stmt.SetBindingValueByIndex(2, Job.Id) ||
+			!Stmt.SetBindingValueByIndex(3, i) ||
+			!Stmt.SetBindingValueByIndex(4, static_cast<int32>(Job.State)) ||
+			!Stmt.SetBindingValueByIndex(5, Job.Run) ||
+			!Stmt.SetBindingValueByIndex(6, Job.Completions) ||
+			!Stmt.SetBindingValueByIndex(7, SerializeCountsJson(Job.Counts)))
+		{
+			OutErr.Message = TEXT("Failed to prepare journal job save");
+			return false;
+		}
+		if (!StepDone(Db, Stmt, OutErr))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+// Adds Bits to the world's repaired relays, then reads the full mask. Zero only reads. Call inside a transaction.
+bool AddWorldRelays(FCalSqlDatabase& Db, uint32 Bits, const FString& NowUtc, uint32& OutRelays, FDbError& OutErr)
+{
+	if (Bits != 0)
+	{
+		FCalSqlStatement Stmt = Db.PrepareStatement(
+			TEXT("UPDATE world_state SET relays = relays | ?1, updated_utc = ?2 WHERE id = 1 AND (relays | ?1) != relays;"));
+		if (!Stmt.IsValid() ||
+			!Stmt.SetBindingValueByIndex(1, static_cast<int64>(Bits)) ||
+			!Stmt.SetBindingValueByIndex(2, NowUtc))
+		{
+			OutErr.Message = TEXT("Failed to prepare world relay update");
+			return false;
+		}
+		if (!StepDone(Db, Stmt, OutErr))
+		{
+			return false;
+		}
+	}
+
+	FCalSqlStatement Stmt = Db.PrepareStatement(TEXT("SELECT relays FROM world_state WHERE id = 1;"));
+	const EStepStatus Step = StepStatement(Db, Stmt, OutErr);
+	int64 Relays = 0;
+	const bool bRead = Step == EStepStatus::Row && Stmt.GetColumnValueByIndex(0, Relays) &&
+		Relays >= 0 && Relays <= static_cast<int64>(TNumericLimits<uint32>::Max());
+	Stmt.Reset();
+	if (!bRead)
+	{
+		if (OutErr.Message.IsEmpty())
+		{
+			OutErr.Message = TEXT("Missing or corrupted world state");
+		}
+		return false;
+	}
+	OutRelays = static_cast<uint32>(Relays);
+	return true;
 }
 
 ELookupStatus LoadCharacterForAccount(
@@ -1830,6 +2132,11 @@ ELookupStatus LoadCharacterForAccount(
 		Rebuilt.ToArmorJson() != ArmorSlotsJson)
 	{
 		OutErr.Message = TEXT("Equipment consistency mismatch between characters and items");
+		return ELookupStatus::Error;
+	}
+
+	if (!LoadJournal(Db, OutCharacterId, OutState.Journal, OutErr))
+	{
 		return ELookupStatus::Error;
 	}
 
@@ -2418,13 +2725,15 @@ private:
 			return Out;
 		}
 
-		if (!Tx.Commit(DbErr))
+		uint32 WorldRelays = 0;
+		if (!AddWorldRelays(Db, 0, NowUtc, WorldRelays, DbErr) || !Tx.Commit(DbErr))
 		{
 			Out.Error = DbErr.Message;
 			return Out;
 		}
 
 		Out.bOk = true;
+		Out.WorldRelays = WorldRelays;
 		Out.bExists = (Loaded == ELookupStatus::Found);
 		return Out;
 	}
@@ -2562,10 +2871,13 @@ private:
 			}
 		}
 
+		uint32 WorldRelays = 0;
 		// Persist all five mastery tracks and exact caller items (no extra weapon items synthesized).
 		if (!UpsertAllWeaponMasteries(Db, CharacterId, CleanState, DbErr) ||
 			!SeedDefaultProfessions(Db, CharacterId, DbErr) ||
 			!ReplaceCharacterItems(Db, CharacterId, CleanState.Items, DbErr) ||
+			!SaveJournal(Db, CharacterId, CleanState.Journal, DbErr) ||
+			!AddWorldRelays(Db, CleanState.Journal.Discovered, NowUtc, WorldRelays, DbErr) ||
 			!AppendAuditLog(Db, NowUtc, AccountId, CharacterId, TEXT("create"), FString(), CleanState, TEXT("character_created"), DbErr) ||
 			!RenewActiveSession(Db, AccountId, Digest, NowUtc, ExpiresUtc, DbErr))
 		{
@@ -2584,6 +2896,7 @@ private:
 		Out.bDuplicate = false;
 		Out.State = MoveTemp(CleanState);
 		Out.Checkpoint = DefaultCp;
+		Out.WorldRelays = WorldRelays;
 		return Out;
 	}
 
@@ -2608,7 +2921,7 @@ private:
 		}
 		if (GrantKey.IsEmpty() && ActionRequiresGrantKey(Action))
 		{
-			Out.Error = TEXT("GrantKey is required for personal drops");
+			Out.Error = TEXT("GrantKey is required for personal drops and job turn-ins");
 			return Out;
 		}
 
@@ -2674,7 +2987,14 @@ private:
 			GrantStmt.Reset();
 			if (GrantStep == EStepStatus::Row)
 			{
+				uint32 WorldRelays = 0;
+				if (!AddWorldRelays(Db, 0, NowUtc, WorldRelays, DbErr))
+				{
+					Out.Error = DbErr.Message;
+					return Out;
+				}
 				Tx.Rollback();
+				Out.WorldRelays = WorldRelays;
 				Out.bOk = true;
 				Out.bExists = true;
 				Out.bDuplicate = true;
@@ -2696,6 +3016,16 @@ private:
 			Out.bExists = true;
 			Out.bDuplicate = false;
 			Out.Error = FString::Printf(TEXT("Revision conflict: expected %d, current %d"), CleanState.Revision, CurrentState.Revision);
+			Out.State = MoveTemp(CurrentState);
+			Out.Checkpoint = CurrentCheckpoint;
+			return Out;
+		}
+
+		FString JournalSummary;
+		if (!AdvanceJournal(CurrentState.Journal, CleanState.Journal, JournalSummary))
+		{
+			Out.bExists = true;
+			Out.Error = TEXT("Your journal has changed. Please try again.");
 			Out.State = MoveTemp(CurrentState);
 			Out.Checkpoint = CurrentCheckpoint;
 			return Out;
@@ -2771,8 +3101,12 @@ private:
 			}
 		}
 
+		// Progress, rewards, discoveries and the repaired world land together or not at all.
+		uint32 WorldRelays = 0;
 		if (!UpsertAllWeaponMasteries(Db, CharacterId, CleanState, DbErr) ||
-			!ReplaceCharacterItems(Db, CharacterId, CleanState.Items, DbErr))
+			!ReplaceCharacterItems(Db, CharacterId, CleanState.Items, DbErr) ||
+			(!(CleanState.Journal == CurrentState.Journal) && !SaveJournal(Db, CharacterId, CleanState.Journal, DbErr)) ||
+			!AddWorldRelays(Db, CleanState.Journal.Discovered, NowUtc, WorldRelays, DbErr))
 		{
 			Out.Error = DbErr.Message;
 			return Out;
@@ -2797,7 +3131,7 @@ private:
 			}
 		}
 
-		if (!AppendAuditLog(Db, NowUtc, AccountId, CharacterId, Action, GrantKey, CleanState, FString(), DbErr) ||
+		if (!AppendAuditLog(Db, NowUtc, AccountId, CharacterId, Action, GrantKey, CleanState, JournalSummary, DbErr) ||
 			!RenewActiveSession(Db, AccountId, Digest, NowUtc, ExpiresUtc, DbErr))
 		{
 			Out.Error = DbErr.Message;
@@ -2815,6 +3149,7 @@ private:
 		Out.bDuplicate = false;
 		Out.State = MoveTemp(CleanState);
 		Out.Checkpoint = CurrentCheckpoint;
+		Out.WorldRelays = WorldRelays;
 		return Out;
 	}
 

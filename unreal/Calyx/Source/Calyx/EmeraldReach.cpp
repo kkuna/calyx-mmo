@@ -9,6 +9,8 @@
 #include "WeaverWorkshop.h"
 #include "SunreachCamp.h"
 #include "LodgeBoard.h"
+#include "SignalPost.h"
+#include "CalyxProfileComponent.h"
 #include "RoadCart.h"
 #include "SunreachPeople.h"
 #include "Reedbinder.h"
@@ -667,10 +669,15 @@ TArray<FReachSolid> ReachSolids()
 	AddTrunk(Relay.TransformPosition(FVector(0, 0, 190)), 95.f, 210.f); // the seed and its cradle
 	for (int32 I = 0; I < 30; ++I) // the ring, as thirty straight lengths
 	{
-		if (I == 9) continue; // open air where its shell has torn away
 		const float A = 2 * PI * I / 30, Sin = FMath::Sin(A), Cos = FMath::Cos(A);
 		const FQuat Lean = FRotationMatrix::MakeFromYZ(FVector(0, Cos, Sin), FVector(0, -Sin, Cos)).ToQuat();
-		AddBox(FTransform(Lean, FVector(0, 647 * Sin, 600 - 647 * Cos)) * Relay, FVector(-105, -69, -102), FVector(105, 69, 102));
+		const FTransform Link = FTransform(Lean, FVector(0, 647 * Sin, 600 - 647 * Cos)) * Relay;
+		if (I == 17) // split casing just past the crown, at 204 degrees in SM_RelayRing
+		{
+			AddBox(Link, FVector(-105, -69, -102), FVector(105, 69, -34));
+			AddBox(Link, FVector(-105, -69,   34), FVector(105, 69, 102));
+		}
+		else AddBox(Link, FVector(-105, -69, -102), FVector(105, 69, 102));
 	}
 	// Poles and guide beacons share their authored locations with the trail.
 	AddTrunk(FVector(1500, -1250, 250), 18.f, 300.f);
@@ -692,6 +699,8 @@ void ACalyxClearing::BeginPlay()
 	BuildWeaverWorkshop(this);
 	BuildSunreachCamp(this);
 	BuildLodgeBoard(this);
+	BuildReachSignal(this);
+	SetReachSignalRestored(this, UCalyxProfileComponent::RelayRestoredIn(GetWorld()), false);
 	BuildReedbinder(this);
 	static_assert(CalyxRescue::FoundryRadiusCm == FoundryYard::CourtRadius);
 	BuildFoundryYard(*this, CalyxRescue::FoundryCenter);

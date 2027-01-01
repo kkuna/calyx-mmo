@@ -126,7 +126,9 @@ The character screen, inventory preview and live player use the same outfit. Rot
 
 **Keep the story easy to follow.** Each region needs one problem a group can see and tackle together. Let a hunt, a change in machine behavior or a newly working forge tell the story. Keep dialogue short and extra lore optional. Friends should never wait on another player's conversation choice or miss a signature fight because someone cleared it yesterday. [The Rescue Call](06-story-and-quests-draft.md) is a working example for discussion.
 
-All quests are **data-driven JSON definitions** supporting objective types (`kill`, `break_part`, `collect`, `interact`, `reach_zone`, `clear_vault`, `activate_relay`). When in a party, kills, part breaks, and relay activations count for **everyone nearby**.
+The [Unreal job catalogue](../unreal/Calyx/Config/Jobs.json) starts with two mechanic jobs and a repeatable hunt at the Lodge. The server credits kills and part breaks to contributors and eligible party members within 30 metres. Each player checks the cart, tunes a Relay and hands in their own job. Repairing the ford Relay changes its appearance for the whole world. A friend who joins later can tune the restored station to unlock personal travel.
+
+**Wider campaign plan**
 
 1. **Main Story Arc (6 Acts, Lv 1–20):**  
    Guides players naturally from Sunreach → Emerald Reach → Redrock Ruins → Forge-Vault Alpha → Frostveil Ridge → Cradle Bunker 09 → Signal Crater, uncovering the mystery of Calyx and the Signal through NPC dialogue and discoverable Old-World holographic audio/text logs.

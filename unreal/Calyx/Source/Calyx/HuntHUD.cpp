@@ -8,6 +8,10 @@
 #include "CalyxCombatComponent.h"
 #include "CalyxElements.h"
 #include "CalyxFitting.h"
+#include "CalyxDesktop.h"
+#include "CalyxJobPanel.h"
+#include "CalyxJobs.h"
+#include "CalyxJobWorld.h"
 #include "CalyxMachineData.h"
 #include "CalyxProfileComponent.h"
 #include "CalyxPreferences.h"
@@ -18,7 +22,9 @@
 #include "HuntPlayerComponent.h"
 #include "ReachMachine.h"
 #include "ReachMachineRig.h"
+#include "ReachTraversal.h"
 #include "RelayLandmark.h"
+#include "RoadCart.h"
 #include "ScrapHound.h"
 #include "SunreachCamp.h"
 #include "WeaverWorkshop.h"
@@ -225,6 +231,8 @@ namespace CalyxHuntHUD
 			case ECalBind::Character: return TEXT("C");
 			case ECalBind::Inventory: return TEXT("I");
 			case ECalBind::Names:     return TEXT("H");
+			case ECalBind::Journal:   return TEXT("J");
+			case ECalBind::Map:       return TEXT("M");
 			default:                  return TEXT("?");
 			}
 		}
@@ -2825,6 +2833,7 @@ namespace CalyxHuntHUD
 #include "HuntFoundryHUD.inl"
 #include "HuntProfileHUD.inl"
 #include "HuntWayfinding.inl"
+#include "HuntJobsHUD.inl"
 
 	static void DrawScrapHoundOverlay(FTriBatch& B, const FTextDrawer& Text, const ACalyxHUD* Hud,
 		UWorld* World, const APlayerController* PC, const ACalyxCharacter* Me,
@@ -3939,7 +3948,8 @@ void ACalyxHUD::DrawHUD()
 	const bool bInLoomRange = !bInFoundry && (bProfileMode ? Profile->AtCamp() : (Fitting ? Fitting->InRange() : false));
 	const bool bFittingPreview = !bInFoundry && !bProfileMode && Fitting ? Fitting->IsPreviewing() : false;
 	// Avoid cursor prompt collision with ESC/desktop menus, profile setup/sheet, pause, social panel, or workshop fitting view
-	const bool bCursor = Guest && Guest->IsCursorFree() && !bSocialOpen && !bFittingPreview
+	const bool bJobsOpen = bProfileMode && !bProfileSetup && Guest && Guest->IsJobsOpen();
+	const bool bCursor = Guest && Guest->IsCursorFree() && !bSocialOpen && !bFittingPreview && !bJobsOpen
 		&& !bProfileSetup && !bProfileSheetOpen && !bDesktopOpen && !bGamePaused;
 	if (bWaiting || bRetry || !Me || bCursor)
 	{
@@ -3967,7 +3977,7 @@ void ACalyxHUD::DrawHUD()
 	}
 
 	// Hide game HUD cleanly during ESC/desktop menu, focus suspend, profile setup/sheet, or pause overlay
-	if (bProfileSetup || bProfileSheetOpen || bDesktopOpen || bGamePaused)
+	if (bProfileSetup || bProfileSheetOpen || bDesktopOpen || bGamePaused || bJobsOpen)
 	{
 		if (Me && !bProfileSetup)
 		{
@@ -3976,6 +3986,17 @@ void ACalyxHUD::DrawHUD()
 				: static_cast<double>(Now);
 			ConsumeLocalImpacts(Me, State, Now, SyncedNow, /*bSuppressPopups=*/true);
 			ConsumeSupportReceipts(Me, State, Now, /*bSuppressPopups=*/true);
+		}
+		// The job panel stays in view behind the click-to-resume notice, like every other panel.
+		if (bJobsOpen && !(Guest->Desktop && Guest->Desktop->IsOpen()))
+		{
+			FTriBatch Batch(0);
+			Batch.SwapWith(State.ReusableTris);
+			const FTextDrawer Text(Canvas);
+			DrawJobPanel(Batch, Text, *Guest, *Me, State, W, H, UserScale, Now);
+			DrawProfileRewardToast(Batch, Text, ProfileState, W, H - 20.f * S, S, Now, false);
+			Batch.Flush(Canvas);
+			Batch.SwapWith(State.ReusableTris);
 		}
 		return;
 	}
@@ -4147,6 +4168,10 @@ void ACalyxHUD::DrawHUD()
 		: static_cast<double>(Now);
 	ConsumeLocalImpacts(Me, State, Now, SyncedServerNow);
 	ConsumeSupportReceipts(Me, State, Now);
+
+	// The pinned job takes the place of the practice circuit's guide. Its beacons still light when they are walked over.
+	const FCalJobLead JobLead = bProfileMode ? CalyxJobUI::Lead(*Me) : FCalJobLead();
+	const bool bJobTracked = JobLead.Job != nullptr;
 
 	// Query relay trail state (suppressed inside Redrock Foundry yard)
 	FCalyxTrailView TrailView;
@@ -5126,6 +5151,12 @@ void ACalyxHUD::DrawHUD()
 	// 1. World-space co-op teammate nameplates (toggled by Prefs.bNameplates & [H] ACalyxController::bShowNames)
 	DrawTeammateMarkers(Batch, Text, this, World, PC, Me, State, LiveChars, CamLoc, CamFwd, W, H, S, Dt, bShowNames);
 
+	// Jobs to take or hand in, over the people and boards that give them
+	if (bProfileMode && !bInFoundry)
+	{
+		DrawJobMarkers(Batch, Text, this, *Me, JobLead, CamLoc, CamFwd, PlayerLoc, W, H, S, Now);
+	}
+
 	// 2. Redrock Foundry world-space cues (Bull weakpoints/hit pops, Gold Stack Ring, Downed Allies) OR Reach trail waypoint
 	if (bInFoundry)
 	{
@@ -5153,6 +5184,16 @@ void ACalyxHUD::DrawHUD()
 		DrawFoundryDownedAllies(Batch, Text, this, World, Me, RevivePromptTarget,
 			CamLoc, CamFwd, PlayerLoc, W, H, PadX, PadY, S, Now);
 		DrawSupportBeaconWorldTags(Batch, Text, this, Me, LiveChars, CamLoc, CamFwd, W, H, S);
+	}
+	else if (bJobTracked)
+	{
+		if (!bPlayerDead && JobLead.bHasPlace && !JobMarkerShows(*Me, JobLead, this, CamLoc, CamFwd, W, H, S))
+		{
+			FCalyxTrailView JobView;
+			JobView.Goal = JobLead.Place;
+			DrawTrailWaypoint(Batch, Text, this, JobView, CamLoc, CamFwd, PlayerLoc, W, H, PadX, PadY, S, Now, true,
+				bShowMinimap, MinimapAvoidMinX, MinimapAvoidMaxY);
+		}
 	}
 	else if (bHasTrail && !bPlayerDead)
 	{
@@ -5374,6 +5415,11 @@ void ACalyxHUD::DrawHUD()
 				}
 			}
 
+			if (!bHasAnyFPrompt && bProfileMode)
+			{
+				bDrewTallFPrompt = bHasAnyFPrompt = DrawJobPrompt(Batch, Text, *Me, InteractKeyView, CenterX, PromptBaseY, S, Now);
+			}
+
 			if (!bInFoundry && bInLoomRange)
 			{
 				const float LoomPromptY = bHasAnyFPrompt ? (PromptBaseY - (bDrewTallFPrompt ? 44.f : 38.f) * S) : PromptBaseY;
@@ -5397,9 +5443,13 @@ void ACalyxHUD::DrawHUD()
 	}
 
 	float TopLeftNextY = PadY;
+	if (bJobTracked)
+	{
+		TopLeftNextY = DrawJobTracker(Batch, Text, this, *Me, State, JobLead, CamLoc, CamFwd, PlayerLoc, PadX, PadY, W, H, S, Now, bInFoundry) + 8.f * S;
+	}
 	if (!bInFoundry)
 	{
-		const float TrailBottomY = DrawExplorationHeader(Batch, Text, this, State,
+		const float TrailBottomY = bJobTracked ? TopLeftNextY - 8.f * S : DrawExplorationHeader(Batch, Text, this, State,
 			CamLoc, CamFwd, PlayerLoc, PadX, PadY, W, H, S, Now,
 			bHasTrail, TrailView, bNearLoom, bInLoomRange, LoomTargetWorld, Posts.Num() > 0, bProfileMode);
 		TopLeftNextY = TrailBottomY + 8.f * S;
@@ -5457,7 +5507,12 @@ void ACalyxHUD::DrawHUD()
 		}
 		else
 		{
-			if (bHasTrail && TrailView.Awakened < 3)
+			if (bJobTracked && JobLead.bHasPlace)
+			{
+				MapCtx.bHasObjective = true;
+				MapCtx.ObjectiveLoc = JobLead.Place;
+			}
+			else if (!bJobTracked && bHasTrail && TrailView.Awakened < 3)
 			{
 				MapCtx.bHasObjective = true;
 				MapCtx.ObjectiveLoc = TrailView.Goal;

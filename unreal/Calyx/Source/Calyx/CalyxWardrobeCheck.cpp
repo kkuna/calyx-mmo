@@ -3,6 +3,12 @@
 #if WITH_EDITOR
 
 #include "Calyx.h"
+#include "CalyxJobPanel.h"
+#include "CalyxJobs.h"
+#include "CalyxJobWorld.h"
+#include "ReachTraversal.h"
+#include "RoadCart.h"
+#include "GameFramework/GameStateBase.h"
 #include "CalyxCharacter.h"
 #include "CalyxGear.h"
 #include "CalyxCombatComponent.h"
@@ -201,7 +207,7 @@ namespace
 		WaitGameplayQuiet,
 		CapturePlayView,
 		KitTravel, KitOpen, KitTab, KitSlot, KitSelect, KitPreview, KitRevert, KitCommit, KitSaved,
-		KitExit, KitCarry, KitSwap, KitCast, KitAction, KitEffect, Complete,
+		KitExit, KitCarry, KitSwap, KitCast, KitAction, KitEffect, Road, Complete,
 		Done,
 	};
 
@@ -233,6 +239,7 @@ namespace
 		FString ActiveShotPath;
 		int32 ShotsCaptured = 0;
 
+		int32 RoadStep = 0, RoadXP = 0, RoadShards = 0;
 		int32 Kit = 0, KitDown = 0, DraftRevision = 0, CastIndex = 0;
 		bool bKitReverted = false;
 		FVector FieldPlace = FVector::ZeroVector;
@@ -736,7 +743,7 @@ namespace
 				BasePower = BaseStats.Power;
 				UE_LOG(LogCalyx, Display, TEXT("WARDROBECHECK MILESTONE playing_verified name='%s' slot=%d rev=%d armor=%d power=%d bag=%d"),
 					*Prog.Name, Profile->LocalSlot(), BaseRev, BaseArmor, BasePower, CalyxGear::BagCount(Prog));
-				EnterStage(EStage::SheetOpenWithC, Now);
+				EnterStage(FParse::Param(FCommandLine::Get(), TEXT("CalyxRoadJobs")) ? EStage::Road : EStage::SheetOpenWithC, Now);
 				return;
 			}
 
@@ -1144,6 +1151,76 @@ namespace
 				{
 					if (CastIndex == 1) ++Kit;
 					++CastIndex;
+				}
+				return;
+			}
+
+			// One optional desktop walkthrough. The only shortcuts are placing the isolated
+			// character at each stop. All interactions, travel and saves use the normal UI.
+			case EStage::Road:
+			{
+				if (!PC.Jobs || Profile->Busy() || Now - StageEnteredAt < .28) return;
+				const FCalProgress& State = Profile->Progress();
+				const FCalJobRun* Job = CalyxJobs::Run(State.Journal, 1);
+				auto Next = [&]{ ++RoadStep; EnterStage(EStage::Road, Now); };
+				auto Key = [&](const FKey& K){ TapKey(PC, K); Next(); };
+				auto Shot = [&](const TCHAR* Name){
+					if (StepCapture(PC, Name, Name, EStage::Road, Now)) ++RoadStep;
+				};
+				auto Stand = [&](FVector Feet, double Yaw, double Pitch = -8.){
+					Feet.Z += Player->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 2.;
+					if (!Player->TeleportTo(Feet, FRotator(0,Yaw,0), false, true))
+						return Finish(&PC, false, TEXT("Cannot reach the job fixture"));
+					Player->GetCharacterMovement()->StopMovementImmediately();
+					PC.SetControlRotation(FRotator(Pitch,Yaw,0));
+					Next();
+				};
+				auto Smith = [&]{ Stand(FVector(555,-2640,ReachTraversal::SurfaceZ(FVector2D(555,-2640))), -119); };
+				auto Use = [&](ECalJobSite Site){
+					if (CalyxJobUI::Context(*Player) == Site) Key(EKeys::F);
+				};
+				if (Now - StageEnteredAt > 9.)
+					return Finish(&PC, false, FString::Printf(TEXT("job step=%d view=%d near=%d details=%s"),
+						RoadStep, int32(PC.Jobs->Current()), int32(CalyxJobUI::Context(*Player)), *Profile->Notice()));
+				switch (RoadStep)
+				{
+				case 0: RoadXP = State.XP; RoadShards = State.Shards; Shot(TEXT("road_start.png")); break;
+				case 1: Smith(); break;
+				case 2: Use(ECalJobSite::Mechanic); break;
+				case 3: if (PC.Jobs->Current() == ECalJobView::Giver && !Job) Shot(TEXT("road_offer.png")); break;
+				case 4: Key(EKeys::Enter); break;
+				case 5: if (Job && State.Journal.Pinned == 1 && !PC.IsJobsOpen()) Key(EKeys::J); break;
+				case 6: if (PC.Jobs->Current() == ECalJobView::Journal) Shot(TEXT("road_journal.png")); break;
+				case 7: Key(EKeys::Escape); break;
+				case 8:
+				{
+					const FTransform Cart = SampleRoadCart(World->GetGameState()->GetServerWorldTimeSeconds()).Cart;
+					const FVector Side = Cart.TransformPosition(FVector(35, -185, 0));
+					Stand(FVector(Side.X, Side.Y, ReachTraversal::SurfaceZ(FVector2D(Side))), Cart.Rotator().Yaw + 105., -11.);
+					break;
+				}
+				case 9: Shot(TEXT("road_lamp.png")); break;
+				case 10: Use(ECalJobSite::Cart); break;
+				case 11: if (Job && Job->Counts.IsValidIndex(0) && Job->Counts[0] == 1)
+					Stand(CalyxJobWorld::At(ECalJobSite::Relay, World) + FVector(0,-82,0), 94, -3); break;
+				case 12: Shot(TEXT("road_ford.png")); break;
+				case 13: Use(ECalJobSite::Relay); break;
+				case 14: if (Job && Job->State == ECalJobState::Ready && Profile->RelayRestored()
+					&& CalyxJobUI::KnowsRelay(State.Journal) && Now - StageEnteredAt > 5.6) Shot(TEXT("road_repair.png")); break;
+				case 15: Key(EKeys::M); break;
+				case 16: if (PC.Jobs->Current() == ECalJobView::Map) Shot(TEXT("road_map.png")); break;
+				case 17: Key(EKeys::Enter); break;
+				case 18: if (!PC.IsJobsOpen() && FVector::Dist2D(Player->GetActorLocation(), CalyxJobWorld::At(ECalJobSite::Camp, World)) < 1000.) Smith(); break;
+				case 19: Use(ECalJobSite::Mechanic); break;
+				case 20: if (PC.Jobs->Current() == ECalJobView::Giver) Shot(TEXT("road_reward.png")); break;
+				case 21: Key(EKeys::Enter); break;
+				case 22: if (Job && Job->Completions == 1 && PC.Jobs->ChosenId() == 2 && State.XP == RoadXP + 60 && State.Shards == RoadShards + 20)
+					Shot(TEXT("road_followup.png")); break;
+				case 23: Key(EKeys::Escape); break;
+				case 24: if (!PC.IsJobsOpen()) Stand(CalyxJobWorld::At(ECalJobSite::Lodge, World), -119); break;
+				case 25: Use(ECalJobSite::Lodge); break;
+				case 26: if (PC.Jobs->Current() == ECalJobView::Giver && PC.Jobs->ChosenId() == 3)
+					StepCapture(PC, TEXT("road_lodge.png"), TEXT("road_complete"), EStage::Complete, Now); break;
 				}
 				return;
 			}

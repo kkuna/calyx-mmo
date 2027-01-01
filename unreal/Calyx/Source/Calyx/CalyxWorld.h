@@ -149,6 +149,9 @@ public:
 	bool IsSocialOpen() const;
 	bool IsProfileOpen() const;
 	TSharedPtr<class FCalyxDesktop> Desktop;
+	/** The job offer, the journal and the map. Drawn by the HUD. Null where nobody is at the keys. */
+	TSharedPtr<class FCalyxJobPanel> Jobs;
+	bool IsJobsOpen() const;
 	bool IsDesktopOpen() const;
 	bool ActionDown(ECalBind Action) const;
 	bool ActionPressed(ECalBind Action) const;

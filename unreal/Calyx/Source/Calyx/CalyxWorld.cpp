@@ -9,6 +9,7 @@
 #include "CalyxGuestSession.h"
 #include "CalyxSocialPanel.h"
 #include "CalyxProfilePanel.h"
+#include "CalyxJobPanel.h"
 #include "CalyxActionMap.h"
 #include "CalyxDesktop.h"
 #include "CalyxDesktopCheck.h"
@@ -478,6 +479,7 @@ void ACalyxController::BeginPlay()
 			ActionMap->Initialize(*this, &Desktop->Prefs);
 			ProfilePanel = MakeShared<FCalyxProfilePanel>();
 			ProfilePanel->Initialize(*this);
+			Jobs = MakeShared<FCalyxJobPanel>();
 		}
 	}
 #if WITH_EDITOR
@@ -711,6 +713,11 @@ bool ACalyxController::IsProfileOpen() const
 	return ProfilePanel && ProfilePanel->IsOpen();
 }
 
+bool ACalyxController::IsJobsOpen() const
+{
+	return Jobs && Jobs->IsOpen();
+}
+
 bool ACalyxController::PreviewProfile(FMinimalViewInfo& Camera) const
 {
 	return IsProfileOpen() && ProfilePanel->PreviewCamera(Camera);
@@ -758,7 +765,8 @@ void ACalyxController::PostProcessInput(const float Dt, const bool bPaused)
 	}
 #endif
 	const bool bProfiles = C && C->Profile && C->Profile->Enabled();
-	const bool bOtherPanel = IsSocialOpen() || IsProfileOpen() || (!bProfiles && C && C->Fitting->IsPreviewing());
+	if (Jobs) Jobs->Sync(*this);
+	const bool bOtherPanel = IsSocialOpen() || IsProfileOpen() || IsJobsOpen() || (!bProfiles && C && C->Fitting->IsPreviewing());
 	if (Desktop && Desktop->HandleInput(*this, Dt, bOtherPanel)) return;
 	if (UCalyxGuestSession* Session = GetGameInstance<UCalyxGuestSession>())
 	{
@@ -769,11 +777,20 @@ void ACalyxController::PostProcessInput(const float Dt, const bool bPaused)
 			return;
 		}
 	}
+	if (IsJobsOpen())
+	{
+		// Chat and the character sheet keep their overlays tidy but stay shut until this closes.
+		if (ProfilePanel) ProfilePanel->HandleInput(*this, Dt, true);
+		if (SocialPanel) SocialPanel->HandleInput(*this, Dt, true);
+		Jobs->HandleInput(*this);
+		return;
+	}
 	// Only one local panel may own text input, cursor state and the preview camera.
 	if (bProfiles && ProfilePanel && ProfilePanel->HandleInput(*this, Dt, IsSocialOpen() || IsDesktopOpen())) return;
 	if (bProfiles && !C->Profile->Playing()) return;
 	if (SocialPanel && SocialPanel->HandleInput(*this, Dt, !C || C->Fitting->IsPreviewing() || IsProfileOpen() || IsDesktopOpen())) return;
 	if (!bHuntTest && !bProfiles && C && C->Fitting->HandleInput(*this, Dt)) return;
+	if (bProfiles && Jobs && Jobs->TryOpen(*this)) return;
 	if (!bHuntTest && !Desktop && WasInputKeyJustPressed(EKeys::Escape)) { FPlatformMisc::RequestExit(false); return; }
 	if (WasInputKeyJustPressed(EKeys::Tab)) { SetCursorFree(!bCursorFree); return; }
 	if (bCursorFree)
@@ -820,7 +837,9 @@ void ACalyxController::PostProcessInput(const float Dt, const bool bPaused)
 		for (int32 Slot = 0; Slot < UE_ARRAY_COUNT(Skills); ++Slot)
 			if (ActionPressed(Skills[Slot])) C->Combat->SkillPressed(Slot);
 	}
-	if (ActionPressed(ECalBind::Interact)) C->Hunt->ServerInteract();
+	// A job site takes F only when no rescue, passage or wreck wants it.
+	if (ActionPressed(ECalBind::Interact) && !(bProfiles && Jobs && Jobs->Interact(*this))) C->Hunt->ServerInteract();
+	if (IsJobsOpen()) return;
 	if (ActionPressed(ECalBind::Jump) && !C->IsDodging()) C->Jump();
 	if (ActionReleased(ECalBind::Jump)) C->StopJumping();
 }

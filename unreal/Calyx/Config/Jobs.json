@@ -1,0 +1,50 @@
+{
+  "jobs": [
+    {
+      "id": 1,
+      "title": "The Empty Cart",
+      "giver": "mechanic",
+      "offer": "The cart's been to the ford twice since dawn. My receiver says it hasn't left the forge. Check its amber lamp, then tune the small relay by the ford.",
+      "return": "There it is! Now I can follow the cart all the way home. Except for one little gap by the training court.",
+      "repeatable": false,
+      "requires": 0,
+      "minLevel": 1,
+      "xp": 60,
+      "shards": 20,
+      "goals": [
+        { "event": "interact", "target": "cart", "need": 1, "label": "Check the salvage cart's amber lamp", "hint": "cart" },
+        { "event": "activate_relay", "target": "ford", "need": 1, "label": "Tune the relay by the ford", "hint": "relay" }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Quiet the Fanear",
+      "giver": "mechanic",
+      "offer": "A Fanear's hunting just past the training court. Every pulse knocks the cart off my receiver. Tear off one fan to stop the pulses. Watch for the lunge.",
+      "return": "A clean signal all the way to the forge. You've saved the guard a lot of shouting.",
+      "repeatable": false,
+      "requires": 1,
+      "minLevel": 1,
+      "xp": 50,
+      "shards": 15,
+      "goals": [
+        { "event": "break_part", "target": "fanear_fan", "need": 1, "label": "Break a Fanear's fan past the training court", "hint": "none" }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Scrap-Hound Bounty",
+      "giver": "lodge",
+      "offer": "Scrap-Hound on the ford trail. The guard needs a clear road for the next load. Hunt alone or bring friends. A broken jaw cuts the Hound's reach.",
+      "return": "The trail is clear for now. Take the bounty again when the next one shows up.",
+      "repeatable": true,
+      "requires": 0,
+      "minLevel": 1,
+      "xp": 30,
+      "shards": 10,
+      "goals": [
+        { "event": "kill", "target": "hound", "need": 1, "label": "Defeat a Scrap-Hound on the trail to the ford", "hint": "none" }
+      ]
+    }
+  ]
+}

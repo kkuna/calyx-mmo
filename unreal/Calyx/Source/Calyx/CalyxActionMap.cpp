@@ -65,6 +65,8 @@ namespace CalyxActions
 		case ECalBind::Character: return EKeys::C;
 		case ECalBind::Inventory: return EKeys::I;
 		case ECalBind::Names:     return EKeys::H;
+		case ECalBind::Journal:   return EKeys::J;
+		case ECalBind::Map:       return EKeys::M;
 		default:                  return FKey();
 		}
 	}

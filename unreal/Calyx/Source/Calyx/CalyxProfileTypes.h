@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "CalyxJournalTypes.h"
 #include "CalyxWeaponKind.h"
 #include "CalyxProfileTypes.generated.h"
 
@@ -87,6 +88,7 @@ struct FCalProgress
 	UPROPERTY() int32 Salvage = 0;
 	UPROPERTY() int32 Revision = 0;
 	UPROPERTY() TArray<FCalItemRow> Items;
+	UPROPERTY() FCalJournal Journal; // Private. Travels only inside this owner-only struct.
 	bool operator==(const FCalProgress&) const = default;
 };
 

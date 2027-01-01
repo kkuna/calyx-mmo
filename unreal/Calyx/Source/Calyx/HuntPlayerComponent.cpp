@@ -3,6 +3,7 @@
 #include "CalyxCharacter.h"
 #include "CalyxCombatComponent.h"
 #include "CalyxFitting.h"
+#include "CalyxJournalTypes.h"
 #include "CalyxProfileComponent.h"
 #include "SunreachCamp.h"
 #include "CalyxSocial.h"
@@ -1589,6 +1590,8 @@ bool UHuntPlayerComponent::ServerRidePassage(bool bToFoundry)
 		DestLoc.X, DestLoc.Y, DestLoc.Z,
 		DestRot.Yaw));
 
+	if (OwnerChar->Profile && OwnerChar->Profile->Playing())
+		OwnerChar->Profile->ServerJobEvent(ECalJobEvent::ReachZone, bToFoundry ? TEXT("foundry") : TEXT("reach"));
 	OwnerChar->ForceNetUpdate();
 	return true;
 }

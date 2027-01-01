@@ -71,6 +71,7 @@ SLOT_LEGS = 6
 
 # Schema v2 / five-track mastery constants (CalyxProfileStore.cpp)
 SCHEMA_VERSION_V2 = 2
+SCHEMA_VERSION_V3 = 3
 V1_WEAPON_TRACKS = ("spear", "bow")
 V2_WEAPON_TRACKS = ("spear", "bow", "maul", "pulse", "mender")
 REQUIRED_INDEXES = (
@@ -754,13 +755,13 @@ def verify_saved_bull_run(
             integ_errors.append(f"integrity_check={integrity_rows[:3]}")
         if fk_rows:
             integ_errors.append(f"fk_violations={len(fk_rows)}")
-        if user_version < 0 or user_version > SCHEMA_VERSION_V2:
+        if user_version < 0 or user_version > SCHEMA_VERSION_V3:
             integ_errors.append(f"unsupported_user_version={user_version}")
-        elif user_version == SCHEMA_VERSION_V2 and not has_five_track_ddl:
+        elif user_version >= SCHEMA_VERSION_V2 and not has_five_track_ddl:
             integ_errors.append("schema_v2_ddl_mismatch")
         elif user_version < SCHEMA_VERSION_V2 and has_five_track_ddl:
             integ_errors.append(f"incomplete_v2_migration:user_version={user_version}")
-        elif not allow_legacy_v1 and (user_version != SCHEMA_VERSION_V2 or not has_five_track_ddl):
+        elif not allow_legacy_v1 and (user_version < SCHEMA_VERSION_V2 or not has_five_track_ddl):
             integ_errors.append(f"unmigrated_v1_schema:user_version={user_version}")
         if missing_indexes:
             integ_errors.append(f"missing_indexes={','.join(missing_indexes)}")
@@ -771,6 +772,12 @@ def verify_saved_bull_run(
         if session_active != 0:
             integ_errors.append(f"unrevoked_sessions={session_active}")
 
+        if user_version == SCHEMA_VERSION_V3:
+            # The twenty-player fight can be checked against historical v2 reports as well.
+            tables = {row[0] for row in cur.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            required = {"journals", "journal_jobs", "world_state"}
+            if not required <= tables:
+                integ_errors.append(f"schema_v3_missing={sorted(required - tables)}")
         is_valid_legacy_v1 = allow_legacy_v1 and user_version == 0 and not has_five_track_ddl
         expected_tracks = V1_WEAPON_TRACKS if is_valid_legacy_v1 else V2_WEAPON_TRACKS
         expected_track_set = set(expected_tracks)

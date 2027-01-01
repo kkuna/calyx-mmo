@@ -2071,7 +2071,8 @@
 				{ Keys.Get(ECalBind::Dodge),     TEXT("Dodge")    },
 				{ Keys.Get(ECalBind::Salve),     TEXT("Salve")    },
 				{ Keys.SheetBag,                 TEXT("Sheet/Bag") },
-				{ Keys.Get(ECalBind::Interact),  TEXT("Interact") },
+				{ Keys.Get(ECalBind::Journal),   TEXT("Jobs")     },
+				{ Keys.Get(ECalBind::Map),       TEXT("Map")      },
 				{ TEXT("F1"),                    TEXT("Controls") }
 			};
 
@@ -2228,6 +2229,8 @@
 			{ TEXT("Enter"),                 TEXT("Chat")               },
 			{ TEXT("P"),                     TEXT("Roster")             },
 			{ Keys.Get(ECalBind::Names),     bShowNames ? TEXT("Names (On)") : TEXT("Names (Off)") },
+			{ Keys.Get(ECalBind::Journal),   TEXT("Job journal")        },
+			{ Keys.Get(ECalBind::Map),       TEXT("Map & travel")       },
 			{ TEXT("Esc"),                   TEXT("Menu / Settings")    }
 		};
 
@@ -2237,7 +2240,7 @@
 
 		float FS = S;
 		const float BaseCardW = 668.f * S;
-		const float BaseCardH = 334.f * S;
+		const float BaseCardH = 376.f * S;
 		if (BaseCardW > MaxCardW)
 		{
 			FS = FMath::Min(FS, S * (MaxCardW / BaseCardW));
@@ -2253,7 +2256,7 @@
 		const float HeaderH = 26.f * FS;
 		const float ColHeadH = 17.f * FS;
 		const float RowH = 21.f * FS;
-		const float KeySectionH = ColHeadH + 5.f * FS + RowH * 6.f;
+		const float KeySectionH = ColHeadH + 5.f * FS + RowH * 8.f;
 		const float SkillSectionH = 18.f * FS + 5.f * FS + 38.f * FS * 2.f + 6.f * FS;
 		const float CardH = Pad + HeaderH + 6.f * FS + KeySectionH + 10.f * FS + SkillSectionH + Pad;
 

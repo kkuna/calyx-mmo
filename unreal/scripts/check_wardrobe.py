@@ -15,6 +15,8 @@ Verifies real local UI keyboard controls + Slate text entry across:
      H hide-helmet round-trip, verify Armor/Power/Bag/Revision changes, capture 04_sheet_equipped.png)
   4. Close sheet with Escape, verify ordinary gameplay movement stays active, capture 05_play.png
   5. With --kits, change both slots at the loom and check Whirlwind, Blaze and Circle in the clearing.
+
+With --road, visit the smith, cart, relay and Lodge after creation instead of checking the wardrobe.
 """
 import argparse
 import hashlib
@@ -96,7 +98,9 @@ def _validate_png(path, run_started, expected_size=DEFAULT_SIZE):
     return (width, height, stat.st_size, digest), None
 
 
-def run(test_id=None, timeout=150, kits=False, paired_size=False, portraits=False):
+def run(test_id=None, timeout=150, kits=False, paired_size=False, portraits=False, road=False):
+    if road and (kits or portraits):
+        raise ValueError("Use --road separately from --kits and --portraits.")
     size = PAIRED_SIZE if paired_size else DEFAULT_SIZE
     if test_id is None:
         test_id = f"wui{time.strftime('%Y%m%d%H%M%S')}{os.getpid()}"
@@ -135,6 +139,12 @@ def run(test_id=None, timeout=150, kits=False, paired_size=False, portraits=Fals
         args.append("-CalyxWardrobeKits")
     expected_shots = EXPECTED_SHOTS + (KIT_SHOTS if kits else ())
     milestones = REQUIRED_MILESTONES + (KIT_MILESTONES if kits else ())
+    if road:
+        args.append("-CalyxRoadJobs")
+        expected_shots = EXPECTED_SHOTS[:2] + tuple(
+            f"road_{name}.png" for name in "start offer journal lamp ford repair map reward followup lodge".split()
+        )
+        milestones = REQUIRED_MILESTONES[:6] + ("WARDROBECHECK MILESTONE road_complete", "WARDROBECHECK PASS ")
     if portraits:
         args.append("-CalyxWardrobePortraits")
         expected_shots += ("portrait_torso.png", "portrait_face.png")
@@ -205,5 +215,6 @@ if __name__ == "__main__":
     parser.add_argument("--kits", action="store_true", help="Also preview, equip and use the three new weapons.")
     parser.add_argument("--paired-size", action="store_true", help="Check the 960x540 window used by Play Together.")
     parser.add_argument("--portraits", action="store_true", help="Compare two looks, verify the portrait light leaves with the close view.")
+    parser.add_argument("--road", action="store_true", help="Take The Empty Cart through to hand-in and check the Lodge board.")
     opts = parser.parse_args()
-    run(test_id=opts.test_id, timeout=opts.timeout, kits=opts.kits, paired_size=opts.paired_size, portraits=opts.portraits)
+    run(test_id=opts.test_id, timeout=opts.timeout, kits=opts.kits, paired_size=opts.paired_size, portraits=opts.portraits, road=opts.road)
