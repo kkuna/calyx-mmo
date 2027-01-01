@@ -538,7 +538,7 @@ namespace
 
 			if (bBowDrawing)
 			{
-				if (Self.Combat->Draw01() >= 0.85f || (Now - BowDrawStartedAt) >= 0.72)
+				if (Self.Combat->Draw01() >= 0.95f || (Now - BowDrawStartedAt) >= 1.6)
 				{
 					Self.Combat->PrimaryReleased();
 					Self.Combat->Guard(false);

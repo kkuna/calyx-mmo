@@ -2113,7 +2113,7 @@ namespace
 			Input.Hold(&PC, EKeys::RightMouseButton, true);
 			if (bHoldingDraw)
 			{
-				if ((Time - DrawStartedAt) >= 0.72f)
+				if ((Time - DrawStartedAt) >= 0.95f)
 				{
 					Input.Hold(&PC, EKeys::LeftMouseButton, false);
 					bHoldingDraw = false;

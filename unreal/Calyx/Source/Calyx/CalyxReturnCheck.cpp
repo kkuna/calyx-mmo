@@ -570,7 +570,7 @@ void FCalyxReturnCheck::Step(UCalyxGuestSession& Session)
 					ActionTime = Now;
 					SubStep = 1;
 				}
-				else if (SubStep == 1 && (Self->Combat->Draw01() >= 0.22f || Now - ActionTime >= 0.22))
+				else if (SubStep == 1 && (Self->Combat->Draw01() >= 0.95f || Now - ActionTime >= 1.6))
 				{
 					Self->Combat->PrimaryReleased();
 					ActionTime = Now;
@@ -879,7 +879,7 @@ void FCalyxReturnCheck::Step(UCalyxGuestSession& Session)
 					ActionTime = Now;
 					SubStep = 1;
 				}
-				else if (SubStep == 1 && (Self->Combat->Draw01() >= 0.85f || Now - ActionTime >= 0.65))
+				else if (SubStep == 1 && (Self->Combat->Draw01() >= 0.95f || Now - ActionTime >= 1.6))
 				{
 					Self->Combat->PrimaryReleased();
 					ActionTime = Now;
@@ -1017,7 +1017,7 @@ void FCalyxReturnCheck::Step(UCalyxGuestSession& Session)
 						SubStep = 1;
 					}
 				}
-				else if (SubStep == 1 && (Self->Combat->Draw01() >= 0.45f || Now - ActionTime >= 0.40))
+				else if (SubStep == 1 && (Self->Combat->Draw01() >= 0.95f || Now - ActionTime >= 1.6))
 				{
 					Self->Combat->PrimaryReleased();
 					ActionTime = Now;

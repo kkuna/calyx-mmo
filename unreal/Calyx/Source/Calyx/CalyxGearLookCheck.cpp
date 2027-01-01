@@ -41,19 +41,19 @@ namespace CalyxGearLook
 namespace
 {
 	enum class EFrom : uint8 { Play, Side, Left, Front, Whole, Back };
-	enum class EDo : uint8 { Stand, Blow, Draw, Loose, Charge };
-	/** At: game seconds after the blow begins, or after the arrow leaves. For Charge it is how full the staff is, 0 to 1. */
+	enum class EDo : uint8 { Stand, Blow, Draw, Loose, Charge, Pull, Skill };
+	/** At: game seconds after the blow or the first skill begins, or after the arrow leaves. For Charge and Pull it is how full the staff or the draw is, 0 to 1. */
 	struct FPhoto { const TCHAR* Name; bool bBack; EDo Do; float At; EFrom From; };
 	// The player's own camera sits 378 cm behind with a field of view of 82. Side, Left and Front stand 4 m off with the same lens.
 	// In hand first, then on the back, so that the weapon changes hands once in the whole run.
-	const FPhoto SpearPhotos[] = { // the blow lands at 0.1 and is held to 0.15
+	const FPhoto SpearPhotos[] = { // the blow lands at 0.2 and is held to 0.25
 		{ TEXT("held_play"), false, EDo::Stand, 0, EFrom::Play },
 		{ TEXT("held_front"), false, EDo::Stand, 0, EFrom::Front },
 		{ TEXT("held_whole"), false, EDo::Stand, 0, EFrom::Whole },
-		{ TEXT("windup_play"), false, EDo::Blow, 0.04f, EFrom::Play },
-		{ TEXT("thrust_play"), false, EDo::Blow, 0.135f, EFrom::Play },
-		{ TEXT("recover_play"), false, EDo::Blow, 0.3f, EFrom::Play },
-		{ TEXT("thrust_side"), false, EDo::Blow, 0.135f, EFrom::Side },
+		{ TEXT("windup_play"), false, EDo::Blow, 0.12f, EFrom::Play },
+		{ TEXT("thrust_play"), false, EDo::Blow, 0.235f, EFrom::Play },
+		{ TEXT("recover_play"), false, EDo::Blow, 0.42f, EFrom::Play },
+		{ TEXT("thrust_side"), false, EDo::Blow, 0.235f, EFrom::Side },
 		{ TEXT("back_play"), true, EDo::Stand, 0, EFrom::Play },
 		{ TEXT("back_close"), true, EDo::Stand, 0, EFrom::Back },
 	};
@@ -68,24 +68,24 @@ namespace
 		{ TEXT("back_play"), true, EDo::Stand, 0, EFrom::Play },
 		{ TEXT("back_close"), true, EDo::Stand, 0, EFrom::Back },
 	};
-	const FPhoto MaulPhotos[] = { // the blow lands at 0.18 and is held to 0.24
+	const FPhoto MaulPhotos[] = { // the blow lands at 0.4 and is held to 0.48
 		{ TEXT("held_play"), false, EDo::Stand, 0, EFrom::Play },
 		{ TEXT("held_front"), false, EDo::Stand, 0, EFrom::Front },
 		{ TEXT("held_whole"), false, EDo::Stand, 0, EFrom::Whole },
-		{ TEXT("windup_play"), false, EDo::Blow, 0.12f, EFrom::Play },
-		{ TEXT("strike_play"), false, EDo::Blow, 0.2f, EFrom::Play },
-		{ TEXT("recover_play"), false, EDo::Blow, 0.36f, EFrom::Play },
-		{ TEXT("strike_side"), false, EDo::Blow, 0.2f, EFrom::Side },
+		{ TEXT("windup_play"), false, EDo::Blow, 0.28f, EFrom::Play },
+		{ TEXT("strike_play"), false, EDo::Blow, 0.43f, EFrom::Play },
+		{ TEXT("recover_play"), false, EDo::Blow, 0.68f, EFrom::Play },
+		{ TEXT("strike_side"), false, EDo::Blow, 0.43f, EFrom::Side },
 		{ TEXT("back_play"), true, EDo::Stand, 0, EFrom::Play },
 		{ TEXT("back_close"), true, EDo::Stand, 0, EFrom::Back },
 	};
-	const FPhoto PulsePhotos[] = { // the bolt leaves at 0.11. The drum turns all through the cast, and the light fills with the charge
+	const FPhoto PulsePhotos[] = { // the bolt leaves at 0.4. The drum turns all through the cast, and the light fills with the charge
 		{ TEXT("held_play"), false, EDo::Stand, 0, EFrom::Play },
 		{ TEXT("held_front"), false, EDo::Stand, 0, EFrom::Front },
 		{ TEXT("held_whole"), false, EDo::Stand, 0, EFrom::Whole },
-		{ TEXT("cast_play"), false, EDo::Blow, 0.05f, EFrom::Play },
-		{ TEXT("recover_play"), false, EDo::Blow, 0.3f, EFrom::Play },
-		{ TEXT("cast_side"), false, EDo::Blow, 0.12f, EFrom::Side },
+		{ TEXT("cast_play"), false, EDo::Blow, 0.25f, EFrom::Play },
+		{ TEXT("recover_play"), false, EDo::Blow, 0.65f, EFrom::Play },
+		{ TEXT("cast_side"), false, EDo::Blow, 0.42f, EFrom::Side },
 		{ TEXT("charge_play"), false, EDo::Charge, 0.8f, EFrom::Play },
 		{ TEXT("charge_front"), false, EDo::Charge, 0.8f, EFrom::Front },
 		{ TEXT("back_play"), true, EDo::Stand, 0, EFrom::Play },
@@ -95,20 +95,80 @@ namespace
 		{ TEXT("held_play"), false, EDo::Stand, 0, EFrom::Play },
 		{ TEXT("held_front"), false, EDo::Stand, 0, EFrom::Front },
 		{ TEXT("held_whole"), false, EDo::Stand, 0, EFrom::Whole },
-		{ TEXT("cast_play"), false, EDo::Blow, 0.12f, EFrom::Play },
-		{ TEXT("recover_play"), false, EDo::Blow, 0.3f, EFrom::Play },
-		{ TEXT("cast_side"), false, EDo::Blow, 0.12f, EFrom::Side },
+		{ TEXT("cast_play"), false, EDo::Blow, 0.42f, EFrom::Play },
+		{ TEXT("recover_play"), false, EDo::Blow, 0.65f, EFrom::Play },
+		{ TEXT("cast_side"), false, EDo::Blow, 0.42f, EFrom::Side },
 		{ TEXT("back_play"), true, EDo::Stand, 0, EFrom::Play },
 		{ TEXT("back_close"), true, EDo::Stand, 0, EFrom::Back },
 	};
+	// One basic attack from beginning to end, then the skill bar during the second every skill shares and after it. design/pacing.md
+	const FPhoto SpearPace[] = { // lands at 0.2, over at 0.6
+		{ TEXT("blow1_side"), false, EDo::Blow, 0.02f, EFrom::Side },
+		{ TEXT("blow2_side"), false, EDo::Blow, 0.1f, EFrom::Side },
+		{ TEXT("blow3_side"), false, EDo::Blow, 0.18f, EFrom::Side },
+		{ TEXT("blow4_side"), false, EDo::Blow, 0.22f, EFrom::Side },
+		{ TEXT("blow5_side"), false, EDo::Blow, 0.32f, EFrom::Side },
+		{ TEXT("blow6_side"), false, EDo::Blow, 0.44f, EFrom::Side },
+		{ TEXT("blow7_side"), false, EDo::Blow, 0.56f, EFrom::Side },
+		{ TEXT("blow_play"), false, EDo::Blow, 0.22f, EFrom::Play },
+		{ TEXT("skill1_play"), false, EDo::Skill, 0.3f, EFrom::Play },
+		{ TEXT("skill2_play"), false, EDo::Skill, 0.9f, EFrom::Play },
+		{ TEXT("skill3_play"), false, EDo::Skill, 1.6f, EFrom::Play },
+	};
+	const FPhoto MaulPace[] = { // lands at 0.4, over at 1.0
+		{ TEXT("blow1_side"), false, EDo::Blow, 0.05f, EFrom::Side },
+		{ TEXT("blow2_side"), false, EDo::Blow, 0.2f, EFrom::Side },
+		{ TEXT("blow3_side"), false, EDo::Blow, 0.34f, EFrom::Side },
+		{ TEXT("blow4_side"), false, EDo::Blow, 0.42f, EFrom::Side },
+		{ TEXT("blow5_side"), false, EDo::Blow, 0.55f, EFrom::Side },
+		{ TEXT("blow6_side"), false, EDo::Blow, 0.75f, EFrom::Side },
+		{ TEXT("blow7_side"), false, EDo::Blow, 0.95f, EFrom::Side },
+		{ TEXT("blow_play"), false, EDo::Blow, 0.42f, EFrom::Play },
+		{ TEXT("skill1_play"), false, EDo::Skill, 0.3f, EFrom::Play },
+		{ TEXT("skill2_play"), false, EDo::Skill, 0.9f, EFrom::Play },
+		{ TEXT("skill3_play"), false, EDo::Skill, 1.6f, EFrom::Play },
+	};
+	const FPhoto StaffPace[] = { // leaves at 0.4, over at 0.9
+		{ TEXT("blow1_side"), false, EDo::Blow, 0.05f, EFrom::Side },
+		{ TEXT("blow2_side"), false, EDo::Blow, 0.2f, EFrom::Side },
+		{ TEXT("blow3_side"), false, EDo::Blow, 0.36f, EFrom::Side },
+		{ TEXT("blow4_side"), false, EDo::Blow, 0.42f, EFrom::Side },
+		{ TEXT("blow5_side"), false, EDo::Blow, 0.55f, EFrom::Side },
+		{ TEXT("blow6_side"), false, EDo::Blow, 0.7f, EFrom::Side },
+		{ TEXT("blow7_side"), false, EDo::Blow, 0.85f, EFrom::Side },
+		{ TEXT("blow_play"), false, EDo::Blow, 0.42f, EFrom::Play },
+		{ TEXT("skill1_play"), false, EDo::Skill, 0.3f, EFrom::Play },
+		{ TEXT("skill2_play"), false, EDo::Skill, 0.9f, EFrom::Play },
+		{ TEXT("skill3_play"), false, EDo::Skill, 1.6f, EFrom::Play },
+	};
+	const FPhoto BowPace[] = {
+		{ TEXT("pull1_left"), false, EDo::Pull, 0.1f, EFrom::Left },
+		{ TEXT("pull2_left"), false, EDo::Pull, 0.35f, EFrom::Left },
+		{ TEXT("pull3_left"), false, EDo::Pull, 0.6f, EFrom::Left },
+		{ TEXT("pull4_left"), false, EDo::Pull, 0.85f, EFrom::Left },
+		{ TEXT("pull5_left"), false, EDo::Pull, 0.99f, EFrom::Left },
+		{ TEXT("pull_half_play"), false, EDo::Pull, 0.6f, EFrom::Play },
+		{ TEXT("pull_full_play"), false, EDo::Pull, 0.99f, EFrom::Play },
+		{ TEXT("loose_left"), false, EDo::Loose, 0.05f, EFrom::Left },
+		{ TEXT("loosed_left"), false, EDo::Loose, 0.25f, EFrom::Left },
+		{ TEXT("nock_left"), false, EDo::Skill, 0.35f, EFrom::Left },
+		{ TEXT("skill1_play"), false, EDo::Skill, 0.4f, EFrom::Play },
+		{ TEXT("skill2_play"), false, EDo::Skill, 0.9f, EFrom::Play },
+		{ TEXT("skill3_play"), false, EDo::Skill, 1.6f, EFrom::Play },
+	};
 	/** A weapon to photograph. Long is its long axis and Middle a point half way along it, in its own space. */
-	struct FSubject { const TCHAR* Name; ECalItem Kind; ECalyxWeapon Weapon; EAxis::Type Long; FVector Middle; TConstArrayView<FPhoto> Photos; };
+	struct FSubject { const TCHAR* Name; ECalItem Kind; ECalyxWeapon Weapon; EAxis::Type Long; FVector Middle; TConstArrayView<FPhoto> Photos; bool bHud = false; };
 	const FSubject Subjects[] = {
 		{ TEXT("ArcSpear"), ECalItem::ArcSpear, ECalyxWeapon::Spear, EAxis::X, FVector(36, 0, 0), SpearPhotos },
 		{ TEXT("HunterBow"), ECalItem::HunterBow, ECalyxWeapon::Bow, EAxis::Z, FVector(-8, 0, 0), BowPhotos },
 		{ TEXT("ShockMaul"), ECalItem::ShockMaul, ECalyxWeapon::Maul, EAxis::X, FVector(36, 0, 0), MaulPhotos },
 		{ TEXT("PulseStaff"), ECalItem::PulseStaff, ECalyxWeapon::Pulse, EAxis::X, FVector(10, 0, 0), PulsePhotos },
 		{ TEXT("MenderStaff"), ECalItem::MenderStaff, ECalyxWeapon::Mender, EAxis::X, FVector(5, 0, 0), MenderPhotos },
+		{ TEXT("ArcSpearPace"), ECalItem::ArcSpear, ECalyxWeapon::Spear, EAxis::X, FVector(36, 0, 0), SpearPace, true },
+		{ TEXT("HunterBowPace"), ECalItem::HunterBow, ECalyxWeapon::Bow, EAxis::Z, FVector(-8, 0, 0), BowPace, true },
+		{ TEXT("ShockMaulPace"), ECalItem::ShockMaul, ECalyxWeapon::Maul, EAxis::X, FVector(36, 0, 0), MaulPace, true },
+		{ TEXT("PulseStaffPace"), ECalItem::PulseStaff, ECalyxWeapon::Pulse, EAxis::X, FVector(10, 0, 0), StaffPace, true },
+		{ TEXT("MenderStaffPace"), ECalItem::MenderStaff, ECalyxWeapon::Mender, EAxis::X, FVector(5, 0, 0), StaffPace, true },
 	};
 	const FSubject* SubjectOf(const FString& Name)
 	{
@@ -227,7 +287,7 @@ namespace
 				Me->GetCharacterMovement()->StopMovementImmediately();
 				Me->SetActorLocationAndRotation(FVector(At, ReachTraversal::SurfaceZ(At) + 100.0), FRotator(0, Yaw, 0), false, nullptr, ETeleportType::TeleportPhysics);
 				Me->SetCanBeDamaged(false);
-				if (AHUD* Hud = PC->GetHUD()) Hud->bShowHUD = false;
+				if (AHUD* Hud = PC->GetHUD()) Hud->bShowHUD = Of->bHud;
 				if (!Arm(*Me, Of->Weapon)) return End(false, TEXT("could not hand her the weapon"));
 				TArray<FString> Names;
 				for (const FPhoto& Each : Of->Photos) Names.Add(Each.Name);
@@ -261,19 +321,19 @@ namespace
 			{
 				if (FScreenshotRequest::IsScreenshotRequested() || Now < Until) return true;
 				UGameplayStatics::SetGlobalTimeDilation(World, 1.f);
-				if (Photo.Do == EDo::Draw) Me->Combat->PrimaryReleased();
+				if (Photo.Do == EDo::Draw || Photo.Do == EDo::Pull) Me->Combat->PrimaryReleased();
 				if (Photo.Do == EDo::Charge) Me->Combat->Guard(false);
 				bTaken = false;
 				// Every quality in hand, then every quality on the back.
 				if (++Shot == FirstOnBack || Shot == NumPhotos)
 				{
-					const bool bHeld = Shot == FirstOnBack;
+					const bool bHeld = Shot == FirstOnBack && FirstOnBack < NumPhotos;
 					if (++Look == Wanted.Num())
 					{
 						if (!bHeld) return End(true, FString::Printf(TEXT("%d pictures"), Wanted.Num() * NumPhotos));
 						Look = 0;
 					}
-					else Shot = bHeld ? 0 : FirstOnBack;
+					else Shot = bHeld || FirstOnBack == NumPhotos ? 0 : FirstOnBack;
 				}
 				return Begin(*Me, Now);
 			}
@@ -294,7 +354,7 @@ namespace
 				{
 					bPressed = true;
 					Me->Combat->PrimaryPressed();
-					Until = Now + 1.6; // full draw takes 0.65
+					Until = Now + 1.6; // full draw takes 0.9
 					Since = Until;
 					return true;
 				}
@@ -316,6 +376,35 @@ namespace
 			{
 				if (!bPressed) { bPressed = true; Since = Now; Me->Combat->Guard(true); return true; }
 				if (Me->PoseInput.Charge < Photo.At) return Now - Since < 10.0 ? true : End(false, TEXT("the staff never charged"));
+			}
+			if (Photo.Do == EDo::Pull)
+			{
+				if (!bPressed)
+				{
+					bPressed = true;
+					Since = Now;
+					UGameplayStatics::SetGlobalTimeDilation(World, Slow);
+					Me->Combat->PrimaryPressed();
+					return true;
+				}
+				if (Me->Combat->Draw01() < Photo.At) return Now - Since < 15.0 ? true : End(false, TEXT("the bow was not drawn that far"));
+			}
+			if (Photo.Do == EDo::Skill)
+			{
+				const ECalAction First = CalyxWeapons::Skill(Of->Weapon, 0);
+				const double Game = World->GetTimeSeconds();
+				if (!bPressed)
+				{
+					if (Me->Combat->CooldownLeft(First) > 0) return Now - Since < 30.0 ? true : End(false, TEXT("the skill never came back"));
+					bPressed = true;
+					Since = Now;
+					CastAt = Game;
+					UGameplayStatics::SetGlobalTimeDilation(World, 0.3f);
+					Me->Combat->SkillPressed(0);
+					return true;
+				}
+				if (Me->Combat->CooldownLeft(First) <= 0 && Me->PoseInput.Action != First) return Now - Since < 10.0 ? true : End(false, TEXT("the skill never began"));
+				if (Game - CastAt < Photo.At) return true;
 			}
 			if (Photo.Do == EDo::Blow)
 			{
@@ -403,7 +492,7 @@ namespace
 		TArray<FString> Wanted;
 		TArray<TStrongObjectPtr<UObject>> Kept;
 		TWeakObjectPtr<ACameraActor> Camera;
-		double Started = 0, Until = 0, Since = 0, NextAsk = 0;
+		double Started = 0, Until = 0, Since = 0, NextAsk = 0, CastAt = 0;
 		int32 Look = INDEX_NONE, Shot = 0, FirstOnBack = 0;
 		bool bPlaced = false, bTaken = false, bPressed = false, bReleased = false;
 	};

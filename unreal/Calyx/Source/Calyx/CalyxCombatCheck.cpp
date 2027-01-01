@@ -217,7 +217,7 @@ void FCalyxCombatCheck::DrainImpacts(const ACalyxCharacter& Self, const ACalyxTr
 			LungeDamage += Imp.Amount;
 			break;
 		case ECalAction::Slam:
-			// Base Arc Slam is 55; Empowered Arc Slam is 80 (or 120 if already exposed).
+			// Base Arc Slam is 48; Empowered Arc Slam is 68 (or 102 if already exposed).
 			if (Imp.Amount >= CalyxWeapons::Get(ECalAction::Slam).Damage + CalyxWeapons::Get(ECalAction::Slam).EmpoweredBonusDamage)
 			{
 				bSawSlamEmpowered = true;
@@ -435,18 +435,21 @@ void FCalyxCombatCheck::Step(UCalyxGuestSession& Session)
 			if (SubStep == 0)
 			{
 				Self->Combat->PrimaryPressed();
+				Self->Combat->PrimaryReleased();
 				ActionTime = Now;
 				SubStep = 1;
 			}
 			else if (SubStep == 1 && bSawThrust1 && Self->Combat->Action() == ECalAction::None && Now - ActionTime >= 0.32)
 			{
 				Self->Combat->PrimaryPressed();
+				Self->Combat->PrimaryReleased();
 				ActionTime = Now;
 				SubStep = 2;
 			}
 			else if (SubStep == 2 && bSawThrust2 && Self->Combat->Action() == ECalAction::None && Now - ActionTime >= 0.32)
 			{
 				Self->Combat->PrimaryPressed();
+				Self->Combat->PrimaryReleased();
 				ActionTime = Now;
 				SubStep = 3;
 			}
@@ -496,6 +499,7 @@ void FCalyxCombatCheck::Step(UCalyxGuestSession& Session)
 				if (!Dummy->IsEngaged() && Now - ActionTime > 1.5)
 				{
 					Self->Combat->PrimaryPressed();
+					Self->Combat->PrimaryReleased();
 					ActionTime = Now;
 					return;
 				}
@@ -628,7 +632,8 @@ void FCalyxCombatCheck::Step(UCalyxGuestSession& Session)
 			}
 			if (SubStep == 1)
 			{
-				if (Self->Combat->DomeTimeLeft() > 2.0f && Self->Combat->Action() == ECalAction::None)
+				if (Self->Combat->DomeTimeLeft() > 2.0f && Self->Combat->Action() == ECalAction::None
+					&& Self->Combat->CooldownLeft(ECalAction::Taunt) <= 0.f)
 				{
 					// Provoke immediate 1.15s pulse windup with Pulse Taunt (slot 1) while Dome has >2s left.
 					SavedPulseSerial = Dummy->GetLastPulseSerial();
@@ -700,7 +705,7 @@ void FCalyxCombatCheck::Step(UCalyxGuestSession& Session)
 			}
 			if (SubStep == 2)
 			{
-				if (Self->Combat->Draw01() >= 0.72f)
+				if (Self->Combat->Draw01() >= 0.9f)
 				{
 					CaptureShot(TEXT("bow_draw"));
 				}
@@ -742,7 +747,7 @@ void FCalyxCombatCheck::Step(UCalyxGuestSession& Session)
 		case EStage::R1_BowFrost:
 		{
 			AimAt(*PC, *Self, BodyPoint, true);
-			if (SubStep == 0 && Self->Combat->Action() == ECalAction::None)
+			if (SubStep == 0 && Self->Combat->Action() == ECalAction::None && Self->Combat->CooldownLeft(ECalAction::Frost) <= 0.f)
 			{
 				Self->Combat->SkillPressed(1); // Frost Arrow
 				ActionTime = Now;
@@ -763,7 +768,7 @@ void FCalyxCombatCheck::Step(UCalyxGuestSession& Session)
 		case EStage::R1_BowFireBurn:
 		{
 			AimAt(*PC, *Self, BodyPoint, true);
-			if (SubStep == 0 && Self->Combat->Action() == ECalAction::None)
+			if (SubStep == 0 && Self->Combat->Action() == ECalAction::None && Self->Combat->CooldownLeft(ECalAction::Fire) <= 0.f)
 			{
 				Self->Combat->SkillPressed(0); // Fire Arrow
 				ActionTime = Now;
@@ -794,14 +799,14 @@ void FCalyxCombatCheck::Step(UCalyxGuestSession& Session)
 				return;
 			}
 			AimAt(*PC, *Self, CrownPoint, true);
-			// Fire crisp medium-draw crown arrows until Dummy drops to 0 HP.
+			// Fire fully drawn crown arrows until Dummy drops to 0 HP.
 			if (SubStep == 0 && Self->Combat->Action() == ECalAction::None && !Self->Combat->IsDrawing())
 			{
 				Self->Combat->PrimaryPressed();
 				ActionTime = Now;
 				SubStep = 1;
 			}
-			else if (SubStep == 1 && (Self->Combat->Draw01() >= 0.45f || Now - ActionTime >= 0.35))
+			else if (SubStep == 1 && (Self->Combat->Draw01() >= 0.95f || Now - ActionTime >= 1.6))
 			{
 				Self->Combat->PrimaryReleased();
 				ActionTime = Now;
@@ -1199,7 +1204,7 @@ void FCalyxCombatCheck::Step(UCalyxGuestSession& Session)
 		case EStage::R2_BowTearblast:
 		{
 			AimAt(*PC, *Self, CrownPoint, true);
-			if (SubStep == 0 && Self->Combat->Action() == ECalAction::None)
+			if (SubStep == 0 && Self->Combat->Action() == ECalAction::None && Self->Combat->CooldownLeft(ECalAction::Tear) <= 0.f)
 			{
 				Self->Combat->SkillPressed(2); // Tearblast Shot
 				ActionTime = Now;
@@ -1221,7 +1226,7 @@ void FCalyxCombatCheck::Step(UCalyxGuestSession& Session)
 		case EStage::R2_BowVolley:
 		{
 			AimAt(*PC, *Self, BodyPoint, true);
-			if (SubStep == 0 && Self->Combat->Action() == ECalAction::None)
+			if (SubStep == 0 && Self->Combat->Action() == ECalAction::None && Self->Combat->CooldownLeft(ECalAction::Volley) <= 0.f)
 			{
 				SavedDummyHp = Dummy->GetHp();
 				Self->Combat->SkillPressed(3); // Volley Rain (3 arrows)

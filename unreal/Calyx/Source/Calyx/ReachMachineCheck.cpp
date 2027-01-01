@@ -1102,7 +1102,7 @@ namespace
 						SubStep = 4;
 						return;
 					}
-					if (SubStep == 4 && (Self->Combat->Draw01() >= 0.90f || Now - ActionTime >= 0.80))
+					if (SubStep == 4 && (Self->Combat->Draw01() >= 0.95f || Now - ActionTime >= 1.6))
 					{
 						++StageShots;
 						UE_LOG(LogCalyx, Display,
@@ -1189,6 +1189,12 @@ namespace
 
 				case EStage::R1_WaitLateJoinAndKite:
 				{
+					// One full draw into the other fan can fell it, so the partner's first arrow may also be the last.
+					if (Partner != nullptr && Fanear->IsDead())
+					{
+						EnterStage(EStage::ClaimFanear, Now);
+						return;
+					}
 					AimAt(PC, *Self, Fanear->TargetCenter());
 					if (Fanear->IsDead() || (Fanear->BrokenMask() & 0x03u) == 0)
 					{
@@ -1232,7 +1238,7 @@ namespace
 						ActionTime = Now;
 						SubStep = 1;
 					}
-					else if (SubStep == 1 && (Self->Combat->Draw01() >= 0.45f || Now - ActionTime >= 0.35))
+					else if (SubStep == 1 && (Self->Combat->Draw01() >= 0.95f || Now - ActionTime >= 1.6))
 					{
 						++StageShots;
 						Self->Combat->PrimaryReleased();
@@ -1555,7 +1561,10 @@ namespace
 					// SubStep 2: Await server fuse confirmation; bounded retry only if Sower still has safe HP margin.
 					else if (SubStep == 2)
 					{
-						PC.SetControlRotation(StaticAim);
+						// The arrow leaves along the aim at the end of its draw, so keep leading the fuel until then.
+						const bool bStillDrawing = Self->Combat->IsSkillDrawing() || Now - ActionTime < 0.1;
+						PC.SetControlRotation(bStillDrawing && Speed2D > 100.f
+							? SolveOverShoulderAim(Self->GetActorLocation(), FuelAimBase + SowerVel * FuelLeadSeconds()) : StaticAim);
 						if (Now - ActionTime >= 1.2)
 						{
 							if (LastReportedAttempt != FuelIgniteAttempts)
@@ -1651,7 +1660,7 @@ namespace
 							ActionTime = Now;
 							SubStep = 1;
 						}
-						else if (SubStep == 1 && (Self->Combat->Draw01() >= 0.45f || Now - ActionTime >= 0.35))
+						else if (SubStep == 1 && (Self->Combat->Draw01() >= 0.95f || Now - ActionTime >= 1.6))
 						{
 							++StageShots;
 							Self->Combat->PrimaryReleased();
@@ -1734,7 +1743,7 @@ namespace
 						ActionTime = Now;
 						SubStep = 1;
 					}
-					else if (SubStep == 1 && (Self->Combat->Draw01() >= 0.45f || Now - ActionTime >= 0.35))
+					else if (SubStep == 1 && (Self->Combat->Draw01() >= 0.95f || Now - ActionTime >= 1.6))
 					{
 						++StageShots;
 						Self->Combat->PrimaryReleased();
@@ -1862,7 +1871,7 @@ namespace
 							ActionTime = Now;
 							SubStep = 10;
 						}
-						else if (SubStep == 10 && Now - ActionTime >= 0.25)
+						else if (SubStep == 10 && (Self->Combat->Draw01() >= 0.95f || Now - ActionTime >= 1.6))
 						{
 							++StageShots;
 							Self->Combat->PrimaryReleased();

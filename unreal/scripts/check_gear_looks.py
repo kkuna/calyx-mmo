@@ -3,6 +3,7 @@
 python scripts/check_gear_looks.py                       the Arc-Spear at all four qualities, in about two minutes
 python scripts/check_gear_looks.py --weapon HunterBow    another weapon: ShockMaul, PulseStaff or MenderStaff
 python scripts/check_gear_looks.py --only Common,Epic    just these qualities
+python scripts/check_gear_looks.py --weapon ShockMaulPace --only Common    one attack from beginning to end, and the skill bar after a skill
 
 Each picture is taken only if the weapon shows the mesh and finish that CalyxGearLooks names for that quality. Needs that weapon's import.
 The list of pictures for each weapon is in CalyxGearLookCheck.cpp. Uses a private game on this PC, no profile and no network.
@@ -20,6 +21,7 @@ from local_runtime import LocalRuntime, ROOT
 
 LOOKS = ("Common", "Uncommon", "Rare", "Epic")
 WEAPONS = ("ArcSpear", "HunterBow", "ShockMaul", "PulseStaff", "MenderStaff")
+PACES = tuple(w + "Pace" for w in WEAPONS)
 
 
 def players_game():
@@ -80,7 +82,7 @@ def run(weapon, only, size):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--weapon", default=WEAPONS[0], choices=WEAPONS)
+    parser.add_argument("--weapon", default=WEAPONS[0], choices=WEAPONS + PACES)
     parser.add_argument("--only", default=",".join(LOOKS), help="looks to photograph, separated by commas")
     parser.add_argument("--size", default="1600x900")
     chosen = parser.parse_args()

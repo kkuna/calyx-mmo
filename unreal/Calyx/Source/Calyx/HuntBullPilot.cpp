@@ -1659,8 +1659,8 @@ void RunClient(ACalyxController* Controller, float Elapsed, float Dt)
 		if (State.bHoldingDraw)
 		{
 			const float DrawElapsed = Elapsed - State.DrawStartedAt;
-			const bool bDrawReady = (DrawElapsed >= 0.25f && Me->Combat && Me->Combat->Draw01() >= 0.72f)
-				|| (DrawElapsed >= 0.72f);
+			const bool bDrawReady = (Me->Combat && Me->Combat->Draw01() >= 0.95f)
+				|| (DrawElapsed >= 1.6f);
 			if (bDrawReady)
 			{
 				HoldKey(Controller, State, EKeys::LeftMouseButton, false);

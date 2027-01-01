@@ -1215,7 +1215,7 @@ namespace
 						return;
 					}
 					HoldElapsed += FMath::Clamp(Dt, 0.0f, 0.1f);
-					if ((Player->Combat->IsDrawing() && Player->Combat->Draw01() >= 0.45f) || HoldElapsed >= 0.42f)
+					if ((Player->Combat->IsDrawing() && Player->Combat->Draw01() >= 0.95f) || HoldElapsed >= 1.6f)
 					{
 						SetKeyHeld(PC, EKeys::LeftMouseButton, false);
 						EnterStage(EStage::CombatWaitDummyHit, Now);
