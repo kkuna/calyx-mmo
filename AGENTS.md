@@ -40,6 +40,7 @@ Read the relevant planning documents in `docs/` before implementing a subsystem.
 
 ## Engineering Rules
 - Build the Unreal project with one integration owner. Run imports, launches and gameplay checks serially through the local scripts. Use a matching source build for a packaged dedicated server. Exclude engine binaries, caches, credentials and private source downloads from Git.
+- **Make progress visible.** Prioritize a playable Windows build and a short route the player can try. Use a build and a focused check for the change at hand. Reuse existing evidence. Save full multiplayer reruns and long simulations for major shared-world changes, a specific regression or an explicit request.
 - Keep simulation and collision available to a headless server. Keep presentation and sound on rendered clients. Avoid per-frame allocations and per-frame network events. Check shared claims, late joins and the 20-person encounter when they are affected.
 - Always bake `docs/05-craft-visuals-and-game-feel.md` craft standards (exposure, indirect lighting, contact shadows, 180 ms input buffering, coyote time, hitstop, trauma screen shake, shader precompilation) into each part as it is built.
 - Every economic/item mutation (loot pickup, P2P trade, Guild Vault, crafting, town upgrades) must execute inside an immediate SQLite ACID transaction (`BEGIN IMMEDIATE`) and write to `audit_log`.
