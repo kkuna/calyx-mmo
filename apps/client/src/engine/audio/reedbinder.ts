@@ -5,6 +5,7 @@ export interface ReedbinderSite {
 
 export interface ReedbinderAudio {
   listen(x: number, z: number, yaw: number, attention?: number, effort?: number): void
+  reset(): void
   dispose(): void
 }
 
@@ -38,6 +39,16 @@ function clamp(v: number, min: number, max: number): number {
 
 function unit(v: number | undefined): number {
   return typeof v === 'number' && Number.isFinite(v) ? clamp(v, 0, 1) : 0
+}
+
+function smoothTarget(param: AudioParam, value: number, now: number, tau: number): void {
+  const held = param as AudioParam & { cancelAndHoldAtTime?: (cancelTime: number) => AudioParam }
+  if (typeof held.cancelAndHoldAtTime === 'function') {
+    held.cancelAndHoldAtTime(now)
+  } else {
+    param.cancelScheduledValues(now)
+  }
+  param.setTargetAtTime(value, now, tau)
 }
 
 /**
@@ -447,6 +458,49 @@ export function playReedbinder(
         const spanGap = 0.75 * workPace * watchSlow
         nextTickTime = t + minGap + nextRand() * spanGap
       }
+    },
+
+    reset(): void {
+      if (disposed) return
+
+      mix.distance = Infinity
+      mix.proximity = 0
+      mix.level = 0
+      mix.pan = 0
+      mix.cutoff = MIN_CUTOFF_HZ
+      mix.attention = 0
+      mix.effort = 0
+      mix.bearingGain = 0.34
+      mix.spoolGain = 0.26
+      mix.spoolFreq = 760
+      mix.spoolModDepth = 0.022
+
+      noticed = false
+      lastAppliedLevel = 0
+      lastAppliedPan = 0
+      lastAppliedAttention = -1
+      lastAppliedEffort = -1
+      nextTickTime = -1
+      lastWhirrTime = -Infinity
+      whirrEndTime = -Infinity
+
+      const now = ctx.currentTime
+      const tau = ctx.state === 'suspended' ? 0.01 : 0.05
+      smoothTarget(masterGain.gain, 0, now, tau)
+      smoothTarget(distanceFilter.frequency, MIN_CUTOFF_HZ, now, tau)
+      if (stereo) {
+        smoothTarget(stereo.pan, 0, now, tau)
+      }
+      smoothTarget(bearingGain.gain, mix.bearingGain, now, tau)
+      smoothTarget(spoolGain.gain, mix.spoolGain, now, tau)
+      smoothTarget(spoolFilter.frequency, mix.spoolFreq, now, tau)
+      smoothTarget(lfoSpoolAmp.gain, mix.spoolModDepth, now, tau)
+
+      smoothTarget(hydroEnv.gain, 0, now, 0.02)
+      smoothTarget(tickEnv.gain, 0, now, 0.02)
+      hydroFluidFilter.frequency.cancelScheduledValues(now)
+      hydroBodyFilter.frequency.cancelScheduledValues(now)
+      tickFilter.frequency.cancelScheduledValues(now)
     },
 
     dispose(): void {

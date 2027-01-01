@@ -39,6 +39,18 @@ export class CreekMix {
   }
 }
 
+const MIN_CUTOFF_HZ = 1450
+
+function smoothTarget(param: AudioParam, value: number, now: number, tau: number) {
+  const held = param as AudioParam & { cancelAndHoldAtTime?: (cancelTime: number) => AudioParam }
+  if (typeof held.cancelAndHoldAtTime === 'function') {
+    held.cancelAndHoldAtTime(now)
+  } else {
+    param.cancelScheduledValues(now)
+  }
+  param.setTargetAtTime(value, now, tau)
+}
+
 export function playCreek(ctx: AudioContext, buffer: AudioBuffer, bus: AudioNode, creek: Creek) {
   const mix = new CreekMix(creek)
   const source = ctx.createBufferSource()
@@ -47,14 +59,18 @@ export function playCreek(ctx: AudioContext, buffer: AudioBuffer, bus: AudioNode
   const stereo = ctx.createStereoPanner()
   filter.type = 'lowpass'
   filter.Q.value = 0.6
+  filter.frequency.value = MIN_CUTOFF_HZ
   level.gain.value = 0
   source.buffer = buffer
   source.loop = true
   source.connect(filter).connect(level).connect(stereo).connect(bus)
   source.start()
 
+  let disposed = false
+
   return {
     listen(x: number, z: number, yaw: number) {
+      if (disposed) return
       const previousLevel = mix.level, previousPan = mix.pan
       mix.sample(x, z, yaw)
       const now = ctx.currentTime
@@ -66,7 +82,20 @@ export function playCreek(ctx: AudioContext, buffer: AudioBuffer, bus: AudioNode
         stereo.pan.setTargetAtTime(mix.pan, now, 0.1)
       }
     },
+    reset() {
+      if (disposed) return
+      mix.level = 0
+      mix.pan = 0
+      mix.cutoff = MIN_CUTOFF_HZ
+      const now = ctx.currentTime
+      const tau = ctx.state === 'suspended' ? 0.01 : 0.05
+      smoothTarget(level.gain, 0, now, tau)
+      smoothTarget(filter.frequency, MIN_CUTOFF_HZ, now, tau)
+      smoothTarget(stereo.pan, 0, now, tau)
+    },
     dispose() {
+      if (disposed) return
+      disposed = true
       source.stop()
       source.disconnect()
       filter.disconnect()

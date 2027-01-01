@@ -152,6 +152,7 @@ function createFakeAudioContext(withPanner = true) {
   const ctx = {
     sampleRate: 48000,
     currentTime: 0,
+    state: 'running' as AudioContextState,
     createBuffer(channels: number, length: number, sampleRate: number) {
       const data = Array.from({ length: channels }, () => new Float32Array(length))
       return {
@@ -591,4 +592,59 @@ test('playReedbinder still connects cleanly when StereoPannerNode is unavailable
   rb.listen(3, 0, 0, 0, 0.5)
   assert.ok(masterGain.gain.value > 0)
   rb.dispose()
+})
+
+test('playReedbinder.reset clears levels, envelopes, and notice state cleanly even while suspended', () => {
+  const { ctx, rawCtx, destination, nodes, gains, filters, panners } = createFakeAudioContext(true)
+  const noiseBuffer = createLoopingPinkNoiseBuffer(ctx)
+  const rb = playReedbinder(ctx, noiseBuffer, destination, { x: 0, z: 0 })
+  const initialNodeCount = nodes.length
+
+  const panner = panners[0]!
+  const masterGain = gains.find((g) => g.connections.includes(panner))!
+  const highpass = filters.find((f) => f.type === 'highpass')!
+  const hydroEnv = gains.find(
+    (g) =>
+      g.connections.includes(highpass) &&
+      g.gain.value === 0 &&
+      gains.filter((src) => src.connections.includes(g)).length === 2,
+  )!
+  const tickEnv = gains.find(
+    (g) =>
+      g.connections.includes(highpass) &&
+      g.gain.value === 0 &&
+      gains.filter((src) => src.connections.includes(g)).length === 0,
+  )!
+
+  // Approach and trigger a notice whirr
+  rawCtx.currentTime = 1.0
+  rb.listen(2, 0, 0, 0.9, 0.8)
+  assert.ok(masterGain.gain.value > 0)
+  const whirrsBefore = hydroEnv.gain.events.filter((e) => e.kind === 'linear' && e.value > 1).length
+  assert.equal(whirrsBefore, 1)
+
+  // Reset while suspended: smoothly zeros master gain and cancels scheduled whirr/tick envelopes
+  rawCtx.state = 'suspended'
+  rb.reset()
+  assert.equal(masterGain.gain.value, 0)
+  const lastMasterEvent = masterGain.gain.events.at(-1)
+  assert.ok(lastMasterEvent?.kind === 'target' && lastMasterEvent.value === 0)
+  assert.equal(hydroEnv.gain.events.at(-1)?.kind, 'target')
+  assert.equal(hydroEnv.gain.value, 0)
+  assert.equal(tickEnv.gain.events.at(-1)?.kind, 'target')
+  assert.equal(tickEnv.gain.value, 0)
+  assert.equal(nodes.length, initialNodeCount, 'reset() must not allocate Web Audio nodes')
+
+  // Resuming and approaching again triggers notice fresh without stale cooldown
+  rawCtx.state = 'running'
+  rawCtx.currentTime += 0.05
+  rb.listen(2, 0, 0, 0.9, 0.4)
+  const whirrsAfter = hydroEnv.gain.events.filter((e) => e.kind === 'linear' && e.value > 1).length
+  assert.equal(whirrsAfter, 2)
+
+  // Safe no-op after dispose
+  rb.dispose()
+  const eventsAtDispose = masterGain.gain.events.length
+  rb.reset()
+  assert.equal(masterGain.gain.events.length, eventsAtDispose)
 })

@@ -59,6 +59,10 @@ function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
 }
 
+function clampUnit(v: number): number {
+  return Number.isFinite(v) ? clamp(v, 0, 1) : 0;
+}
+
 function isDocumentHidden(): boolean {
   return typeof document !== 'undefined' && document.hidden === true;
 }
@@ -93,6 +97,7 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
   // Voice tracking & deterministic fast PRNG (zero allocation in hot path)
   let activeVoices = 0;
   let rngState = 0x2f6e2b1;
+  const activeFoleyCancels = new Set<() => void>();
 
   const nextGrass = stepSequence(library.stepGrass.length, nextRand);
   const nextStone = stepSequence(library.stepStone.length, nextRand);
@@ -108,10 +113,16 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
   let prevRoll = -1;
   let prevVerticalSpeed = 0;
   let prevInWater = false;
+  let retainedPath = 0;
   let airTime = 0;
   let peakFallSpeed = 0;
   let stepCounter = 0;
   let rollMidFired = false;
+
+  // Grounded, non-rolling countdown for the second landing boot
+  let pendingLandBootTimer = 0;
+  let pendingLandBootGain = 0;
+  let pendingLandBootRate = 0;
 
   // Cooldown timestamps
   let lastStepTime = -10;
@@ -128,6 +139,13 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
   const releaseVoice = (): void => {
     if (activeVoices > 0) activeVoices--;
   };
+
+  function clearActiveFoley(): void {
+    for (const cancel of activeFoleyCancels) {
+      cancel();
+    }
+    activeFoleyCancels.clear();
+  }
 
   function nextRand(): number {
     let x = rngState | 0;
@@ -219,6 +237,7 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
         }
         param.linearRampToValueAtTime(MASTER_GAIN, now + FADE_IN_SEC);
       } else {
+        pendingLandBootTimer = 0;
         param.linearRampToValueAtTime(0, now + FADE_OUT_SEC);
         suspendTimer = setTimeout(() => {
           suspendTimer = null;
@@ -367,15 +386,34 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
         gain.connect(dest);
       }
 
-      activeVoices++;
-      src.onended = () => {
+      let finished = false;
+      const cleanup = () => {
+        if (finished) return;
+        finished = true;
+        activeFoleyCancels.delete(cancel);
+        src.onended = null;
         src.disconnect();
         if (filter) filter.disconnect();
         gain.disconnect();
         if (panner) panner.disconnect();
         releaseVoice();
       };
+      const cancel = () => {
+        if (finished) return;
+        try {
+          src.stop();
+        } catch {
+          // Ignore already-stopped source
+        }
+        cleanup();
+      };
+
+      src.onended = cleanup;
       src.start(startTime);
+      activeVoices++;
+      if (dest === foleyBus) {
+        activeFoleyCancels.add(cancel);
+      }
       return true;
     } catch {
       return false;
@@ -390,10 +428,11 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
     if (onStone) {
       return playSample(library.stepStone, nextStone(), foleyBus, gain, rate, pan, delay, 'highpass', 115);
     }
-    const boot = playSample(library.stepGrass, nextGrass(), foleyBus, gain * (1 - 0.42 * path), rate,
+    const p = clampUnit(path);
+    const boot = playSample(library.stepGrass, nextGrass(), foleyBus, gain * (1 - 0.42 * p), rate,
       pan, delay, 'highpass', 125);
-    if (path < 0.04) return boot;
-    const grit = playSample(library.stepTrail, nextTrail(), foleyBus, gain * path * 0.87,
+    if (p < 0.04) return boot;
+    const grit = playSample(library.stepTrail, nextTrail(), foleyBus, gain * p * 0.87,
       rate * jitter(0.05), pan, delay + 0.007, null, 0);
     return boot || grit;
   }
@@ -478,7 +517,7 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
     }
   }
 
-  function triggerJump(onStone: boolean, inWater: boolean): void {
+  function triggerJump(onStone: boolean, inWater: boolean, path: number): void {
     if (!ctx || !foleyBus || !noiseBuffer) return;
     if (simTime - lastJumpTime < MIN_JUMP_GAP) return;
     lastJumpTime = simTime;
@@ -512,7 +551,7 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
         );
       }
     } else {
-      dryContact(onStone, 0.164 * jitter(0.08), 1.085 * jitter(0.035), 0);
+      dryContact(onStone, 0.164 * jitter(0.08), 1.085 * jitter(0.035), 0, 0, path);
     }
 
     // Soft gear lift + airy upward breath
@@ -535,11 +574,18 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
     }
   }
 
-  function triggerLanding(onStone: boolean, inWater: boolean, impactSpeed: number): void {
+  function triggerLanding(
+    onStone: boolean,
+    inWater: boolean,
+    impactSpeed: number,
+    path: number,
+    allowSecondBoot: boolean,
+  ): void {
     if (!ctx || !foleyBus || !noiseBuffer) return;
     if (simTime - lastLandTime < MIN_LAND_GAP) return;
     lastLandTime = simTime;
     lastStepTime = simTime; // The landing already includes the first planted foot.
+    pendingLandBootTimer = 0;
 
     const intensity = clamp((impactSpeed - 1.8) / 8.5, 0.16, 1.0);
 
@@ -607,11 +653,13 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
       return;
     }
 
-    // One boot absorbs most of the weight. The other plants a few frames later.
+    // One boot absorbs most of the weight. The other plants a few frames later if still grounded.
     const surfRate = (1.01 - intensity * 0.085) * jitter(0.035);
-    const playedSurface = dryContact(onStone, 0.17 + intensity * 0.14, surfRate, -0.055);
-    if (playedSurface && intensity > 0.36) {
-      dryContact(onStone, 0.078 + intensity * 0.074, surfRate * 1.05, 0.055, 0.05 + intensity * 0.028);
+    const playedSurface = dryContact(onStone, 0.17 + intensity * 0.14, surfRate, -0.055, 0, path);
+    if (playedSurface && allowSecondBoot && intensity > 0.36) {
+      pendingLandBootTimer = 0.05 + intensity * 0.028;
+      pendingLandBootGain = 0.078 + intensity * 0.074;
+      pendingLandBootRate = surfRate * 1.05;
     }
 
     if (!playedSurface && activeVoices < MAX_ACTIVE_VOICES) {
@@ -644,7 +692,7 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
     );
   }
 
-  function triggerRollStart(onStone: boolean, inWater: boolean): void {
+  function triggerRollStart(onStone: boolean, inWater: boolean, path: number): void {
     if (!ctx || !foleyBus || !noiseBuffer) return;
     if (simTime - lastRollTime < MIN_ROLL_GAP) return;
     lastRollTime = simTime;
@@ -698,11 +746,11 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
         );
       }
     } else {
-      dryContact(onStone, 0.132 * jitter(0.08), 1.055 * jitter(0.045), 0);
+      dryContact(onStone, 0.132 * jitter(0.08), 1.055 * jitter(0.045), 0, 0, path);
     }
   }
 
-  function triggerRollMidSettle(onStone: boolean, inWater: boolean): void {
+  function triggerRollMidSettle(onStone: boolean, inWater: boolean, path: number): void {
     if (!ctx || !foleyBus || !noiseBuffer) return;
     if (simTime - lastRollMidTime < MIN_ROLL_MID_GAP) return;
     lastRollMidTime = simTime;
@@ -736,7 +784,7 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
       }
     } else {
       // A short scuff as the shoulder rolls through, followed by the harness.
-      dryContact(onStone, 0.137 * jitter(0.08), 0.88 * jitter(0.06), 0, 0.015);
+      dryContact(onStone, 0.137 * jitter(0.08), 0.88 * jitter(0.06), 0, 0.015, path);
     }
 
     lastClothIdx = pickNonRepeatingIndex(library.cloth.length, lastClothIdx);
@@ -774,6 +822,7 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
       verticalSpeed: number,
       onStone: boolean,
       inWater = false,
+      path = 0,
     ): void {
       if (disposed) return;
       if (!Number.isFinite(dt) || dt <= 0) return;
@@ -784,6 +833,7 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
       const safeVy = Number.isFinite(verticalSpeed) ? verticalSpeed : 0;
       const isRolling = safeRoll >= 0;
       const wet = inWater === true;
+      const safePath = onStone || wet ? 0 : clampUnit(path);
 
       simTime += safeDt;
 
@@ -794,26 +844,43 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
         prevRoll = safeRoll;
         prevVerticalSpeed = safeVy;
         prevInWater = wet;
+        retainedPath = grounded ? safePath : 0;
         airTime = 0;
         peakFallSpeed = 0;
         rollMidFired = isRolling && safeRoll >= ROLL_MID_PROGRESS;
+        pendingLandBootTimer = 0;
         return;
       }
 
       const audible = isAudible();
       const wasRolling = prevRoll >= 0;
+      const contactPath =
+        onStone || wet ? 0 : grounded ? safePath : safePath > 0 ? safePath : retainedPath;
+
+      // 0. Second landing boot only completes while still grounded, dry, and not rolling.
+      if (pendingLandBootTimer > 0) {
+        if (!grounded || isRolling || wet || !audible) {
+          pendingLandBootTimer = 0;
+        } else {
+          pendingLandBootTimer -= safeDt;
+          if (pendingLandBootTimer <= 0) {
+            pendingLandBootTimer = 0;
+            dryContact(onStone, pendingLandBootGain, pendingLandBootRate, 0.055, 0, safePath);
+          }
+        }
+      }
 
       // 1. Dodge roll start & mid-roll ground recovery brush
       if (isRolling) {
         if (!wasRolling || safeRoll < prevRoll - 0.4) {
           rollMidFired = false;
           if (audible) {
-            triggerRollStart(onStone, wet);
+            triggerRollStart(onStone, wet, contactPath);
           }
         } else if (!rollMidFired && grounded && safeRoll >= ROLL_MID_PROGRESS) {
           rollMidFired = true;
           if (audible) {
-            triggerRollMidSettle(onStone, wet);
+            triggerRollMidSettle(onStone, wet, safePath);
           }
         }
       } else {
@@ -825,7 +892,9 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
         airTime = 0;
         peakFallSpeed = safeVy < 0 ? -safeVy : 0;
         if (!isRolling && safeVy > JUMP_TAKEOFF_VY && audible) {
-          triggerJump(onStone, prevInWater || wet);
+          const jumpWet = prevInWater || wet;
+          const jumpPath = onStone || jumpWet ? 0 : safePath > 0 ? safePath : retainedPath;
+          triggerJump(onStone, jumpWet, jumpPath);
         }
       } else if (!grounded) {
         airTime += safeDt;
@@ -841,7 +910,7 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
         if (-prevVerticalSpeed > impactSpeed) impactSpeed = -prevVerticalSpeed;
 
         if ((airTime >= LAND_MIN_AIR_TIME || impactSpeed >= LAND_MIN_IMPACT_SPEED) && audible) {
-          triggerLanding(onStone, wet, impactSpeed);
+          triggerLanding(onStone, wet, impactSpeed, safePath, !isRolling);
         }
         airTime = 0;
         peakFallSpeed = 0;
@@ -865,6 +934,9 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
       prevRoll = safeRoll;
       prevVerticalSpeed = safeVy;
       prevInWater = wet;
+      if (grounded) {
+        retainedPath = safePath;
+      }
     },
 
     listen(x, z, yaw, attention, effort) {
@@ -876,7 +948,44 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
     footstep(side, speed, onStone, inWater, path = 0) {
       if (!isAudible()) return;
       const sprintT = clamp((speed - WALK_SPEED) / (SPRINT_SPEED - WALK_SPEED), 0, 1);
-      triggerFootstep(onStone, inWater, sprintT, side, clamp(path, 0, 1));
+      triggerFootstep(onStone, inWater, sprintT, side, onStone || inWater ? 0 : clampUnit(path));
+    },
+
+    reset(): void {
+      if (disposed) return;
+
+      hasInitialState = false;
+      simTime = 0;
+      prevGrounded = true;
+      prevRoll = -1;
+      prevVerticalSpeed = 0;
+      prevInWater = false;
+      retainedPath = 0;
+      airTime = 0;
+      peakFallSpeed = 0;
+      stepCounter = 0;
+      rollMidFired = false;
+
+      pendingLandBootTimer = 0;
+      pendingLandBootGain = 0;
+      pendingLandBootRate = 0;
+
+      lastStepTime = -10;
+      lastJumpTime = -10;
+      lastLandTime = -10;
+      lastRollTime = -10;
+      lastRollMidTime = -10;
+      lastRelayCtxTime = -10;
+
+      windModAccum = 0;
+      lastWindSprintT = -1;
+
+      clearActiveFoley();
+      if (windRig && ctx) {
+        windRig.setSpeedFactor(0, ctx.currentTime);
+      }
+      stream?.reset();
+      machine?.reset();
     },
 
     relay(completed, step) {
@@ -902,8 +1011,10 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
       if (disposed) return;
       disposed = true;
       desiredActive = false;
+      pendingLandBootTimer = 0;
 
       clearSuspendTimer();
+      clearActiveFoley();
 
       stream?.dispose();
       stream = undefined;

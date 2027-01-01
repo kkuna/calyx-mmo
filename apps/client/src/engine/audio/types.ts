@@ -9,9 +9,11 @@ export interface CalyxAudio {
     verticalSpeed: number,
     onStone: boolean,
     inWater?: boolean,
+    path?: number,
   ): void;
   footstep(side: -1 | 1, speed: number, onStone: boolean, inWater: boolean, path?: number): void;
   relay(completed: boolean, step: number): void;
+  reset(): void;
   dispose(): void;
 }
 
