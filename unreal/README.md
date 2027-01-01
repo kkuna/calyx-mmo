@@ -152,6 +152,7 @@ Run these from `game/unreal` in the Python environment used during setup. The la
 | `python.exe scripts/check_return.py` | A guest reconnects mid-hunt, keeps their outfit and gets one reward |
 | `python.exe scripts/machine_data.py --check` | Machine and part definitions match the native tables |
 | `python.exe scripts/placement_data.py --check` | The table of where machines live matches [Placements.json](Calyx/Config/Placements.json). Run it without `--check` after an edit. See [the machines of the valley](design/population.md). |
+| `python.exe scripts/planting_check.py` | The rules for trees, grass and stones in the Emerald Reach, without opening Unreal: nothing in water or on a road, room round every machine, and a budget. Draws a map. See [planting](design/planting.md). |
 | `python.exe scripts/check_population.py` | Two Seekers of level 3 and 7 fight each species at two levels, wake a pack, start a stampede, read the warning at the pass, and check that machines sleep, return and wake. The second one joins late. Add `--render` for pictures. |
 | `python.exe scripts/check_population.py --cost` | What the server spends on a full valley with nobody in it |
 | `python.exe scripts/check_route.py --connected --foundry --headless` | Walk to Redrock and back, keeping the outfit and relay lights. Omit `--headless` for captures on a PC with enough memory. |
@@ -185,5 +186,5 @@ Each run writes a summary, per-process telemetry, logs and memory samples under 
 
 - [Project](Calyx/Calyx.uproject) and [runtime](Calyx/Source/Calyx/) contain the active game. C++ uses centimetres, with Z up and +X toward the relay from spawn.
 - [Original artwork](assets/) contains prepared meshes, textures, effects and [sound credits](assets/sound/CREDITS.md). [Import tools](scripts/) accompany the Unreal packages. Reimport only the affected asset group. The checked-in game packages are sufficient for normal setup.
-- [Design notes](design/) say how each piece of the game is built and how to rebuild it. Plans and rules live in the [numbered documents](../docs/README.md). Most art rebuilds use Blender. A few export shapes from the paused [browser build](../apps/README.md) with Node, or need a raw export kept on one PC.
+- [Design notes](design/) say how each piece of the game is built and how to rebuild it. What grows in the Emerald Reach, and how to change a rule, is in [planting](design/planting.md). Plans and rules live in the [numbered documents](../docs/README.md). Most art rebuilds use Blender. A few export shapes from the paused [browser build](../apps/README.md) with Node, or need a raw export kept on one PC.
 - [Server target](Calyx/Source/CalyxServer.Target.cs) is a definition for a matching Unreal source build. Standalone server compilation, cooking, staging and external deployment are separate tasks. The launcher uses the local editor in server mode for development.

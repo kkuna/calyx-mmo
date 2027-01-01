@@ -82,18 +82,22 @@ def processes(names):
     return [p for p in psutil.process_iter(["name", "exe"]) if p.info["name"] in names]
 
 
-def playing():
+def playing(others=True):
+    """The player has the packaged game open, or another game made with Unreal. Either shares the graphics card."""
+    if others and any(p.info["name"].endswith("-Win64-Shipping.exe") and not p.info["name"].startswith("Calyx")
+           for p in psutil.process_iter(["name"]) if p.info["name"]):
+        return True
     return any(p.info["exe"] and os.path.normcase(p.info["exe"]).startswith(os.path.normcase(str(STAGED)))
                for p in processes({"Calyx-Win64-Shipping.exe", "Calyx.exe"}))
 
 
-def patiently(action, minutes):
+def patiently(action, minutes, measuring=True):
     """One Unreal process, one import and one game at a time on this PC. Ask again once a minute."""
     deadline = time.monotonic() + minutes * 60
     while True:
         try:
-            if playing():
-                raise RuntimeError("The player has Calyx open.")
+            if playing(measuring):
+                raise RuntimeError("The player has Calyx or another game open.")
             return action()
         except RuntimeError as busy:
             for empty in (ROOT / "results").glob("perf-*"):  # the lock was taken before anything was written
@@ -195,7 +199,7 @@ def run(places, sets, size, seconds, shots, read, extra, kept=""):
         def done():
             others.sample()
             if len(others.samples) % 5 == 0 and playing():  # both games share the graphics card, so the numbers would mean nothing
-                raise SystemExit("The player opened Calyx during the measurement. Nothing was recorded. Measure again later.")
+                raise SystemExit("The player opened Calyx or another game during the measurement. Nothing was recorded. Measure again later.")
             return game.poll() is not None
         rt.until(done, 150 + steps * (seconds + 7), f"Timed out. See {out / 'perf.log'}")
     print("Peak", rt.peak_private_mib, "MiB, least commit free", rt.min_commit_mib)
@@ -352,9 +356,9 @@ if __name__ == "__main__":
     a.add_argument("extra", nargs="*")
     o = a.parse_args()
     if o.build:
-        patiently(build, o.wait)
+        patiently(build, o.wait, measuring=False)
     if o.cook:
-        patiently(cook, o.wait)
+        patiently(cook, o.wait, measuring=False)
     if o.start:
         patiently(lambda: start_settings(o.start), o.wait)
     elif not o.no_run:
