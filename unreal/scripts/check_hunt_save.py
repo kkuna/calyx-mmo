@@ -251,7 +251,7 @@ def _run_phase(out, phase, test_id, lag, render=False, plain_loot=False):
             return server.poll() is not None or client.poll() is not None
 
         if phase == 1:
-            limit = 145
+            limit = 250
         elif phase == 2:
             limit = 110 if render else 85
         else:

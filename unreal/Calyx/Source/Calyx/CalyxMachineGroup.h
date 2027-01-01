@@ -10,8 +10,6 @@ struct FCalyxMachineGroup;
 /** What a machine is told before it enters the world. Everything but the kind may be left alone. */
 struct FCalMachineSetup
 {
-	static constexpr int32 PackCount = 3;
-
 	ECalMachine Kind = ECalMachine::Hound;
 	int32 Level = 0; // 0 is the species' own
 	ECalTier Tier = ECalTier::Ordinary;
@@ -20,7 +18,7 @@ struct FCalMachineSetup
 	ECalTemper Temper = ECalTemper::Wary;
 	TArray<FVector2D> Patrol; // This machine's own points. Empty wanders near home.
 	TSharedPtr<FCalyxMachineGroup> Group;
-	bool bPack = false; // One of three or more, which are met together and each have less health
+	float HealthShare = 1.f; // CalyxMachines::PackShare. Checks that step through every move ask for light machines
 	bool bPlaced = false; // Lives in the valley: sleeps when nobody is near and is not sent to players far away
 };
 

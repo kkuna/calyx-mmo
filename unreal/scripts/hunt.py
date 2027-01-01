@@ -38,7 +38,7 @@ def arguments(argv=None):
     p.add_argument("--render", type=int, default=1, help="Number of rendered views during a scripted test")
     p.add_argument("--width", type=int)
     p.add_argument("--height", type=int)
-    p.add_argument("--seconds", type=int, default=45)
+    p.add_argument("--seconds", type=int, default=75)
     p.add_argument("--fps", type=int, default=60)
     p.add_argument("--lag", type=int, default=0, help="One-way simulated delay, in ms")
     p.add_argument("--loss", type=int, default=0, help="Packet loss, in percent")

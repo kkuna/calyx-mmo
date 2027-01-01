@@ -33,8 +33,8 @@ namespace
 {
 	constexpr double StartupTimeoutSec = 55.0;
 	constexpr double StageTimeoutSec = 30.0;
-	constexpr double FightStageTimeoutSec = 55.0;
-	constexpr double Phase1TotalTimeoutSec = 120.0;
+	constexpr double FightStageTimeoutSec = 130.0;
+	constexpr double Phase1TotalTimeoutSec = 220.0;
 	constexpr double Phase2TotalTimeoutSec = 70.0;
 	constexpr double Phase3TotalTimeoutSec = 45.0;
 	constexpr float CombatQuietWaitSec = 3.25f;

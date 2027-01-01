@@ -98,10 +98,10 @@ bool Put(ACalyxCharacter& Player, const FVector2D& At)
 }
 
 /** One fight of the numbers stage. Two levels of each species. */
-bool InPack(const TCHAR* Id)
+float HealthShare(ECalMachine Kind, const TCHAR* Id)
 {
 	const FCalPlacement* Place = CalyxPlacements::All().FindByPredicate([Id](const FCalPlacement& It) { return FCString::Strcmp(It.Id, Id) == 0; });
-	return Place && Place->Count >= FCalMachineSetup::PackCount;
+	return CalyxMachines::PackShare(Kind, Place ? Place->Count : 1);
 }
 struct FDuel { const TCHAR* Id; int32 Member; };
 const FDuel Duels[] = { { TEXT("hunting-ground"), 0 }, { TEXT("gate-guard-pack"), 1 }, { TEXT("clearing-fanear"), 0 },
@@ -203,11 +203,13 @@ void TickServer(UWorld* World)
 	}
 	if (In > 45) return Stop(false, FString::Printf(TEXT("stage %d step %d took too long"), int32(S.Stage), S.Step));
 
-	// Nobody may fall down in the middle of a stage. Bites are read off first.
+	// Nobody may fall down in the middle of a stage, and a big blow from four levels up would fell a Seeker. So both stand with
+	// three times the health. Bites are read off first.
+	constexpr int32 Sturdy = 3 * UHuntPlayerComponent::MaxHp;
 	// A bleeding wound takes a point or two a second, which is no bite.
 	const int32 Lost = S.LastHp - One->Hunt->Hp, Bite = Lost > 4 ? Lost : 0;
-	S.LastHp = One->Hunt->Hp = UHuntPlayerComponent::MaxHp;
-	if (Two) Two->Hunt->Hp = UHuntPlayerComponent::MaxHp;
+	S.LastHp = One->Hunt->Hp = Sturdy;
+	if (Two) Two->Hunt->Hp = Sturdy;
 	One->Combat->CancelInput();
 
 	auto Member = [Wild](const TCHAR* Id, int32 Number = 0) { const FCalyxPopulation::FEntry* It = Wild->Find(Id, Number); return FView(It ? It->Actor.Get() : nullptr); };
@@ -244,7 +246,7 @@ void TickServer(UWorld* World)
 		const FDuel& Duel = Duels[S.Index];
 		const FView M = Member(Duel.Id, Duel.Member);
 		if (!M.IsValid()) return Stop(false, FString::Printf(TEXT("%s is missing"), Duel.Id));
-		const FCalMachine Want = CalyxMachines::Resolve(M.Rules().Kind, M.Rules().Level, M.Tier(), 0.f, 0.f, InPack(Duel.Id));
+		const FCalMachine Want = CalyxMachines::Resolve(M.Rules().Kind, M.Rules().Level, M.Tier(), 0.f, 0.f, HealthShare(M.Rules().Kind, Duel.Id));
 		const FCalLevelGap& Gap = CalyxMachines::GapBetween(M.Actor(), One);
 		if (S.Step == 0)
 		{
@@ -273,7 +275,7 @@ void TickServer(UWorld* World)
 			TArray<int32, TInlineAllocator<8>> Allowed;
 			for (const FCalMachineAttack* Attack : { &Want.Primary, &Want.Secondary })
 				for (const int32 Base : { Attack->Damage, Attack->BrokenDamage, CalyxMachines::ScaleByGap(Attack->Damage, Want.StampedeDamage) })
-					if (Base > 0) Allowed.Add(FMath::Min(UHuntPlayerComponent::MaxHp, One->Combat->Mitigate(CalyxMachines::ScaleByGap(Base, Gap.MachineDamage))));
+					if (Base > 0) Allowed.Add(One->Combat->Mitigate(CalyxMachines::ScaleByGap(Base, Gap.MachineDamage)));
 			if (!Allowed.Contains(Bite)) return Stop(false, FString::Printf(TEXT("%s level %d took %d from a level %d Seeker"), Want.Name, Want.Level, Bite, CalyxMachines::SeekerLevel(One)));
 			UE_LOG(LogCalyx, Display, TEXT("POPCHECK BITE %s level=%d gap=%d base=%d took=%d"), Want.Name, Want.Level, Gap.Gap, Want.Primary.Damage, Bite);
 			S.Step = 0;

@@ -32,7 +32,10 @@ struct FCalGapRule
 namespace CalyxMachines
 {
 	/** The row for one level and tier. RadiusCm and ReturnSec come from the placement, and 0 keeps the row's own. */
-	FCalMachine Resolve(ECalMachine Kind, int32 Level = 0, ECalTier Tier = ECalTier::Ordinary, float RadiusCm = 0.0f, float ReturnSec = 0.0f, bool bPack = false);
+	FCalMachine Resolve(ECalMachine Kind, int32 Level = 0, ECalTier Tier = ECalTier::Ordinary, float RadiusCm = 0.0f, float ReturnSec = 0.0f, float HealthShare = 1.0f);
+
+	/** What each of Count machines met together keeps of its health. Less than all of it from three on. */
+	float PackShare(ECalMachine Kind, int32 Count);
 
 	/** ScaleMaxHp for a resolved row. */
 	int32 ScaleMaxHp(const FCalMachine& Machine, int32 PlayerCount);

@@ -1,6 +1,7 @@
 #include "CalyxPopulation.h"
 #include "Calyx.h"
 #include "CalyxCharacter.h"
+#include "CalyxMachineLevels.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerState.h"
@@ -92,7 +93,7 @@ void FCalyxPopulation::Spawn(UWorld& World, bool bLoneExact)
 		Setup.ReturnSec = Row.ReturnSec;
 		Setup.Temper = Row.Temper;
 		Setup.bPlaced = true;
-		Setup.bPack = Row.Count >= FCalMachineSetup::PackCount;
+		Setup.HealthShare = CalyxMachines::PackShare(Row.Kind, Row.Count);
 		if (Row.Count > 1)
 		{
 			Setup.Group = MakeShared<FCalyxMachineGroup>();

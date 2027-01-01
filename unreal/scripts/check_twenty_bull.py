@@ -79,8 +79,8 @@ def dist2d(a: list[float] | tuple[float, float], b: list[float] | tuple[float, f
     return math.hypot(a[0] - b[0], a[1] - b[1])
 
 
-def is_in_foundry_yard(p: list[float] | tuple[float, float]) -> bool:
-    return dist2d(p, ARENA_CENTER) <= ARENA_RADIUS_CM + 5.0
+def is_in_foundry_yard(p: list[float] | tuple[float, float], slack_cm: float = 5.0) -> bool:
+    return dist2d(p, ARENA_CENTER) <= ARENA_RADIUS_CM + slack_cm
 
 
 def is_in_arrival_alcove(p: list[float] | tuple[float, float]) -> bool:
@@ -373,7 +373,8 @@ def verify_run(
         out_of_yard_samples = 0
         for s in alive_samples:
             pts = [p["p"] for p in s["players"].values()]
-            if any(not is_in_foundry_yard(pt) for pt in pts):
+            # In a fight of a minute somebody dodges back against the wall, which stands a little outside the circle.
+            if any(not is_in_foundry_yard(pt, 60.0) for pt in pts):
                 out_of_yard_samples += 1
             if players > 1:
                 cx = sum(pt[0] for pt in pts) / len(pts)

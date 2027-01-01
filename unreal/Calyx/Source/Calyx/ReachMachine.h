@@ -451,7 +451,7 @@ private:
 	TArray<FVector2D> PatrolPoints;
 	float TerritoryRadius = 0.f;
 	float ReturnDelay = 0.f;
-	bool bPack = false;
+	float HealthShare = 1.f;
 	uint32 SeenAlarm = 0;
 	uint32 StampedeEpoch = 0; // The life in which this lead animal already set the herd off
 	bool bStampeding = false;

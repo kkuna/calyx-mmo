@@ -79,23 +79,23 @@ float GrowthScale(float PerLevel, int32 OwnLevel, int32 Level)
 	return Level == OwnLevel ? 1.f : (1.f + PerLevel * (Level - 1)) / (1.f + PerLevel * (OwnLevel - 1));
 }
 
-FCalMachine Resolve(ECalMachine Kind, int32 Level, ECalTier InTier, float RadiusCm, float ReturnSec, bool bPack)
+FCalMachine Resolve(ECalMachine Kind, int32 Level, ECalTier InTier, float RadiusCm, float ReturnSec, float HealthShare)
 {
 	FCalMachine Out = Get(Kind);
 	const FCalTier& Change = Tier(InTier);
 	const int32 OwnLevel = Out.Level;
 	if (Level > 0) Out.Level = FMath::Min(Level, Growth().MaxLevel);
 
-	const float Health = GrowthScale(Growth().HealthPerLevel, OwnLevel, Out.Level);
+	const float Grown = GrowthScale(Growth().HealthPerLevel, OwnLevel, Out.Level);
 	const float Damage = GrowthScale(Growth().DamagePerLevel, OwnLevel, Out.Level) * Change.Damage;
-	const float Pool = Health * Change.Health * (bPack ? Out.PackHealth : 1.f);
+	const float Pool = Grown * HealthShare * Change.Health;
 	Scale(Out.SoloHp, Pool);
 	for (int32* Extra : { &Out.Scaling.HpPerExtraPlayer, &Out.Scaling.HpPerGroupPlayer }) Scale(*Extra, Pool * Change.ExtraHealth);
 	Fit(Out.Primary, Damage, Change.Size);
 	Fit(Out.Secondary, Damage, Change.Size);
 
 	Out.Size = Change.Size;
-	Out.FuelDamage = Health;
+	Out.FuelDamage = Grown * HealthShare;
 	Out.MinStandoffCm *= Change.Size;
 	Out.DetectRadiusCm *= Change.Detect;
 	if (Change.bNeverFlees) Out.bFleeWhenDegraded = false;
@@ -107,6 +107,11 @@ FCalMachine Resolve(ECalMachine Kind, int32 Level, ECalTier InTier, float Radius
 		Out.ArenaRadiusCm = RadiusCm;
 	}
 	return Out;
+}
+
+float PackShare(ECalMachine Kind, int32 Count)
+{
+	return Count >= 3 ? Get(Kind).PackHealth : 1.f;
 }
 
 int32 ScaleMaxHp(const FCalMachine& Machine, int32 PlayerCount)

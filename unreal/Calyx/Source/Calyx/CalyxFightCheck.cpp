@@ -174,7 +174,7 @@ bool Begin(UWorld& World, const FPlan& Plan, int32 Lane)
 	Setup.Kind = Plan.Kind;
 	Setup.Level = Plan.Level;
 	Setup.Tier = Plan.Tier;
-	Setup.bPack = Plan.Count >= FCalMachineSetup::PackCount;
+	Setup.HealthShare = CalyxMachines::PackShare(Plan.Kind, Plan.Count);
 	if (Plan.Count > 1)
 	{
 		Setup.Group = MakeShared<FCalyxMachineGroup>();

@@ -146,7 +146,7 @@ void AScrapHound::Configure(const FCalMachineSetup& Setup)
 	MachineTier = Setup.Tier;
 	TerritoryRadius = Setup.RadiusCm;
 	ReturnDelay = Setup.ReturnSec;
-	bPack = Setup.bPack;
+	HealthShare = Setup.HealthShare;
 	PatrolPoints = Setup.Patrol;
 	Group = Setup.Group;
 	bCalm = Setup.Temper == ECalTemper::Calm;
@@ -157,7 +157,7 @@ void AScrapHound::Configure(const FCalMachineSetup& Setup)
 
 void AScrapHound::ApplyBreed()
 {
-	Tuning = CalyxMachines::Resolve(ECalMachine::Hound, MachineLevel, MachineTier, TerritoryRadius, ReturnDelay, bPack);
+	Tuning = CalyxMachines::Resolve(ECalMachine::Hound, MachineLevel, MachineTier, TerritoryRadius, ReturnDelay, HealthShare);
 	SetActorScale3D(FVector(Tuning.Size));
 }
 

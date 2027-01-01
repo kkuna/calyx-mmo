@@ -167,7 +167,7 @@ void AReachMachine::Configure(const FCalMachineSetup& Setup)
 	MachineTier = Setup.Tier;
 	TerritoryRadius = Setup.RadiusCm;
 	ReturnDelay = Setup.ReturnSec;
-	bPack = Setup.bPack;
+	HealthShare = Setup.HealthShare;
 	PatrolPoints = Setup.Patrol;
 	Group = Setup.Group;
 	bCalm = Setup.Temper == ECalTemper::Calm;
@@ -186,7 +186,7 @@ void AReachMachine::Configure(const FCalMachineSetup& Setup)
 
 void AReachMachine::ApplyBreed()
 {
-	Tuning = CalyxMachines::Resolve(MachineKind, MachineLevel, MachineTier, TerritoryRadius, ReturnDelay, bPack);
+	Tuning = CalyxMachines::Resolve(MachineKind, MachineLevel, MachineTier, TerritoryRadius, ReturnDelay, HealthShare);
 	SetActorScale3D(FVector(Tuning.Size));
 }
 

@@ -278,7 +278,8 @@ bool FCalyxMachineTierTest::RunTest(const FString&)
 	}
 	for (const ECalMachine Kind : { ECalMachine::Hound, ECalMachine::Fanear, ECalMachine::Sower })
 	{
-		const FCalMachine Alone = CalyxMachines::Resolve(Kind, 5), Packed = CalyxMachines::Resolve(Kind, 5, ECalTier::Ordinary, 0.f, 0.f, true);
+		const FCalMachine Alone = CalyxMachines::Resolve(Kind, 5), Packed = CalyxMachines::Resolve(Kind, 5, ECalTier::Ordinary, 0.f, 0.f, CalyxMachines::PackShare(Kind, 3));
+		TestTrue(TEXT("A pair is two ordinary machines"), CalyxMachines::PackShare(Kind, 1) == 1.f && CalyxMachines::PackShare(Kind, 2) == 1.f && CalyxMachines::PackShare(Kind, 8) == Alone.PackHealth);
 		TestTrue(TEXT("One of a pack has its share of the health, and the same bite"), FMath::Abs(double(Packed.SoloHp) / Alone.SoloHp - Alone.PackHealth) < 0.01
 			&& FMath::Abs(double(CalyxMachines::ScaleMaxHp(Packed, 4)) / CalyxMachines::ScaleMaxHp(Alone, 4) - Alone.PackHealth) < 0.01 && Packed.Primary.Damage == Alone.Primary.Damage);
 	}

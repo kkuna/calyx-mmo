@@ -308,7 +308,13 @@ namespace
 			ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
 		if (Machine)
 		{
-			Machine->Configure(Kind);
+			// This check walks through every move in order, so a part has to come off with one Tearblast. How long a fight
+			// lasts is measured by CalyxFightCheck.
+			constexpr float LightHealth = 200.f;
+			FCalMachineSetup Setup;
+			Setup.Kind = Kind;
+			Setup.HealthShare = LightHealth / CalyxMachines::Get(Kind).SoloHp;
+			Machine->Configure(Setup);
 			Machine->FinishSpawning(Xform);
 		}
 		return Machine;
