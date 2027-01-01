@@ -39,6 +39,15 @@ Use the [Fab editor tools](https://dev.epicgames.com/documentation/unreal-engine
 
 Keep source downloads, marketplace projects and account data out of Git. Record the listing, creator, license, acquisition date and modifications for any chosen assets. Review the [applicable terms](https://www.fab.com/eula) before sharing anything, including a source asset in a repository. Only the account holder can accept a license. Never charge a paid tier or substitute store credit for a free listing.
 
+### Art that is not in Git
+
+Every set below is free, and each contributor claims it on their own Fab account. The game plays without any of them. When you bring in a new set, add a row here in the same commit: the listings, where the downloads go, the script that imports them and what they are used for. Give the listing, creator, license, acquisition date and your changes in a section of its own further down.
+
+| Set | Listings to claim | Save the downloads to | Import with | Used for |
+| --- | --- | --- | --- | --- |
+| Workshop props | [Free Medieval Environment Props Collection](https://www.fab.com/listings/e1ca7a68-3914-4756-aa15-b7133167b45c) by Adman | `unreal/cache/fab-inspect/SourceArt/medievalassetpack.zip` | From `unreal`: `python.exe scripts/local_runtime.py workshop_props.py` | Crates, sacks, barrels and a lantern [west of the Reach](../unreal/design/west-reach.md) |
+| Reach ground, rocks, trees and village pieces | The first batch under [World and ground](#world-and-ground): Forest Floor, Uncut Grass, Forest Path, Pebble Ground, Mossy Forest Boulder, Nordic Forest Cliff Large, DZ Sample Trees and Medieval Village Megascans Sample | To be filled in when the trial lands | To be filled in when the trial lands | A trial that started on 1 January 2027. Not in the game yet |
+
 ### Workshop prop check
 
 On 1 January 2027 we acquired [Adman’s collection](https://www.fab.com/listings/e1ca7a68-3914-4756-aa15-b7133167b45c) under the [Fab Standard License](https://www.fab.com/eula). The local ArtInspect project holds five test props under `/Game/AdmanTest`. The [west of the Reach](../unreal/design/west-reach.md) uses local imports of those five pieces. Their source files and editable Unreal packages stay out of Git.

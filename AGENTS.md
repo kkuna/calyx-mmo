@@ -27,7 +27,8 @@ Several people and their agents work in this repository. Assume someone will pul
 - **Keep `main` building.** Push only what built. If you find `main` broken, say so at once.
 - **Update the record in the same change.** A change in behaviour updates the design note or numbered document that describes it, and `unreal/README.md` if the way to build, run or check changed. The integration owner keeps `docs/TODO.md` current; a delegate reports what to tick.
 - **Write decisions down.** A decision that lives only in a chat has not been made. Put it under "Decided" in `docs/TODO.md` with the date and who made it.
-- **Art kept out of Git needs a recorded way to get it.** Note the listing, license and import steps in `art/README.md`, and keep the game playable without it.
+- **Anything new gets written down.** A new asset, Fab listing, tool, plugin, script, setting or account that others will need is recorded in the same commit. The table in the [README](README.md#if-you-add-something-write-it-down) says where each kind goes.
+- **Art kept out of Git needs a recorded way to get it.** Add a row to the [local art list](art/README.md#art-that-is-not-in-git) with the listings, the download folder and the import script, and keep the game playable without it.
 
 ## Parallel execution
 - **Priorities:** Keep the current milestone in focus. Answer questions directly and collect suggestions for review at a natural checkpoint. Leave ideas marked “for later” on the backlog until their planned part. Route implementation to delegates and use the main thread to review their work, integrate it and verify the result in game.

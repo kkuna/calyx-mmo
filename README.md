@@ -6,6 +6,38 @@
 
 [Unreal project](unreal/Calyx/Calyx.uproject) · [Migration status](docs/08-unreal-migration.md) · [14-part plan](docs/04-master-build-plan.md) · [One world for 20 friends](docs/07-platform-and-hosting.md)
 
+## Working on Calyx
+
+Start with the [rules](AGENTS.md), the [to-do list](docs/TODO.md) for what is done and in progress, and the [Unreal setup](unreal/README.md) to build and run.
+
+### Art that is not in this repository
+
+Models and textures from Fab are licensed to the account that claimed them, so they stay out of Git. The game builds and plays without them and shows its own plainer stand-ins. To see the world as intended:
+
+1. Sign in to [Fab](https://www.fab.com) with your own Epic account. Add each listing in the [local art list](art/README.md#art-that-is-not-in-git) to your library on its free tier. Never pay for a tier.
+2. Download the files to the folder that list names.
+3. Run the import script that list names.
+
+Never commit the downloads or the imported assets. `unreal/cache` and `unreal/Calyx/Content/Hunt/LocalFab` are ignored for that reason.
+
+### If you add something, write it down
+
+Do it in the same commit as the change. The next person only knows what is written.
+
+| You added or changed | Record it in |
+| --- | --- |
+| A Fab listing or any other outside art, sound or tool | The [local art list](art/README.md#art-that-is-not-in-git): listing, creator, license, date, what you changed and how to import it |
+| A model made with Tripo or Blender | A note under [art](art/README.md) |
+| How something in the game behaves, or a balance number | Its design note under `unreal/design`, or the numbered document in `docs` |
+| A script, a check, or how to build and run | The [Unreal setup](unreal/README.md) |
+| A plugin, program or account others will need | The [Unreal setup](unreal/README.md), and here if the game will not build without it |
+| A decision | "Decided" in the [to-do list](docs/TODO.md), with the date and who made it |
+| Work started, finished or dropped | The [to-do list](docs/TODO.md) |
+
+### Background research
+
+The [early research](https://github.com/kkuna/mmorpg-research) on engines, networking, economies and hosting is a separate repository. Nothing here needs it to build or run.
+
 ## Three.js reference
 
 The previous browser build stays playable. It supplies the original landscape, character, social and combat reference for Unreal. The instructions below describe that browser version.
