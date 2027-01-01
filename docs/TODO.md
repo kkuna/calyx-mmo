@@ -34,6 +34,7 @@ Settled on 1 January 2027, all as recommended.
 - **Research lives in this repository:** the nine background documents move to `docs/research/background`, cleaned of claims about the old browser architecture. All documents are being aligned with the game as it is, for new contributors.
 - **Enemy roster:** all of it agreed by the owner. The Lantern Crane is in and added to the world bible. A beaten Raider drops their weapon and runs. Machines are shorter-tempered nearer the Crater and calm down after the finale.
 - **Bellow-Bull's level:** 6 while it is reached through the ring in the Reach, where it ends the Reach's story. It becomes 12, as the roster plans, when the Foundry moves to the end of the road in world stage 4. (Settled by Claude.)
+- **First fights:** the hunting-ground Scrap-Hound becomes level 1 and the first job's Fanear level 2, so a new Seeker does not start at reduced damage. Job markers skip machines two or more levels above the player. The Bellow-Bull comes under the level-gap rule. (Settled by Claude; they go in with the machine tuning.)
 - **Boar and deer:** kept, as the owner agreed. Harmless animals that run from players and machines, added with world stage 3.
 - **Main readme:** it is about the Unreal game now. The browser material, with the owner's pending edits, moved to [apps/README.md](../apps/README.md), as the owner agreed.
 - **Alpha Scrap-Hound:** lives in the wreck at the West Depot. A pack holds the Broken Overpass. The world plan said the overpass; the roster, the world bible and the placement table said the depot. (Settled by Claude.)
@@ -46,11 +47,11 @@ Settled on 1 January 2027, all as recommended.
 
 ## In progress
 
-Three helpers are working. Each line below is marked **(now)** further down.
+Two helpers are working. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. Bull valve commissions, choose-after-you-see retuning and the temper rule are done and committed. Save format 6
 2. **World stage 2:** done and committed
-5. **Enemies step A:** placing machines from a table, levels, the level-gap rule, groups, and filling the Reach
+5. **Enemies step A:** done and committed. 32 machines in 17 places in the Reach, levels 1 to 7, packs, herds and pairs, the level-gap rule and clean name plates
 6. **Fab search:** done. Megascans are free again; a shortlist for every region is in [art/README.md](../art/README.md#world-and-ground). The first batch is claimed and a trial in the Reach is under way
 8. **Combat pacing:** weapon pace, shared skill cooldown, bow draw and movement, following [the rules](12-combat-pacing.md)
 9. **Debug menu:** done and committed. F9 opens a panel for testing: set level, give gear, travel, spawn machines, change combat numbers live
@@ -120,7 +121,14 @@ Three helpers are working. Each line below is marked **(now)** further down.
 **Part 8 — Five weapon roles, threat and healing.** Passed local group checks.
 - [ ] **(now)** Combat pacing, following [the rules](12-combat-pacing.md): weapon pace with hold to repeat, one-second shared skill cooldown, bow draw and snap shots, slower movement while attacking or aiming, heavy hits break a draw
 - [ ] Weapon damage report worked out from the weapon file, against the share each weapon should have
-- [ ] Machine health and damage reset from the fight-length targets, once the new pace and the level rule are both in
+- [ ] Machine tuning, next build, once the combat pacing checks are in. Today a level 2 Scrap-Hound still has 220 health, which assumed the old weapon pace:
+  - [ ] Health and damage reset from the [fight-length targets](12-combat-pacing.md#how-long-a-fight-should-last)
+  - [ ] The first machines a new Seeker meets come down a level: the hunting-ground Scrap-Hound to 1 and the first job's Fanear to 2. At level 1 the gap rule otherwise cuts damage to 55% against that Fanear
+  - [ ] Job markers skip machines two or more levels above the player, so a marker never points at the Alpha
+  - [ ] The Bellow-Bull comes under the level-gap rule
+  - [ ] Drops take their item level from the machine's level. The level is passed to loot but not used yet
+  - [ ] Experience by tier (Alpha, Corrupted, Apex) is in the data but not connected
+  - [ ] The four-player hunt test is red, 11 of 13: the Scrap-Hound dies before its jaw breaks. Longer fights should cure it
 - [ ] Mixed-role balance in larger groups and on different PCs
 
 **Part 9 — Quests, bounties and relays.** First jobs, the journal, the map and one relay work.
@@ -185,11 +193,12 @@ Three helpers are working. Each line below is marked **(now)** further down.
   - [ ] Boar and deer: harmless animals that share the Reach and run from players and machines
 - [ ] World stage 4: Redrock (Sunk Street, tower, Raider Yard, Foundry at the end of the road)
 - [ ] Enemies, following the [roster plan](10-enemy-roster.md):
-  - [ ] **(now)** Step A: placement table, levels and tiers as data, sleep and distance, groups. Fill the Reach with herds, packs and pairs. No new art
-  - [ ] **(now)** Level-gap rule: glancing blows and harder hits against machines above you, level colour on the name plate
-  - [ ] **(now)** Clean name plates, at the owner's request: a machine's plate shows its level, its name and its health bar. The status words beside the name (DODGE, LUNGE, BROKEN, DOWN and the like) go. The wind-up bar and the small status chips stay, without words
+  - [x] Step A: placement table (`Config/Placements.json`), levels and tiers as data, sleep and distance, groups. The Reach holds 32 machines in 17 places: packs where one circles behind, herds that stampede, Fanear pairs that never pulse together, a level 6 Alpha south of West Depot and a level 7 pass guard. With 20 players the server still makes 59.9 updates a second
+  - [x] Level-gap rule: glancing blows and harder hits against machines above you, worked out for each player on the server, with the level coloured on the name plate
+  - [ ] Not yet judged by a person: how the fights feel, and the duller "Glancing" sound. Twenty players spread over the whole valley is untested; the test puts them all at one machine
+  - [x] Clean name plates, at the owner's request: level, name and health bar, with small coloured pips for states. The practice automaton's plate still carries its teaching words (DODGE / GUARD, EXPOSED, RESETTING)
   - [ ] Part rows for Nell for every machine. Commissions are in, and a new part is one row of data
-  - [ ] Step B: Alpha Scrap-Hound at the West Depot, and the pass guard at the Aqueduct Gate
+  - [ ] Step B: the Alpha Scrap-Hound and the pass guard stand in the Reach already, as ordinary machines with higher numbers. Step B gives the Alpha its own moves (the anchored shear, calling packmates) and builds the fight at the Aqueduct Gate
   - [ ] Step C: projectiles and call for help, Shatter-Raiders, Lantern Crane, ordinary Bellow-Bulls
   - [ ] Step D: Veil Lynx
 - [ ] Valley event schedule
@@ -278,7 +287,7 @@ From a checklist of rendering terms the owner shared on 1 January 2027. Most of 
 - [x] Commit this round locally
 - [x] New playable build, verified: loot, gear screen, new Sunreach and the lag fix together
 - [x] Debug menu on F9 for testing. Character (level, experience, shards, gear, no damage, no cooldowns, damage multiplier), world (travel to 21 places, fast movement), machines (spawn by kind, level and rank; freeze, reset, remove; show state), live combat numbers, jobs and town, and readouts. Works only where the server was started with `-CalyxDebug`, which the three play launchers pass; saved changes are written to the audit log; "DEBUG" shows while a toggle is on
-  - [ ] **(now)** Level-gap rows: the two rows for damage across a level gap are greyed out until the server can override the gap table
+  - [x] Level-gap rows: the debug menu can change the level gap while you play
   - [ ] Try F9 in the next packaged build. The Shipping code compiles; the menu has not been opened in a packaged game
   - [ ] No time-of-day row: the game has one fixed sun
   - [ ] Never start a server with `-CalyxDebug` if friends reach it through a tunnel program on the host; they would count as local players. Use no flag for a hosted server
