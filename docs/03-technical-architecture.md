@@ -40,7 +40,7 @@ flowchart LR
 
 ## 2. Monorepo Workspace Layout (`game/`)
 
-The repository uses npm workspaces. Part 1 shares a deterministic terrain mesh and collision map between the Vite client and a Node traversal check. Both run the same Rapier controller at 60 Hz. The client interpolates between fixed steps and publishes HUD updates at 20 Hz. [Run and test the current build](../README.md).
+The repository uses npm workspaces. Part 1 shares a deterministic terrain mesh, collision map, and 60 Hz Rapier controller across the Vite client, server, and Node traversal check. Part 2 adds the pure TypeScript [multiplayer protocol](../packages/shared/src/protocol.ts), lazy-loaded client [session networking](../apps/client/src/net/session.ts) and [remote guests](../apps/client/src/entities/Guests.ts), and the localhost Colyseus 0.16 [world room](../apps/server/src/rooms/WorldRoom.ts). The client renders interpolated poses between 60 Hz fixed steps and publishes HUD updates at 20 Hz. [Run and test the current build](../README.md).
 
 The tree below shows the target layout as the later parts add shared content, networking and persistence.
 
@@ -120,6 +120,14 @@ game/
   - **Lane A (Periodic Dirty Checkpoints — every 30s + clean disconnect):** Character `(x, y, z)`, HP/stamina, XP, quest progress.
   - **Lane B (Immediate SQLite `BEGIN IMMEDIATE` ACID Transactions):** Loot pickup, P2P trade, Guild Vault deposit/withdraw, Relic-Forging craft, Town Upgrade turn-in, Relay Tower unlock. Every unique gear/coil item has a stable UUID (`item_uid`) logged in `audit_log`.
 
+### Part 2 localhost world room
+
+The current Part 2 implementation runs [the localhost server](../apps/server/src/server.ts) on `127.0.0.1` (`PORT`, default `2567`) using `@colyseus/ws-transport` and registers the `world` room type (`WorldRoom`) capped at 20 guests per room across spaced overlook spawn slots. Opening the plain client URL keeps the build in offline solo mode and skips loading multiplayer chunks. Opting in with `?guest=Name` (and optional `&party=Name`) connects to `VITE_WORLD_URL` (default `ws://127.0.0.1:2567`) for desktop keyboard and mouse play, with no combat, accounts, or SQLite persistence yet.
+
+- **Rates and movement authority** · The client predicts locally at 60 Hz and sends batches of 3 input frames per world tick. `WorldRoom` simulates and patches `@colyseus/schema` state at 20 Hz (50 ms ticks), validates finite movement axes, contiguous sequence numbers, and bounded queues (up to 12 frames per batch and 30 queued frames), consumes up to 3 frames per tick, and sends private `self` checkpoints each tick. After 4 empty ticks, idle guests settle gently to rest. On material drift, the client restores the checkpoint and replays unacknowledged frames, smoothing minor offsets and snapping on resets, rejoins, or displacements past 2.5 m. Remote peers interpolate 100 ms behind received snapshots and clamp at the latest state. Development and test builds accept `&lag=ms` (capped at 2000 ms RTT, split evenly across inbound and outbound gameplay traffic).
+- **Session identity, reconnect, and chat** · Each tab gets an opaque server `sessionId` separate from its display name. Guest and party names allow 1 to 20 plain single-line characters, with numeric suffixes assigned to duplicate guest names. Brief drops mark the guest away and hold their identity, pose, and outfit for 12 seconds (`allowReconnection`) while the client retries its reconnection token before offering manual reconnect. Chat accepts plain single-line messages up to 200 characters, rate-limited to 5 messages per 4 seconds and capped at 60 HUD lines. `/say` broadcasts to all online guests, `/party` scopes delivery to online guests with a matching non-empty case-insensitive party tag, and per-player chat mute lives in memory for the current tab keyed by session ID.
+- **Loom outfits and reset** · Confirmed loom choices send a `wear` message that the server validates against workshop terrace proximity before replicating cosmetic crown and spool guard flags across guests. Sending `reset` returns the guest to their spawn slot with default outfit and increments the input epoch. Trail beacons, Reedbinder reactions, and browser preferences remain local per tab, and remote guests emit no audio.
+
 ---
 
 ## 5. SQLite (WAL) + Drizzle Database Schema (Core Tables)
@@ -156,7 +164,7 @@ Start with the [art notes](../art/README.md). The existing Seeker rig, workshop 
 
 ### Rendering equipment
 
-The [slot rules](02-gameplay-systems.md#equipment-on-the-character) guide the Part 6 equipment system. The [Part 1 fitting](../apps/client/src/engine/fitting.ts) keeps the worn and preview choices separate. The crown and guards bind to the Seeker's existing joints. A cancelled preview restores the previous pieces, a confirmed one lasts for this run, and neither changes the collider or stats.
+The [slot rules](02-gameplay-systems.md#equipment-on-the-character) guide the Part 6 equipment system. The [Part 1 fitting](../apps/client/src/engine/fitting.ts) keeps worn and preview choices separate, binding the reed crown and spool guards to the Seeker's existing joints. A cancelled preview restores the previous pieces, a confirmed one lasts for the current run, and in Part 2 guest sessions the server checks loom proximity before replicating those cosmetic flags to other tabs without changing colliders or stats.
 
 1. **Define each piece.** A wearable item template references a visual ID. The client catalog maps that ID to a slot, geometry, material and dye masks, covered body regions, attachment joints and simpler distant models. Validate every wearable against its slot and supported body builds at content build time.
 2. **Dress one skeleton.** Bind fitted garments to the existing skeleton and attach hard plates, weapons and accessories to named joints. Swap only affected parts. Hide covered pieces of the base outfit, choose a hair variant compatible with the headgear, and fit the cloak behind the weapon harness. Recompute coverage on removal. Animation, colliders and movement stay unchanged.
@@ -170,7 +178,7 @@ The [slot rules](02-gameplay-systems.md#equipment-on-the-character) guide the Pa
 
 - **Auth:**
   - **Production:** Discord OAuth2 (`identify` scope) checked against a simple `ALLOWLIST_DISCORD_IDS` env list (or Discord server role). Zero passwords to manage or reset.
-  - **Local Dev:** One-click `?guest=Alice` / `?guest=Bob` login mode when `NODE_ENV=development` so you can open 4 browser tabs side by side in 2 seconds.
+  - **Local Dev** · Opt-in `?guest=Alice` and optional `&party=Reach` guest URLs (or the HUD **Join friends** dialog) connect to the localhost `127.0.0.1:2567` world server in Part 2, while the plain URL remains offline solo.
 - **Hosting:**
   - **1× Hetzner Cloud CX22** (~€4.35/mo: 2 vCPU, 4 GB RAM, 40 GB NVMe, 20 TB traffic) — or **Oracle Cloud Always Free ARM** ($0/mo).
   - **Caddy** handles automatic Let's Encrypt HTTPS/WSS and serves the static Vite client from disk.

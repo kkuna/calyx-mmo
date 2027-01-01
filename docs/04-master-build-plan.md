@@ -4,7 +4,7 @@
 >
 > **Craft Standard:** Bake the lighting, game-feel, UX, audio, and performance rules from [05-craft-visuals-and-game-feel.md](./05-craft-visuals-and-game-feel.md) directly into each part as we build it — never treat "game feel" or "frame pacing" as an afterthought.
 >
-> **Playable now** · [Part 1, the Emerald Reach](../README.md) runs locally in a desktop browser. Part 2 introduces a shared world and chat. The remaining parts are planned work. Each feature gets its first usable interface alongside its underlying system, then a second pass in Part 7.
+> **Current status** · [The Emerald Reach and local multiplayer](../README.md) passed the desktop browser checks for Parts 1 and 2. Combat begins in Part 3. Accounts and saved gear follow in Part 6, optional fullscreen in Part 7, and quests in Part 9. Each feature gets its first usable interface alongside its underlying system, then a second pass in Part 7.
 
 ---
 
@@ -20,6 +20,7 @@ flowchart LR
 ## Phase 1 — Core Foundation & Movement Feel (Parts 1–3)
 
 ### Part 1 — The Emerald Reach, Seeker and third-person camera
+- **Status** · Complete.
 - Walk, sprint and dodge through a sunlit clearing with a responsive shoulder camera. Use the [five reference views](01-vision-world-and-zones.md#5-visual-direction) to judge the result from normal play distance.
 - **Deliverables:**
   - Root workspace setup (`packages/shared`, `apps/client`, `apps/server`) + Vite + TypeScript + Tailwind.
@@ -34,13 +35,15 @@ flowchart LR
 - **Verification** · The [run guide](../README.md#verify-the-build) covers both browsers, the headless walk and sprint routes, full camera orbits near obstacles, and a repeatable frame-time test. Record the browser, GPU, resolution and graphics preset with each performance result.
 
 ### Part 2 — Colyseus 0.16 Multiplayer Sync, Prediction, Interpolation & Chat
-- **Goal:** Multiple browser tabs see and interact with each other cleanly in real time.
-- **Deliverables:**
-  - Colyseus 0.16 `WorldRoom` running a fixed **20 Hz** authoritative simulation loop with server-side Rapier3D movement validation.
-  - Client-side movement prediction + server reconciliation for the local player; 80–100 ms snapshot interpolation for remote players.
-  - Floating overhead nameplates, dev multi-tab guest login (`?guest=Name`), and a working React/Tailwind translucent chat box (`/say`, `/party`).
-  - Separate the server's player identity from the displayed name. Show connecting, reconnecting, and disconnected states. Rejoin a session without leaving a second character in the world. Include a player list and mute controls.
-- **Playable Exit Gate:** Open 3 browser tabs simultaneously, sprint/dodge around each other with zero rubber-banding (even with simulated 100 ms latency), and exchange live chat messages.
+- **Status** · Passed in Chrome and Firefox. The plain URL opens the offline solo clearing. Guests share a local world.
+- **Goal** · Multiple desktop browser tabs see and interact with each other cleanly in real time.
+- **Deliverables**
+  - Localhost Colyseus 0.16 `WorldRoom` (`127.0.0.1`, default port `2567` via `PORT`, up to 20 guests) running a fixed **20 Hz** authoritative simulation and schema patch loop with server-side Rapier3D movement validation consuming up to 3 `60 Hz` input frames per tick.
+  - Client-side 60 Hz movement prediction with server reconciliation and replay on material drift, 100 ms snapshot interpolation for remote Seekers, and dev/test `&lag=100` simulated round-trip latency.
+  - Floating overhead DOM nameplates (hidden with `H`, offscreen, or behind the camera), deterministic cloth tints, server-checked cosmetic loom outfits (reed crown and spool guards), opt-in guest URLs (`?guest=Name` and optional `&party=Name`, or **Join friends** from solo), and a translucent React/Tailwind chat box (`/say` room-wide and `/party` scoped by matching case-insensitive tag).
+  - Opaque server session IDs separate from displayed names (with numeric suffixes for duplicates), connecting/online/reconnecting/disconnected status with a 12-second reconnection window to rejoin without duplicate characters, a **Players** roster with session-local mute controls, and server-backed **Reset Trail**.
+- **Playable Exit Gate** · Open 3 desktop browser tabs simultaneously, sprint and dodge around each other smoothly under simulated 100 ms latency, exchange `/say` and `/party` messages, and reconnect without duplicates.
+- **Verification** · Three guest sessions passed the movement, chat, mute and reconnect checks in each desktop browser with 100 ms simulated round-trip latency. A separate local load check sustained 20 server updates per second with 20 simulated guests and no input queue resets. See the [run guide](../README.md#verify-the-build).
 
 ### Part 3 — Core Combat Engine: Weapon Swap, Melee Arcs, Bow Aim & Dodge i-Frames
 - **Goal:** Make pressing buttons feel *genuinely great* (the 3-second Micro Loop!).
