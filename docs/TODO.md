@@ -31,10 +31,11 @@ Settled on 1 January 2027, all as recommended.
 
 ## In progress
 
-One helper is still working. Each line below is marked **(now)** further down.
+Two helpers are working. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. A second helper is on Bull valve commissions, better retuning and the temper rule
 2. **World stage 2:** done and committed
+5. **Enemies step A:** placing machines from a table, levels, groups, and filling the Reach
 3. **Gear looks:** done and committed for all five weapons, the helm and the pauldrons
 4. **Screens and small fixes:** done and committed
 
@@ -148,7 +149,8 @@ One helper is still working. Each line below is marked **(now)** further down.
 - [ ] World stage 3: the Reach (dish, overpass, lake, hill, Sower Fields, Aqueduct Gate)
 - [ ] World stage 4: Redrock (Sunk Street, tower, Raider Yard, Foundry at the end of the road)
 - [ ] Enemies, following the [roster plan](10-enemy-roster.md):
-  - [ ] Step A: placement table, levels and tiers as data, sleep and distance, groups. Fill the Reach with herds, packs and pairs. Part rows for Nell. No new art
+  - [ ] **(now)** Step A: placement table, levels and tiers as data, sleep and distance, groups. Fill the Reach with herds, packs and pairs. No new art
+  - [ ] Part rows for Nell for every machine, once commissions are in
   - [ ] Step B: Alpha Scrap-Hound at the West Depot, and the pass guard at the Aqueduct Gate
   - [ ] Step C: projectiles and call for help, Shatter-Raiders, Lantern Crane, ordinary Bellow-Bulls
   - [ ] Step D: Veil Lynx
