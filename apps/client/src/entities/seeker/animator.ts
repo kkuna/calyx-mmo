@@ -1,13 +1,16 @@
 import * as THREE from 'three';
 import type { Footfall, SeekerPose } from '../Seeker';
 import { clamp, mix, smooth } from './geometry';
-import { ANKLE, B, BONE_COUNT, HIP_JOINT_Y, HIP_X, HIP_Y, SHIN, SOFT_BONES, THIGH } from './skeleton';
+import { B, BONE_COUNT, HIP_JOINT_Y, HIP_X, HIP_Y, SHIN, SOFT_BONES, THIGH } from './skeleton';
+import { Feet } from './motion/feet';
+import type { Foot, Ground } from './motion/feet';
+import { G, Gait } from './motion/gait';
 
 /**
- * Procedural animator. Every state writes Euler channels (x = pitch, y = twist, z = roll) for all
- * bones; channels are blended, legs are solved with two-bone IK against stride-matched foot paths
- * (so planted feet do not skate), then the roll layer is composed on top and floor-resolved from
- * real mesh extremes.
+ * Animator. Walking and running replay measured human motion (see `motion/`), blended by speed; the
+ * other states are keyed. Every state writes Euler channels (x = pitch, y = twist, z = roll) for all
+ * bones; channels are blended, legs are solved with two-bone IK onto feet that hold their prints in
+ * the world, then the roll layer is composed on top and floor-resolved from real mesh extremes.
  *
  * Sign conventions (character faces -Z, right = +X):
  *   +x swings a hanging limb forward / tips an upright one backward; knees flex negative.
@@ -16,6 +19,7 @@ import { ANKLE, B, BONE_COUNT, HIP_JOINT_Y, HIP_X, HIP_Y, SHIN, SOFT_BONES, THIG
 
 const TAU = Math.PI * 2;
 const D = Math.PI / 180;
+const RIGHT = new THREE.Vector3(1, 0, 0);
 
 const damp = (rate: number, dt: number): number => 1 - Math.exp(-rate * dt);
 const wrap = (a: number): number => a - TAU * Math.round(a / TAU);
@@ -30,9 +34,6 @@ function spring(s: Float64Array, target: number, stiffness: number, damping: num
   }
   return s[0]!;
 }
-
-/** How far the ankle travels forward when the heel lifts `degrees` about a planted ball of the foot. */
-const heelOff = (degrees: number): number => 0.125 * (1 - Math.cos(degrees * D)) + (ANKLE - 0.022) * Math.sin(degrees * D);
 
 type Channels = Float64Array;
 const channels = (): Channels => new Float64Array(BONE_COUNT * 3);
@@ -104,7 +105,22 @@ export class SeekerAnimator {
   footfall: Footfall = 0;
 
   private readonly c = channels();
-  private readonly foot = new Float64Array(5); // along, height, pitch, toe, heel-off shift
+  private readonly gait = new Gait();
+  /** Trunk and arms settle into a new gait over a stride or so; only the feet change with the speed itself. */
+  private readonly carriage = new Gait();
+  private pace = 0;
+  /** Trunk channels for this frame, already weighted against standing. */
+  private readonly motion = new Float64Array(G.chestRoll + 1);
+  private running = 0;
+  /** Hips lowered so that both feet can reach, on slopes and long steps. */
+  private drop = 0;
+  private readonly feet = new Feet();
+  private readonly ground: Ground = { x: 0, y: 0, z: 0, yaw: 0, dirX: 0, dirZ: -1, slopeX: 0, slopeZ: 0 };
+  /** Feet need placing afresh: after a teleport, a landing or a roll. */
+  private unseated = true;
+  private readonly lean = new Float64Array(2);
+  private readonly shift = new Float64Array(2);
+  private readonly shiftZ = new Float64Array(2);
   private phase = 0;
   private started = false;
   private px = 0;
@@ -123,7 +139,6 @@ export class SeekerAnimator {
   private airSpeed = 0;
   private lastFall = 0;
   private lead = 1;
-  private pivot = 0;
   private rollAngle = 0;
   private rolling = false;
   private rollEntry = 0;
@@ -147,6 +162,8 @@ export class SeekerAnimator {
   private readonly qHips = new THREE.Quaternion();
   private readonly qRoll = new THREE.Quaternion();
   private readonly qInv = new THREE.Quaternion();
+  private readonly qLeg = new THREE.Quaternion();
+  private readonly qFoot = new THREE.Quaternion();
   private readonly euler = new THREE.Euler(0, 0, 0, 'ZXY');
   private readonly v = new THREE.Vector3();
   private readonly axis = new THREE.Vector3();
@@ -165,72 +182,83 @@ export class SeekerAnimator {
 
     const speed = this.speed;
     const move = this.move;
-    const run = smooth(5.2, 7.6, speed);
-    const jog = smooth(1.6, 4, speed);
+    const run = smooth(5.2, 7.6, this.pace);
     const t = this.time;
 
     /* ---- stride ---- */
-    const cycle = 0.95 + 0.37 * speed; // metres travelled per full gait cycle
-    const stride = Math.min(0.55 + 0.035 * speed, 0.77);
-    const duty = clamp(stride / cycle, 0.18, 0.62);
+    const gait = this.gait, feet = this.feet, g = this.ground;
+    gait.choose(speed);
+    const r = this.running;
+    this.carriage.choose(this.pace, r * r * (3 - 2 * r));
+    const jog = this.carriage.running;
+    g.x = pose.x; g.y = pose.y; g.z = pose.z; g.yaw = pose.yaw;
+    const length = Math.sqrt(this.dirX * this.dirX + this.dirZ * this.dirZ) || 1;
+    g.dirX = this.dirX / length; g.dirZ = this.dirZ / length;
+    const s = Math.sin(pose.yaw), k = Math.cos(pose.yaw);
+    g.slopeX = this.slopeX * k - this.slopeZ * s; g.slopeZ = this.slopeX * s + this.slopeZ * k;
+    const walking = pose.speed > (feet.walking ? 0.3 : 0.45);
+    if (walking && !feet.walking && !this.unseated) this.phase = feet.start(g, gait);
     const before = this.phase;
-    const after = before + (Math.max(speed, this.pivot * 1.3) / cycle) * dt;
+    const after = before + (walking ? (speed / gait.cycle) * dt : 0);
     this.phase = after % 1;
     this.footfall = this.contact(pose, before, after);
+    if (this.unseated) feet.seat(g, gait, this.phase, walking);
+    else if (!walking && feet.walking) feet.stop(g);
+    this.unseated = false;
+    feet.update(g, gait, this.phase, dt);
     const ph = this.phase * TAU;
     const swing = Math.cos(ph); // +1: left foot forward
 
     /* ---- pelvis ---- */
-    const forward = -this.dirZ; // 1 forward, -1 backpedal
-    const side = this.dirX;
-    const bobPhase = Math.cos(2 * (ph - duty * Math.PI));
+    const forward = -g.dirZ; // 1 forward, -1 backpedal
+    const side = g.dirX;
     const breathe = Math.sin(t * 1.75);
+    const idle = 1 - move;
+    const motion = this.motion;
+    for (let channel = 0; channel < motion.length; channel++) motion[channel] = this.carriage.body(channel, this.phase) * move * (1 - this.tuck);
     // At rest the weight stays over the right leg and only drifts.
-    const shiftW = (0.85 + 0.35 * Math.sin(t * 0.43)) * (1 - move);
-    const drop = mix(0.016 + 0.004 * breathe, mix(0.03, mix(0.05, 0.078, run), jog), move);
-    const bob = move * mix(0.012, mix(-0.026, -0.036, run), jog) * bobPhase;
+    const shiftW = (0.85 + 0.35 * Math.sin(t * 0.43)) * idle;
     const compress = clamp(spring(this.crouch, 0, 210, 21, dt), -0.05, 0.34);
-    const hipY = HIP_Y - drop + bob - compress - 0.04 * Math.abs(this.bank) * move;
-    const lean = move * forward * mix(3, mix(8, 17, run), jog) + clamp(this.accel * 1.05, -13, 13);
-    const hipX = 0.024 * shiftW + move * 0.012 * -Math.cos(ph - duty * Math.PI);
-    const hipPitch = -(lean * 0.42 + compress * 60);
-    const hipTwist = -swing * move * mix(6, 9, run) - 5 * (1 - move);
-    const hipRoll = (this.bank * 11 - side * move * 5) + move * 3.2 * Math.cos(ph - duty * Math.PI) + 2.7 * shiftW;
+    // Effort and hills tip the whole body; the spring lets it arrive late and settle.
+    const climb = clamp(-(g.slopeX * g.dirX + g.slopeZ * g.dirZ) * -24, -7, 12) * move;
+    const effort = spring(this.lean, clamp(this.accel * 1.05, -12, 12) + climb, 190, 20, dt);
+    const lean = -motion[G.chestPitch]! * forward + effort;
+    // A body that has just stopped is still over its last prints, and follows the feet in.
+    const midX = clamp((feet.left.x + feet.right.x) / 2 + 0.013, -0.12, 0.12) * idle, midZ = clamp((feet.left.z + feet.right.z) / 2 + 0.022, -0.16, 0.16) * idle;
+    const hipX = 0.024 * shiftW + motion[G.x]! + spring(this.shift, midX * 0.6, 120, 20, dt);
+    const hipZ = (motion[G.z]! + 0.0012 * climb) * forward + spring(this.shiftZ, midZ * 0.6, 120, 20, dt);
+    let hipY = HIP_Y - mix(0.016 + 0.004 * breathe, 0, move) + motion[G.y]! - 0.006 * (1 - jog) * move - compress - 0.03 * Math.abs(this.bank) * move;
+    const hipPitch = motion[G.pelvisPitch]! - lean * 0.36 - compress * 60;
+    const hipTwist = motion[G.pelvisTwist]! * forward - 5 * idle;
+    const hipRoll = this.bank * 11 - side * move * 5 + motion[G.pelvisRoll]! + 2.7 * shiftW;
 
     /* ---- upper body ---- */
-    set(c, B.spine, -lean * 0.3 - compress * 38 + 0.7 * breathe * (1 - move), swing * move * 5, -hipRoll * 0.4 + this.bank * 3);
-    set(c, B.chest, -lean * 0.28 - compress * 30 + 1.3 * breathe * (1 - move), swing * move * mix(9, 15, run) + 4 * (1 - move), -hipRoll * 0.45 + this.bank * 5);
+    // Measured chest against pelvis, shared out along the back; the shoulder girdle takes the last of the twist.
+    const chestTwist = motion[G.chestTwist]! * forward + idle, twist = chestTwist - hipTwist, roll = motion[G.chestRoll]! - motion[G.pelvisRoll]!;
+    const girdle = motion[G.chestTwist]! * 0.25 * forward;
+    set(c, B.spine, -lean * 0.3 - motion[G.pelvisPitch]! * 0.5 - compress * 38 + 0.7 * breathe * idle, twist * 0.42 - girdle * 0.4, roll * 0.5 - (this.bank * 11 - side * move * 5 + 2.7 * shiftW) * 0.4 + this.bank * 3);
+    set(c, B.chest, -lean * 0.34 - motion[G.pelvisPitch]! * 0.5 - compress * 30 + 1.3 * breathe * idle, twist * 0.58 - girdle * 0.6, roll * 0.5 - (this.bank * 11 - side * move * 5 + 2.7 * shiftW) * 0.45 + this.bank * 5);
     // Head stays level and looks into turns; at rest it idly scans the treeline.
-    const scan = (Math.sin(t * 0.31) + Math.sin(t * 0.83 + 1.3) * 0.5) * (1 - move);
-    const headLevel = lean * 0.72 + compress * 95;
+    const scan = (Math.sin(t * 0.31) + Math.sin(t * 0.83 + 1.3) * 0.5) * idle;
+    const headLevel = lean * 0.84 + compress * 95;
     const look = clamp(this.turn * 5.5, -24, 24);
-    set(c, B.neck, headLevel * 0.45, -swing * move * 4 + look * 0.4 + scan * 6, 0);
-    set(c, B.head, headLevel * 0.5 + 1.2 * Math.sin(t * 0.57) * (1 - move), -swing * move * 6 + look * 0.6 + scan * 9, this.bank * -5 + scan * 1.5);
+    const face = chestTwist * 0.85 - girdle;
+    set(c, B.neck, headLevel * 0.45, -face * 0.45 + look * 0.4 + scan * 6, -motion[G.chestRoll]! * 0.4);
+    set(c, B.head, headLevel * 0.5 + 1.2 * Math.sin(t * 0.57) * idle, -face * 0.55 + look * 0.6 + scan * 9, this.bank * -5 + scan * 1.5 - motion[G.chestRoll]! * 0.4);
 
-    /* ---- arms: counter-swing, elbows whip slightly late ---- */
-    const amp = mix(20, mix(31, 54, run), jog);
-    const late = Math.cos(ph - 0.45);
-    const bend = mix(20, mix(66, 92, run), jog);
-    const outward = mix(9, mix(13, 15, run), jog);
-    const idleArm = 1 - move;
-    // Backswing is held short on both sides: rope and drape hang behind the left arm, the quiver behind the right.
-    const armL = -swing * amp * (swing > 0 ? 0.5 : 0.92) + mix(0, 3, jog);
-    const armR = swing * amp * (swing < 0 ? 0.66 : 0.95) + mix(0, 1, jog);
-    set(c, B.clavL, 0, -swing * move * 5, -1.2 * breathe * idleArm - move * run * 3);
-    set(c, B.clavR, 0, -swing * move * 5, 1.2 * breathe * idleArm + move * run * 3);
-    set(c, B.armL, mix(REST[0], armL, move), mix(REST[1], -20 - 12 * run, move), mix(REST[2], -outward - 6 * Math.max(0, swing), move) - compress * 60);
-    set(c, B.armR, mix(1 - 1.2 * breathe, armR, move), mix(19, 20 + 12 * run, move), mix(9, outward + 7 * Math.max(0, -swing), move) + compress * 60);
-    set(c, B.foreL, mix(REST[3], bend - late * bend * 0.24, move) + compress * 90 * move, mix(REST[4], 0, move));
-    set(c, B.foreR, mix(24 - 2 * breathe, bend + late * bend * 0.24, move) + compress * 90);
-    set(c, B.handL, mix(REST[5], 10, move), 0, mix(REST[6], 4, move));
-    set(c, B.handR, mix(6, 10, move), 0, mix(0, -4, move));
+    /* ---- arms ---- */
+    this.arm(-1, this.phase, girdle, compress, breathe, run, jog);
+    this.arm(1, (this.phase + 0.5) % 1, girdle, compress, breathe, run, jog);
 
     /* ---- legs ---- */
     this.euler.set(hipPitch * D, hipTwist * D, hipRoll * D, 'ZXY');
     this.qHips.setFromEuler(this.euler);
     this.qInv.copy(this.qHips).invert();
-    this.leg(-1, this.phase, duty, stride, hipX, hipY, hipPitch, hipTwist, run, jog);
-    this.leg(1, (this.phase + 0.5) % 1, duty, stride, hipX, hipY, hipPitch, hipTwist, run, jog);
+    const short = Math.max(this.stretch(feet.left, hipX, hipY, hipZ, dt), this.stretch(feet.right, hipX, hipY, hipZ, dt)) * (1 - this.air);
+    this.drop += (short - this.drop) * damp(20, dt);
+    hipY -= this.drop;
+    this.leg(feet.left, hipX, hipY, hipZ, hipTwist);
+    this.leg(feet.right, hipX, hipY, hipZ, hipTwist);
 
     /* ---- airborne ---- */
     if (this.air > 0.001) {
@@ -247,9 +275,6 @@ export class SeekerAnimator {
         }
       }
     }
-
-    // The draped arm never swings far enough back to throw the cloth over the bow.
-    c[B.armL * 3] = Math.max(c[B.armL * 3]!, mix(REST[0], -15, move) * D);
 
     /* ---- springy kit ---- */
     const jolt = clamp((hipY - this.hipY) / Math.max(dt, 1e-3), -4, 4);
@@ -297,7 +322,7 @@ export class SeekerAnimator {
       this.bones[b]!.quaternion.setFromEuler(this.euler);
     }
     const hips = this.bones[B.hips]!;
-    hips.position.set(hipX, hipY, 0);
+    hips.position.set(hipX, hipY, hipZ);
     if (this.rollAngle !== 0 || tuck > 0) {
       // Over the right shoulder rather than straight over the neck.
       const w = Math.sin(clamp(-this.rollAngle / TAU, 0, 1) * Math.PI);
@@ -342,8 +367,11 @@ export class SeekerAnimator {
     const step = Math.sqrt(dx * dx + dz * dz);
     this.teleported = !this.started || step > Math.max(2.5, 30 * dt) || Math.abs(dy) > Math.max(3, 60 * dt);
     if (this.teleported) {
+      this.unseated = true;
       this.pyaw = pose.yaw;
       this.speed = pose.speed;
+      this.pace = pose.speed;
+      this.running = pose.speed > 2.2 ? 1 : 0;
       this.lastSpeed = pose.speed;
       this.slopeX = this.slopeZ = 0;
       this.started = true;
@@ -373,9 +401,10 @@ export class SeekerAnimator {
     if (dt <= 0) return;
 
     this.bank += (clamp(this.turn * this.speed * 0.045, -1, 1) - this.bank) * damp(9, dt);
-    const spin = smooth(1.2, 4, Math.abs(this.turn)) * (1 - smooth(0.3, 1.2, this.speed));
-    this.pivot += (spin - this.pivot) * damp(12, dt);
-    this.move += (smooth(0.15, 1.3, this.speed) - this.move) * damp(14, dt);
+    const going = smooth(0.15, 1.3, this.speed);
+    this.pace += (this.speed - this.pace) * damp(8, dt);
+    this.running = clamp(this.running + (this.speed > 2.2 ? dt : -dt) / 0.32, 0, 1);
+    this.move += (going - this.move) * damp(going > this.move ? 14 : 9, dt);
 
     /* air / landing */
     if (!pose.grounded) {
@@ -391,6 +420,7 @@ export class SeekerAnimator {
         // Meet the ground mid-stride instead of restarting the gait.
         this.phase = this.lead > 0 ? 0.02 : 0.52;
       }
+      if (this.airTime > 0) this.unseated = true;
       this.airTime = 0;
       this.airSpeed += (0 - this.airSpeed) * damp(12, dt);
       this.lastFall = 0;
@@ -407,7 +437,8 @@ export class SeekerAnimator {
       this.rollAngle = -TAU * smooth(0.03, 0.9, r * 0.98 + 0.01);
       tuck = smooth(0.06, 0.26, r) * (1 - smooth(0.7, 0.97, r));
       dive = smooth(0, 0.1, r) * (1 - smooth(0.12, 0.3, r));
-      this.phase = 0.04;
+      // Once tucked the legs are free: come out of the roll on the left foot.
+      if (this.tuck > 0.6) { this.phase = 0.04; this.unseated = true; }
       this.tuck += (tuck - this.tuck) * damp(45, dt);
       this.rollEntry += (dive - this.rollEntry) * damp(45, dt);
     } else {
@@ -447,89 +478,66 @@ export class SeekerAnimator {
     return b;
   }
 
-  /** Foot path over one gait cycle; `p` = 0 at touchdown. Writes along / height / pitch / toe / heel-off shift. */
-  private footPath(p: number, duty: number, stride: number, run: number, jog: number): void {
-    const f = this.foot;
-    const trail = stride * mix(0.02, 0.085, run); // sprinting pushes further behind the hips
-    if (p < duty) {
-      const s = p / duty;
-      const peel = smooth(0.5, 1, s);
-      f[0] = stride * (0.5 - s) - trail;
-      f[1] = 0;
-      f[2] = mix(mix(15, 5, jog), 0, smooth(0, 0.22, s)) - 38 * peel;
-      f[3] = 30 * peel;
-      f[4] = heelOff(38 * peel);
-      return;
-    }
-    const q = (p - duty) / (1 - duty);
-    const q2 = q * q, q3 = q2 * q;
-    const a = -stride / 2 - trail, b = stride / 2 - trail;
-    // Leaves and meets the ground moving backwards, like a real foot.
-    const m = -stride * Math.min((1 - duty) / duty, 1.25);
-    f[0] = (2 * q3 - 3 * q2 + 1) * a + (q3 - 2 * q2 + q) * m + (-2 * q3 + 3 * q2) * b + (q3 - q2) * m;
-    const lift = mix(0.055, mix(0.13, 0.25, run), jog);
-    f[1] = lift * Math.pow(Math.sin(Math.PI * Math.pow(q, 0.78)), 1.35);
-    f[2] = mix(-38, mix(15, 5, jog), smooth(0.1, 0.9, q)) - (16 * jog + 26 * run) * Math.sin(Math.PI * Math.pow(q, 0.7));
-    f[3] = 30 * (1 - smooth(0, 0.3, q));
-    f[4] = heelOff(38) * (1 - smooth(0, 0.4, q));
+  /** One arm from the measured swing, in the chest's frame. `p` is the stride phase of the foot on the same side. */
+  private arm(side: 1 | -1, p: number, girdle: number, compress: number, breathe: number, run: number, jog: number): void {
+    const c = this.c, gait = this.carriage, move = this.move, left = side < 0;
+    const clav = left ? B.clavL : B.clavR, arm = clav + 1, fore = clav + 2, hand = clav + 3;
+    let x = gait.body(G.armX, p);
+    // The drape over the left shoulder only covers so much swing at a sprint.
+    if (left) x = -18 + (x + 18) * (1 - 0.32 * run);
+    const y = gait.body(G.armY, p), z = gait.body(G.armZ, p), bend = gait.body(G.fore, p);
+    // Armour is thicker than the actor: the elbow rides a little wider, most of all where it passes the ribs.
+    const out = mix(8, 9 + 3 * run, jog) - Math.min(0, z * 0.6);
+    set(c, clav, 0, girdle, side * (1.2 * breathe * (1 - move) + move * run * 2));
+    set(c, arm, mix(left ? REST[0] : 1 - 1.2 * breathe, x, move), mix(left ? REST[1] : 19, -side * y, move), mix(left ? REST[2] : 9, side * out, move) + side * compress * 60);
+    set(c, fore, mix(left ? REST[3] : 24 - 2 * breathe, bend, move) + compress * 90 * (left ? move : 1), mix(left ? REST[4] : 0, 0, move));
+    set(c, hand, mix(left ? REST[5] : 6, 8, move), 0, mix(left ? REST[6] : 0, -4 * side, move));
   }
 
-  private leg(
-    side: 1 | -1, p: number, duty: number, stride: number,
-    hipX: number, hipY: number, hipPitch: number, hipTwist: number, run: number, jog: number,
-  ): void {
-    const c = this.c, f = this.foot, move = this.move;
-    this.footPath(p, duty, stride, run, jog);
-    // Idle: relaxed contrapposto, one foot slightly ahead and turned out.
-    const width = mix(HIP_X + (side > 0 ? 0.008 : 0.034), mix(HIP_X, HIP_X * 0.55, run), move);
-    const length = Math.sqrt(this.dirX * this.dirX + this.dirZ * this.dirZ) || 1;
-    const dx = this.dirX / length, dz = this.dirZ / length;
-    let x = side * width + dx * f[0]! * move;
-    let z = mix(side > 0 ? 0.035 : -0.08, dz * f[0]!, move);
-    let height = f[1]! * move;
-    let pitch = f[2]! * move * Math.abs(dz) * (dz > 0 ? -0.35 : 1);
-    const toe = f[3]! * move * Math.max(0, -dz);
-    // Carry the ankle over the planted ball as the heel peels, or the toes would scrape backwards.
-    z -= f[4]! * move * Math.max(0, -dz);
-    if (this.pivot > 0.01) {
-      // Turning on the spot: step the feet round instead of spinning them.
-      const step = Math.max(0, Math.sin((this.phase + (side > 0 ? 0.5 : 0)) * TAU));
-      height += step * 0.075 * this.pivot * (1 - move);
-      pitch -= step * 14 * this.pivot * (1 - move);
-    }
-    // Pitching pivots about the heel or the ball of the foot, never through the turf.
-    height += pitch > 0 ? 0.082 * Math.sin(pitch * D) : 0.128 * Math.sin(-pitch * D);
-    const state = side > 0 ? this.footR : this.footL;
-    // Plant on the estimated slope (root space).
-    const s = Math.sin(this.pyaw), k = Math.cos(this.pyaw);
-    const gx = this.slopeX * k - this.slopeZ * s, gz = this.slopeX * s + this.slopeZ * k;
-    const ground = clamp(gx * x + gz * z, -0.22, 0.22) * (1 - this.air);
-    // Leg swings under a banked pelvis.
-    x += -this.bank * 0.02 * move;
-    state.x = x; state.z = z - 0.04; state.lift = height + this.air * 0.12;
+  /** How much the hips must drop for a loaded foot to stay on its print. A trailing foot rolls further onto its toes first. */
+  private stretch(f: Foot, hipX: number, hipY: number, hipZ: number, dt: number): number {
+    const v = this.v.set(f.side * HIP_X, HIP_JOINT_Y - HIP_Y, 0).applyQuaternion(this.qHips);
+    const x = f.x - hipX - v.x, z = f.z - hipZ - v.z, max = THIGH + SHIN - 0.007;
+    const short = clamp(hipY + v.y - f.y - Math.sqrt(Math.max(0.16, max * max - x * x - z * z)), 0, 0.11) * f.load;
+    if (f.planted && this.feet.walking && x * this.ground.dirX + z * this.ground.dirZ < 0) f.push = Math.min(24, f.push + short * 9000 * dt);
+    return short;
+  }
 
-    const v = this.v.set(x - hipX, height + ground + ANKLE - hipY, z).applyQuaternion(this.qInv);
+  private leg(f: Foot, hipX: number, hipY: number, hipZ: number, hipTwist: number): void {
+    const c = this.c, side = f.side;
+    const state = side > 0 ? this.footR : this.footL;
+    state.x = f.x; state.z = f.z - 0.04; state.lift = f.clear + this.air * 0.12;
+
+    const v = this.v.set(f.x - hipX, f.y - hipY, f.z - hipZ).applyQuaternion(this.qInv);
     v.x -= side * HIP_X;
     v.y -= HIP_JOINT_Y - HIP_Y;
-    const roll = Math.atan2(v.x, -v.y);
-    const down = Math.sqrt(v.x * v.x + v.y * v.y);
-    const reach = Math.sqrt(down * down + v.z * v.z);
+    const reach = v.length();
     // Soft limit: ease into full extension so knees never snap straight.
-    const max = THIGH + SHIN - 0.004, knee = 0.05;
+    const max = THIGH + SHIN - 0.004, knee = mix(0.05, 0.012, f.straight);
     const d = reach < max - knee ? reach : max - knee * Math.exp(-(reach - max + knee) / knee);
-    const alpha = Math.atan2(-v.z, down);
-    const inner = Math.acos(clamp((THIGH * THIGH + d * d - SHIN * SHIN) / (2 * THIGH * d), -1, 1));
-    const bendAngle = Math.PI - Math.acos(clamp((THIGH * THIGH + SHIN * SHIN - d * d) / (2 * THIGH * SHIN), -1, 1));
-    const chain = side > 0 ? R_LEG : L_LEG;
-    const thigh = chain[0], shin = chain[1], foot = chain[2], toeBone = chain[3];
-    c[thigh * 3] = alpha + inner;
+    const bend = Math.PI - Math.acos(clamp((THIGH * THIGH + SHIN * SHIN - d * d) / (2 * THIGH * SHIN), -1, 1));
+    // The knee faces where the body travels, not where the pelvis has turned to.
+    const turn = -hipTwist * D * 0.8 + f.yaw * 0.35;
+    // Ankle from the hip with the thigh hanging: bend first, then twist; then find the pitch and roll that bring it to the foot.
+    const fold = SHIN * Math.sin(bend), wy = -THIGH - SHIN * Math.cos(bend), wx = Math.sin(turn) * fold, wz = Math.cos(turn) * fold;
+    const arm = Math.sqrt(wy * wy + wz * wz), sin = clamp((v.z * d) / (reach * arm), -1, 1);
+    const pitch = Math.PI - Math.asin(sin) - Math.atan2(wz, wy);
+    const roll = wrap(Math.atan2(v.y, v.x) - Math.atan2(-arm * Math.sqrt(1 - sin * sin), wx));
+    const thigh = side > 0 ? B.thighR : B.thighL;
+    c[thigh * 3] = wrap(pitch);
+    c[thigh * 3 + 1] = turn;
     c[thigh * 3 + 2] = roll;
-    c[shin * 3] = -bendAngle;
-    const incline = Math.atan(clamp(-gz, -0.6, 0.6)) * (1 - smooth(0, 0.1, height)) * (1 - this.air);
-    c[foot * 3] = pitch * D + incline - hipPitch * D - (alpha + inner) + bendAngle;
-    c[foot * 3 + 1] = -side * mix(side > 0 ? 10 : 19, 4, move) * D - hipTwist * D;
-    c[foot * 3 + 2] = -roll * 0.8;
-    c[toeBone * 3] = toe * D;
+    c[thigh * 3 + 3] = -bend;
+    // The sole lies along the ground whatever the leg above it is doing.
+    const near = (1 - smooth(0, 0.1, f.clear)) * (1 - this.air), g = this.ground;
+    const incline = f.incline * (1 - this.air), tilt = Math.atan(clamp(g.slopeX, -0.4, 0.4)) * near;
+    this.qFoot.copy(this.qHips).multiply(this.qLeg.setFromEuler(this.euler.set(c[thigh * 3]!, turn, roll, 'ZXY')))
+      .multiply(this.qLeg.setFromAxisAngle(RIGHT, -bend)).invert()
+      .multiply(this.qLeg.setFromEuler(this.euler.set(incline, 0, tilt, 'ZXY')))
+      .multiply(this.qLeg.setFromEuler(this.euler.set(f.pitch * D, f.yaw, 0, 'YXZ')));
+    this.euler.setFromQuaternion(this.qFoot, 'ZXY');
+    c[thigh * 3 + 6] = this.euler.x; c[thigh * 3 + 7] = this.euler.y; c[thigh * 3 + 8] = this.euler.z;
+    c[thigh * 3 + 9] = f.toe * D;
   }
 
   /** Keep the ball centred over the capsule and rest its true lowest point on the turf. */
@@ -559,9 +567,6 @@ export class SeekerAnimator {
     root.updateMatrixWorld(true);
   }
 }
-
-const L_LEG = [B.thighL, B.shinL, B.footL, B.toeL] as const;
-const R_LEG = [B.thighR, B.shinR, B.footR, B.toeR] as const;
 
 /** Extreme points per dominant bone: a compact convex proxy that is exact for rigid armour. */
 export function collectSupports(geometry: THREE.BufferGeometry, bind: (bone: number) => readonly number[]): Float32Array {
