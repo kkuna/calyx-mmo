@@ -36,7 +36,7 @@ Do it in the same commit as the change. The next person only knows what is writt
 
 ### Background research
 
-The [early research](https://github.com/kkuna/mmorpg-research) on engines, networking, economies and hosting is a separate repository. Nothing here needs it to build or run.
+The [early research](docs/research/README.md) on engines, networking, economies and hosting is kept under `docs/research/background`. It is a general survey written before the engine was chosen. Read it for ideas and sources. The numbered documents in `docs` hold the decisions.
 
 ## Three.js reference
 
