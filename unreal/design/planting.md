@@ -26,6 +26,8 @@ The first region keeps [its own planting](meadow.md), with one change: the wood 
 
 `planting_check.py` writes how much shade and how much old field there is at every point of the 2 m ground. `valley_ground.py` mixes litter and straw into the ground's colours from that file, so the ground changes where the plants do. It is not a painted map: that is still to come.
 
+**Why the banks were black.** The ground's painted colours were turned into light twice, once by the import and once in the material. Rock meant to reflect 12 percent of the light reflected 2, and dirt roads 3 instead of 16. Turf comes from a texture, so it was right, and any steep bank in shade beside it looked like a hole. The light was never at fault: with all colour taken away, the same banks are evenly lit. `paint()` now makes up for it in the Reach. Redrock, Frostveil and the Crater are still darker than their colours on the map. Mend the material itself when they get their planting.
+
 ## How it is drawn
 
 Trees, brush and stones are placed once, at the start, as instances. Grass and flowers are not. `UReachMeadowComponent` keeps the squares of 32 m that lie within 65 m of the camera. Worker threads work out the plants, and the game thread gives them at most 0.8 ms of a frame. A square goes when it is 82 m away. No grass was ever drawn past 64 m, so nothing is missing.

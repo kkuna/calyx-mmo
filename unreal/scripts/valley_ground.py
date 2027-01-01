@@ -364,7 +364,7 @@ def paint(z, steep, near, half, river, edge, soft):
     c = c * (1 - east) + dry * east
     rock = np.broadcast_to(hexes("7d776b")[0], c.shape) * (1 - east) + hexes("8a5138")[0] * east
     track = np.broadcast_to(hexes("8b7a5c")[0], c.shape)
-    for k, (a, b, stone, way) in {"reach": ("71823f", "8d8f4c", "a89e88", "9c8863"), "redrock": ("b87450", "cf9a6c", "8c4a30", "dcb588"),
+    for k, (a, b, stone, way) in {"reach": ("71823f", "8d8f4c", "7d776b", "8b7a5c"), "redrock": ("b87450", "cf9a6c", "8c4a30", "dcb588"),
                                  "frost": ("d7dfe3", "eef1f2", "77818a", "a7a198"), "crater": ("433d43", "5c4b4d", "2b272c", "85726c")}.items():
         a, b, stone, way = hexes(a, b, stone, way)
         m = np.clip(soft[k] * 1.35 - .15, 0, 1)[..., None]
@@ -384,13 +384,20 @@ def paint(z, steep, near, half, river, edge, soft):
     planted = WORK / "planting.bin"
     if planted.exists():
         shade, field = (np.fromfile(planted, "<f4").reshape(ROWS, COLS, 2)[..., k][..., None] * turf for k in (0, 1))
-        ragged = .55 + .9 * g2
+        # The first region's own ground fades its litter out before its edge, so this starts from nothing there too.
+        past = np.hypot(np.maximum(np.maximum(-140 - E, E - 60), 0), np.maximum(np.abs(N) - 60, 0))
+        ragged = (.55 + .9 * g2) * smooth(0, 7, past)[..., None]
         for amount, tone, most in ((shade, "6a5c40", .72), (field, "98874d", .50)):
             m = np.clip(amount * ragged, 0, 1) * most
             c, turf = np.where(m > 0, c * (1 - m / most) + hexes(tone)[0] * (.9 + .2 * g1) * (m / most), c), turf * (1 - m)
     else:
         print("No planting.bin: run planting_check.py first, or the ground under the woods stays turf")
-    return np.concatenate([np.clip(c, 0, 1), turf], -1)
+    # The import turns these colours into light, and the valley's material does it a second time. So rock that should throw back 12 percent
+    # of the light gave 2, and every shaded bank was nearly black. Undone here for the Reach. The other three regions were judged by eye
+    # as they are: to change them too, take the pow() out of M_ValleyGround and M_ScanValley, and these two lines with it.
+    here = np.clip(soft["reach"] * 1.35 - .15, 0, 1)[..., None]
+    c = np.clip(c, 0, 1) * (1 - here) + np.clip(c, 0, 1) ** (1 / 2.2) * here
+    return np.concatenate([c, turf], -1)
 
 
 def mesh():
