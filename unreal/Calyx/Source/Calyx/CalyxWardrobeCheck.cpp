@@ -7,6 +7,7 @@
 #include "CalyxJobs.h"
 #include "CalyxJobWorld.h"
 #include "CalyxCraft.h"
+#include "SunreachCamp.h"
 #include "SunreachGather.h"
 #include "ReachTraversal.h"
 #include "WestReach.h"
@@ -45,7 +46,9 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "UnrealClient.h"
+#include "Layout/Children.h"
 #include "Widgets/SWidget.h"
+#include "Widgets/SWindow.h"
 
 namespace CalyxWardrobeCheck
 {
@@ -205,6 +208,7 @@ namespace
 		ZoomBackToFull,
 		WaitFullZoomSettled,
 		CaptureSheetEquipped,
+		GearPage,
 		CloseSheetEscape,
 		WaitSheetClosedEscape,
 		VerifyGameplayMove,
@@ -242,6 +246,11 @@ namespace
 		bool bShotRequested = false;
 		FString ActiveShotPath;
 		int32 ShotsCaptured = 0;
+
+		// The gear page with rolled finds. Only with CALYX_WARDROBE_GEAR=1 in the environment.
+		int32 GearStep = 0;
+		FCalProgress GearBefore;
+		FTransform GearPlace;
 
 		int32 RoadStep = 0, RoadXP = 0, RoadShards = 0, RoadSalves = 0;
 		int32 Kit = 0, KitDown = 0, DraftRevision = 0, CastIndex = 0;
@@ -332,6 +341,187 @@ namespace
 			float X = 0.f, Y = 0.f;
 			const bool bMoved = PC.GetMousePosition(X, Y);
 			return bMoved && FVector2D(X, Y).Equals(Point, 1.1);
+		}
+
+		static TSharedPtr<SWidget> FindTagged(const TSharedRef<SWidget>& From, FName Tag)
+		{
+			if (From->GetTag() == Tag) return From;
+			FChildren* Children = From->GetAllChildren();
+			for (int32 i = 0; Children && i < Children->Num(); ++i)
+			{
+				if (TSharedPtr<SWidget> Found = FindTagged(Children->GetChildAt(i), Tag)) return Found;
+			}
+			return nullptr;
+		}
+
+		// A real pointer path through Slate. Offscreen runs own a cursor of their own, so the desktop's never moves.
+		bool PointAtTile(const ACalyxController& PC, int32 Index, const FKey& Click = EKeys::Invalid)
+		{
+			UGameViewportClient* Client = PC.GetWorld()->GetGameViewport();
+			const TSharedPtr<SWindow> Window = Client ? Client->GetWindow() : nullptr;
+			const TSharedPtr<SWidget> Tile = Window ? FindTagged(Window.ToSharedRef(), FName(TEXT("SheetTile"), Index + 1)) : nullptr;
+			if (!Tile) return false;
+			FSlateApplication& App = FSlateApplication::Get();
+			const FVector2D At(Tile->GetTickSpaceGeometry().GetAbsolutePositionAtCoordinates(FVector2f(0.5f, 0.5f)));
+			App.SetCursorPos(At);
+			App.ProcessMouseMoveEvent(FPointerEvent(FSlateApplication::CursorPointerIndex, At, At, TSet<FKey>(), EKeys::Invalid, 0.f, FModifierKeysState()));
+			if (Click.IsValid())
+			{
+				App.ProcessMouseButtonDownEvent(nullptr, FPointerEvent(FSlateApplication::CursorPointerIndex, At, At, TSet<FKey>{ Click }, Click, 0.f, FModifierKeysState()));
+				App.ProcessMouseButtonUpEvent(FPointerEvent(FSlateApplication::CursorPointerIndex, At, At, TSet<FKey>(), Click, 0.f, FModifierKeysState()));
+			}
+			return Tile->IsHovered();
+		}
+
+		static FCalProgress& ShownProgress(UCalyxProfileComponent& Profile)
+		{
+			const FStructProperty* Found = FindFProperty<FStructProperty>(UCalyxProfileComponent::StaticClass(), TEXT("State"));
+			check(Found && Found->Struct == FCalProgress::StaticStruct());
+			return *Found->ContainerPtrToValuePtr<FCalProgress>(&Profile);
+		}
+
+		// Finds of every quality on this screen only. Nothing here is saved, and the real progress returns before the sheet closes.
+		static FCalProgress RolledFinds(const FCalProgress& From)
+		{
+			FCalProgress Out = From;
+			Out.XP = CalyxGear::LevelXP(6) + 900;
+			Out.Shards = 148;
+			Out.Salvage = 63;
+			Out.Revision += 1000;
+			Out.Items.Reset();
+			auto Add = [&Out](ECalItem Kind, int32 Level, ECalRarity Quality, ECalSlot Slot, TArray<FCalAffix> Affixes = {}, TArray<ECalItem> Coils = {}, int32 Quantity = 1)
+			{
+				FCalItemRow& Row = Out.Items.AddDefaulted_GetRef();
+				Row.Id = FGuid(0xCA1, 0, 0, Out.Items.Num());
+				Row.Kind = Kind;
+				Row.ItemLevel = uint8(Level);
+				Row.Quality = Quality;
+				Row.Equipped = Slot;
+				Row.Affixes = MoveTemp(Affixes);
+				Row.Coils = MoveTemp(Coils);
+				Row.Quantity = Quantity;
+			};
+			using enum ECalItem;
+			using Bonus = ECalAffix;
+			constexpr ECalRarity Common = ECalRarity::Common, Uncommon = ECalRarity::Uncommon, Rare = ECalRarity::Rare, Epic = ECalRarity::Epic;
+			constexpr ECalSlot Bag = ECalSlot::None;
+			Add(ArcSpear, 6, Rare, ECalSlot::Primary, { { Bonus::Might, 2 }, { Bonus::Focus, 45 } }, { FocusCoil });
+			Add(HunterBow, 0, Common, ECalSlot::Secondary);
+			Add(ReedCrown, 5, Uncommon, ECalSlot::Head, { { Bonus::Vigor, 30 } });
+			Add(FoundryCuirass, 7, Epic, ECalSlot::Chest, { { Bonus::Guard, 4 }, { Bonus::Tearing, 50 }, { Bonus::Mending, 40 } }, { TearCoil });
+			Add(CopperGuards, 0, Common, ECalSlot::Gloves);
+			Add(HoundMantle, 6, Rare, ECalSlot::Back, { { Bonus::Haste, 20 }, { Bonus::Guard, 2 } });
+			Add(BullGauntlets, 8, Epic, Bag, { { Bonus::Might, 3 }, { Bonus::Tearing, 60 }, { Bonus::Haste, 25 } });
+			Add(ForgeVisor, 7, Rare, Bag, { { Bonus::Guard, 3 }, { Bonus::Focus, 35 } });
+			Add(WeaverCoat, 6, Uncommon, Bag, { { Bonus::Mending, 45 } });
+			Add(FurnaceGreaves, 6, Uncommon, Bag, { { Bonus::Guard, 2 } });
+			Add(ReedGaiters, 4, Common, Bag);
+			Add(ArcSpear, 8, Epic, Bag, { { Bonus::Might, 4 }, { Bonus::Focus, 60 }, { Bonus::Frost, 50 } });
+			Add(HoundMantle, 14, Epic, Bag, { { Bonus::Haste, 40 }, { Bonus::Guard, 5 }, { Bonus::Vigor, 60 } });
+			Add(ReedCharm, 5, Uncommon, Bag, { { Bonus::Vigor, 35 } });
+			Add(ShockMaul, 7, Rare, Bag, { { Bonus::Might, 3 }, { Bonus::Tearing, 45 } });
+			Add(MenderStaff, 5, Uncommon, Bag, { { Bonus::Mending, 50 } });
+			Add(FrostCoil, 0, Common, Bag);
+			Add(MendingCoil, 0, Common, Bag);
+			Add(HealingSalve, 0, Common, Bag, {}, {}, 4);
+			Add(Sunleaf, 0, Common, Bag, {}, {}, 11);
+			return Out;
+		}
+
+		// One act per step, then half a second to settle, then its picture.
+		void TickGearPage(ACalyxController& PC, ACalyxCharacter& Player, UCalyxProfileComponent& Profile, double Now)
+		{
+			auto Hover = [&](int32 Tile) { return PointAtTile(PC, Tile); };
+			auto Act = [&](int32 Step) -> bool
+			{
+				switch (Step)
+				{
+				case 0: // scrap a real starter piece, saved like any other change
+					GearBefore = Profile.Progress();
+					if (!PointAtTile(PC, 7, EKeys::LeftMouseButton)) return false;
+					TapKey(PC, EKeys::X);
+					return true;
+				case 1:
+					TapKey(PC, EKeys::Enter);
+					return true;
+				case 2:
+				{
+					const FCalProgress& Saved = Profile.Progress();
+					if (Saved.Revision <= GearBefore.Revision || Saved.Items.Num() != GearBefore.Items.Num() - 1)
+					{
+						Finish(&PC, false, FString::Printf(TEXT("scrap was not saved: rev=%d->%d items=%d->%d"), int32(GearBefore.Revision), int32(Saved.Revision), GearBefore.Items.Num(), Saved.Items.Num()));
+						return true;
+					}
+					UE_LOG(LogCalyx, Display, TEXT("WARDROBECHECK MILESTONE gear_scrap_saved rev=%d->%d items=%d->%d"), int32(GearBefore.Revision), int32(Saved.Revision), GearBefore.Items.Num(), Saved.Items.Num());
+				}
+					GearBefore = Profile.Progress();
+					GearPlace = Player.GetActorTransform();
+					ShownProgress(Profile) = RolledFinds(GearBefore);
+					return true;
+				case 3: return PointAtTile(PC, 7, EKeys::LeftMouseButton);  // try on the epic gauntlets
+				case 4: return Hover(8);                                    // the rare visor beside the worn crown
+				case 5: return Hover(13);                                   // a mantle she is too young for
+				case 6: return Hover(3);                                    // the worn cuirass
+				case 7:
+					if (!PointAtTile(PC, 12, EKeys::LeftMouseButton)) return false;
+					TapKey(PC, EKeys::X);
+					return true;
+				case 8:
+					TapKey(PC, EKeys::Escape); // answers the question, not the sheet
+					return true;
+				case 9:
+				{
+					const double Half = Player.GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+					for (const FVector& Aside : { FVector::ZeroVector, FVector(150, 0, 0), FVector(-150, 0, 0), FVector(0, 150, 0), FVector(0, -150, 0) })
+					{
+						if (Player.TeleportTo(SunreachForgePosition() + Aside + FVector(0, 0, Half + 4.), GearPlace.Rotator(), false, false) && Profile.AtForge()) break;
+					}
+					return PointAtTile(PC, 3, EKeys::LeftMouseButton);
+				}
+				case 10:
+					TapKey(PC, EKeys::U);
+					return true;
+				case 12: // the worn crown, whose price she can pay
+					if (!PointAtTile(PC, 2, EKeys::LeftMouseButton)) return false;
+					TapKey(PC, EKeys::G);
+					return true;
+				default:
+					TapKey(PC, EKeys::Escape);
+					return true;
+				}
+			};
+			static const TCHAR* const Files[] = { nullptr, nullptr, TEXT("gear_finds"), TEXT("gear_trying"), TEXT("gear_compare"), TEXT("gear_locked"), TEXT("gear_worn"),
+				TEXT("gear_scrap"), nullptr, TEXT("gear_forge"), TEXT("gear_sockets"), nullptr, TEXT("gear_retune"), nullptr };
+			if (GearStep >= UE_ARRAY_COUNT(Files))
+			{
+				ShownProgress(Profile) = GearBefore;
+				Player.SetActorTransform(GearPlace, false, nullptr, ETeleportType::TeleportPhysics);
+				UE_LOG(LogCalyx, Display, TEXT("WARDROBECHECK MILESTONE gear_page forge=%d"), GearStep);
+				EnterStage(EStage::CloseSheetEscape, Now);
+				return;
+			}
+			if (!PC.IsProfileOpen())
+			{
+				Finish(&PC, false, FString::Printf(TEXT("the sheet closed in gear step %d"), GearStep));
+				return;
+			}
+			if (HoldElapsed == 0.0f)
+			{
+				if (!Act(GearStep))
+				{
+					Finish(&PC, false, FString::Printf(TEXT("no tile under the pointer in gear step %d"), GearStep));
+					return;
+				}
+				HoldElapsed = 1.0f;
+				return;
+			}
+			if (Now - StageEnteredAt < 0.7) return;
+			if (!Files[GearStep])
+			{
+				++GearStep;
+				EnterStage(EStage::GearPage, Now);
+			}
+			else if (StepCapture(PC, *FString::Printf(TEXT("%s.png"), Files[GearStep]), Files[GearStep], EStage::GearPage, Now)) ++GearStep;
 		}
 
 		bool FlushPendingReleases(ACalyxController& PC)
@@ -966,8 +1156,7 @@ namespace
 				return;
 
 			case EStage::ZoomBackToFull:
-				// ReedCrown preview moved CamPreset to Face (40 deg); one V tap cycles Face -> Full (46 deg).
-				TapKey(PC, EKeys::V);
+				// Trying on ReedCrown moved the camera to her face. Wearing it ends the try-on, so the full view returns by itself.
 				EnterStage(EStage::WaitFullZoomSettled, Now);
 				return;
 
@@ -977,7 +1166,12 @@ namespace
 				return;
 
 			case EStage::CaptureSheetEquipped:
-				StepCapture(PC, TEXT("04_sheet_equipped.png"), TEXT("sheet_equipped_captured"), EStage::CloseSheetEscape, Now);
+				StepCapture(PC, TEXT("04_sheet_equipped.png"), TEXT("sheet_equipped_captured"),
+					FPlatformMisc::GetEnvironmentVariable(TEXT("CALYX_WARDROBE_GEAR")) == TEXT("1") ? EStage::GearPage : EStage::CloseSheetEscape, Now);
+				return;
+
+			case EStage::GearPage:
+				TickGearPage(PC, *Player, *Profile, Now);
 				return;
 
 			case EStage::CloseSheetEscape:

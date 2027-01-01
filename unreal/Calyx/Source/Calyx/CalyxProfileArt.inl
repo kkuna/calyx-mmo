@@ -1,5 +1,6 @@
 // Original Calyx menu art, inked in code so the menus ship no image files: the wordmark, the receiver crest,
-// equipment silhouettes and the feathered washes behind text. Everything except the velvet is white with alpha, so a brush tint sets its colour.
+// equipment silhouettes and the feathered washes behind text. Everything except the two velvets is white with alpha, so a brush tint sets its colour.
+// The item pictures are the exception to drawing in code: CalyxProfileIcons.inl holds them, rendered from the meshes she really wears.
 
 namespace CalyxProfileUI
 {
@@ -10,7 +11,8 @@ namespace CalyxProfileUI
 		Head, Chest, Gloves, Legs, Back,
 		Salve, Herb, Coil,
 		ChevronLeft, ChevronRight,
-		Velvet, Shade, Plate, Lit, Streak, Rule,
+		Velvet, Slate, Shade, Plate, Lit, Streak, Rule,
+		TileGlow, TileHalo, Better, Locked, Pip, PipEmpty,
 		Count
 	};
 
@@ -133,6 +135,8 @@ namespace CalyxProfileUI
 			DrawArmor();
 			DrawGoods();
 			DrawWashes();
+			DrawTiles();
+			UnpackIcons();
 		}
 
 		FSlateBrush Picture(EArt Art, const FVector2f& Size, const FLinearColor& Tint = FLinearColor::White) const
@@ -175,6 +179,16 @@ namespace CalyxProfileUI
 			}
 		}
 
+		// The item as it looks in the world. Falls back to its silhouette if a picture is missing.
+		FSlateBrush Portrait(ECalItem Item, const FVector2f& Size) const
+		{
+			UTexture2D* Made = Portraits[int32(Item)].Get();
+			return FSlateImageBrush(Made ? Made : Texture(ForItem(Item)), Size);
+		}
+
+		FSlateBrush ShardPicture(const FVector2f& Size) const { return FSlateImageBrush(Shards.Get(), Size); }
+		FSlateBrush SalvagePicture(const FVector2f& Size) const { return FSlateImageBrush(Salvage.Get(), Size); }
+
 	private:
 		using P = FInk::FPoint;
 		using V = FVector2f;
@@ -188,8 +202,13 @@ namespace CalyxProfileUI
 
 		void Keep(EArt Art, int32 Width, int32 Height, TArray<FColor> Pixels, int32 MipCount = 1)
 		{
+			Textures[int32(Art)] = TStrongObjectPtr<UTexture2D>(MakeTexture(Width, Height, MoveTemp(Pixels), MipCount));
+		}
+
+		static UTexture2D* MakeTexture(int32 Width, int32 Height, TArray<FColor> Pixels, int32 MipCount)
+		{
 			UTexture2D* Made = UTexture2D::CreateTransient(Width, Height, PF_B8G8R8A8);
-			if (!Made) return;
+			if (!Made) return nullptr;
 			FTexturePlatformData* Data = Made->GetPlatformData();
 			for (int32 Level = 0; Level < MipCount; ++Level)
 			{
@@ -205,9 +224,17 @@ namespace CalyxProfileUI
 						for (int32 X = 0; X < Width; ++X)
 						{
 							const int32 At = Y * 2 * FromWidth + X * 2;
-							FColor Mixed = Pixels[At];
-							Mixed.A = uint8((Pixels[At].A + Pixels[At + 1].A + Pixels[At + FromWidth].A + Pixels[At + FromWidth + 1].A + 2) / 4);
-							Half.Add(Mixed);
+							// Clear pixels must not lend their colour to an edge.
+							int32 R = 0, G = 0, B = 0, A = 0;
+							for (const int32 From : { At, At + 1, At + FromWidth, At + FromWidth + 1 })
+							{
+								const FColor& One = Pixels[From];
+								R += One.R * One.A;
+								G += One.G * One.A;
+								B += One.B * One.A;
+								A += One.A;
+							}
+							Half.Add(A > 0 ? FColor(uint8(R / A), uint8(G / A), uint8(B / A), uint8((A + 2) / 4)) : WithoutAlpha(Pixels[At]));
 						}
 					Pixels = MoveTemp(Half);
 					Data->Mips.Add(new FTexture2DMipMap(Width, Height, 1));
@@ -224,7 +251,78 @@ namespace CalyxProfileUI
 			Made->AddressX = Made->AddressY = TA_Clamp;
 			Made->NeverStream = true;
 			Made->UpdateResource();
-			Textures[int32(Art)] = TStrongObjectPtr<UTexture2D>(Made);
+			return Made;
+		}
+
+		static FColor WithoutAlpha(const FColor& Color) { return FColor(Color.R, Color.G, Color.B, 0); }
+
+		void UnpackIcons()
+		{
+			constexpr int32 Plane = PackedIconSide * PackedIconSide;
+			const UEnum* Kinds = StaticEnum<ECalItem>();
+			TArray<uint8> Packed, Raw;
+			Raw.SetNumUninitialized(Plane * 4);
+			for (const FPackedIcon& Icon : PackedIcons)
+			{
+				const uint32 Length = uint32(FCStringAnsi::Strlen(Icon.Data));
+				Packed.SetNumUninitialized(int32(FBase64::GetDecodedDataSize(Icon.Data, Length)));
+				if (Packed.Num() != Icon.Packed || !FBase64::Decode(Icon.Data, Length, Packed.GetData())
+					|| !FCompression::UncompressMemory(NAME_Zlib, Raw.GetData(), Raw.Num(), Packed.GetData(), Packed.Num()))
+				{
+					continue;
+				}
+				// Every byte was stored as its difference from the mean of the pixel to the left and the one above.
+				for (int32 Channel = 0; Channel < 4; ++Channel)
+				{
+					uint8* To = Raw.GetData() + Channel * Plane;
+					for (int32 Y = 0; Y < PackedIconSide; ++Y)
+						for (int32 X = 0; X < PackedIconSide; ++X, ++To)
+							*To = uint8(*To + ((X > 0 ? To[-1] : 0) + (Y > 0 ? To[-PackedIconSide] : 0)) / 2);
+				}
+				TArray<FColor> Pixels;
+				Pixels.Reserve(Plane);
+				auto Wide = [](uint8 Six) { return uint8((Six * 255 + 31) / 63); };
+				for (int32 I = 0; I < Plane; ++I)
+				{
+					Pixels.Add(FColor(Wide(Raw[Plane * 2 + I]), Wide(Raw[Plane + I]), Wide(Raw[I]), Wide(Raw[Plane * 3 + I])));
+				}
+				TStrongObjectPtr<UTexture2D> Made(MakeTexture(PackedIconSide, PackedIconSide, MoveTemp(Pixels), 4));
+				const FString Name(Icon.Name);
+				if (Name == TEXT("Shards")) Shards = MoveTemp(Made);
+				else if (Name == TEXT("Salvage")) Salvage = MoveTemp(Made);
+				else if (const int64 Kind = Kinds ? Kinds->GetValueByNameString(Name) : INDEX_NONE; Kind > 0 && Kind < int64(ECalItem::Count)) Portraits[Kind] = MoveTemp(Made);
+			}
+		}
+
+		// The parts of an item tile. The frame itself is a rounded box, so it stays crisp at every size.
+		void DrawTiles()
+		{
+			constexpr float Side = 64.f;
+			KeepMask(EArt::TileGlow, 64, 64, [](float X, float Y)
+			{
+				constexpr float Round = 7.f;
+				const FVector2f Q(FMath::Abs(X - Side / 2) - Side / 2 + Round, FMath::Abs(Y - Side / 2) - Side / 2 + Round);
+				const float Depth = Round - FVector2f(FMath::Max(Q.X, 0.f), FMath::Max(Q.Y, 0.f)).Size() - FMath::Min(FMath::Max(Q.X, Q.Y), 0.f);
+				return Depth < 0.f ? 0.f : FMath::Square(1.f - FMath::Clamp(Depth / 20.f, 0.f, 1.f));
+			});
+			KeepMask(EArt::TileHalo, 64, 64, [](float X, float Y)
+			{
+				return FMath::Square(1.f - FMath::SmoothStep(0.f, 1.f, FVector2f(X - Side / 2, Y - Side / 2).Size() / (Side * 0.62f)));
+			});
+
+			FInk Better(32, 32, 2.f);
+			Better.Fill({ V(16, 4), V(28, 17), V(20.5f, 17), V(20.5f, 28), V(11.5f, 28), V(11.5f, 17), V(4, 17) });
+			Keep(EArt::Better, Better);
+
+			FInk Locked(32, 32, 2.f);
+			Locked.Arc(V(16, 13), V(6, 7), -180, 0, 2, 2, 2).Fill({ V(7, 14), V(25, 14), V(25, 28), V(7, 28) }).Stroke({ P{ 16, 19, 1.9f }, P{ 16, 23.5f, 1.2f } }, true);
+			Keep(EArt::Locked, Locked);
+
+			FInk Pip(16, 16, 4.f), PipEmpty(16, 16, 4.f);
+			Pip.Stroke({ P{ 8, 8, 6 }, P{ 8, 8.1f, 6 } });
+			PipEmpty.Arc(V(8, 8), V(5.2f, 5.2f), 0, 360, 1.1f, 1.1f, 1.1f);
+			Keep(EArt::Pip, Pip);
+			Keep(EArt::PipEmpty, PipEmpty);
 		}
 
 		void DrawBrand()
@@ -365,11 +463,12 @@ namespace CalyxProfileUI
 			});
 			KeepMask(EArt::Rule, 256, 4, [](float X, float) { return 1.f - FMath::SmoothStep(0.05f, 1.f, X / 256.f); });
 			KeepMask(EArt::Shade, 4, 64, [](float, float Y) { return FMath::Pow(1.f - Y / 64.f, 1.5f); });
-			DrawVelvet();
+			DrawVelvet(EArt::Velvet, FLinearColor(13.f, 10.f, 11.f), FLinearColor(70.f, 20.f, 24.f));
+			DrawVelvet(EArt::Slate, FLinearColor(13.f, 13.f, 15.f), FLinearColor(27.f, 27.f, 30.f)); // the same cloth behind gear, where quality colours have to read true
 		}
 
-		// Charcoal that warms to oxblood low on the page, with a torn, feathered edge on the right.
-		void DrawVelvet()
+		// Charcoal that warms low on the page, to oxblood at the front door, with a torn, feathered edge on the right.
+		void DrawVelvet(EArt Art, const FLinearColor& Cold, const FLinearColor& Hot)
 		{
 			auto Hash = [](double X, double Y) { return float(FMath::Frac(FMath::Sin(X * 127.1 + Y * 311.7) * 43758.5453)); };
 			auto Grain = [&Hash](float X, float Y)
@@ -390,11 +489,13 @@ namespace CalyxProfileUI
 					const float Warm = FMath::Min(1.f, (1.f - FMath::SmoothStep(0.1f, 1.05f, FVector2f((U - 0.34f) * 1.25f, W - 0.86f).Size())) * (0.55f + 0.6f * Fibre));
 					const float Dither = (Hash(X, Y) - 0.5f) * 1.5f; // hides banding across a full-height wash
 					auto Channel = [Dither](float Value) { return uint8(FMath::Clamp(FMath::RoundToInt32(Value + Dither), 0, 255)); };
-					Pixels.Add(FColor(Channel(FMath::Lerp(13.f, 70.f, Warm)), Channel(FMath::Lerp(10.f, 20.f, Warm)), Channel(FMath::Lerp(11.f, 24.f, Warm)), Channel(Alpha * 255.f)));
+					Pixels.Add(FColor(Channel(FMath::Lerp(Cold.R, Hot.R, Warm)), Channel(FMath::Lerp(Cold.G, Hot.G, Warm)), Channel(FMath::Lerp(Cold.B, Hot.B, Warm)), Channel(Alpha * 255.f)));
 				}
-			Keep(EArt::Velvet, Side, Side, MoveTemp(Pixels));
+			Keep(Art, Side, Side, MoveTemp(Pixels));
 		}
 
 		TStrongObjectPtr<UTexture2D> Textures[int32(EArt::Count)]; // brushes do not keep their texture alive
+		TStrongObjectPtr<UTexture2D> Portraits[int32(ECalItem::Count)];
+		TStrongObjectPtr<UTexture2D> Shards, Salvage;
 	};
 }

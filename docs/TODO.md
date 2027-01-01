@@ -9,7 +9,6 @@ Last updated: 1 January 2027
 ## Waiting on a decision
 
 - [ ] **Page file.** Raise it to 32–64 GB so more than one Unreal run fits in memory at a time.
-- [ ] **Tripo gear test.** One spear in three quality looks, plus a helmet and a shoulder piece. Uses Tripo credits.
 - [ ] **Tempering cap.** Keep item level 30 or cap at 22? Recommended: keep it, and tie the last levels to late town upgrades.
 - [ ] **Repair fee on death.** Recommended: drop it.
 - [ ] **Town upgrades.** Unlock crafting power, or mainly looks and convenience? Recommended: unlock recipes, but keep them cheap.
@@ -39,15 +38,25 @@ Last updated: 1 January 2027
 **Part 6 — Accounts, persistence and equipment.** Local saves work. Loot and the gear screen are this round's work.
 - [x] Randomized loot: four qualities, item levels, up to three bonus stats
 - [x] Save upgrade to the new item format, with an automatic backup
-- [ ] **(now)** Gear screen: World of Warcraft-style character sheet with equipped slots, bag, tooltips with comparison, and scrap, temper and retune controls. Built, not yet seen running in the game
-- [ ] **(now)** Loot fixes from the code review:
-  - [ ] Signature pieces can't be farmed by scrapping them
-  - [ ] A full bag no longer rerolls or loses loot
-  - [ ] A Bellow-Bull kill always includes a rare or better piece
-  - [ ] Nothing drops above the level you can wear
-  - [ ] Same-type weapon swap works in the field
-  - [ ] The armory picks the stronger weapon
-  - [ ] The backup checker rejects damaged rolls
+- [x] Gear screen: World of Warcraft-style character sheet with equipped slots, a 24-cell pack, tooltips with comparison, and scrap, temper and retune controls. Wardrobe and play-loop checks pass
+- [ ] Gear screen follow-ups:
+  - [ ] Carry a temper and a retune through to a save from the screen
+  - [ ] Check double-click and right-click equipping
+  - [ ] Check against a dedicated server, in the packaged game and at larger UI scales
+  - [ ] Move the icon scripts out of the ignored cache folder so the icons can be rebuilt
+- [x] Loot fixes from the code review:
+  - [x] Signature pieces are granted once and can't be farmed by scrapping them
+  - [x] A full bag no longer rerolls; the wreck is held for 120 seconds
+  - [x] A Bellow-Bull kill always includes a rare or better piece
+  - [x] Nothing drops above the level you can wear
+  - [x] Same-type weapon swap works in the field
+  - [x] The armory picks the stronger weapon
+  - [x] The backup checker rejects damaged rolls
+- [x] Combined build and tests of loot fixes and gear screen together: build succeeded, rules 122 of 122, Python 26 of 26
+- [ ] Loot follow-ups:
+  - [ ] Try the 120-second wreck hold and the field weapon swap in live play
+  - [ ] While a Bull wreck is held, the countdown shows 0s and the group waits up to two minutes
+  - [ ] Job rewards go to the weakest armor slot, so taking gear off changes the piece
 - [ ] In-game check of loot notices
 - [ ] Save and multiplayer checks with rolled gear
 - [ ] Outfit checks in motion, seen by a second player and a late joiner
@@ -67,7 +76,7 @@ Last updated: 1 January 2027
 
 **Part 9 — Quests, bounties and relays.** First jobs, the journal, the map and one relay work.
 - [x] Jobs pay rolled gear
-- [ ] **(now)** Job rewards can't be rerolled by abandoning and re-accepting
+- [x] Job rewards can't be rerolled by abandoning and re-accepting
 - [ ] In-game check of job rewards
 - [ ] The rest of the level 1–20 campaign
 - [ ] Further routes and relays
@@ -75,7 +84,7 @@ Last updated: 1 January 2027
 
 **Part 10 — Gathering, crafting, vault, trade and town upgrades.** Gathering, four recipes and four skills work.
 - [x] Spending at Nell's forge: temper, retune, her shelf, and scrapping
-- [ ] **(now)** Nell's shelf restocks less easily
+- [x] Nell's shelf restocks on a new level or every 1,000 Salvaging XP, and stays sold after scrapping
 - [ ] In-game check of Nell's shelf
 - [ ] Temper preview: show before and after values ahead of payment
 - [ ] Shard income log, so prices rest on real numbers
@@ -144,7 +153,9 @@ The game lagged at 2560×1440 on Epic. Measured cause: the graphics card is the 
 
 ### Gear art and asset packs
 
-- [ ] Gear models per quality with Tripo, if the test is approved and holds up
+- [ ] **(now)** Tripo test: Arc-Spear in common, rare and epic looks
+- [ ] **(now)** Tripo test: one helm and pauldrons from a single design
+- [ ] Gear models per quality for the full set, if the tests hold up
 - [ ] Looks: dyes, appearance over gear, trophies
 - [ ] Look on Fab for Nanite pines and oaks (trees are most of the remaining shadow cost), a timber village kit, sandstone cliffs for Redrock, and snow and ice rocks for Frostveil
 
