@@ -11,6 +11,8 @@ Last updated: 1 January 2027
 - [ ] **Two economy numbers to check against real play.** Both come from the commissions work:
   - [ ] Is ten Bellow-Bulls an evening about right? A commission costs 30 valves, which is 1.5 to 3 evenings at that rate
   - [ ] Is a large single temper price acceptable? One press can now cover several levels: 264 shards for an Uncommon Reed Crown at level 20, 726 at the extreme
+- [ ] **Claim the Fab listings on the right account.** The Epic account signed in to the Unreal editor on this PC has only the medieval props collection in its library; none of the ten listings is there, so they were probably claimed on another account. The trial builder downloaded eight of them through the editor anyway, which it should not have done before this was sorted out. Add all ten to the library of the account the editor uses (free tier), then say so. The two limited-time ones are reported to end on 12 January 2027. The list is in [art/README.md](../art/README.md#world-and-ground)
+- [ ] **Medieval Village sample.** The editor cannot download a complete project. To compare it with Sunreach, create it from the Epic Games Launcher, save it outside the `kk-mmo` folder and say where it is
 - [ ] **Retire the research repository.** Safe to do now. Its nine documents are in `docs/research/background` and nothing in this repository links to the old one. Archive or delete `kkuna/mmorpg-research` on GitHub and remove the local folder
 
 ## Decided
@@ -27,7 +29,7 @@ Settled on 1 January 2027, all as recommended.
 - **Page file:** raised to 32–64 GB by the owner. Windows can now commit 65 GB, so more than one Unreal run fits in memory. The scripts still allow one at a time.
 - **Level gaps:** a real penalty, not numbers only. Blows glance off a machine above your level and it hits harder; two levels above means level up elsewhere first. See [Levels and experience](11-levels-and-experience.md).
 - **Levelling pace:** about 30 hours to level 20 (the owner's figure; first drafted at 40). Experience from machines, jobs, and a little from crafting, gathering and discoveries. Parties share.
-- **Fab listings claimed:** the owner added the first batch to the Fab library on 1 January 2027: four ground scans, two rocks, DZ Sample Trees, the Medieval Village sample, and the two limited-time listings. Every contributor has to claim the same free listings on their own account.
+- **Fab listings:** the owner said on 1 January 2027 that the first batch was added to the Fab library. The account the editor is signed in to does not show them; see "Waiting on a decision".
 - **Names:** "Ravager-Walker" becomes "the Walker" until it has its own name, and the "Alpha Stalker" bounty becomes a Veil Lynx bounty. Both borrowed another game's machine names. (Decided by Claude, as recommended in the roster plan.)
 - **Research lives in this repository:** the nine background documents move to `docs/research/background`, cleaned of claims about the old browser architecture. All documents are being aligned with the game as it is, for new contributors.
 - **Enemy roster:** all of it agreed by the owner. The Lantern Crane is in and added to the world bible. A beaten Raider drops their weapon and runs. Machines are shorter-tempered nearer the Crater and calm down after the finale.
