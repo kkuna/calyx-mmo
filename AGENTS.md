@@ -13,6 +13,21 @@ Read the relevant planning documents in `docs/` before implementing a subsystem.
 - `docs/03-technical-architecture.md` — Unreal C++ world authority, gameplay ownership, content, equipment, proposed persistence and delivery
 - `docs/04-master-build-plan.md` — 14 playable parts with desktop checks
 - `docs/05-craft-visuals-and-game-feel.md` — Mandatory lighting, game-feel, UX, audio, performance standards, and Gemini API offline asset pipeline
+- `docs/09-world-plan.md` — The whole valley: regions, landmarks, roads and the stages to build them
+- `docs/10-enemy-roster.md` — Which machine stands where, at what level and tier, and the order to build them
+- `docs/11-levels-and-experience.md` — The level-gap penalty, how long each level takes, experience sources and party sharing
+- `docs/12-combat-pacing.md` — Weapon pace, the shared skill cooldown, bow and staff rules, fight lengths
+- `docs/TODO.md` — What is done, in progress, decided and waiting. Read it before starting and keep it current
+
+## Shared repository
+Several people and their agents work in this repository. Assume someone will pull `main` today.
+- **Commit small and often.** Commit each finished piece as soon as its build and focused check pass, then push. Do not let a session's work sit uncommitted.
+- **Commit only your own files, by path.** Never `git add -A` or `git commit -a`. Leave unfinished work that belongs to someone else out of your commit. Say in the message if a shared file carries another person's unfinished edit.
+- **Never rewrite shared history.** No force-push, and no rebase, reset, stash or checkout of files in a folder others are working in. If a push is rejected, stop and report it.
+- **Keep `main` building.** Push only what built. If you find `main` broken, say so at once.
+- **Update the record in the same change.** A change in behaviour updates the design note or numbered document that describes it, and `unreal/README.md` if the way to build, run or check changed. The integration owner keeps `docs/TODO.md` current; a delegate reports what to tick.
+- **Write decisions down.** A decision that lives only in a chat has not been made. Put it under "Decided" in `docs/TODO.md` with the date and who made it.
+- **Art kept out of Git needs a recorded way to get it.** Note the listing, license and import steps in `art/README.md`, and keep the game playable without it.
 
 ## Parallel execution
 - **Priorities:** Keep the current milestone in focus. Answer questions directly and collect suggestions for review at a natural checkpoint. Leave ideas marked “for later” on the backlog until their planned part. Route implementation to delegates and use the main thread to review their work, integrate it and verify the result in game.
