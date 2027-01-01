@@ -10,6 +10,7 @@
 #include "CalyxGuestSession.h"
 #include "CalyxRescue.h"
 #include "CalyxSocial.h"
+#include "CalyxSupportComponent.h"
 #include "CalyxWeaponData.h"
 #include "CalyxWorld.h"
 #include "HuntPlayerComponent.h"
@@ -1868,6 +1869,9 @@ void TickServer(UWorld* World, float /*Dt*/)
 			const FString Id = ResolveStableId(P);
 			if (bOnBrokenSide)
 			{
+				// An ailment from an earlier hit goes on costing health here. Only a fresh blow would be the jet.
+				const bool bAilmentOnly = P->Support && (P->Support->Burning() || P->Support->Shocked() || P->Support->Corrupted()) && P->Hunt->LastHitTime + 0.1f < P->GetWorld()->GetTimeSeconds();
+				if (int32* Start = bAilmentOnly ? S.SafeFlankStartHp.Find(Id) : nullptr) *Start = P->Hunt->Hp;
 				const int32* StartHp = S.SafeFlankStartHp.Find(Id);
 				if (!StartHp)
 				{
