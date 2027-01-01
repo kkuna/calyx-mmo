@@ -4,17 +4,19 @@ export interface ReedbinderSite {
 }
 
 export interface ReedbinderAudio {
-  listen(x: number, z: number, yaw: number, attention?: number, effort?: number): void
+  peek(x: number, z: number, yaw: number, attention?: number, effort?: number): number
+  listen(x: number, z: number, yaw: number, attention?: number, effort?: number, focusScale?: number): void
+  silenceTransients(): void
   reset(): void
   dispose(): void
 }
 
 /** Distance (metres) at and beyond which the Reedbinder is completely silent. */
 export const REEDBINDER_MAX_DISTANCE = 13
-/** Peak bus-level gain at zero distance (feeds ambienceBus 0.34 -> limiter -> master 1.05). */
-export const REEDBINDER_MAX_LEVEL = 0.72
+/** Peak bus-level gain at zero distance (feeds ambienceBus 0.24 -> limiter -> master 0.74). */
+export const REEDBINDER_MAX_LEVEL = 0.46
 /** Maximum stereo pan magnitude so close passes feel natural rather than hard-panned. */
-export const REEDBINDER_MAX_PAN = 0.78
+export const REEDBINDER_MAX_PAN = 0.74
 
 /** Distance-only notice thresholds used when the caller omits the animation `attention` arg. */
 export const REEDBINDER_NOTICE_ENTER_DISTANCE = 7.0
@@ -24,10 +26,10 @@ export const REEDBINDER_NOTICE_EXIT_DISTANCE = 10.5
 export const REEDBINDER_NOTICE_ENTER_ATTENTION = 0.2
 export const REEDBINDER_NOTICE_EXIT_ATTENTION = 0.04
 
-const MIN_CUTOFF_HZ = 720
-const CUTOFF_SPAN_HZ = 4280
+const MIN_CUTOFF_HZ = 680
+const CUTOFF_SPAN_HZ = 3520
 const PAN_SOFT_RADIUS = 1.25
-const WHIRR_COOLDOWN_SEC = 4.0
+const WHIRR_COOLDOWN_SEC = 4.5
 const WHIRR_DURATION_SEC = 0.74
 const LEVEL_EPS = 1e-4
 const PAN_EPS = 1e-4
@@ -63,10 +65,10 @@ export class ReedbinderMix {
   cutoff = MIN_CUTOFF_HZ
   attention = 0
   effort = 0
-  bearingGain = 0.34
-  spoolGain = 0.26
-  spoolFreq = 760
-  spoolModDepth = 0.022
+  bearingGain = 0.26
+  spoolGain = 0.2
+  spoolFreq = 740
+  spoolModDepth = 0.016
 
   constructor(private readonly site: ReedbinderSite) {}
 
@@ -77,11 +79,11 @@ export class ReedbinderMix {
     this.effort = eff
 
     // Spool and bearing texture respond to weaving effort and hush when watching the visitor.
-    // Minimum spoolGain (~0.114) stays safely above spoolModDepth (0.022) so LFO never inverts gain.
-    this.bearingGain = 0.34 * (1 + 0.16 * eff - 0.26 * att)
-    this.spoolGain = 0.26 * (1 + 0.72 * eff) * (1 - 0.56 * att)
-    this.spoolFreq = 760 + 130 * eff - 85 * att
-    this.spoolModDepth = 0.022 + 0.044 * eff * (1 - att)
+    // Minimum spoolGain (~0.088) stays safely above spoolModDepth (0.016) so LFO never inverts gain.
+    this.bearingGain = 0.26 * (1 + 0.16 * eff - 0.26 * att)
+    this.spoolGain = 0.2 * (1 + 0.7 * eff) * (1 - 0.56 * att)
+    this.spoolFreq = 740 + 120 * eff - 80 * att
+    this.spoolModDepth = 0.016 + 0.032 * eff * (1 - att)
 
     if (!Number.isFinite(x) || !Number.isFinite(z)) {
       this.distance = Infinity
@@ -106,7 +108,7 @@ export class ReedbinderMix {
     }
 
     const f = 1 - distance / REEDBINDER_MAX_DISTANCE
-    const proximity = (f * f * (3 - 2 * f)) / (1 + 0.16 * distance)
+    const proximity = (f * f * (3 - 2 * f)) / (1 + 0.18 * distance)
     this.proximity = proximity
     this.level = REEDBINDER_MAX_LEVEL * proximity
     this.cutoff = MIN_CUTOFF_HZ + CUTOFF_SPAN_HZ * proximity
@@ -176,7 +178,7 @@ export function playReedbinder(
   lfoSpool.frequency.value = 0.23
 
   const lfoSpoolFreq = ctx.createGain()
-  lfoSpoolFreq.gain.value = 55
+  lfoSpoolFreq.gain.value = 48
 
   const lfoSpoolAmp = ctx.createGain()
   lfoSpoolAmp.gain.value = mix.spoolModDepth
@@ -186,12 +188,12 @@ export function playReedbinder(
   lfoBearing.frequency.value = 0.11
 
   const lfoBearingFreq = ctx.createGain()
-  lfoBearingFreq.gain.value = 26
+  lfoBearingFreq.gain.value = 22
 
   // 3. Pre-allocated tick / linkage rattle voice (automated via AudioParams; zero node churn)
   const tickFilter = ctx.createBiquadFilter()
   tickFilter.type = 'bandpass'
-  tickFilter.frequency.value = 2100
+  tickFilter.frequency.value = 1950
   tickFilter.Q.value = 3.8
 
   const tickEnv = ctx.createGain()
@@ -201,11 +203,11 @@ export function playReedbinder(
   // 4. Pre-allocated soft hydraulic notice whirr (two swept noise bands, zero tonal whistle)
   const hydroFluidFilter = ctx.createBiquadFilter()
   hydroFluidFilter.type = 'bandpass'
-  hydroFluidFilter.frequency.value = 340
-  hydroFluidFilter.Q.value = 2.5
+  hydroFluidFilter.frequency.value = 330
+  hydroFluidFilter.Q.value = 2.4
 
   const hydroFluidGain = ctx.createGain()
-  hydroFluidGain.gain.value = 0.78
+  hydroFluidGain.gain.value = 0.68
 
   const hydroBodyFilter = ctx.createBiquadFilter()
   hydroBodyFilter.type = 'bandpass'
@@ -213,7 +215,7 @@ export function playReedbinder(
   hydroBodyFilter.Q.value = 2.0
 
   const hydroBodyGain = ctx.createGain()
-  hydroBodyGain.gain.value = 0.68
+  hydroBodyGain.gain.value = 0.6
 
   const hydroEnv = ctx.createGain()
   hydroEnv.gain.value = 0
@@ -222,7 +224,7 @@ export function playReedbinder(
   // 5. Master sub-bus: sub-bass trim -> distance air-absorption lowpass -> silent-at-init gain -> pan
   const highpass = ctx.createBiquadFilter()
   highpass.type = 'highpass'
-  highpass.frequency.value = 85
+  highpass.frequency.value = 90
   highpass.Q.value = 0.7
 
   const distanceFilter = ctx.createBiquadFilter()
@@ -320,22 +322,22 @@ export function playReedbinder(
   }
 
   function scheduleTickOrRattle(startTime: number, attention: number, effort: number): void {
-    const workScale = (1 + 0.42 * effort) * (1 - 0.44 * attention)
-    const basePeak = (0.34 + nextRand() * 0.14) * workScale
-    const baseFreq = 1580 + nextRand() * 1180 + effort * 180 - attention * 180
-    const decay1 = 0.022 + nextRand() * 0.014
+    const workScale = (1 + 0.38 * effort) * (1 - 0.48 * attention)
+    const basePeak = (0.21 + nextRand() * 0.09) * workScale
+    const baseFreq = 1520 + nextRand() * 1020 + effort * 150 - attention * 180
+    const decay1 = 0.02 + nextRand() * 0.012
 
     tickEnv.gain.cancelScheduledValues(startTime)
     tickFilter.frequency.cancelScheduledValues(startTime)
     scheduleTickTap(startTime, baseFreq, basePeak, decay1)
 
-    // Occasional soft double-tap linkage rattle, more likely while weaving in water
-    const rattleChance = (0.16 + 0.34 * effort) * (1 - 0.65 * attention)
+    // Occasional soft double-tap linkage rattle, restrained so it never drums
+    const rattleChance = (0.08 + 0.2 * effort) * (1 - 0.7 * attention)
     if (nextRand() < rattleChance) {
-      const gap = 0.048 + nextRand() * 0.028
-      const freq2 = clamp(baseFreq + (nextRand() * 2 - 1) * 320, 1250, 3100)
-      const peak2 = basePeak * (0.52 + nextRand() * 0.2)
-      const decay2 = 0.019 + nextRand() * 0.012
+      const gap = 0.056 + nextRand() * 0.032
+      const freq2 = clamp(baseFreq + (nextRand() * 2 - 1) * 280, 1250, 2900)
+      const peak2 = basePeak * (0.48 + nextRand() * 0.18)
+      const decay2 = 0.018 + nextRand() * 0.01
       scheduleTickTap(startTime + gap, freq2, peak2, decay2)
     }
   }
@@ -348,41 +350,47 @@ export function playReedbinder(
     onLift?.(highpass, pitchJitter, t0 - now)
 
     hydroFluidFilter.frequency.cancelScheduledValues(t0)
-    hydroFluidFilter.frequency.setValueAtTime(310 * pitchJitter, t0)
-    hydroFluidFilter.frequency.exponentialRampToValueAtTime(720 * pitchJitter, t0 + 0.28)
-    hydroFluidFilter.frequency.exponentialRampToValueAtTime(430 * pitchJitter, t0 + 0.70)
+    hydroFluidFilter.frequency.setValueAtTime(300 * pitchJitter, t0)
+    hydroFluidFilter.frequency.exponentialRampToValueAtTime(660 * pitchJitter, t0 + 0.28)
+    hydroFluidFilter.frequency.exponentialRampToValueAtTime(410 * pitchJitter, t0 + 0.70)
 
     hydroBodyFilter.frequency.cancelScheduledValues(t0)
     hydroBodyFilter.frequency.setValueAtTime(145 * pitchJitter, t0)
-    hydroBodyFilter.frequency.exponentialRampToValueAtTime(240 * pitchJitter, t0 + 0.26)
-    hydroBodyFilter.frequency.exponentialRampToValueAtTime(165 * pitchJitter, t0 + 0.70)
+    hydroBodyFilter.frequency.exponentialRampToValueAtTime(230 * pitchJitter, t0 + 0.26)
+    hydroBodyFilter.frequency.exponentialRampToValueAtTime(160 * pitchJitter, t0 + 0.70)
 
     hydroEnv.gain.cancelScheduledValues(t0)
     hydroEnv.gain.setValueAtTime(0.0001, t0)
-    hydroEnv.gain.linearRampToValueAtTime(1.12, t0 + 0.17)
-    hydroEnv.gain.linearRampToValueAtTime(0.84, t0 + 0.42)
+    hydroEnv.gain.linearRampToValueAtTime(0.68, t0 + 0.17)
+    hydroEnv.gain.linearRampToValueAtTime(0.52, t0 + 0.42)
     hydroEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.72)
     hydroEnv.gain.setValueAtTime(0, end)
 
     // Tiny damped valve-seat click as the folding boom settles into its watching pose.
-    // Cancel from seatTime (well past any in-flight 25 ms tick) so an active tick decays naturally.
     const seatTime = t0 + 0.67
     tickEnv.gain.cancelScheduledValues(seatTime)
     tickFilter.frequency.cancelScheduledValues(seatTime)
-    scheduleTickTap(seatTime, 1520 * pitchJitter, 0.26, 0.024)
+    scheduleTickTap(seatTime, 1480 * pitchJitter, 0.18, 0.022)
 
     lastWhirrTime = now
-    whirrEndTime = end + 0.04
-    nextTickTime = end + 0.45 + nextRand() * 0.55
+    whirrEndTime = end + 0.05
+    nextTickTime = end + 0.6 + nextRand() * 0.65
   }
 
   return {
-    listen(x: number, z: number, yaw: number, attention?: number, effort?: number): void {
+    peek(x: number, z: number, yaw: number, attention?: number, effort?: number): number {
+      if (disposed) return 0
+      mix.sample(x, z, yaw, attention ?? 0, effort ?? 0)
+      return mix.proximity
+    },
+
+    listen(x: number, z: number, yaw: number, attention?: number, effort?: number, focusScale = 1): void {
       if (disposed) return
 
       const hasExplicitAttention = attention !== undefined
       mix.sample(x, z, yaw, attention ?? 0, effort ?? 0)
       const now = ctx.currentTime
+      const targetLevel = mix.level * clamp(focusScale, 0, 1)
 
       // Hysteresis reset for the one-shot hydraulic notice whirr
       if (noticed) {
@@ -393,10 +401,10 @@ export function playReedbinder(
         }
       }
 
-      if (mix.level <= 0) {
+      if (targetLevel <= 0) {
         if (lastAppliedLevel > 0) {
-          masterGain.gain.setTargetAtTime(0, now, 0.14)
-          distanceFilter.frequency.setTargetAtTime(MIN_CUTOFF_HZ, now, 0.16)
+          masterGain.gain.setTargetAtTime(0, now, 0.16)
+          distanceFilter.frequency.setTargetAtTime(MIN_CUTOFF_HZ, now, 0.18)
           lastAppliedLevel = 0
         }
         nextTickTime = -1
@@ -404,10 +412,10 @@ export function playReedbinder(
       }
 
       const wasSilent = lastAppliedLevel === 0
-      if (wasSilent || Math.abs(mix.level - lastAppliedLevel) > LEVEL_EPS) {
-        masterGain.gain.setTargetAtTime(mix.level, now, 0.14)
-        distanceFilter.frequency.setTargetAtTime(mix.cutoff, now, 0.16)
-        lastAppliedLevel = mix.level
+      if (wasSilent || Math.abs(targetLevel - lastAppliedLevel) > LEVEL_EPS) {
+        masterGain.gain.setTargetAtTime(targetLevel, now, 0.16)
+        distanceFilter.frequency.setTargetAtTime(mix.cutoff, now, 0.18)
+        lastAppliedLevel = targetLevel
       }
 
       if (stereo && (wasSilent || Math.abs(mix.pan - lastAppliedPan) > PAN_EPS)) {
@@ -415,7 +423,7 @@ export function playReedbinder(
           // Place pan immediately while masterGain is still at 0 so fade-in starts on azimuth.
           stereo.pan.setValueAtTime(mix.pan, now)
         } else {
-          stereo.pan.setTargetAtTime(mix.pan, now, 0.1)
+          stereo.pan.setTargetAtTime(mix.pan, now, 0.12)
         }
         lastAppliedPan = mix.pan
       }
@@ -446,18 +454,33 @@ export function playReedbinder(
         }
       }
 
-      // Drive subtle pawl ticks & linkage rattles from 20 Hz listen ticks (no timers)
+      // Drive subtle pawl ticks & linkage rattles from 20 Hz listen ticks (no timers).
+      // Suppress random ticks when ducked behind another nearby focus.
+      if (focusScale < 0.6) {
+        return
+      }
       if (nextTickTime < 0) {
-        nextTickTime = now + 0.35 + nextRand() * 0.5
+        nextTickTime = now + 0.55 + nextRand() * 0.65
       } else if (now >= nextTickTime && now >= whirrEndTime) {
         const t = now + 0.01
         scheduleTickOrRattle(t, mix.attention, mix.effort)
-        const workPace = 1 - 0.56 * mix.effort
-        const watchSlow = 1 + 1.15 * mix.attention
-        const minGap = 0.82 * workPace * watchSlow
-        const spanGap = 0.75 * workPace * watchSlow
+        const workPace = 1 - 0.48 * mix.effort
+        const watchSlow = 1 + 1.2 * mix.attention
+        const minGap = 1.15 * workPace * watchSlow
+        const spanGap = 1.05 * workPace * watchSlow
         nextTickTime = t + minGap + nextRand() * spanGap
       }
+    },
+
+    silenceTransients(): void {
+      if (disposed) return
+      const now = ctx.currentTime
+      smoothTarget(hydroEnv.gain, 0, now, 0.015)
+      smoothTarget(tickEnv.gain, 0, now, 0.015)
+      hydroFluidFilter.frequency.cancelScheduledValues(now)
+      hydroBodyFilter.frequency.cancelScheduledValues(now)
+      tickFilter.frequency.cancelScheduledValues(now)
+      nextTickTime = -1
     },
 
     reset(): void {
@@ -470,10 +493,10 @@ export function playReedbinder(
       mix.cutoff = MIN_CUTOFF_HZ
       mix.attention = 0
       mix.effort = 0
-      mix.bearingGain = 0.34
-      mix.spoolGain = 0.26
-      mix.spoolFreq = 760
-      mix.spoolModDepth = 0.022
+      mix.bearingGain = 0.26
+      mix.spoolGain = 0.2
+      mix.spoolFreq = 740
+      mix.spoolModDepth = 0.016
 
       noticed = false
       lastAppliedLevel = 0

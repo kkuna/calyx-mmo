@@ -339,12 +339,12 @@ test('actual mix levels on the shared pink-noise buffer stay restrained through 
   const noiseBuffer = createLoopingPinkNoiseBuffer(ctx)
   const mono = noiseBuffer.getChannelData(0)
 
-  // Downstream staging from engine/audio/index.ts: ambienceBus 0.34 -> limiter (-10 dB) -> master 1.05
-  const downstreamGain = 0.34 * 1.05
+  // Downstream staging from engine/audio/index.ts: ambienceBus 0.24 -> limiter (-14 dB) -> master 0.74
+  const downstreamGain = 0.24 * 0.74
   const bearingBandRms = measureBandpassRms(mono, ctx.sampleRate, 195, 1.55)
-  const spoolBandRms = measureBandpassRms(mono, ctx.sampleRate, 760, 1.95)
-  const hydroFluidRms = measureBandpassRms(mono, ctx.sampleRate, 520, 2.5)
-  const hydroBodyRms = measureBandpassRms(mono, ctx.sampleRate, 190, 2.0)
+  const spoolBandRms = measureBandpassRms(mono, ctx.sampleRate, 740, 1.95)
+  const hydroFluidRms = measureBandpassRms(mono, ctx.sampleRate, 480, 2.4)
+  const hydroBodyRms = measureBandpassRms(mono, ctx.sampleRate, 185, 2.0)
 
   const mix = new ReedbinderMix({ x: 0, z: 0 })
 
@@ -355,7 +355,7 @@ test('actual mix levels on the shared pink-noise buffer stay restrained through 
     mix.level *
     downstreamGain
   const weavingDb = 20 * Math.log10(weavingRms)
-  assert.ok(weavingDb > -52 && weavingDb < -38, `expected restrained weaving bed, got ${weavingDb.toFixed(1)} dBFS`)
+  assert.ok(weavingDb > -64 && weavingDb < -46, `expected calm rebalanced weaving bed, got ${weavingDb.toFixed(1)} dBFS`)
 
   // Close-up (1.5 m) watching bed is softer than weaving
   mix.sample(1.5, 0, 0, 1, 0)
@@ -365,12 +365,12 @@ test('actual mix levels on the shared pink-noise buffer stay restrained through 
     downstreamGain
   assert.ok(watchingRms < weavingRms * 0.75)
 
-  // Soft hydraulic whirr at 3 m stays well below the -10 dB limiter threshold
+  // Soft hydraulic whirr at 3 m stays well below the -14 dB limiter threshold
   mix.sample(3, 0, 0, 0.5, 0)
   const whirrPeakRms =
-    Math.hypot(hydroFluidRms * 0.78, hydroBodyRms * 0.68) * 1.12 * mix.level * downstreamGain
+    Math.hypot(hydroFluidRms * 0.68, hydroBodyRms * 0.6) * 0.68 * mix.level * downstreamGain
   const whirrDb = 20 * Math.log10(whirrPeakRms)
-  assert.ok(whirrDb > -54 && whirrDb < -32, `expected gentle hydraulic whirr at 3 m, got ${whirrDb.toFixed(1)} dBFS`)
+  assert.ok(whirrDb > -68 && whirrDb < -44, `expected gentle hydraulic whirr at 3 m, got ${whirrDb.toFixed(1)} dBFS`)
 })
 
 test('playReedbinder has no initial burst, no timers, no tonal output, no per-frame allocations, and disposes cleanly', () => {
@@ -474,7 +474,7 @@ test('hydraulic notice whirr fires once on notice (both 5-arg attention and 3-ar
     )!
     assert.ok(hydroEnv, 'expected pre-allocated hydraulic envelope gain')
 
-    const countWhirrs = () => hydroEnv.gain.events.filter((e) => e.kind === 'linear' && e.value > 1).length
+    const countWhirrs = () => hydroEnv.gain.events.filter((e) => e.kind === 'linear' && e.value > 0.55).length
 
     // Close by while weaving (attention = 0): no notice whirr yet
     for (let i = 0; i < 20; i++) {
@@ -520,7 +520,7 @@ test('hydraulic notice whirr fires once on notice (both 5-arg attention and 3-ar
     const hydroEnv = gains.find(
       (g) => g.connections.includes(highpass) && g.gain.value === 0 && gains.filter((src) => src.connections.includes(g)).length === 2,
     )!
-    const countWhirrs = () => hydroEnv.gain.events.filter((e) => e.kind === 'linear' && e.value > 1).length
+    const countWhirrs = () => hydroEnv.gain.events.filter((e) => e.kind === 'linear' && e.value > 0.55).length
 
     // At 9 m (audible, outside notice radius): no whirr
     for (let i = 0; i < 20; i++) {
@@ -620,7 +620,7 @@ test('playReedbinder.reset clears levels, envelopes, and notice state cleanly ev
   rawCtx.currentTime = 1.0
   rb.listen(2, 0, 0, 0.9, 0.8)
   assert.ok(masterGain.gain.value > 0)
-  const whirrsBefore = hydroEnv.gain.events.filter((e) => e.kind === 'linear' && e.value > 1).length
+  const whirrsBefore = hydroEnv.gain.events.filter((e) => e.kind === 'linear' && e.value > 0.55).length
   assert.equal(whirrsBefore, 1)
 
   // Reset while suspended: smoothly zeros master gain and cancels scheduled whirr/tick envelopes
@@ -639,7 +639,7 @@ test('playReedbinder.reset clears levels, envelopes, and notice state cleanly ev
   rawCtx.state = 'running'
   rawCtx.currentTime += 0.05
   rb.listen(2, 0, 0, 0.9, 0.4)
-  const whirrsAfter = hydroEnv.gain.events.filter((e) => e.kind === 'linear' && e.value > 1).length
+  const whirrsAfter = hydroEnv.gain.events.filter((e) => e.kind === 'linear' && e.value > 0.55).length
   assert.equal(whirrsAfter, 2)
 
   // Safe no-op after dispose
