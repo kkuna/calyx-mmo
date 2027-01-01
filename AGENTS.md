@@ -5,12 +5,13 @@
 
 **Desktop only.** Build for Windows desktop and laptop players with keyboard and mouse. Keep keyboard navigation and desktop accessibility. Skip mobile layouts, touch controls, phone emulation and mobile QA. Pass this scope to every delegate.
 
-The primary project is [Calyx in Unreal Engine 5.9](unreal/Calyx/Calyx.uproject). Start with the [migration handoff](docs/08-unreal-migration.md) and [local build instructions](unreal/README.md). Three.js under `apps/` and `packages/` is paused as a visual, behavior and balance reference. The original local Unreal comparison is archived. Keep changes in the primary project unless specifically asked to change a reference.
+The primary project is [Calyx in Unreal Engine 5.9](unreal/Calyx/Calyx.uproject). Start with [where the move to Unreal stands](docs/08-unreal-migration.md) and [local build instructions](unreal/README.md). Three.js under `apps/` and `packages/` is paused as a visual, behavior and balance reference. The original local Unreal comparison is archived. Keep changes in the primary project unless specifically asked to change a reference.
 
 Read the relevant planning documents in `docs/` before implementing a subsystem.
+- `docs/README.md` — The way in: reading order, what every document is for and how far to trust it
 - `docs/01-vision-world-and-zones.md` — World bible, biomes, hub upgrades, dungeons, machine bestiary, art direction
 - `docs/02-gameplay-systems.md` — Third-person camera and desktop controls, 5 weapon-driven roles (`Q`-swap), weakpoints, elemental reactions, quests, professions, economy
-- `docs/03-technical-architecture.md` — Unreal C++ world authority, gameplay ownership, content, equipment, proposed persistence and delivery
+- `docs/03-technical-architecture.md` — Unreal C++ world authority, gameplay ownership, content, equipment, saving and delivery
 - `docs/04-master-build-plan.md` — 14 playable parts with desktop checks
 - `docs/05-craft-visuals-and-game-feel.md` — Mandatory lighting, game-feel, UX, audio, performance standards, and Gemini API offline asset pipeline
 - `docs/09-world-plan.md` — The whole valley: regions, landmarks, roads and the stages to build them
