@@ -202,7 +202,9 @@ The game lagged at 2560×1440 on Epic. Measured cause: the graphics card is the 
   - [ ] Uncommon heavy armour looks like Common. Gloves, legs, back and the light pieces don't show quality yet
   - [ ] Helm and pauldrons on the gear screen, and with the maul and staffs, climbing and being rescued
   - [ ] Frame time with 20 players in Epic gear (about 230,000 triangles at middle distance, calculated, not measured)
-- [ ] **(now)** Looks for the other four weapons: Hunter Bow and Shock-Maul (one helper), Pulse Staff and Mender Staff (another). Up to 500 Tripo credits each helper
+- [x] Pulse Staff and Mender Staff show their quality: four looks each, built from the scripts that made the present staffs. No credits spent. A second player and a late joiner see them. The healer's stone and fan stay the same at every quality
+- [ ] **(now)** Looks for the Hunter Bow and the Shock-Maul. Up to 500 Tripo credits
+- [ ] Staff follow-ups: the casting pose hides the heads of both staffs; check the looks on the gear screen, at night and in other regions
 - [ ] Gear models per quality for the full set, if the tests hold up
 - [ ] Looks: dyes, appearance over gear, trophies
 - [ ] Look on Fab for Nanite pines and oaks (trees are most of the remaining shadow cost), a timber village kit, sandstone cliffs for Redrock, and snow and ice rocks for Frostveil

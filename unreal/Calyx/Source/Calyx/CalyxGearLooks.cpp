@@ -21,7 +21,7 @@ namespace
 		{ ECalItem::HunterBow,   TEXT("HunterBow"), TEXT("/Game/Calyx/Meshes/SM_Bow") },
 		{ ECalItem::ShockMaul,   nullptr,          TEXT("/Game/Hunt/Implements/Meshes/SM_Implement_Maul") },
 		{ ECalItem::PulseStaff,  TEXT("PulseStaff"), TEXT("/Game/Hunt/Implements/Meshes/SM_Implement_Sling") },
-		{ ECalItem::MenderStaff, nullptr,          TEXT("/Game/Hunt/Implements/Meshes/SM_Implement_Mender") },
+		{ ECalItem::MenderStaff, TEXT("MenderStaff"), TEXT("/Game/Hunt/Implements/Meshes/SM_Implement_Mender") },
 	};
 
 	/** Hard armour made with Tripo. Below From the piece keeps its wardrobe mesh. The cuirass lends its row to the shoulders. */

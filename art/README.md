@@ -130,6 +130,7 @@ Everything under `/Game/Hunt` ships. Import only what the table uses, and keep r
 - The pivot, axes, length and striking point of the present mesh. Use `SM_Spear`, `SM_Bow` or the `SM_Implement_*` mesh as the scale reference.
 - **Bow:** the limb tips sit 66 cm above and below the grip, 15.5 cm behind it. The game draws the string between those two points, so leave the string out of the mesh. The bow mesh does not bend.
 - **Maul and staffs:** the block, drum and fan move inside the material. A new mesh needs the same UV3 channel and a material that reads the same custom data slots as `M_Implements`, listed in [implements.md](../unreal/design/implements.md). Start from that material instead of the spear's.
+- **Both staffs have their looks.** They were built with the implements' own tools and no generation. They use one small palette with a second, green half instead of the painted sheets above. See [pulse-staff-looks.md](pulse-staff-looks.md) and [mender-staff-looks.md](mender-staff-looks.md).
 - Budget: stay at or below the present mesh. The spear looks use 4,200 to 9,300 triangles near, 1,600 to 4,900 from 7 m and 700 to 1,700 from 18 m, with three 1K sheets each. A maul or staff now uses 13,000 to 20,000 near.
 
 **Put the cues where the camera looks**
