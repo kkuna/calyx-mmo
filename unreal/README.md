@@ -17,6 +17,7 @@ These slots belong to the Windows user. Anyone playing on that PC can select a f
 ## A first trip through the Reach
 
 - **Explore the creek.** Follow the gold direction marker to the nearest sleeping relay and step close. Wake all three to light the broken ring. Look for the Reedbinder near the reeds. It weaves a mat and looks up when a Seeker approaches.
+- **Follow the cart.** Turn left through the broken gate and walk past the forge to the soaking tub. The cart unloads here, travels with its guard toward the ford and comes back roughly every two minutes. Walk around the campfire to see the mechanic work. The [Lodge board](design/road-cart.md) near the stash is scenery for now.
 - **Visit the loom.** Turn left from the starting view, go through the broken arch and climb to the weaver’s terrace. Press **C**. A saved Seeker can edit their appearance here. A guest can use **1** and **2** to try the crown and guards. **Enter** wears the pieces. **Esc** cancels the preview.
 - **Try the new weapons.** At the loom, put the Shock-Maul in slot 1 and the Pulse Staff in slot 2. Use **2** with the maul to spin through a group, then press **Q**, aim at a machine and press **3** to hit the group around it with Cryo Nova. To play support, take the Mender’s Staff. Hold the right mouse button over an injured ally to heal. Press **3** on a machine to give allies 20% extra weakpoint damage for eight seconds. In an invited group, healing and Mark benefit party members in the same zone.
 - **Practice as a pair.** The Training Automaton is to the right of the starting position. Attack it to wake it. Block its pulse, then spend the stored charge on Arc Slam. Try the bow against its raised crown. The automaton resets after a knockout.
@@ -95,7 +96,7 @@ Run these from `game/unreal` in the Python environment used during setup. The la
 | `python.exe scripts/weapon_data.py --check` | Native combat numbers match [Weapons.json](Calyx/Config/Weapons.json) |
 | `python.exe scripts/local_runtime.py verify_content.py` | The map, native actors, terrain and required art load |
 | `python.exe scripts/view_opening.py` | A single 1080p opening frame with clean shutdown |
-| `python.exe scripts/check_route.py --connected` | Walk a networked route through both loom choices and all three beacons |
+| `python.exe scripts/check_route.py --connected` | Walk through both loom choices and all three beacons. Add `--camp` to stop at the cart, forge and Lodge. |
 | `python.exe scripts/check_rules.py` | Run Unreal's Calyx automation cases with no rendered window |
 | `python.exe scripts/check_hunt_save.py` | Create a Seeker, hunt a real Scrap-Hound, equip the mantle, restart the server and compare inventory, rewards and audit entries. |
 | `python.exe scripts/check_profiles.py --grouped` | Exercise slot locks, duplicate names, two characters, a test award, sockets, sign-out, restart and a late observer. Omit `--grouped` for separate client processes on a PC with more memory. |

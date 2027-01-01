@@ -6,6 +6,10 @@
 #include "CalyxCharacter.h"
 #include "CalyxWorld.h"
 #include "CalyxFitting.h"
+#include "LodgeBoard.h"
+#include "SunreachPeople.h"
+#include "SunreachVisitor.h"
+#include "RoadCart.h"
 #include "CalyxPassage.h"
 #include "CalyxRescue.h"
 #include "HuntPlayerComponent.h"
@@ -17,7 +21,7 @@
 
 namespace
 {
-enum class ECheck : uint8 { Walk, Look, Loom, A, B, C, Return };
+enum class ECheck : uint8 { Walk, Look, Loom, Board, Cart, Mechanic, A, B, C, Return };
 struct FReachCheckPoint
 {
 	float X, Y;
@@ -41,6 +45,19 @@ constexpr FReachCheckPoint Route[] = {
 	{ 3515, 365, ECheck::C, 10, TEXT("terrace") },
 	{ 3350, 368 }, { 3090, 290 }, { 2810, 195 },
 	{ 2480, 106, ECheck::Return, 12, TEXT("awake") }
+};
+
+// Insert at the foot of the path. The original route and its indices stay the same without -CalyxRouteCamp.
+// Wait beside the cookfire for the cart, then approach the mechanic and the notices on foot.
+constexpr int32 CampStart = 4;
+constexpr FReachCheckPoint CampLoop[] = {
+	{ 450, -2030 }, { 815, -2075 }, { 1120, -2240, ECheck::Cart, -114 },
+	// Approach from the east, walking round the fire ring and bench. The west side is a loose terrace stone.
+	{ 866, -2365, ECheck::Look, -136, TEXT("forge") }, { 812, -2535 },
+	{ 685, -2538 }, { 564, -2557 }, { 555, -2640, ECheck::Mechanic, -119, TEXT("mechanic") },
+	{ 564, -2557 }, { 685, -2538 }, { 812, -2535 }, { 866, -2365 }, { 801, -2170 }, { 422, -2200 }, { 215, -2225 },
+	{ -95, -2240, ECheck::Look, -121, TEXT("lodge") }, { -343, -2531, ECheck::Board, -119, TEXT("notices") },
+	{ -95, -2240 }, { 215, -2225 }, { 330, -1830 }
 };
 
 // Safe alcove eastern boundary matching BellowBullRules::ArrivalAlcoveMaxLocalX (-1820).
@@ -87,7 +104,8 @@ void FCalyxRouteCheck::Step(ACalyxController& PC, ACalyxCharacter& Player, float
 		StepFoundry(PC, Player, Dt);
 		return;
 	}
-	if (Stage >= UE_ARRAY_COUNT(Route))
+	const int32 Extra = bCamp ? UE_ARRAY_COUNT(CampLoop) : 0;
+	if (Stage >= int32(UE_ARRAY_COUNT(Route)) + Extra)
 	{
 		if (bFoundry && FoundryStep != EFoundryStep::Done)
 		{
@@ -97,12 +115,14 @@ void FCalyxRouteCheck::Step(ACalyxController& PC, ACalyxCharacter& Player, float
 			? TEXT("walk, loom, 3 beacons, foundry gate trip, return")
 			: TEXT("walk, loom, 3 beacons, return"));
 	}
-	const auto& Target = Route[Stage];
+	const auto& Target = Stage < CampStart ? Route[Stage]
+		: (Stage < CampStart + Extra ? CampLoop[Stage - CampStart] : Route[Stage - Extra]);
 	const FVector At = Player.GetActorLocation();
 	const FVector Delta(Target.X - At.X, Target.Y - At.Y, 0);
 	const double Distance = Delta.Size();
 	TimeInStage += Dt;
-	if (At.Z < -400 || At.Z > 950 || TimeInStage > 8.f || Stuck > 1.3f)
+	const double Limit = Target.Check == ECheck::Cart && Action ? RoadCartRoute::Period() + 36. : 8.;
+	if (At.Z < -400 || At.Z > 950 || TimeInStage > Limit || Stuck > 1.3f)
 	{
 		if (!Directory.IsEmpty()) FScreenshotRequest::RequestScreenshot(Directory / TEXT("blocked.png"), true, false);
 		return Finish(false, FString::Printf(TEXT("position=%s distance=%.0f"), *At.ToString(), Distance));
@@ -131,6 +151,67 @@ void FCalyxRouteCheck::Step(ACalyxController& PC, ACalyxCharacter& Player, float
 		if (!Directory.IsEmpty()) FScreenshotRequest::RequestScreenshot(Directory / (FString(Name) + TEXT(".png")), true, false);
 		Wait = 0.14f;
 	};
+	if (Target.Check == ECheck::Board && FVector::Dist2D(At, LodgeBoardStand()) > 50.)
+		return Finish(false, TEXT("could not reach the Lodge board"));
+	if (Target.Check == ECheck::Mechanic && FVector::Dist2D(At, SunreachMechanicStand()) > 205.)
+		return Finish(false, TEXT("could not approach the mechanic"));
+	if (Target.Check == ECheck::Cart)
+	{
+		// Walk the same collision on headless clients. Rendered clients also observe the real itinerary.
+		if (Directory.IsEmpty())
+		{
+			const FRoadCartPose Start = SampleRoadCart(0.);
+			const FRoadCartPose Next = SampleRoadCart(RoadCartRoute::Period());
+			if (!Start.Cart.Equals(Next.Cart, 0.1) || !Start.Escort.Equals(Next.Escort, 0.1))
+				return Finish(false, TEXT("the road timetable did not loop"));
+		}
+		else
+		{
+			UWorld* World = PC.GetWorld();
+			const URoadCartComponent* Cart = nullptr;
+			for (TActorIterator<ACalyxClearing> It(World); It && !Cart; ++It)
+				Cart = It->FindComponentByClass<URoadCartComponent>();
+			ASunreachVisitor* Guard = nullptr;
+			ASunreachVisitor* Smith = nullptr;
+			for (TActorIterator<ASunreachVisitor> It(World); It; ++It)
+			{
+				if (It->Ask().bSmith) Smith = *It;
+				else Guard = *It;
+			}
+			if (!Cart || !Cart->IsRegistered() || Cart->ShownSeconds() < 0. || !Guard || !Smith
+				|| Guard->IsHidden() || Smith->IsHidden() || Guard->GetIsReplicated() || Smith->GetIsReplicated()
+				|| FVector::Dist2D(Smith->GetActorLocation(), SunreachMechanicStand()) > 3.)
+				return Finish(false, TEXT("missing cart, mechanic or escort, or a visitor was replicated"));
+
+			const FRoadCartPose Now = SampleRoadCart(Cart->ShownSeconds());
+			const FVector Bed = Now.Cart.GetLocation(), Feet = Now.Escort.GetLocation();
+			const double Error = FVector::Dist2D(Guard->GetActorLocation(), Feet);
+			if (Error > 10. && FMath::Abs(Cart->ShownSeconds() - Guard->Ask().Clock) < .05)
+				return Finish(false, TEXT("escort and cart diverged"));
+			const double Separation = FVector::Dist2D(At, Bed);
+			if (Separation > 1100.) return;
+			const FVector Mid = FMath::Lerp(Bed, Feet, 0.35);
+			PC.SetControlRotation(FRotator(-6.f, (Mid - At).Rotation().Yaw, 0));
+			if (Action == 1)
+			{
+				if (!Now.bStopped || Separation > 760. || Now.Cargo01 <= 0.05f || Now.Cargo01 >= 0.95f) return;
+				UE_LOG(LogCalyx, Display, TEXT("ROUTE cart unloading cargo=%.2f escortError=%.1f"), Now.Cargo01, Error);
+				Action = 2;
+				Wait = .3f;
+				return;
+			}
+			if (Action == 2)
+			{
+				Photo(TEXT("unload"));
+				Action = 3;
+				return;
+			}
+			if (Now.bStopped || !Guard->Ask().bGo || Now.Cargo01 > .05f || Guard->Ask().Velocity.Size2D() < 72.) return;
+			if (Error > 10.) return;
+			UE_LOG(LogCalyx, Display, TEXT("ROUTE cart leaving cargo=%.2f speed=%.1f escortError=%.1f"), Now.Cargo01, Guard->Ask().Velocity.Size2D(), Error);
+			Photo(TEXT("patrol"));
+		}
+	}
 	UCalyxFittingComponent* Fit = Player.Fitting;
 	if (Target.Check == ECheck::Loom)
 	{

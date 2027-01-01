@@ -110,7 +110,7 @@ flowchart LR
 - **Playable Exit Gate** · Run a 4-client boss fight with Vanguard (Spear + Shield), Bruiser (using all 4 abilities including Whirlwind Surge), Bow, and Mender. Confirm the tank holds aggro and turns cone attacks away while the Mender deploys healing circles, cleanses Burn, and marks weakpoints. Include a fifth player with a Pulse Staff or a second encounter that exercises Blaze Bomb, Shock Tether, Cryo Nova and Overload Beam.
 
 ### Part 9 — Quest Engine (Solo & Party), Bounty Board & Relay Towers
-- **Status** · Planned.
+- **Status** · The [Lodge, forge mechanic and salvage road](../unreal/design/road-cart.md) are in the Unreal project. You can follow the patrol while it works. Journal entries, bounties, shared quest credit and permanent Relay discovery are still planned.
 - **Goal** · Deliver simple, reliable solo and party-shared quest progression from Level 1 to 20 that respects late starters and server-wide world changes.
 - **Scope**
   - **Data-Driven Quest Engine** · Build a lightweight quest system (UE DataTables / JSON definitions) supporting `kill`, `break_part`, `collect`, `interact`, `reach_zone`, `activate_relay`, and `clear_vault` across Levels 1–20 with nearby **party-shared progress** and overhead `!` / `?` NPC markers. Keep the [story and quests draft](06-story-and-quests-draft.md) marked as a proposal until its details are approved.

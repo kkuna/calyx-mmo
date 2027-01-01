@@ -484,10 +484,12 @@ void ACalyxController::BeginPlay()
 	const bool bHeadlessRoute = FParse::Param(FCommandLine::Get(), TEXT("nullrhi"))
 		&& FParse::Param(FCommandLine::Get(), TEXT("CalyxWalkRoute"));
 	FString RouteDirectory;
-	if (bHeadlessRoute) RouteCheck = MakeShared<FCalyxRouteCheck>(FString(), FParse::Param(FCommandLine::Get(), TEXT("CalyxRouteFoundry")));
+	if (bHeadlessRoute) RouteCheck = MakeShared<FCalyxRouteCheck>(FString(), FParse::Param(FCommandLine::Get(), TEXT("CalyxRouteFoundry")),
+			FParse::Param(FCommandLine::Get(), TEXT("CalyxRouteCamp")));
 	else if (FParse::Param(FCommandLine::Get(), TEXT("RenderOffscreen"))
 		&& FParse::Value(FCommandLine::Get(), TEXT("CalyxRouteShots="), RouteDirectory) && !RouteDirectory.IsEmpty())
-		RouteCheck = MakeShared<FCalyxRouteCheck>(RouteDirectory, FParse::Param(FCommandLine::Get(), TEXT("CalyxRouteFoundry")));
+		RouteCheck = MakeShared<FCalyxRouteCheck>(RouteDirectory, FParse::Param(FCommandLine::Get(), TEXT("CalyxRouteFoundry")),
+			FParse::Param(FCommandLine::Get(), TEXT("CalyxRouteCamp")));
 	FString StrideDirectory;
 	if (FParse::Param(FCommandLine::Get(), TEXT("RenderOffscreen"))
 		&& FParse::Value(FCommandLine::Get(), TEXT("CalyxStrideCheck="), StrideDirectory) && !StrideDirectory.IsEmpty())

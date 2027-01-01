@@ -63,7 +63,7 @@ struct FCalyxAnimProxy : public FAnimInstanceProxy
 	const UAnimSequence* Idle = nullptr;
 	const UAnimSequence* IdleArmed = nullptr;
 
-private:
+protected:
 	void UpdateHeading(float Dt);
 	void UpdateGait(float Dt);
 	void UpdateTerrain(float Dt);

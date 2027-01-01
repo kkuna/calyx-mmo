@@ -9,9 +9,10 @@ class ACalyxCharacter;
 /** A local regression route that uses the same capsule and inputs as normal play. */
 struct FCalyxRouteCheck
 {
-	explicit FCalyxRouteCheck(const FString& Shots, bool bInFoundry = false)
+	explicit FCalyxRouteCheck(const FString& Shots, bool bInFoundry = false, bool bInCamp = false)
 		: Directory(Shots)
 		, bFoundry(bInFoundry)
+		, bCamp(bInCamp)
 	{
 	}
 
@@ -34,7 +35,7 @@ private:
 	void Finish(bool bSuccess, const FString& Detail);
 
 	FString Directory;
-	bool bFoundry = false;
+	bool bFoundry = false, bCamp = false;
 	EFoundryStep FoundryStep = EFoundryStep::None;
 	int32 Stage = 0, Action = 0;
 	float Wait = 0.f, TimeInStage = 0.f, Settled = 0.f, FoundryElapsed = 0.f;

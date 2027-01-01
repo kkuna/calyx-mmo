@@ -8,6 +8,9 @@
 #include "RelayLandmark.h"
 #include "WeaverWorkshop.h"
 #include "SunreachCamp.h"
+#include "LodgeBoard.h"
+#include "RoadCart.h"
+#include "SunreachPeople.h"
 #include "Reedbinder.h"
 #include "ReachVista.h"
 #include "ReachLighting.h"
@@ -688,6 +691,7 @@ void ACalyxClearing::BeginPlay()
 
 	BuildWeaverWorkshop(this);
 	BuildSunreachCamp(this);
+	BuildLodgeBoard(this);
 	BuildReedbinder(this);
 	static_assert(CalyxRescue::FoundryRadiusCm == FoundryYard::CourtRadius);
 	BuildFoundryYard(*this, CalyxRescue::FoundryCenter);
@@ -699,6 +703,10 @@ void ACalyxClearing::BeginPlay()
 	if (FParse::Param(FCommandLine::Get(), TEXT("nullrhi"))) return;
 	BuildReachVista(this);
 	BuildReachLighting(this);
+	URoadCartComponent* Cart = NewObject<URoadCartComponent>(this, TEXT("RoadCart"));
+	Cart->SetupAttachment(RootComponent);
+	Cart->RegisterComponent();
+	BuildSunreachPeople(this);
 
 	auto Make = [this]<typename T>(T*) { T* C = NewObject<T>(this); C->SetupAttachment(RootComponent); return C; };
 
@@ -766,7 +774,12 @@ void ACalyxClearing::BeginPlay()
 
 	// ---- everything else
 	TArray<FTransform> Places[Reach::KindCount][PaintCount];
-	Reach::Layout([&Places](Reach::EKind K, const FVector& At, const FRotator& Rot, const FVector& Scale) { Places[K][PaintAt(K, FVector2D(At.X, At.Y))].Add(FTransform(Rot, At, Scale)); });
+	Reach::Layout([&Places](Reach::EKind K, const FVector& At, const FRotator& Rot, const FVector& Scale)
+	{
+		const FVector2D Ground(At.X, At.Y);
+		if (K >= Reach::GrassA && (RoadCartRoute::Covers(Ground) || LodgeBoardCovers(Ground))) return;
+		Places[K][PaintAt(K, Ground)].Add(FTransform(Rot, At, Scale));
+	});
 	int32 Plants = 0, Trees = 0, Missing = 0, Unpainted = 0, Older = 0;
 	for (int32 K = 0; K < Reach::KindCount; ++K)
 	{
