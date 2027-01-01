@@ -70,6 +70,8 @@ set(TUCK, B.armR, 46, 48, 15); set(TUCK, B.foreR, 100); set(TUCK, B.handR, 18);
 set(TUCK, B.bowUp, 0, 0, 116); set(TUCK, B.bowLow, 0, 0, -122); set(TUCK, B.pack, -10);
 // Hair and hanging kit gather in against the body.
 set(TUCK, B.tuft, 70); set(TUCK, B.tuftMid, -14); set(TUCK, B.tuftTip, -10); set(TUCK, B.blade, 66); set(TUCK, B.rope, 24); set(TUCK, B.lids, -38);
+// Reeds are springy: the crown lies back along the head instead of carrying the body.
+set(TUCK, B.reed, 100); set(TUCK, B.reedTip, 50);
 
 /** Left hand resting on the blade's hilt while standing: [arm x, y, z, forearm x, y, hand x, z]. */
 const REST = [-26.9, -19.6, -21.4, 98.9, -14.1, -17.1, -10.8] as const;
@@ -130,6 +132,7 @@ export class SeekerAnimator {
   private readonly packZ = new Float64Array(2);
   private readonly hairX = new Float64Array(2);
   private readonly hairZ = new Float64Array(2);
+  private readonly reedX = new Float64Array(2);
   private readonly pouchZ = new Float64Array(2);
   private readonly ropeX = new Float64Array(2);
   private readonly ropeZ = new Float64Array(2);
@@ -150,8 +153,9 @@ export class SeekerAnimator {
 
   /**
    * @param supports per-bone extreme points of the rigid mesh in bone space: [bone, x, y, z] × n.
+   *   Replaced when worn pieces change the outline a roll rests on.
    */
-  constructor(private readonly bones: readonly THREE.Bone[], private readonly supports: Float32Array) {}
+  constructor(private readonly bones: readonly THREE.Bone[], public supports: Float32Array) {}
 
   update(pose: SeekerPose, dt: number, root: THREE.Object3D): void {
     this.sense(pose, dt);
@@ -266,6 +270,11 @@ export class SeekerAnimator {
     c[B.tuftMid * 3 + 2] = (hairZ * 0.5 - this.hairZ[1]! * 0.025) * D;
     c[B.tuftTip * 3] = Math.min(5, hairX * 0.35 - this.hairX[1]! * 0.045 + 1.2 * Math.sin(t * 1.3)) * D;
     c[B.tuftTip * 3 + 2] = (hairZ * 0.45 - this.hairZ[1]! * 0.05 + 1.5 * Math.sin(t * 0.9 + 1)) * D;
+    const reedX = clamp(spring(this.reedX, move * (1 + run * 9) - kick * 0.45 - lift * 0.5, 150, 7.5, dt), -9, 26);
+    c[B.reed * 3] = reedX * 0.55 * D;
+    c[B.reed * 3 + 2] = hairZ * 0.1 * D;
+    c[B.reedTip * 3] = (reedX * 0.7 - this.reedX[1]! * 0.03 + 0.7 * Math.sin(t * 1.9)) * D;
+    c[B.reedTip * 3 + 2] = (hairZ * 0.16 + 0.6 * Math.sin(t * 1.4 + 2)) * D;
     c[B.pouch * 3 + 2] = Math.max(-0.03, (spring(this.pouchZ, 3 * move + kick * 0.5 - sway * 3, 180, 9, dt)) * D);
     // Kit hangs plumb: it cancels most of the pelvis pitch, then swings on its own.
     c[B.rope * 3] = clamp(spring(this.ropeX, -hipPitch * 0.55 - move * (3 + run * 8) + sway * 7 + kick * 0.5, 120, 7, dt), -38, 30) * D;

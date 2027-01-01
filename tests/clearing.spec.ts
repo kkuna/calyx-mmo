@@ -2,6 +2,7 @@ import { readdirSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
 import type { MovementState } from '@calyx/shared'
 import { BEACONS, REEDBINDER_SITE } from '@calyx/shared/arena'
+import type { Outfit } from '../apps/client/src/engine/fitting'
 
 declare global {
   interface Window {
@@ -13,6 +14,9 @@ declare global {
       cameraYaw: number
       camera: number[]
       visibility: number
+      outfit: Outfit
+      preview: Outfit | null
+      facing: number
     }
   }
 }
@@ -116,6 +120,9 @@ test('follow the eastern path into the workshop and return to the overlook', asy
   const initial = await snapshot(page)
   await page.keyboard.press('Enter')
   await page.waitForFunction(() => document.pointerLockElement === document.getElementById('game'))
+  const fitting = page.getByRole('dialog')
+  await page.keyboard.press('c')
+  await expect(fitting).toBeHidden()
   await page.keyboard.press('h')
   await walkTo(page, { x: 4.6, z: 8.6 })
   await walkTo(page, { x: 9.4, z: 6.4 })
@@ -128,10 +135,59 @@ test('follow the eastern path into the workshop and return to the overlook', asy
   expect(platform.grounded).toBe(true)
   expect(platform.visited).toBe(0)
   await page.screenshot({ path: info.outputPath('workshop.png') })
+  await page.keyboard.press('h')
+  const prompt = page.getByText('Try on gear')
+  await expect(prompt).toBeVisible()
+  await page.keyboard.press('c')
+  await expect(fitting).toBeVisible()
+  await page.waitForFunction(() => !document.pointerLockElement && !window.calyxSnapshot().active)
+  const crown = fitting.getByRole('switch', { name: /Reed crown/i })
+  const guards = fitting.getByRole('switch', { name: /Spool guards/i })
+  await expect(crown).toBeFocused()
+  await expect(guards).not.toBeChecked()
+  await page.keyboard.press('Space')
+  await expect(crown).toBeChecked()
+  await expect(guards).not.toBeChecked()
+  const first = await snapshot(page)
+  expect(first.preview).toEqual({ crown: true, guards: false })
+  expect(first.outfit).toEqual({ crown: false, guards: false })
+  await page.keyboard.press('d')
+  await page.waitForFunction(yaw => Math.abs(window.calyxSnapshot().facing - yaw) > 0.7, first.facing)
+  await guards.click()
+  await expect(guards).toBeChecked()
+  await expect(crown).toBeChecked()
+  await page.waitForFunction(() => window.calyxSnapshot().visibility > 0.99)
+  await page.screenshot({ path: info.outputPath('fitting.png') })
+  await fitting.getByRole('button', { name: 'Wear', exact: true }).click()
+  await expect(fitting).toBeHidden()
+  await page.waitForFunction(() => window.calyxSnapshot().active)
+  const worn = await snapshot(page)
+  expect(worn.preview).toBeNull()
+  expect(worn.outfit).toEqual({ crown: true, guards: true })
+  expect(Math.hypot(platform.x - worn.x, platform.z - worn.z)).toBeLessThan(0.02)
+  expect(worn.cameraYaw).toBe(platform.cameraYaw)
+  await page.keyboard.press('c')
+  await expect(crown).toBeChecked()
+  await crown.click()
+  await expect(crown).not.toBeChecked()
+  await expect(guards).toBeChecked()
+  await page.keyboard.press('Escape')
+  await expect(fitting).toBeHidden()
+  await page.waitForFunction(() => window.calyxSnapshot().active)
+  expect((await snapshot(page)).outfit).toEqual(worn.outfit)
   await walkTo(page, { x: 11.1, z: 6.1 })
+  await expect(prompt).toBeHidden()
   await walkTo(page, { x: 4.6, z: 8.6 })
   await walkTo(page, initial)
   expect((await snapshot(page)).visited).toBe(0)
+  expect((await snapshot(page)).outfit).toEqual(worn.outfit)
+  await lookToward(page, 0)
+  await page.keyboard.press('h')
+  await page.screenshot({ path: info.outputPath('worn.png') })
+  await page.keyboard.press('Tab')
+  await settings(page).click()
+  await page.getByRole('button', { name: 'Reset Trail' }).click()
+  expect((await snapshot(page)).outfit).toEqual({ crown: false, guards: false })
   expect(errors).toEqual([])
 })
 

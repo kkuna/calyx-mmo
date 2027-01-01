@@ -34,6 +34,7 @@ export function createHudStore(settings: Settings, actions: HudActions) {
       ready: false, error: '', locked: false, stamina: 100, yaw: 0,
       targetBearing: 0, target: -1, distance: 0, collected: 0, settings: normalizeSettings(settings),
       hasPlayed: false, settingsOpen: false, notice: null,
+      fitting: null, nearLoom: false,
 
       applyUpdate(patch) {
         const prev = get()

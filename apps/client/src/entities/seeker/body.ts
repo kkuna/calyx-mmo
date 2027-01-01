@@ -1,4 +1,4 @@
-import { boss, mix, ngon, place, shell, smooth, spline, strand, superellipse } from './geometry';
+import { boss, mix, ngon, place, shell, smooth, spline, strand, superellipse, tube } from './geometry';
 import type { CellSurface, Part, SkinFn, Surface, V3 } from './geometry';
 import { M } from './palette';
 import { B } from './skeleton';
@@ -227,6 +227,26 @@ export function buckle(w: number, h: number, mat: Surface = M.brass): Part[] {
     rail(-w / 2, -h / 2, -w / 2, h / 2), rail(w / 2, -h / 2, w / 2, h / 2),
     strand([[-w / 2, 0, 0.006], [w * 0.1, 0, 0.009], [w * 0.62, 0, 0.006]], 4, 2, bar * 0.7, mat),
   ];
+}
+
+/** Relay ring round a lit diamond: the mark of the old machines. Faces +Z. */
+export function relay(r: number): Part[] {
+  const ring: V3[] = [];
+  for (let i = 0; i <= 12; i++) ring.push([Math.cos((i / 12) * TAU) * r * 0.84, Math.sin((i / 12) * TAU) * r * 0.84, r * 0.22]);
+  return [
+    boss(ngon(12, r * 0.86), r * 0.2, 0.06, M.petrolDeep),
+    strand(ring, 5, 20, r * 0.17, M.copper),
+    place(boss(ngon(4, r * 0.34, r * 0.56), r * 0.34, 0.5, M.glow), { at: [0, 0, r * 0.18] }),
+  ];
+}
+
+/** Wound bobbin standing along Y, centred on its own middle. */
+export function spool(r: number, h: number, thread: Surface): Part[] {
+  const key = [[0, 0.45], [0.06, 1], [0.2, 1], [0.24, 0.66], [0.5, 0.74], [0.76, 0.66], [0.8, 1], [0.94, 1], [1, 0.45]] as const;
+  return [tube(8, 8, (v, t) => {
+    const [at, k] = key[Math.round(v * 8)]!;
+    return [Math.cos(t) * r * k, (0.5 - at) * h, Math.sin(t) * r * k];
+  }, (_i, j) => (j > 2 && j < 5 ? thread : M.copper))];
 }
 
 /** Domed stud facing +Z. */

@@ -525,6 +525,7 @@ export class SkinnedMeshBuilder {
   private readonly skinWeight: number[] = [];
   private readonly shift: number[] = [];
   private seed = 1;
+  private ghosts = 0;
   /** Parts added while set are baked this far aside, so bind-pose arms do not occlude the hips. */
   occlusionShift = 0;
 
@@ -620,6 +621,16 @@ export class SkinnedMeshBuilder {
     return this;
   }
 
+  /** Everything added so far only shades what follows: the wearer under a separately drawn piece. */
+  asBackdrop(): void {
+    this.ghosts = this.position.length / 3;
+  }
+
+  /** Triangles that will be drawn so far. */
+  get drawn(): number {
+    return (this.position.length / 3 - this.ghosts) / 3;
+  }
+
   /** Occupancy-grid AO: nearly free to bake, and grounds every overlapping plate and strap. */
   private bakeOcclusion(): void {
     const { position, normal, color, surf } = this;
@@ -656,7 +667,7 @@ export class SkinnedMeshBuilder {
       dirs.push([Math.cos(i * 2.399963) * r, y, Math.sin(i * 2.399963) * r]);
     }
     const cache = new Map<number, number>();
-    for (let i = 0; i < position.length; i += 3) {
+    for (let i = this.ghosts * 3; i < position.length; i += 3) {
       if (surf[(i / 3) * 4 + 2]! > 0) continue;
       const px = position[i]!, py = position[i + 1]!, pz = position[i + 2]!;
       const ax = normal[i]!, ay = normal[i + 1]!, az = normal[i + 2]!;
@@ -705,7 +716,7 @@ export class SkinnedMeshBuilder {
       return this.skinIndex[a * 4] === this.skinIndex[b * 4]
         && Math.abs(this.skinWeight[a * 4]! - this.skinWeight[b * 4]!) < 0.003;
     };
-    for (let i = 0; i < n; i++) {
+    for (let i = this.ghosts; i < n; i++) {
       const key = pointKey(this.position[i * 3]!, this.position[i * 3 + 1]!, this.position[i * 3 + 2]!);
       let bucket = buckets.get(key);
       if (!bucket) buckets.set(key, (bucket = []));

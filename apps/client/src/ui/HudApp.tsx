@@ -1,5 +1,6 @@
 import { useRef } from 'react';
-import { useHudStore } from './store';
+import { useHudActions, useHudStore } from './store';
+import { FittingPrompt, Wardrobe } from './components/Wardrobe';
 import { BrandWordmark, ObjectiveTracker } from './components/BrandAndObjective';
 import { CompassRibbon } from './components/CompassRibbon';
 import { TopRightControls } from './components/TopRightControls';
@@ -14,14 +15,21 @@ import { StatusOverlay } from './components/StatusOverlay';
 export function HudApp() {
   const ready = useHudStore((s) => s.ready);
   const error = useHudStore((s) => s.error);
+  const fitting = useHudStore((s) => s.fitting);
+  const showPrompt = useHudStore((s) => s.nearLoom && s.locked);
+  const actions = useHudActions();
   const gearButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const showPlayHud = ready && !error;
 
   return (
     <div className="calyx-hud pointer-events-none fixed inset-0 z-20 overflow-hidden select-none">
-      {showPlayHud && (
+      {showPlayHud && fitting && (
+        <Wardrobe {...fitting} onFit={actions.fit} onTurn={actions.turn} onClose={actions.closeFitting} />
+      )}
+      {showPlayHud && !fitting && (
         <>
+          {showPrompt && <FittingPrompt />}
           {/* Top HUD Region: Desktop 3-column layout; objective lifts into top-left on capture */}
           <header className="pointer-events-none fixed inset-x-0 top-0 z-10 px-4 pt-4 md:px-6 md:pt-5">
             <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-x-3">

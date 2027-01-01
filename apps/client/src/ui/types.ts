@@ -1,4 +1,5 @@
 import { BEACONS } from '@calyx/shared/arena';
+import type { Outfit } from '../engine/fitting';
 
 export type QualityLevel = 'low' | 'medium' | 'high';
 
@@ -20,6 +21,8 @@ export interface HudData {
   distance: number;
   collected: number;
   settings: Settings;
+  fitting: Outfit | null;
+  nearLoom: boolean;
 }
 
 export interface HudActions {
@@ -27,6 +30,9 @@ export interface HudActions {
   release(): void;
   reset(): void;
   configure(patch: Partial<Settings>): void;
+  fit(crown: boolean, guards: boolean): void;
+  turn(direction: -1 | 1): void;
+  closeFitting(keep: boolean): void;
 }
 
 export interface HudHandle {

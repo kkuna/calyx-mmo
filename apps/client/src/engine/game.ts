@@ -8,6 +8,7 @@ import { createWorld } from '../world'
 import { loadWaystation } from '../world/waystation'
 import { createAudio } from './audio'
 import { Controls } from './controls'
+import { Fitting } from './fitting'
 import { bindInput } from './input'
 import { createTraversalFx } from './traversalFx'
 import { createView, type ViewPose } from './view'
@@ -32,6 +33,7 @@ export async function createGame(
     const spawn = { ...SPAWN, y: groundHeight(SPAWN.x, SPAWN.z) + 0.05 }
     const trail = new RelayTrail(BEACONS)
     const controls = new Controls()
+    const fitting = new Fitting(arena.layout.waystation)
     const [, workshop] = await loading
     const player = new Movement(arena, spawn)
     cleanup.push(() => player.dispose())
@@ -62,6 +64,8 @@ export async function createGame(
     let onStone = false
 
     function reset() {
+      fitting.reset()
+      hero.fit(false, false)
       controls.reset()
       player.reset(spawn)
       trail.reset()
@@ -98,11 +102,12 @@ export async function createGame(
       camera.grounded = pose.grounded = state.grounded
       camera.roll = pose.roll = state.roll < 0 ? -1 :
         Math.max(previous.roll, 0) * (1 - t) + state.roll * t
-      camera.yaw = controls.yaw
-      camera.pitch = controls.pitch
+      camera.yaw = fitting.preview ? fitting.cameraYaw : controls.yaw
+      camera.pitch = fitting.preview ? -0.105 : controls.pitch
       pose.visibility = view.update(camera, dt, elapsed)
       const turn = state.yaw - previous.yaw
-      pose.yaw = previous.yaw + Math.atan2(Math.sin(turn), Math.cos(turn)) * t
+      pose.yaw = fitting.preview ? fitting.facing(dt) :
+        previous.yaw + Math.atan2(Math.sin(turn), Math.cos(turn)) * t
       pose.verticalSpeed = state.verticalSpeed
       // Drop a short ray from the feet so the contact shadow lands on steps as well as grass.
       pose.groundY = pose.grounded ? pose.y :
@@ -121,6 +126,7 @@ export async function createGame(
       hud.update({
         yaw: controls.yaw, targetBearing: trail.bearing, distance: Math.round(trail.distance),
         collected: trail.collected, target: trail.target, stamina: Math.floor(state.stamina),
+        nearLoom: fitting.available(state), fitting: fitting.preview,
       })
     }
 
@@ -152,7 +158,21 @@ export async function createGame(
     const input = bindInput(canvas, controls, settings, active => {
       audio.setActive(active && settings.audio)
       hud.update({ locked: active })
+    }, () => {
+      if (!fitting.open(state)) return
+      input.setEnabled(false)
+      syncHud()
     })
+    function closeFitting(keep: boolean, resume = true) {
+      if (!fitting.preview) return
+      const outfit = fitting.close(keep)
+      hero.fit(outfit.crown, outfit.guards)
+      syncHud()
+      if (resume) {
+        input.setEnabled(true)
+        input.play()
+      }
+    }
     cleanup.push(() => input.dispose())
     const events = new AbortController()
     const { signal } = events
@@ -167,6 +187,7 @@ export async function createGame(
       lossCount++
       cancelAnimationFrame(frameId)
       input.setEnabled(false)
+      closeFitting(false, false)
       hud.update({ ready: false })
       clearTimeout(recoveryTimer)
       recoveryTimer = window.setTimeout(() => fail(new Error('Graphics did not recover')), 15_000)
@@ -209,6 +230,7 @@ export async function createGame(
           ...state, active: input.active, cameraYaw: controls.yaw, pitch: controls.pitch,
           camera: view.camera.position.toArray(), visibility: pose.visibility,
           visited: trail.mask, bearing: trail.bearing, distance: trail.distance,
+          outfit: fitting.worn, preview: fitting.preview, facing: pose.yaw,
         }),
       })
       cleanup.push(() => { Reflect.deleteProperty(window, 'calyxSnapshot') })
@@ -217,6 +239,14 @@ export async function createGame(
     return {
       play: input.play,
       release: input.release,
+      fit(crown: boolean, guards: boolean) {
+        if (!fitting.preview) return
+        fitting.preview = { crown, guards }
+        hero.fit(crown, guards)
+        syncHud()
+      },
+      turn: (direction: -1 | 1) => fitting.rotate(direction),
+      closeFitting,
       reset() {
         reset()
         syncHud()

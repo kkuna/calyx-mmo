@@ -42,6 +42,15 @@ export const M = {
   /** Salvaged machine shell: enamel worn through to metal. */
   verdigris: surface(0x587f74, metal, 0.52, 0.28),
   verdigrisPale: surface(0x8dab9b, metal, 0.52, 0.25),
+  copper: surface(0xb96a40, metal, 0.4, 0.7),
+  copperPale: surface(0xd08f62, metal, 0.36, 0.7),
+  copperDeep: surface(0x6e4029, metal, 0.5, 0.6),
+  enamel: surface(0x1e5c5f, metal, 0.34, 0.12),
+  /** Creek reed, split and dried pale or steeped in petrol dye. */
+  ivoryReed: surface(0xdccda8, bone, 0.6),
+  petrol: surface(0x255f62, leather, 0.5),
+  petrolDeep: surface(0x1b484b, leather, 0.55),
+  bulrush: surface(0x6b4028, cloth, 0.9),
   skin: surface(0xa9714f, skin, 0.58),
   skinShade: surface(0x94593f, skin, 0.62),
   lip: surface(0x95574a, skin, 0.5),

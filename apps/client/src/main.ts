@@ -21,6 +21,9 @@ const hud = mountHud(document.querySelector<HTMLElement>('#hud')!, {
   play: () => game?.play(),
   release: () => game?.release(),
   reset: () => game?.reset(),
+  fit: (crown, guards) => game?.fit(crown, guards),
+  turn: direction => game?.turn(direction),
+  closeFitting: keep => game?.closeFitting(keep),
   configure(patch) {
     const previousQuality = settings.quality
     Object.assign(settings, normalizeSettings(patch, settings))

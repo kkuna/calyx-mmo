@@ -180,7 +180,7 @@ export function buildHead(b: SkinnedMeshBuilder): void {
 const HALO = { tilt: 0.36, front: 1.7365 };
 
 /** A point on the tilted line where the headwrap sits, `across` metres up its width. */
-function onWrap(t: number, across: number, lift: number): V3 {
+export function onWrap(t: number, across: number, lift: number): V3 {
   // Front sits on the brow, back drops toward the nape.
   const z = Math.sin(t), y = HALO.front - HALO.tilt * 0.1 * (1 + z) * 0.72 + across;
   const k = Math.sqrt(Math.max(0.02, 1 - ((y - SKULL.at[1]) / SKULL.r[1]) ** 2));

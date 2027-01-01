@@ -4,6 +4,7 @@ import { SeekerCloth } from './seeker/cloth';
 import type { ClothFrame } from './seeker/cloth';
 import { ATLAS_METRES, createClothTexture } from './seeker/clothTexture';
 import { createDetailTexture } from './seeker/detailTexture';
+import { buildFinery } from './seeker/finery';
 import { clamp, smooth } from './seeker/geometry';
 import { createBodyMaterial, createClothMaterial, createContactShadow, createUniforms } from './seeker/materials';
 import { buildSeekerBody } from './seeker/model';
@@ -35,12 +36,17 @@ export interface Seeker {
   root: THREE.Group;
   /** Poses the character and reports the stride contact made in this frame, if any. */
   update(pose: SeekerPose, dt: number): Footfall;
+  /** Puts on or takes off the Reed crown and the Spool guards. Both start off. Instant and allocation-free. */
+  fit(crown: boolean, guards: boolean): void;
   dispose(): void;
 }
 
 const MAX_DT = 0.05;
 
-/** The playable Seeker: one skinned body, one mesh for all loose cloth and one contact shadow (3 draw calls). */
+/**
+ * The playable Seeker: one skinned body, one mesh for all loose cloth and one contact shadow (3 draw calls), plus one more
+ * while any workshop piece is fitted.
+ */
 export function createSeeker(scene: THREE.Scene): Seeker {
   const root = new THREE.Group();
   root.name = 'Seeker';
@@ -67,12 +73,25 @@ export function createSeeker(scene: THREE.Scene): Seeker {
   cloak.receiveShadow = true;
   cloak.frustumCulled = false;
 
+  const supports = collectSupports(bodyGeometry, bindPosition);
+  const finery = buildFinery(supports);
+  const worn = new THREE.SkinnedMesh(finery.geometry, bodyMaterial);
+  worn.name = 'SeekerFinery';
+  worn.castShadow = true;
+  worn.receiveShadow = true;
+  worn.frustumCulled = false;
+  worn.bind(skeleton, new THREE.Matrix4());
+  let fitted = false;
+  // Drawn once with nothing in range, during warmup, so its buffers are on the GPU before the first fitting.
+  let primed = false;
+  worn.onAfterRender = () => { primed = true; };
+
   const contact = createContactShadow();
   contact.mesh.frustumCulled = false;
-  root.add(body, cloak, contact.mesh);
+  root.add(body, cloak, worn, contact.mesh);
   scene.add(root);
 
-  const animator = new SeekerAnimator(bones, collectSupports(bodyGeometry, bindPosition));
+  const animator = new SeekerAnimator(bones, supports);
   const frame: ClothFrame = {
     x: 0, y: 0, z: 0, yaw: 0, groundY: 0, slopeX: 0, slopeZ: 0, speed: 0, time: 0, roll: 0,
   };
@@ -124,15 +143,23 @@ export function createSeeker(scene: THREE.Scene): Seeker {
       const shown = visibility > 0.02;
       body.visible = shown;
       cloak.visible = shown;
+      worn.visible = shown && (fitted || !primed);
       contact.mesh.visible = shown;
       shade(pose);
       return animator.footfall;
+    },
+    fit(crown, guards) {
+      if (disposed) return;
+      fitted = crown || guards;
+      animator.supports = finery.wear(crown, guards);
+      worn.visible = body.visible && (fitted || !primed);
     },
     dispose() {
       if (disposed) return;
       disposed = true;
       root.removeFromParent();
       bodyGeometry.dispose();
+      finery.geometry.dispose();
       bodyMaterial.dispose();
       cloth.geometry.dispose();
       clothMaterial.dispose();

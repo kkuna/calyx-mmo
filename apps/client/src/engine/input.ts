@@ -8,6 +8,7 @@ export function bindInput(
   controls: Controls,
   settings: Settings,
   onPlay: (active: boolean) => void,
+  onFitting: () => void,
 ) {
   const listeners = new AbortController()
   const { signal } = listeners
@@ -115,6 +116,9 @@ export function bindInput(
     } else if (event.code === 'Enter') {
       event.preventDefault()
       if (!event.repeat) play()
+    } else if (event.code === 'KeyC' && !event.repeat) {
+      event.preventDefault()
+      onFitting()
     } else if (event.code === 'KeyH' && !event.repeat) {
       canvas.toggleAttribute('data-hide-hud')
       event.preventDefault()

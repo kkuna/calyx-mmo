@@ -15,12 +15,14 @@ export const B = {
   pouch: 27, rope: 28, blade: 29,
   /** Gaze, and the one hinge both upper lids share. */
   eyeL: 30, eyeR: 31, lids: 32,
+  /** Reed crown: gives at the root, then toward the tips. */
+  reed: 33, reedTip: 34,
 } as const;
 
-export const BONE_COUNT = 33;
+export const BONE_COUNT = 35;
 
-/** Secondary parts that give way to the ground instead of holding the body off it in a roll. */
-export const SOFT_BONES: ReadonlySet<number> = new Set([B.tuft, B.tuftMid, B.tuftTip, B.rope, B.blade]);
+/** The tied knot contacts the ground with the head. The loose tail and hanging kit give way. */
+export const SOFT_BONES: ReadonlySet<number> = new Set([B.tuftMid, B.tuftTip, B.rope, B.blade, B.reed, B.reedTip]);
 
 export const UPPER_ARM = 0.285;
 export const FOREARM = 0.255;
@@ -82,6 +84,8 @@ const BONES: ReadonlyArray<readonly [parent: number, at: V3]> = [
   [B.head, [-EYE[0], EYE[1], EYE[2]]],
   [B.head, [EYE[0], EYE[1], EYE[2]]],
   [B.head, [0, EYE[1], EYE[2]]],
+  [B.head, [0, 1.785, 0.032]],
+  [B.reed, [-0.03, 1.88, 0.055]],
 ];
 
 export const bindPosition = (bone: number): V3 => BONES[bone]![1];

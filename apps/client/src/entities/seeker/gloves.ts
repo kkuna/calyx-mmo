@@ -18,12 +18,19 @@ export function buildGloves(b: SkinnedMeshBuilder): void {
 
 type Put = (p: Part, s: number | SkinFn, crease: number, jitter?: number) => void;
 const X = SHOULDER[0];
-const ELBOW = SHOULDER[1] - UPPER_ARM;
-const WRIST = ELBOW - FOREARM;
+export const FOREARM_X = X;
+export const ELBOW = SHOULDER[1] - UPPER_ARM;
+export const WRIST = ELBOW - FOREARM;
+const CUFF = ELBOW - 0.05;
+
+/** Bracer radius (x, z) at a height along the forearm: what anything worn over it is fitted to. */
+export const vambraceRadius = (y: number): readonly [number, number] => {
+  const t = (y - WRIST) / (CUFF - WRIST);
+  return [mix(0.0385, 0.0475, t), mix(0.0415, 0.0485, t)];
+};
 
 function vambrace(put: Put, right: boolean, fore: number): void {
-  const top = ELBOW - 0.05;
-  const rx = (y: number): readonly [number, number] => [mix(0.0385, 0.0475, (y - WRIST) / (top - WRIST)), mix(0.0415, 0.0485, (y - WRIST) / (top - WRIST))];
+  const top = CUFF, rx = vambraceRadius;
   // Padded lining rolled over at the top, then the hide itself.
   put(band([X, -0.001], top + 0.014, 0.022, 0.0465, 0.0475, M.linen, { segments: 12, thickness: 0.007, slant: 0.003 }), fore, 60);
   put(loft([

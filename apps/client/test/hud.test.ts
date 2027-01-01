@@ -3,9 +3,11 @@ import test from 'node:test'
 import { createHudStore } from '../src/ui/store'
 import { RELAY_GUIDE, TOTAL_RELAYS, normalizeSettings } from '../src/ui/types'
 
+const fittingActions = { fit() {}, turn() {}, closeFitting() {} }
+
 test('an idle HUD skips rerenders and keeps the right hint for a nonstandard route', () => {
   const store = createHudStore(normalizeSettings(), {
-    play() {}, release() {}, configure() {},
+    ...fittingActions, play() {}, release() {}, configure() {},
     reset() { store.getState().applyUpdate({ target: 0, collected: 0 }) },
   })
   const { applyUpdate, triggerReset, cleanup } = store.getState()
@@ -33,7 +35,7 @@ test('an idle HUD skips rerenders and keeps the right hint for a nonstandard rou
 test('opening settings releases control and changing a preference preserves the others', () => {
   let settings = normalizeSettings({ audio: false, sensitivity: 0.5 })
   const store = createHudStore(settings, {
-    play() {}, reset() {},
+    ...fittingActions, play() {}, reset() {},
     release() { store.getState().applyUpdate({ locked: false }) },
     configure(patch) { settings = normalizeSettings(patch, settings) },
   })
