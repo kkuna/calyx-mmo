@@ -4,6 +4,7 @@ import json
 import os
 import re
 import socket
+import shutil
 import statistics
 import subprocess
 import sys
@@ -102,6 +103,8 @@ def measure(out, args, peak, min_commit):
 def run(args):
     play = args.mode == "play"
     movement = args.mode == "movement"
+    if not play and shutil.which("node.exe") is None:
+        raise SystemExit("Automated results need Node.js. Put node.exe on PATH before this run.")
     solo = play and args.players == 1
     out = (CACHE / "play" if play else ROOT / "results") / args.name
     out.mkdir(exist_ok=False, parents=True)

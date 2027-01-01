@@ -110,7 +110,7 @@ The character screen, inventory preview and live player use the same outfit. Rot
 - **Dynamic Party Scaling:**
   - Open-world normal mobs scale lightly when multiple players tag them (everyone who contributes gets **personal loot + full XP** — zero kill-stealing!).
   - **Forge-Vault Dungeons** scale HP/damage cleanly for **3, 4, or 5 players**.
-  - **World / Raid Bosses** scale smoothly from **6 up to 20 players** so whether 8 or 18 friends show up on Friday night, the fight feels tuned.
+  - **Group bosses** · The Alpha Bellow-Bull scales from **1 to 20 players**. Design the optional Aegis-Zero raid for **8–20**. A smaller group can still progress through valley hunts.
 
 ---
 

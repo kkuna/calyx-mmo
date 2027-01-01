@@ -34,7 +34,7 @@ For a solo game on this PC, open [Play Standalone](../Play-Standalone.cmd). The 
 ## First setup on a development PC
 
 1. Check out the repository with Git LFS. Ensure the large files are present with `git lfs pull` from the game repository after the binaries have been published.
-2. Use Windows x64, an Unreal Engine 5.9 installation with C++ sources, Templates and Feature Packs, the matching Visual Studio C++ tools and Windows SDK, and Python 3.10+ with `psutil`. The default engine directory is `C:\Program Files\Epic Games\UE_5.9`. Set `CALYX_UE` to override it.
+2. Use Windows x64, an Unreal Engine 5.9 installation with C++ sources, Templates and Feature Packs, the matching Visual Studio C++ tools and Windows SDK, and Python 3.10+ with `psutil`. For the automated hunt and movement analyzers, put Node.js (`node.exe`) on PATH. Everyday play needs no Node runtime. The default engine directory is `C:\Program Files\Epic Games\UE_5.9`. Set `CALYX_UE` to override it.
 3. From the game repository, use PowerShell to run the following commands in the same environment.
 
 ```powershell
