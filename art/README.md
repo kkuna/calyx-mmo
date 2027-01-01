@@ -46,7 +46,7 @@ Every set below is free, and each contributor claims it on their own Fab account
 | Set | Listings to claim | Save the downloads to | Import with | Used for |
 | --- | --- | --- | --- | --- |
 | Workshop props | [Free Medieval Environment Props Collection](https://www.fab.com/listings/e1ca7a68-3914-4756-aa15-b7133167b45c) by Adman | `unreal/cache/fab-inspect/SourceArt/medievalassetpack.zip` | From `unreal`: `python.exe scripts/local_runtime.py workshop_props.py` | Crates, sacks, barrels and a lantern [west of the Reach](../unreal/design/west-reach.md) |
-| Reach ground and rocks | Six by Quixel Megascans: [Forest Floor](https://www.fab.com/listings/dae56d09-862c-4f77-9e72-a41281c49633), [Uncut Grass](https://www.fab.com/listings/69f0e5f2-0fce-43f5-b737-b3d18de2eb62), [Forest Path](https://www.fab.com/listings/6614ed94-d322-48eb-aa7c-658c2d7db47e), [Pebble Ground](https://www.fab.com/listings/46b12aaf-9ea8-4246-af71-56512059a77d), [Mossy Forest Boulder](https://www.fab.com/listings/8cf6b5fa-fc74-4e00-aa37-8cb239bf9782), [Nordic Forest Cliff Large](https://www.fab.com/listings/3a67a52f-0d3c-4f84-aa60-67b771062e0a) | `unreal/cache/fab-world/`, as the six zips [named below](#scanned-ground-and-rocks). Do not unpack them | From `unreal`: `python.exe scripts/local_runtime.py fab_world_import.py` | Meadow, forest floor, road, creek bed, boulders and the cliffs in the banks. See [the scanned ground](../unreal/design/scanned-ground.md) |
+| Reach ground and rocks | Six by Quixel Megascans: [Forest Floor](https://www.fab.com/listings/dae56d09-862c-4f77-9e72-a41281c49633), [Uncut Grass](https://www.fab.com/listings/69f0e5f2-0fce-43f5-b737-b3d18de2eb62), [Forest Path](https://www.fab.com/listings/6614ed94-d322-48eb-aa7c-658c2d7db47e), [Pebble Ground](https://www.fab.com/listings/46b12aaf-9ea8-4246-af71-56512059a77d), [Mossy Forest Boulder](https://www.fab.com/listings/8cf6b5fa-fc74-4e00-aa37-8cb239bf9782), [Nordic Forest Cliff Large](https://www.fab.com/listings/3a67a52f-0d3c-4f84-aa60-67b771062e0a) | First add each listing to the library of the Epic account your editor is signed in to. Then download them to `unreal/cache/fab-world/`, as the six zips [named below](#scanned-ground-and-rocks). Do not unpack them | From `unreal`: `python.exe scripts/local_runtime.py fab_world_import.py` | Meadow, forest floor, road, creek bed, boulders and the cliffs in the banks. See [the scanned ground](../unreal/design/scanned-ground.md) |
 
 ### Workshop prop check
 
@@ -66,7 +66,11 @@ The FBXs lack smoothing groups. In the Reach, enable instanced static mesh usage
 
 ### Scanned ground and rocks
 
-On 1 January 2027 we downloaded six listings by Quixel Megascans under the [Fab Standard License](https://www.fab.com/eula), from the Unreal editor's own Fab plugin. Save each to `unreal/cache/fab-world/`:
+Six listings by Quixel Megascans, offered free under the [Fab Standard License](https://www.fab.com/eula).
+
+**How we got our copy.** The files were downloaded on 1 January 2027 through the install call of the editor's Fab toolset (`InstallFabListing`), together with [DZ Sample Trees](#tree-trial). None of the seven listings was in the library of the Epic account signed in to that editor at the time. That was a mistake: the download should have waited. Only the account holder can accept a license, and a download link that works is not a claim. The owner has been asked to add the listings to that account. Until that is confirmed here, nothing more is downloaded from Fab.
+
+Add each listing to your own library first, then save its file to `unreal/cache/fab-world/`:
 
 | Listing | File, glTF format | Size | Becomes |
 | --- | --- | ---: | --- |
@@ -77,7 +81,7 @@ On 1 January 2027 we downloaded six listings by Quixel Megascans under the [Fab 
 | Mossy Forest Boulder | `mossy_forest_boulder_wfstcdnaw_ue_high.zip` | 95 MB | All 145 boulders |
 | Nordic Forest Cliff Large | `nordic_forest_cliff_large_xibsff1_ue_high.zip` | 107 MB | 18 cliffs in the banks that close the valley |
 
-- **Getting the files.** On the listing's page choose glTF, at 2K for the four surfaces and at the High tier for the two rocks. These names come from the editor's plugin. We have not compared them with a download from the website. A zip with another name works as long as the short code in it is there, such as `sfjmafua`.
+- **Getting the files.** Once the listing is in the library of the account your editor is signed in to, choose glTF on its page, at 2K for the four surfaces and at the High tier for the two rocks. These names come from the editor's plugin. We have not compared them with a download from the website. A zip with another name works as long as the short code in it is there, such as `sfjmafua`.
 - **Nothing else to set.** The import needs no plugin, no network and no step in the Fab window. It takes about 25 seconds and can be run again at any time. Build the editor first.
 - **What we changed.** Textures are capped at 2048 × 2048, and the green of the normal maps is turned over for Unreal. Colours are scaled to the surfaces they replace. The boulder is squashed to three cuts of our own boulders' size. The cliff keeps its shape and gets a mirrored twin. Both use Nanite, at 14,252 and 20,292 triangles.
 - **The rocks' textures come at 4K** and are used at 2K, which looks sharp at the game's camera distance. We did not compare the two side by side.
@@ -85,6 +89,30 @@ On 1 January 2027 we downloaded six listings by Quixel Megascans under the [Fab 
 - **The path is wood chips and litter up close.** On its own it looks like garden mulch. Cobbles showing through in patches fixed that.
 - **A surface scan on a steep slope looks wrong** when it is stretched to hide repeats, because the chips grow to the size of a hand. Steep ground keeps our own stone.
 
+
+### Tree trial
+
+On 1 January 2027 we tried [DZ Sample Trees](https://www.fab.com/listings/7c95ac5f-246e-42fb-9d2a-4807db87f69d) by DropZone Studios, offered under the same license, in the inspection project and then in the game. It was downloaded the same way and was [not in the account's library either](#scanned-ground-and-rocks). Its pine, aspen and cork oak took the places of 11 trees beside the western road, at the same heights. They are not in the game now, and nobody needs to download them yet.
+
+| | Today's trees | DropZone's |
+| --- | --- | --- |
+| Leaves | Large and flat, like cut paper | Small and natural. Colder and darker than the valley's green |
+| Bark and light | Plain bark, heavy shade | Real bark, and light reaches the ground |
+| GPU on Epic, western road, standing | 8.21 and 8.26 ms | 8.83 and 8.95 ms |
+| The same while walking | 8.59 and 8.60 ms | 9.00 and 9.02 ms |
+| The same standing, with shadows off | 7.63 ms | 7.98 ms |
+| Files | In Git | 411 MB, out of Git, with textures up to 8K |
+
+So 11 trees cost about 0.6 ms more, and nearly half of that is their shadows. The Reach has 906 trees.
+
+- **Worth keeping:** the pine and the cork oak, as a few trees close to the paths, with their leaves tinted warmer.
+- **Not worth keeping:** the aspen. It is a narrow column and looks like a garden cypress.
+- **Not for the whole valley** until they have been made cheaper. Measure 40 or more of them together first. Distant trees can stay as they are.
+- All three use Nanite with masked leaves. At their own size they are 28, 23 and 16 m tall, so the pine needs about 0.6 and the oak 1.0 to match ours. They have no collision, and ours stays.
+
+### Medieval village sample
+
+[Medieval Village Megascans Sample](https://www.fab.com/listings/2e11a225-a6ea-4781-a3e1-fe975b461894) is a complete project. The Fab tools inside the Unreal editor cannot download one, so it has not been looked at yet. Create the project from the Epic Games Launcher, next to this repository and not inside it, before comparing its buildings with Sunreach.
 
 ### Sound effects
 
