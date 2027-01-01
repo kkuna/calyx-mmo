@@ -33,7 +33,7 @@ Read the relevant planning documents in `docs/` before implementing a subsystem.
 
 ## Offline Asset Generation (Gemini API)
 - `GEMINI_API_KEY` lives in `.env` (strictly gitignored — never print, log, or commit secrets).
-- Budget: ~$120 in Gemini API credits reserved for offline build-time generation:
+- Keep the roughly $120 Gemini API balance untouched. Do not submit API jobs or opt into paid overages. The following offline asset options are on hold until the user authorizes credit use.
   - **Music & adaptive stems:** `lyria-4` / `lyria-3.5` (`v1beta`)
   - **Voiced NPCs, Vault AI & Old-World Datapoints:** `Gemini 3.8 Flash TTS`
   - **2D UI art / icons / portraits:** Gemini image generation models
