@@ -94,7 +94,7 @@ Planning figures checked 1 January 2027. All tests so far used local hardware. N
 3. Bring all 20 into one encounter. Record frame times, input delay, server tick duration, memory and total outbound traffic. Repeat with ordinary NPC work elsewhere. Check that every eligible player can reach the reward.
 4. After persistence is implemented, restart the world, restore a backup in isolation and verify characters, gear, quest progress and town changes. Check a longer run for memory growth and record host costs before renewing.
 
-The [original infrastructure research](../../mmorpg-research/09-economics-hosting-and-indie-roadmap.md) provides context for larger public deployments. Set the budget using measured Calyx traffic.
+The [original infrastructure research](https://github.com/kkuna/mmorpg-research/blob/main/09-economics-hosting-and-indie-roadmap.md) provides context for larger public deployments. Set the budget using measured Calyx traffic.
 
 ## Reusing earlier assets
 
