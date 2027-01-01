@@ -11,8 +11,8 @@ Last updated: 1 January 2027
 - [ ] **Two economy numbers to check against real play.** Both come from the commissions work:
   - [ ] Is ten Bellow-Bulls an evening about right? A commission costs 30 valves, which is 1.5 to 3 evenings at that rate
   - [ ] Is a large single temper price acceptable? One press can now cover several levels: 264 shards for an Uncommon Reed Crown at level 20, 726 at the extreme
-- [ ] **Sort out the Epic accounts.** On the evening of 1 January 2027 the owner reported that something is wrong with the accounts, cause unknown, and asked to carry on without it. Until it is sorted: no new Fab downloads, and the village pieces for Sunreach wait. The seven listings already downloaded stay in use; the owner had confirmed on Fab's website that those listings are in the library. The editor's own library search is unreliable and listed only one of them. Two limited-time listings are reported to end on 12 January 2027. The record is in [art/README.md](../art/README.md#scanned-ground-and-rocks)
-- [ ] **Medieval Village sample.** Waits on the accounts too. The editor cannot download a complete project. To compare it with Sunreach, create it from the Epic Games Launcher, save it outside the `kk-mmo` folder and say where it is
+- [x] **Epic accounts: nothing wrong with them.** On 1 January 2027 the owner signed in again through the editor and compared account IDs. The editor and the website are on the same account. The editor's library search is broken: it lists one of the owner's 15 items however it is asked. Downloads may go ahead for listings the owner has confirmed on the website. The record is in [art/README.md](../art/README.md#scanned-ground-and-rocks)
+- [ ] **Medieval Village sample.** The editor cannot download a complete project. To compare it with Sunreach, create it from the Epic Games Launcher (Library, then Fab Library, then Create Project), save it outside the `kk-mmo` folder and say where it is
 - [ ] **Retire the research repository.** Safe to do now. Its nine documents are in `docs/research/background` and nothing in this repository links to the old one. Archive or delete `kkuna/mmorpg-research` on GitHub and remove the local folder
 
 ## Decided
@@ -43,7 +43,7 @@ Settled on 1 January 2027, all as recommended.
 - **Town tiers and cores:** the later town tiers still ask for a dungeon core each. "Cheap" covers their shard and salvage price. (Settled by Claude.)
 - **Glancing blows, not misses:** agreed by the owner.
 - **Weapon pace:** attacks go at the weapon's pace, skills share a one-second cooldown, a bow must be drawn, and aiming slows you to a walk instead of rooting you. See [Combat pacing](12-combat-pacing.md). The owner asked for the idea to be thought through; the no-rooting choice is Claude's, say so to change it.
-- **Carry on without the accounts:** on 1 January 2027 the owner said something is wrong with the Epic accounts and to proceed without it. No new Fab downloads until it is sorted; everything else goes on.
+- **Fab downloads resume:** the account question was settled on 1 January 2027 (same account; the editor's search is at fault). A listing the owner confirms in the website library may be downloaded through the editor. (Owner and Claude.)
 - **Trees:** the valley keeps its present trees. Scanned trees are used only as a few accents near paths, after measuring. (Settled by Claude on 1 January 2027 from the trial's numbers.)
 - **Planting before landmarks:** the Reach is planted with the plants the game already has, by rules in code, before the level is moved to placed actors and World Partition. (Settled by Claude on 1 January 2027.)
 - **Tempering small pieces:** a temper never charges for a level that adds nothing. One press goes to the next level that improves a stat, at the summed price. Power is unchanged. (Decided by Claude while the owner was away; say so to change it.)
@@ -281,7 +281,8 @@ The game lagged at 2560×1440 on Epic. Measured cause: the graphics card is the 
   - [ ] A few scanned pines and cork oaks near paths, with warmer leaves; no aspen. Measure 40 or more together first
   - [ ] Six cliffs in the centre and north-east were hidden in the last pictures, and the creek bed was never seen. No frame time was measured facing the cliffs
   - [ ] `check_package.py` now expects the scanned art in a package but has not been run
-  - [ ] Village pieces for Sunreach and the Medieval Village comparison: not done, waiting on the accounts
+  - [ ] Village pieces for Sunreach and the Medieval Village comparison: not done. Needs the sample project from the Launcher; see "Waiting on a decision"
+  - [ ] Forest Strip (tree lines along roads and water) and Sandstorm FX (Redrock dust) are in the owner's library and not yet downloaded or looked at
 - [ ] Later Fab batches: red sandstone cliffs and canyon ground for Redrock, snow and ice for Frostveil, volcanic rock for the Crater, concrete frames and pipes for the ruins and Foundry
 
 ### Look polish
