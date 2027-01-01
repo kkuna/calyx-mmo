@@ -27,16 +27,21 @@ export interface ViewPose {
   roll: number;
 }
 
-/** Height of the orbit pivot above the feet. */
-const PIVOT_HEIGHT = 1.69;
-const SHOULDER_OFFSET = 0.8;
-/** With the pivot above, frames the opening shot at (+0.8, +2.15, +3.75) from the feet. */
-const BOOM_LENGTH = 3.778;
+/**
+ * Chest-high orbit close behind the shoulder. At the resting pitch of -7 degrees the hero
+ * fills about 58% of a 16:9 frame, standing at 41% of its width, with the feet and trail
+ * in view below and the halo's crown clear above.
+ */
+const PIVOT_HEIGHT = 1.27;
+const SHOULDER_OFFSET = 0.47;
+const BOOM_LENGTH = 3.04;
+/** Looking up raises the pivot, which keeps the lens out of the grass. */
+const LOOK_UP_LIFT = 0.42;
 /** Casts begin inside the hero's capsule, which physics keeps clear of walls. */
 const CAST_START_HEIGHT = 1.25;
 const SKIN = 0.04;
 
-const BASE_FOV = 60;
+const BASE_FOV = 53.5;
 const SPRINT_FOV = 5.5;
 const WIDEST_FOV = 78;
 const MIN_HORIZONTAL_TAN = Math.tan((33 * Math.PI) / 180);
@@ -166,7 +171,8 @@ export class CameraRig {
     // Sweep one: from inside the hero out to the shoulder pivot.
     const startY = pose.y + CAST_START_HEIGHT;
     let armX = this.x + cosYaw * SHOULDER_OFFSET - pose.x;
-    let armY = this.y + PIVOT_HEIGHT - this.rollDip + this.landing - startY;
+    const pivotHeight = PIVOT_HEIGHT + LOOK_UP_LIFT * smoothstep(-0.05, 0.6, pitch);
+    let armY = this.y + pivotHeight - this.rollDip + this.landing - startY;
     let armZ = this.z - sinYaw * SHOULDER_OFFSET - pose.z;
     const armLength = Math.hypot(armX, armY, armZ);
     armX /= armLength;

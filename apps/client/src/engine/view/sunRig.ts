@@ -1,9 +1,10 @@
 import { Color, DirectionalLight, Group, HemisphereLight, Vector3 } from 'three';
-import type { Scene } from 'three';
+import type { DirectionalLightShadow, Scene } from 'three';
 import { SUN_DIRECTION } from './atmosphere';
 
-const SUN_COLOR = new Color('#ffd69c');
-const SUN_INTENSITY = 5;
+const SUN_COLOR = new Color('#ffcb8f');
+/** A low sun grazes the ground, so it needs more power to keep the meadow bright. */
+const SUN_INTENSITY = 6.8;
 
 /** Half extents of the hero-following shadow box, in metres across and along the light view. */
 const NEAR_WIDTH = 15;
@@ -67,7 +68,7 @@ export class SunRig {
 
   constructor(scene: Scene, cascades: boolean) {
     this.group.name = 'calyx-light-rig';
-    const sky = new HemisphereLight('#8fcbe6', '#8a9152', 1.25);
+    const sky = new HemisphereLight('#a3c4e0', '#8c7f58', 0.40);
     sky.name = 'calyx-sky-fill';
     this.near.intensity = SUN_INTENSITY;
     // The near light must stay first: the cascade shader reads shadow light 0 as the sharp map.
@@ -92,7 +93,7 @@ export class SunRig {
       this.near.position.copy(FAR_CENTRE).addScaledVector(SUN_DIRECTION, 150);
     }
     scene.add(this.group);
-    scene.environmentIntensity = 0.55;
+    scene.environmentIntensity = 0.76;
   }
 
   configure(nearSize: number, farSize: number): void {
@@ -102,6 +103,11 @@ export class SunRig {
     }
     setShadowSize(this.near, nearSize, NEAR_WIDTH, 1.7);
     setShadowSize(this.far, farSize, FAR_WIDTH, 1.1);
+  }
+
+  /** The cached arena map with its world-to-shadow matrix, for light shafts; null without cascades. */
+  get arenaShadow(): DirectionalLightShadow | null {
+    return this.far?.shadow ?? null;
   }
 
   refresh(): void {

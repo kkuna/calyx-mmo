@@ -29,23 +29,23 @@ import {
   SKY_VERTEX,
 } from './skyShaders';
 
-const MAX_BIRDS = 9;
+const MAX_BIRDS = 7;
 /** The bake is split into tiles so no single draw can stall a weak GPU. */
-const BAKE_TILES = 4;
+const BAKE_TILES = 8;
 const ENVIRONMENT_SIZE = 128;
 
 function createBirdGeometry(): InstancedBufferGeometry {
   const geometry = new InstancedBufferGeometry();
-  // Swept two-segment wings with a slim body; the nose points along -Z.
+  // A flat silhouette in the screen plane: two tapered, bent wings around a slim body.
   const wing = (side: number): number[] => {
-    const root = [0, 0, -0.26];
-    const tail = [0, 0, 0.3];
-    const elbowFront = [0.52 * side, 0, -0.34];
-    const elbowBack = [0.48 * side, 0, 0.02];
-    const tip = [1.22 * side, 0, 0.12];
-    return [root, tail, elbowBack, root, elbowBack, elbowFront, elbowFront, elbowBack, tip].flat();
+    const shoulderTop = [0, 0.1, 0];
+    const shoulderLow = [0, -0.13, 0];
+    const wristTop = [0.58 * side, 0.14, 0];
+    const wristLow = [0.54 * side, -0.08, 0];
+    const tip = [1.35 * side, -0.02, 0];
+    return [shoulderTop, shoulderLow, wristLow, shoulderTop, wristLow, wristTop, wristTop, wristLow, tip].flat();
   };
-  const body = [-0.07, 0.02, 0.1, 0.07, 0.02, 0.1, 0, 0, -0.52, -0.12, 0, 0.52, 0.12, 0, 0.52, 0, 0.02, 0.1];
+  const body = [-0.13, 0, 0, 0.13, 0, 0, 0, 0.17, 0, -0.13, 0, 0, 0, -0.21, 0, 0.13, 0, 0];
   geometry.setAttribute(
     'position',
     new BufferAttribute(new Float32Array([...wing(-1), ...wing(1), ...body]), 3),
@@ -68,7 +68,7 @@ function createBirdGeometry(): InstancedBufferGeometry {
   return geometry;
 }
 
-/** Sky dome with painted clouds, distant birds and the image-based light derived from them. */
+/** Sky dome with baked volumetric clouds, distant birds and the image-based light derived from them. */
 export class Sky {
   readonly group = new Group();
 

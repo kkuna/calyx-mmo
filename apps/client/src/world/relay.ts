@@ -1,15 +1,16 @@
 import * as THREE from 'three'
 import { BEACONS, groundHeight, SPAWN } from '@calyx/shared'
 import type { ArenaLayout } from '@calyx/shared'
-import { lerp, makeRandom, noise, patch, Sculptor, weatheredMaterial } from './kit'
+import { bronzeMaterial, buildAged, casingMaterial, hew, salvageMaterial } from './aging'
+import { climbIvy, hangVine, tuft, vineMaterial } from './ivy'
+import { lerp, makeRandom, noise, patch, Sculptor } from './kit'
 import type { Scope, Shared, Vec3 } from './kit'
-import { hangVine, vineMaterial } from './masonry'
+import { BONE, COPPER, DEG, dressPlate, dressShoe, GRAPHITE, IVORY, mendBeacon, openBay, paintMaterial, runConduits, shearEnd, SLATE, splintRing, strewPlates } from './relayDetail'
+import type { RingTools } from './relayDetail'
+import { cord, lash } from './salvage'
 
-const IVORY = new THREE.Color(0xe9dfc8), BONE = new THREE.Color(0xcfc2a6), GRAPHITE = new THREE.Color(0x35393f), SLATE = new THREE.Color(0x4d5359)
-const COPPER = new THREE.Color(0xc77a43)
 const CYAN = new THREE.Color(0.1, 1.55, 1.85), CYAN_CORE = new THREE.Color(0.75, 2.6, 2.75)
 const AMBER = new THREE.Color(1.6, 0.46, 0.035), AMBER_CORE = new THREE.Color(2.3, 1, 0.17)
-const DEG = Math.PI / 180
 const SEED_Y = 2.55
 
 /** A curved sepal: the Calyx motif, a husk opening around its light. */
@@ -81,8 +82,8 @@ function beamMaterial(shared: Shared, color: THREE.Color): THREE.MeshBasicMateri
     ['common', 'varying vec3 vFace;\nvarying vec3 vEye;\nvarying float vRise;\nuniform float uTime;'],
     ['color_fragment', /* glsl */ `
 {
-  float core = pow(abs(dot(normalize(vFace), normalize(vEye))), 2.4);
-  float lift = pow(1.0 - vRise, 1.7) * smoothstep(0.0, 0.05, vRise);
+  float core = pow(clamp(abs(dot(normalize(vFace), normalize(vEye))), 0.0, 1.0), 2.4);
+  float lift = pow(max(1.0 - vRise, 0.0), 1.7) * smoothstep(0.0, 0.05, vRise);
   diffuseColor.a *= core * lift * (0.86 + 0.14 * sin(vRise * 26.0 - uTime * 2.0));
 }`],
   ])
@@ -105,82 +106,102 @@ export function buildRelay(scope: Scope, shared: Shared, layout: ArenaLayout): (
     return mesh
   }
 
-  const shell = new Sculptor(), metal = new Sculptor(), glow = new Sculptor(), slots = new Sculptor(), vines = new Sculptor()
-  const cy = relay.centerY - relay.y
+  const shell = new Sculptor(), metal = new Sculptor(), glow = new Sculptor(), slots = new Sculptor(), vines = new Sculptor(), salvage = new Sculptor(), paint = new Sculptor()
+  const cy = relay.centerY - relay.y, solid = [shell, metal, glow, slots, salvage, paint]
+  const tools: RingTools = { shell, metal, salvage, paint, random, frame: (x, y, z, yaw) => { for (const s of solid) s.at(x, y, z, yaw) } }
   glow.color(new THREE.Color(1, 1, 1)); slots.color(new THREE.Color(1, 1, 1))
-  shell.edge = 1.22
+  shell.edge = 1.1
 
   const half = (from: number, to: number, ivory: number, dx: number, dy: number): void => {
-    for (const s of [shell, metal, glow, slots]) s.at(dx, cy + dy, 0)
+    tools.frame(dx, cy + dy, 0)
     const a0 = from * DEG, a1 = to * DEG, segs = Math.round((to - from) / 6)
     shell.color(GRAPHITE)
     shell.arc(5.78, 7.05, -0.72, 0.72, a0, a1, 0.06, segs)
-    glow.arc(6.11, 6.27, -0.775, 0.775, a0 + 0.02, a1 - 0.02, 0.01, segs)
+    // The inlay runs in clipped lengths; a few have been dead since the fall.
+    for (let a = from + 1; a < to - 1; a += 9) {
+      const b = Math.min(to - 1, a + 8.7)
+      if (random() > 0.13) glow.arc(6.12, 6.26, -0.765, 0.765, a * DEG, b * DEG, 0.01, 2)
+      metal.color(COPPER, 0.72 + random() * 0.3); metal.flex = random()
+      metal.arc(6.0, 6.38, -0.86, 0.86, (b + 0.02) * DEG, (b + 0.72) * DEG, 0.02, 1)
+    }
     // Cut panels: long and short plates in an irregular but repeating rhythm, some torn away.
     const rhythm = [17, 9, 21, 12]
     for (const [r0, r1, depth, tone] of [[6.33, 7.5, 1, IVORY], [5.45, 6.05, 0.88, BONE]] as const) {
       for (let a = from + 0.6, k = 0; a < to - 2; k++) {
         const b = Math.min(to - 0.5, a + rhythm[(k + (r0 < 6 ? 2 : 0)) % 4]!), wide = b - a
         const keep = noise(a * 0.09 + r0 * 3, ivory * 10 + 4) < ivory
-        const outer = keep ? r1 : r1 - 0.2, d = keep ? depth : depth - 0.13
-        shell.color(keep ? tone : SLATE, 0.9 + random() * 0.18)
-        shell.arc(r0, outer, -d, d, (a + 0.35) * DEG, (b - 0.35) * DEG, 0.09, Math.max(1, Math.round(wide / 5)))
-        if (r0 > 6 && keep && wide > 10) {
-          // Recessed service slot milled through the plate.
-          const m = (a + b) / 2
-          shell.color(GRAPHITE, 0.75)
-          shell.arc(6.78, 7.06, -d - 0.018, d + 0.018, (m - wide * 0.24) * DEG, (m + wide * 0.24) * DEG, 0.015, 3)
-          slots.arc(6.86, 6.98, -d - 0.03, d + 0.03, (m - wide * 0.2) * DEG, (m + wide * 0.2) * DEG, 0.01, 3)
-          metal.color(COPPER, 1.05)
-          metal.arc(7.2, 7.26, -d - 0.02, d + 0.02, (a + 1.4) * DEG, (b - 1.4) * DEG, 0.01, 4)
+        // Every plate has crept a little in its seat, each by its own amount.
+        const creep = random() * 0.035, outer = (keep ? r1 : r1 - 0.2) - creep, d = (keep ? depth : depth - 0.13) - random() * 0.03
+        shell.color(keep ? (random() < 0.22 ? BONE : tone) : SLATE, 0.82 + random() * 0.28)
+        const gap = 0.3 + random() * 0.35, split = keep && wide > 15 && random() < 0.6 ? lerp(a, b, 0.36 + random() * 0.28) : undefined
+        for (const [p, q, slip] of split === undefined ? [[a + gap, b - gap, 0]] as const : [[a + gap, split - 0.12, 0], [split + 0.16, b - gap, 0.03]] as const) {
+          shell.flex = random()
+          shell.arc(r0 + creep, outer - slip, -d + slip, d - slip, p * DEG, q * DEG, 0.07, Math.max(1, Math.round((q - p) / 5)))
         }
-        if (r0 > 6 && !keep) {
-          // Exposed copper windings under the missing plate.
-          metal.color(COPPER)
-          for (let q = a + 1.4; q < b - 1; q += 1.9) metal.arc(6.42, outer + 0.05, -d - 0.05, d + 0.05, q * DEG, (q + 0.95) * DEG, 0.03, 1)
-        }
+        if (r0 > 6 && keep) {
+          dressPlate(tools, a + gap, b - gap, d)
+          if (wide > 10) {
+            // Recessed service slot milled through the plate.
+            const m = a + wide * 0.36
+            shell.color(GRAPHITE, 0.75)
+            shell.arc(6.86, 7.06, -d - 0.014, d + 0.014, (m - wide * 0.2) * DEG, (m + wide * 0.16) * DEG, 0.012, 2)
+            slots.arc(6.92, 7.0, -d - 0.024, d + 0.024, (m - wide * 0.17) * DEG, (m + wide * 0.13) * DEG, 0.008, 2)
+          }
+        } else if (r0 > 6) openBay(tools, a, b, d, outer)
         a = b
       }
     }
-    // Copper clamps bind both rows at a steady beat.
+    // Bronze clamps bind both rows at a steady beat. Rope stands in for those that failed.
     for (let a = from + 13; a < to - 5; a += 27) {
-      metal.color(COPPER, 0.95)
-      metal.arc(5.36, 7.64, -1.08, 1.08, a * DEG, (a + 2.5) * DEG, 0.07, 1)
-      shell.color(GRAPHITE, 0.9)
-      shell.arc(7.45, 7.86, -0.5, 0.5, (a - 0.7) * DEG, (a + 3.2) * DEG, 0.07, 1)
+      if (Math.abs(a - 119) < 2 || Math.abs(a + 21) < 3) continue
+      const bite = random() * 0.05
+      metal.flex = random(); metal.color(COPPER, 0.86 + random() * 0.2)
+      metal.arc(5.36 - bite, 7.6 + bite, -1.07, 1.07, a * DEG, (a + 2.4) * DEG, 0.06, 1)
+      for (const side of [-1, 1]) for (const r of [5.66, 6.9, 7.34]) metal.arc(r, r + 0.13, Math.min(side * 1.06, side * 1.12), Math.max(side * 1.06, side * 1.12), (a + 0.65) * DEG, (a + 1.75) * DEG, 0.02, 1)
+      shell.color(GRAPHITE, 0.95); shell.flex = random()
+      shell.arc(7.45, 7.82, -0.46, 0.46, (a - 0.7) * DEG, (a + 3.1) * DEG, 0.07, 1)
+      metal.arc(7.78, 7.9, -0.24, 0.24, (a + 0.2) * DEG, (a + 2.2) * DEG, 0.03, 1)
     }
-    // Torn ends: stepped graphite, a copper collar, and light leaking from the cut.
+    // Torn ends: a bronze collar, and light leaking from the cut.
     for (const [end, dir] of [[from, 1], [to, -1]] as const) {
-      metal.color(COPPER, 1.1)
+      metal.color(COPPER, 1); metal.flex = random()
       const c0 = Math.min(end, end + dir * 1.8), c1 = Math.max(end, end + dir * 1.8)
       metal.arc(5.55, 7.25, -0.92, 0.92, c0 * DEG, c1 * DEG, 0.05, 1)
       const g0 = Math.min(end, end - dir * 0.9), g1 = Math.max(end, end - dir * 0.9)
-      glow.arc(5.98, 6.75, -0.5, 0.5, g0 * DEG, g1 * DEG, 0.04, 1)
+      glow.arc(6.02, 6.6, -0.42, 0.42, g0 * DEG, g1 * DEG, 0.04, 1)
     }
   }
   half(79, 268, 0.8, -0.06, 0)
+  shearEnd(tools, 79, 1, 2.3)
+  runConduits(tools, 214, 131, 6.5, 1.06, 3, true)
   half(-88, 60, 0.42, 0.1, -0.06)
+  shearEnd(tools, 60, -1, 1.5)
+  runConduits(tools, -36, 2, 5.62, 0.95, 2, true)
+  splintRing(tools)
 
   // Buttress shoes gripping the ring where it meets the stone.
   for (const side of [-1, 1]) {
-    for (const s of [shell, metal, glow, slots]) s.at(side * 5.6, 0, 0)
-    shell.color(GRAPHITE, 1.05); shell.box(1.2, 0.55, 1.5, 0.12, 0, 0.2, 0)
-    shell.color(IVORY, 0.96); shell.box(0.95, 0.52, 1.28, 0.16, -side * 0.08, 1.2, 0)
-    shell.color(BONE); shell.box(0.62, 0.3, 1.05, 0.12, -side * 0.02, 1.95, 0)
+    tools.frame(side * 5.6, 0, 0)
+    shell.color(GRAPHITE, 1.05); hew(shell, 1.2, 0.55, 1.5, 0.12, random, { chips: 3, at: [0, 0.2, 0] })
+    shell.color(IVORY, 0.9); hew(shell, 0.95, 0.52, 1.28, 0.12, random, { chips: 2, at: [-side * 0.08, 1.2, 0] })
+    shell.color(BONE, 0.95); hew(shell, 0.62, 0.3, 1.05, 0.1, random, { chips: 1, at: [-side * 0.02, 1.95, 0] })
     metal.color(COPPER); metal.box(1.02, 0.07, 1.34, 0.03, -side * 0.06, 0.73, 0)
-    glow.box(0.5, 0.045, 1.32, 0.01, -side * 0.08, 1.38, 0)
+    glow.box(0.34, 0.035, 1.3, 0.01, -side * 0.2, 1.52, 0)
     slots.box(0.32, 0.05, 1.07, 0.01, -side * 0.02, 1.95, 0)
+    dressShoe(tools, side)
   }
 
   // Dais: concentric paving with an inlaid circuit of light.
   const flat = (s: Sculptor, y: number): void => { s.matrix.makeRotationX(-Math.PI / 2).setPosition(0, y, 0) }
-  for (const s of [shell, metal, glow, slots]) flat(s, 0)
+  for (const s of solid) flat(s, 0)
   for (let i = 0; i < 16; i++) {
     const a = (i / 16) * Math.PI * 2, b = ((i + 1) / 16) * Math.PI * 2
-    shell.color(i % 4 === 0 ? SLATE : BONE, 0.88 + random() * 0.18)
-    shell.arc(3.2, 4.1, -0.6, 0.2 + random() * 0.02, a + 0.008, b - 0.008, 0.05, 2)
-    shell.color(i % 2 ? IVORY : BONE, 0.88 + random() * 0.16)
-    shell.arc(1.95, 3.2, -0.6, 0.53, a + 0.106, b + 0.09, 0.05, 2)
+    // Frost has lifted and broken the paving; the outer course has lost whole corners.
+    shell.color(i % 4 === 0 ? SLATE : BONE, 0.72 + random() * 0.3); shell.flex = random()
+    const lost = random() < 0.35 ? random() * 0.32 : random() * 0.06
+    shell.arc(3.2, 4.1 - lost, -0.6, 0.2 + random() * 0.02, a + 0.008 + random() * 0.012, b - 0.008 - random() * 0.012, 0.05, 2)
+    shell.color(i % 2 ? IVORY : BONE, 0.74 + random() * 0.26); shell.flex = random()
+    shell.arc(1.95, 3.2 - random() * 0.05, -0.6, 0.53 - random() * 0.012, a + 0.106 + random() * 0.01, b + 0.09 - random() * 0.01, 0.05, 2)
   }
   shell.color(GRAPHITE); shell.arc(0.02, 1.8, -0.6, 0.53, 0, Math.PI * 2, 0.04, 20)
   glow.arc(1.79, 1.96, -0.5, 0.505, 0, Math.PI * 2, 0.01, 32)
@@ -206,20 +227,30 @@ export function buildRelay(scope: Scope, shared: Shared, layout: ArenaLayout): (
       const ground = groundHeight(relay.x + c * x + n * z, relay.z - n * x + c * z) - relay.y
       points.push([x, Math.max(lerp(1.1, ground - 0.05, Math.min(1, t * 1.9)), ground + (t > 0.9 ? -0.2 : 0.02)), z])
     }
-    metal.tube(points, 0.085, 6)
+    metal.flex = random(); metal.color(GRAPHITE, 1 + random() * 0.4)
+    cord(metal, points, 0.085, 7)
+    metal.color(COPPER, 0.9)
+    for (const i of [2, 5]) lash(metal, points[i]!, [points[i + 1]![0] - points[i]![0], points[i + 1]![1] - points[i]![1], points[i + 1]![2] - points[i]![2]], 0.085, 3, random, COPPER, 0.016, false)
   }
+  strewPlates(tools, relay)
   // Life reclaiming the left half.
-  for (let i = 0; i < 46; i++) {
+  for (let i = 0; i < 64; i++) {
     const a = lerp(100, 205, random()) * DEG, inner = Math.sin(a) > 0 && random() < 0.6, r = inner ? 5.43 : 7.5
     if (!inner && Math.sin(a) > -0.1 && random() < 0.6) continue
     const front = random() < 0.7 ? 1 : -1
-    hangVine(vines, Math.cos(a) * r - 0.06, cy + Math.sin(a) * r, front * (0.25 + random() * 0.72), 0.5 + random() * 2, random)
+    hangVine(vines, Math.cos(a) * r - 0.06, cy + Math.sin(a) * r, front * (0.25 + random() * 0.72), 0.5 + random() * 2.2, random)
   }
+  // Ivy has the left shoe and is starting on the ring above it.
+  climbIvy(vines, [-5.3, 0.1, 1.5], [1, 0, 0], [0, 0, 1], 0.62, 0.9, random, (u, v) => Math.abs(u) < 0.85 && v < 0.6)
+  climbIvy(vines, [-6.72, 0.7, 0], [0, 0, 1], [-1, 0, 0], 2.6, 1.1, random, (u, v) => Math.abs(u) < 1.02 && v < 0.95)
+  for (let i = 0; i < 16; i++) { const a = random() * 6.28, r = random() < 0.5 ? 4.05 : 3.22; tuft(vines, Math.cos(a) * r, r > 4 ? 0.02 : 0.2, Math.sin(a) * r, 0.14 + random() * 0.2, random) }
 
-  const shellMaterial = weatheredMaterial(shared, { key: 'relay-shell', roughness: 0.6, moss: 0.5, grime: 0.5 })
-  const metalMaterial = weatheredMaterial(shared, { key: 'relay-metal', roughness: 0.42, metalness: 0.55, moss: 0.08, grime: 0.55, patina: 0.6 })
-  place(shell.build(), shellMaterial, 'relay-shell', true)
-  place(metal.build(), metalMaterial, 'relay-metal', true)
+  const shellMaterial = casingMaterial(shared), metalMaterial = bronzeMaterial(shared)
+  const above = (_x: number, y: number): number => y
+  place(buildAged(shell, above), shellMaterial, 'relay-shell', true)
+  place(buildAged(metal, above), metalMaterial, 'relay-metal', true)
+  place(buildAged(salvage, above), salvageMaterial(shared), 'relay-salvage', true)
+  place(paint.build(), paintMaterial(shared), 'relay-paint', false)
   place(vines.build(true), vineMaterial(shared), 'relay-creepers', false)
   const glowMat = scope.own(glowMaterial(CYAN))
   // Light climbs the halo with every beacon; the last one sends a crest over the crown.
@@ -235,7 +266,8 @@ export function buildRelay(scope: Scope, shared: Shared, layout: ArenaLayout): (
 {
   float filled = smoothstep(-0.03, 0.03, uFill * 1.08 - 0.04 - vClimb);
   float current = 0.86 + 0.14 * sin(vClimb * 34.0 - uTime * 2.6);
-  float crest = exp(-pow((vClimb - uCrest) * 9.0, 2.0));
+  float away = (vClimb - uCrest) * 9.0;
+  float crest = exp(-away * away);
   diffuseColor.rgb = mix(${dormant}, ${awake}, filled) * current + vec3(1.5, 2.6, 2.5) * crest;
 }`],
     ])
@@ -260,12 +292,12 @@ export function buildRelay(scope: Scope, shared: Shared, layout: ArenaLayout): (
     arms.color(GRAPHITE, 1.2); arms.arc(4.5, 4.86, -0.15, 0.15, (a + 38) * DEG, (a + 46) * DEG, 0.04, 2)
     for (const q of [6, 14, 22, 62, 70, 78]) ticks.arc(4.66, 4.7, -0.115, 0.115, (a + q) * DEG, (a + q + 3) * DEG, 0.005, 1)
   }
-  orbit.add(scope.mesh(arms.build(), metalMaterial, 'relay-armature', true), scope.mesh(ticks.build(), glowMat, 'relay-armature-lights', false, false))
+  orbit.add(scope.mesh(buildAged(arms, above), metalMaterial, 'relay-armature', true), scope.mesh(ticks.build(), glowMat, 'relay-armature-lights', false, false))
 
   // Fragments of the missing crown still hang in the gap.
   const chips = new Sculptor()
-  chips.edge = 1.22; chips.color(IVORY); chips.box(0.3, 0.22, 0.34, 0.08)
-  const shards = scope.instanced(chips.build(), shellMaterial, 7, 'relay-shards', true)
+  chips.color(IVORY, 0.9); hew(chips, 0.3, 0.2, 0.34, 0.09, random, { chips: 4 })
+  const shards = scope.instanced(buildAged(chips, () => 5), shellMaterial, 7, 'relay-shards', true)
   group.add(shards)
   const drift = Array.from({ length: 7 }, (_, i) => {
     const a = lerp(61.5, 77.5, (i + 0.5) / 7) * DEG, r = 5.75 + ((i * 5) % 7) / 7 * 1.7
@@ -351,7 +383,7 @@ function buildEmbers(scope: Scope, shared: Shared): { points: THREE.Points; unif
 }`],
   ], [
     ['common', 'varying vec4 vEmber;'],
-    ['color_fragment', 'diffuseColor = vec4(vEmber.rgb, vEmber.a * smoothstep(0.5, 0.08, length(gl_PointCoord - 0.5)));'],
+    ['color_fragment', 'diffuseColor = vec4(vEmber.rgb, vEmber.a * (1.0 - smoothstep(0.08, 0.5, length(gl_PointCoord - 0.5))));'],
   ])
   const points = new THREE.Points(geometry, material)
   points.name = 'relay-embers'
@@ -363,21 +395,21 @@ function buildEmbers(scope: Scope, shared: Shared): { points: THREE.Points; unif
 
 /** Three hand-high kin of the Relay. Cyan until touched, then warm amber. */
 export function buildBeacons(scope: Scope, shared: Shared): (time: number, delta: number, mask: number) => void {
-  const shell = new Sculptor(), metal = new Sculptor()
-  shell.edge = metal.edge = 1.25
+  const shell = new Sculptor(), metal = new Sculptor(), salvage = new Sculptor(), random = makeRandom(341)
+  shell.edge = metal.edge = 1.1
   const EYE = 1.52
   const placed = BEACONS.map((b, i) => {
     // The second faces the trail junction; the others look back toward arriving players.
     const yaw = i === 1 ? Math.atan2(-1.6 - b.x, 5 - b.z) : Math.atan2(SPAWN.x + 0.8 - b.x, SPAWN.z + 3 - b.z)
     return { x: b.x, y: groundHeight(b.x, b.z), z: b.z, yaw }
   })
-  for (const b of placed) {
+  placed.forEach((b, index) => {
     const flat = new THREE.Matrix4().makeRotationY(b.yaw).setPosition(b.x, b.y, b.z).multiply(new THREE.Matrix4().makeRotationX(-Math.PI / 2))
     shell.matrix.copy(flat)
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2, e = ((i + 1) / 6) * Math.PI * 2
-      shell.color(i % 2 ? IVORY : BONE, 0.95)
-      shell.arc(0.56, 0.85, -0.4, 0.13, a + 0.02, e - 0.02, 0.03, 3)
+      shell.color(i % 2 ? IVORY : BONE, 0.72 + random() * 0.24); shell.flex = random()
+      shell.arc(0.56, 0.85 - random() * 0.07, -0.4, 0.13 - random() * 0.014, a + 0.02 + random() * 0.03, e - 0.02 - random() * 0.03, 0.03, 3)
     }
     shell.color(GRAPHITE); shell.arc(0.01, 0.48, -0.4, 0.135, 0, Math.PI * 2, 0.03, 12)
     shell.at(b.x, b.y, b.z, b.yaw)
@@ -393,22 +425,25 @@ export function buildBeacons(scope: Scope, shared: Shared): (time: number, delta
     for (const [from, to, tone] of [[82, 262, IVORY], [-82, 58, SLATE]] as const) {
       const step = (to - from) / 3
       for (let k = 0; k < 3; k++) {
-        shell.color(tone, 1)
+        shell.color(tone, 0.84 + random() * 0.24); shell.flex = random()
         shell.arc(0.53, 0.63, -0.075, 0.075, (from + step * k + 1) * DEG, (from + step * (k + 1) - 1) * DEG, 0.02, 5)
       }
       metal.color(COPPER, 1.1)
       for (const a of [from, to - 5]) metal.arc(0.44, 0.65, -0.092, 0.092, a * DEG, (a + 5) * DEG, 0.015, 1)
     }
-  }
-  scope.mesh(shell.build(), weatheredMaterial(shared, { key: 'beacon-shell', roughness: 0.55, moss: 0.12, grime: 0.3 }), 'beacon-shells', true)
-  scope.mesh(metal.build(), weatheredMaterial(shared, { key: 'beacon-metal', roughness: 0.4, metalness: 0.55, moss: 0, grime: 0.35, patina: 0.35 }), 'beacon-metal', true)
+    shell.at(b.x, b.y, b.z, b.yaw); metal.at(b.x, b.y, b.z, b.yaw)
+    mendBeacon(shell, metal, salvage, index, EYE, random)
+  })
+  const above = (x: number, y: number, z: number): number => y - groundHeight(x, z)
+  scope.mesh(buildAged(shell, above), casingMaterial(shared), 'beacon-shells', true)
+  scope.mesh(buildAged(metal, above), bronzeMaterial(shared), 'beacon-metal', true)
+  scope.mesh(buildAged(salvage, above), salvageMaterial(shared), 'beacon-salvage', true)
 
   const inlay = new Sculptor()
   inlay.color(new THREE.Color(1, 1, 1))
-  inlay.arc(0.475, 0.518, -0.055, 0.055, 84 * DEG, 260 * DEG, 0.008, 18, 0, EYE)
-  inlay.arc(0.475, 0.518, -0.055, 0.055, -80 * DEG, 56 * DEG, 0.008, 14, 0, EYE)
+  for (const [from, to] of [[90, 139], [143, 199], [203, 255], [-77, -24], [-20, 52]] as const) inlay.arc(0.482, 0.516, -0.055, 0.055, from * DEG, to * DEG, 0.008, Math.round((to - from) / 9), 0, EYE)
   inlay.matrix.makeRotationX(-Math.PI / 2)
-  inlay.arc(0.485, 0.555, -0.1, 0.122, 0, Math.PI * 2, 0.008, 24)
+  for (let i = 0; i < 6; i++) inlay.arc(0.5, 0.542, -0.1, 0.122, (i / 6) * Math.PI * 2 + 0.05, ((i + 1) / 6) * Math.PI * 2 - 0.05, 0.008, 4)
   const inlayShape = scope.own(inlay.build()), seedShape = scope.own(seedGeometry(0.15, 0.62))
   const ringShape = scope.own(new THREE.RingGeometry(0.9, 1, 48)), beamShape = scope.own(new THREE.CylinderGeometry(0.15, 0.09, 4.6, 12, 1, true))
   ringShape.rotateX(-Math.PI / 2)

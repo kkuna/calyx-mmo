@@ -5,7 +5,8 @@ import * as THREE from 'three'
 export type Vec3 = [number, number, number]
 export type Quality = 'low' | 'medium' | 'high'
 
-export const SUN = new THREE.Vector3(-0.52, 0.54, -0.66).normalize()
+// Ground highlights, leaf transmission and water reflections follow the same sky as the shadows.
+export { SUN_DIRECTION as SUN } from '../engine/view/atmosphere'
 
 export function makeRandom(seed: number): () => number {
   let s = seed >>> 0

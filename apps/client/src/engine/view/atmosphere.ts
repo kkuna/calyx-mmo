@@ -1,7 +1,11 @@
 import { Color, FogExp2, ShaderChunk, Vector3 } from 'three';
 
-/** Direction from the world towards the sun: upper left of the opening view. */
-export const SUN_DIRECTION: Readonly<Vector3> = new Vector3(-0.52, 0.54, -0.66).normalize();
+/**
+ * Direction from the world towards the sun: a late-afternoon sun 25 degrees up, just
+ * above the upper left of the opening view. Low enough to backlight leaves, cloth and
+ * haze, and placed in a gap between the framing pines so the trail itself stays sunlit.
+ */
+export const SUN_DIRECTION: Readonly<Vector3> = new Vector3(-0.507, 0.423, -0.751).normalize();
 
 const glsl = (n: number): string => n.toFixed(6);
 
@@ -16,28 +20,32 @@ const vec3 CALYX_SUN = vec3( ${glsl(SUN_DIRECTION.x)}, ${glsl(SUN_DIRECTION.y)},
 vec3 calyxHaze( vec3 dir ) {
 	vec2 flatDir = dir.xz / max( length( dir.xz ), 1e-4 );
 	float toSun = 0.5 + 0.5 * dot( flatDir, normalize( CALYX_SUN.xz ) );
-	vec3 away = vec3( 0.66, 0.74, 0.70 );
-	vec3 warm = vec3( 1.12, 0.79, 0.44 );
-	return mix( away, warm, smoothstep( 0.0, 1.0, toSun ) * 0.92 );
+	vec3 away = vec3( 0.27, 0.37, 0.46 );
+	vec3 side = vec3( 0.43, 0.45, 0.44 );
+	vec3 warm = vec3( 0.86, 0.65, 0.42 );
+	vec3 haze = mix( away, side, smoothstep( 0.1, 0.62, toSun ) );
+	return mix( haze, warm, smoothstep( 0.55, 1.0, toSun ) );
 }
 
 vec3 calyxSky( vec3 dir ) {
 	float h = max( dir.y, 0.0 );
 	vec3 haze = calyxHaze( dir );
-	vec3 turquoise = vec3( 0.085, 0.470, 0.600 );
-	vec3 azure = vec3( 0.022, 0.215, 0.480 );
-	vec3 zenith = vec3( 0.010, 0.100, 0.320 );
-	vec3 sky = mix( turquoise, azure, smoothstep( 0.08, 0.46, h ) );
-	sky = mix( sky, zenith, smoothstep( 0.40, 1.0, h ) );
-	return mix( sky, haze, exp( - h * 11.5 ) );
+	vec3 low = vec3( 0.170, 0.315, 0.430 );
+	vec3 mid = vec3( 0.066, 0.175, 0.330 );
+	vec3 zenith = vec3( 0.026, 0.085, 0.205 );
+	vec3 sky = mix( low, mid, smoothstep( 0.06, 0.44, h ) );
+	sky = mix( sky, zenith, smoothstep( 0.38, 1.0, h ) );
+	// A dense band of lit air on the horizon under a thinner, taller veil.
+	return mix( sky, haze, 0.72 * exp( - h * 11.0 ) + 0.28 * exp( - h * 3.4 ) );
 }
 
 vec3 calyxSunGlow( vec3 dir ) {
 	float c = max( dot( dir, CALYX_SUN ), 0.0 );
-	float wide = pow( c, 5.0 ) * 0.13;
-	float halo = pow( c, 28.0 ) * 0.34;
-	float core = pow( c, 260.0 ) * 1.1;
-	return vec3( 1.0, 0.62, 0.26 ) * ( wide + halo ) + vec3( 1.0, 0.88, 0.66 ) * core;
+	float wide = pow( c, 6.0 ) * 0.16;
+	float halo = pow( c, 32.0 ) * 0.36;
+	// A small hot disc inside a soft aureole, with no flat clipped plateau around it.
+	float core = pow( c, 260.0 ) * 0.42 + smoothstep( 0.99988, 0.99995, c ) * 7.0;
+	return vec3( 1.0, 0.67, 0.33 ) * ( wide + halo ) + vec3( 1.0, 0.82, 0.56 ) * core;
 }
 `;
 
@@ -67,20 +75,23 @@ const FOG_PARS_FRAGMENT = /* glsl */ `
 		uniform float fogFar;
 	#endif
 	${ATMOSPHERE_GLSL}
-	// Aerial perspective: the air tints blue-green first, then fills with sunlit haze.
-	// Density thins with altitude, so valleys drown in light while peaks stay crisp.
+	// Aerial perspective in two layers. Clear air slowly cools distant colour, while a low
+	// bank of sunlit haze pools on the valley floor, so each ridge stands paler than the
+	// one before it and summits rise clear of the light below them.
 	vec3 calyxAerial( vec3 color, float density ) {
 		vec3 ray = ( vec4( vCalyxFogView, 0.0 ) * viewMatrix ).xyz;
 		float dist = length( ray );
 		vec3 dir = ray / max( dist, 1e-3 );
-		float rise = clamp( ray.y / 85.0, - 0.6, 6.0 );
+		float rise = clamp( ray.y / 42.0, - 0.5, 8.0 );
 		float thin = abs( rise ) < 1e-3 ? 1.0 : ( 1.0 - exp( - rise ) ) / rise;
-		float x = dist * density;
-		float amount = ( 1.0 - exp( - ( x * 0.42 + x * x ) * thin ) ) * 0.96;
-		vec3 haze = calyxHaze( dir ) + calyxSunGlow( dir ) * 0.35;
-		vec3 cool = vec3( 0.21, 0.45, 0.54 );
-		vec3 air = mix( cool, haze, smoothstep( 0.06, 0.72, amount ) );
-		return mix( color, air, amount );
+		// The first metres stay clear, so the hero and the trail keep full contrast.
+		float x = max( dist - 9.0, 0.0 ) * density;
+		float bank = 1.0 - exp( - ( x * 0.42 + x * x * 0.80 ) * thin );
+		float air = 1.0 - exp( - x * 0.34 );
+		vec3 haze = calyxHaze( dir );
+		vec3 cool = mix( vec3( 0.20, 0.33, 0.44 ), haze, 0.25 );
+		color = mix( color, cool, air * 0.8 );
+		return mix( color, haze * 0.94 + min( calyxSunGlow( dir ), vec3( 0.9 ) ) * 0.45, bank * 0.95 );
 	}
 #endif
 `;
@@ -93,6 +104,10 @@ const FOG_FRAGMENT = /* glsl */ `
 		gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, smoothstep( fogNear, fogFar, vFogDepth ) );
 	#endif
 #endif
+// Varyings extrapolate past triangle edges under MSAA, so a pow() of one can return NaN.
+// Every built-in material ends here; drop such samples before they poison the whole pixel.
+// The bit test survives compilers that assume isnan() is always false.
+if ( any( greaterThanEqual( floatBitsToUint( gl_FragColor ) & 0x7fffffffu, uvec4( 0x7f800000u ) ) ) ) gl_FragColor = vec4( 0.0 );
 `;
 
 /*

@@ -1,173 +1,399 @@
 import * as THREE from 'three'
-import type { ArenaLayout, ArenaStone } from '@calyx/shared'
+import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import type { ArenaArch, ArenaLayout, ArenaStone } from '@calyx/shared'
 import { groundHeight } from '@calyx/shared'
-import { lerp, makeRandom, noise, patch, Sculptor, weatheredMaterial, WIND_GLSL } from './kit'
+import { agedMaterial, buildAged, hew, HIDE, salvageMaterial } from './aging'
+import { buildHusk } from './husk'
+import { climbIvy, hangVine, tuft, vineMaterial } from './ivy'
+import { lerp, makeRandom, noise, Sculptor } from './kit'
 import type { Scope, Shared, Vec3 } from './kit'
+import { cord, HEMP, HEMP_INDIGO, HEMP_MADDER, IRON, lash, timber, torn } from './salvage'
 
-const LIMESTONE = [0xd8c7a4, 0xcdb994, 0xc2ae8c, 0xdccfb2, 0xb8a78a].map((c) => new THREE.Color(c))
-const VINE = new THREE.Color(0x3c6a22)
-const TIMBER = new THREE.Color(0x6e4a2c)
+export { hangVine, vineMaterial } from './ivy'
+export { buildPennants } from './pennants'
 
-/** Coursed blocks filling a yawed box, staggered per course, never straying past the collider. */
+/** Weathered ashlar: buff and umber beds from one quarry, with the odd darker replacement. */
+const ASHLAR = [0xc2ad86, 0xb39d76, 0xa5926f, 0xcbb892, 0x998a6f, 0xae9a7a].map((c) => new THREE.Color(c))
+const MORTAR = new THREE.Color(0x5e5040), TILE = [0x9c6a4b, 0x8c5c43, 0xa67a53].map((c) => new THREE.Color(c))
+
+function ashlar(s: Sculptor, random: () => number, gain = 1): void {
+  s.color(ASHLAR[Math.floor(random() ** 1.25 * ASHLAR.length)]!, gain * (0.84 + random() * 0.32))
+}
+
+/** Cuts `length` into uneven pieces between `least` and `most`, never leaving a sliver. */
+function pieces(length: number, least: number, most: number, random: () => number): [number, number][] {
+  const sizes: number[] = []
+  for (let used = 0; used < length - 1e-3;) { const n = lerp(least, most, random()); sizes.push(n); used += n }
+  const total = sizes.reduce((a, b) => a + b, 0), out: [number, number][] = []
+  let at = -length / 2
+  for (const n of sizes) { const wide = (n / total) * length; out.push([at + wide / 2, wide / 2]); at += wide }
+  return out
+}
+
+/** Rope or strap wound around a rectangular shaft, in the current frame. */
+function bind(s: Sculptor, hx: number, hz: number, y: number, turns: number, gauge: number, random: () => number): void {
+  const points: Vec3[] = [], x = hx + gauge, z = hz + gauge
+  for (let i = 0; i <= turns; i++) {
+    const sag = (random() - 0.5) * 0.09
+    for (const [px, pz, k] of [[-x, z, 0], [0, z - 0.03, 0.12], [x, z, 0.25], [x, -z, 0.5], [-x, -z, 0.75]] as const) {
+      if (i === turns && k > 0.2) break
+      points.push([px, y + (i + k) * gauge * 2.05 + (px / x) * sag + (random() - 0.5) * gauge * 0.7, pz])
+    }
+  }
+  s.flex = random()
+  cord(s, points, gauge, 4)
+}
+
+/**
+ * Coursed rubble-ashlar around a dark mortar core. Courses and stones vary in size, faces sit at
+ * uneven depths and a few have sunk; nothing ever strays past the collider.
+ */
 function layCourses(s: Sculptor, stone: ArenaStone, random: () => number): void {
-  const tall = stone.hy * 2, courses = Math.max(1, Math.round(tall / 0.56)), ch = tall / courses
-  const c = Math.cos(stone.yaw), n = Math.sin(stone.yaw)
-  const long = stone.hx >= stone.hz, run = (long ? stone.hx : stone.hz) * 2, deep = long ? stone.hz : stone.hx
-  const wide = Math.max(1, Math.round(run / 1.05))
-  for (let k = 0; k < courses; k++) {
-    const y = stone.y - stone.hy + (k + 0.5) * ch, shift = wide > 1 ? (k % 2 ? 0.5 : 0) : 0
-    for (let i = 0; i < wide + (shift ? 1 : 0); i++) {
-      const a = Math.max(0, (i - shift) / wide), b = Math.min(1, (i + 1 - shift) / wide)
-      if (b - a < 0.02) continue
-      const u = ((a + b) / 2 - 0.5) * run, half = ((b - a) / 2) * run - 0.012
-      const worn = random() * 0.045, off = (random() - 0.5) * 0.03
-      const lx = long ? u : off, lz = long ? off : u
-      s.color(LIMESTONE[Math.floor(random() * LIMESTONE.length)]!, 0.84 + random() * 0.26)
-      s.at(stone.x + c * lx + n * lz, y, stone.z - n * lx + c * lz, stone.yaw + (random() - 0.5) * 0.014)
-      const hy = ch / 2 - 0.008
-      if (long) s.box(half, hy, deep - worn, 0.055)
-      else s.box(deep - worn, hy, half, 0.055)
+  const tall = stone.hy * 2, slim = Math.min(stone.hx, stone.hz) < 0.3
+  const long = stone.hx >= stone.hz, run = long ? stone.hx : stone.hz, deep = long ? stone.hz : stone.hx
+  s.at(stone.x, stone.y - stone.hy, stone.z, stone.yaw)
+  s.color(MORTAR, 1)
+  const inset = Math.min(0.15, deep * 0.24)
+  s.box(stone.hx - inset, stone.hy - 0.03, stone.hz - inset, 0.01, 0, stone.hy - 0.03, 0)
+
+  const courses: { h: number; tile: boolean }[] = []
+  const banded = tall > 2.4 && !slim, body = tall - (banded ? 0.2 : 0)
+  const beds = tall < 0.8 ? [[0, tall / 2]] as [number, number][] : pieces(body, 0.3, 0.62, random)
+  beds.forEach(([, half], i) => {
+    courses.push({ h: half * 2, tile: false })
+    if (banded && i === Math.floor(beds.length * 0.58)) courses.push({ h: 0.1, tile: true }, { h: 0.1, tile: true })
+  })
+  let y = 0
+  courses.forEach(({ h, tile }, k) => {
+    const top = k === courses.length - 1, mid = y + h / 2
+    y += h
+    for (const [u, half] of pieces(run * 2, tile ? 0.34 : 0.5, tile ? 0.6 : 1.25, random)) {
+      const split = !tile && deep > 0.5 && random() < 0.72 ? lerp(-0.3, 0.3, random()) * deep : undefined
+      const leaves: readonly [number, number][] = split === undefined ? [[-deep, deep]] : [[-deep, split], [split, deep]]
+      for (const [d0, d1] of leaves) {
+        const sunk = !top && !slim && random() < 0.07 ? 0.075 : 0, wear = tile ? 0.01 : slim ? 0.028 : 0.05
+        let u0 = u - half + 0.007, u1 = u + half - 0.007, v0 = d0 + 0.006, v1 = d1 - 0.006, hide = k ? HIDE.ny : 0
+        const give = (): number => (slim ? 0.012 : tile ? 0.02 : 0.045) * random() + sunk
+        const first = u - half < -run + 0.01, last = u + half > run - 0.01
+        if (first) u0 += give(); else hide |= long ? HIDE.nx : HIDE.nz
+        if (last) u1 -= give(); else hide |= long ? HIDE.px : HIDE.pz
+        if (d0 === -deep) v0 += give(); else hide |= long ? HIDE.nz : HIDE.nx
+        if (d1 === deep) v1 -= give(); else hide |= long ? HIDE.pz : HIDE.px
+        if (tile) s.color(TILE[Math.floor(random() * 3)]!, 0.8 + random() * 0.35)
+        else ashlar(s, random, sunk ? 0.7 : 1)
+        const a = (u0 + u1) / 2, b = (v0 + v1) / 2, hu = (u1 - u0) / 2, hv = (v1 - v0) / 2
+        hew(s, long ? hu : hv, h / 2 - 0.006, long ? hv : hu, wear, random, {
+          chips: !tile && random() < (slim ? 0.2 : 0.42) ? 1 : 0, hide, at: long ? [a, mid, b] : [b, mid, a],
+        })
+      }
     }
-  }
+  })
 }
 
-/** Voussoir ring, spandrel and deck for one arcade bay, trimmed to its surviving span. */
-function layArch(s: Sculptor, arch: ArenaLayout['arches'][number], random: () => number): void {
+/** Voussoirs under a tile course, coursed spandrels cut to the curve, a dentilled cornice and deck. */
+function layArch(s: Sculptor, arch: ArenaArch, random: () => number): void {
   const { x, z, yaw, radius, springY, deckY, halfWidth, from, to } = arch
-  const wedge = 0.56, count = 15
-  const left = Math.PI - Math.acos(1 - 2 * Math.min(1, Math.max(0, from))), right = Math.PI - Math.acos(1 - 2 * Math.min(1, Math.max(0, to)))
-  s.at(x, springY, z, yaw)
+  const wedge = 0.5, count = 15, outer = radius + wedge, rise = deckY - springY
+  const frame = (): void => { s.at(x, springY, z, yaw) }
+  const left = Math.PI - Math.acos(1 - 2 * from), right = Math.PI - Math.acos(1 - 2 * to), turn = new THREE.Matrix4()
   for (let i = 0; i < count; i++) {
-    const a = Math.PI * (i / count), b = Math.PI * ((i + 1) / count), m = (a + b) / 2
+    const m = Math.PI * ((i + 0.5) / count)
     if (m > left + 0.04 || m < right - 0.04) continue
-    const key = i === (count - 1) / 2
-    s.color(LIMESTONE[(i * 2) % 5]!, 0.9 + random() * 0.22)
-    const swell = key ? 0.07 : random() * 0.03
-    s.arc(radius - (key ? 0.06 : 0), radius + wedge + swell, -halfWidth - swell, halfWidth + swell, a + 0.008, b - 0.008, 0.05, 1)
+    const key = i === (count - 1) / 2, slip = random() < 0.16 ? 0.05 : 0, swell = key ? 0.06 : random() * 0.03
+    frame()
+    s.matrix.multiply(turn.makeRotationZ(m - Math.PI / 2))
+    ashlar(s, random, key ? 1.1 : 1)
+    const mid = radius + wedge / 2, half = (Math.PI / count) * mid / 2 - 0.007
+    hew(s, half, wedge / 2 + swell, halfWidth + swell - 0.01, 0.045, random, {
+      chips: random() < 0.5 ? 1 : 0, at: [0, mid - slip, 0], warp: ([px, py, pz]) => [px * (1 + py / mid), py, pz],
+    })
   }
-  // Spandrel courses: columns of stone from the extrados up to the deck.
-  const slices = 10
-  for (let i = 0; i < slices; i++) {
-    const a = i / slices, b = (i + 1) / slices, mid = (a + b) / 2
-    if (mid < from || mid > to) continue
-    const u0 = (a * 2 - 1) * radius, u1 = (b * 2 - 1) * radius, um = (u0 + u1) / 2, outer = radius + wedge * 0.7
-    const under = springY + Math.sqrt(Math.max(0, outer * outer - um * um)), top = deckY - 0.42
-    const courses = Math.max(1, Math.round((top - under) / 0.55))
-    if (top - under < 0.1) continue
-    for (let k = 0; k < courses; k++) {
-      const y0 = lerp(under, top, k / courses), y1 = lerp(under, top, (k + 1) / courses), worn = 0.02 + random() * 0.05
-      s.color(LIMESTONE[Math.floor(random() * 5)]!, 0.82 + random() * 0.24)
-      s.box((u1 - u0) / 2 - 0.008, (y1 - y0) / 2 - 0.006, halfWidth - worn, 0.05, um, (y0 + y1) / 2 - springY, 0)
+  frame()
+  s.color(MORTAR)
+  const a0 = Math.max(0.01, right + 0.03), a1 = Math.min(Math.PI - 0.01, left - 0.03)
+  s.arc(radius + 0.06, outer - 0.03, 0.07 - halfWidth, halfWidth - 0.07, a0, a1, 0.01, 12)
+  for (let i = 0; i < 26; i++) {
+    const a = Math.PI * (i / 26), b = Math.PI * ((i + 1) / 26)
+    if (a < a0 || b > a1 || random() < 0.07) continue
+    s.color(TILE[Math.floor(random() * 3)]!, 0.78 + random() * 0.36); s.flex = random()
+    s.arc(outer, outer + 0.09 + random() * 0.02, -halfWidth - 0.01, halfWidth + 0.01, a + 0.004, b - 0.004, 0.012, 1)
+  }
+
+  // Spandrel: real courses, each stone dressed to the back of the arch ring.
+  const back = outer + 0.05, top = rise - 0.42, beds = pieces(top, 0.34, 0.58, random)
+  const survives = (u0: number, u1: number): boolean => u0 > (from * 2 - 1) * radius - 0.18 && u1 < (to * 2 - 1) * radius + 0.18
+  for (const [centre, hy] of beds) {
+    const v = centre + top / 2, upper = v + hy
+    const reach = upper < back ? Math.sqrt(back * back - upper * upper) : 0
+    const runs: [number, number][] = reach > 0 ? [[-radius, -reach], [reach, radius]] : [[-radius, radius]]
+    for (const [r0, r1] of runs) {
+      if (r1 - r0 < 0.12) continue
+      for (const [u, half] of pieces(r1 - r0, 0.48, 1.1, random)) {
+        const cx = (r0 + r1) / 2 + u
+        if (!survives(cx - half, cx + half)) continue
+        const d = Math.hypot(cx, v), worn = random() * 0.045
+        const cuts = Math.hypot(Math.max(0, Math.abs(cx) - half), v - hy) < back ? [[-cx / d, -v / d, 0, d - back] as const] : undefined
+        ashlar(s, random)
+        hew(s, half - 0.007, hy - 0.006, halfWidth - worn, 0.045, random, { chips: random() < 0.35 ? 1 : 0, at: [cx, v, 0], cuts })
+      }
     }
   }
-  // Overhanging deck slabs with a snapped edge on broken bays.
-  const slabs = 5
-  for (let i = 0; i < slabs; i++) {
-    const a = Math.max(from, i / slabs), b = Math.min(to, (i + 1) / slabs)
-    if (b - a < 0.03) continue
-    const u = ((a + b) / 2 * 2 - 1) * radius, half = (b - a) * radius - 0.012
-    s.color(LIMESTONE[i % 5]!, 0.98 + random() * 0.14)
-    s.box(half, 0.2, halfWidth + 0.09, 0.05, u, deckY - 0.2 - springY, 0)
+  s.color(MORTAR)
+  for (let i = 0; i < 12; i++) {
+    const u0 = (i / 6 - 1) * radius, u1 = ((i + 1) / 6 - 1) * radius, um = Math.max(Math.abs(u0), Math.abs(u1))
+    if ((i + 1) / 12 > to || i / 12 < from) continue
+    const low = Math.sqrt(Math.max(0, outer * outer - um * um))
+    if (top - low > 0.1) s.box((u1 - u0) / 2, (top - low) / 2, halfWidth - 0.08, 0.005, (u0 + u1) / 2, (top + low) / 2, 0)
+  }
+
+  // Cornice and deck. Slabs are laid in two uneven rows; the outer arris is chewed by frost.
+  const span = (to - from) * 2 * radius, start = (from + to - 1) * radius
+  for (const [v0, v1] of [[-halfWidth - 0.09, 0.14], [0.14, halfWidth + 0.09]] as const) {
+    for (const [u, half] of pieces(span, 0.7, 1.25, random)) {
+      ashlar(s, random, 1.06)
+      hew(s, half - 0.008, 0.2 - random() * 0.006, (v1 - v0) / 2 - 0.006, 0.04, random, { chips: random() < 0.5 ? 1 : 0, at: [start + u, rise - 0.2, (v0 + v1) / 2] })
+    }
+  }
+  for (const side of [-1, 1]) {
+    for (let u = start - span / 2 + 0.16; u < start + span / 2 - 0.1; u += 0.34) {
+      if (noise(u * 1.3 + x, side * 5 + z) < 0.36) continue
+      ashlar(s, random, 0.95)
+      hew(s, 0.085, 0.075, 0.06, 0.018, random, { at: [u, rise - 0.475, side * (halfWidth + 0.02)], hide: HIDE.py })
+    }
+  }
+  // Imposts: the worn mouldings the arch springs from.
+  for (const side of [-1, 1]) {
+    if (side < 0 ? from > 0 : to < 1) continue
+    for (const [tall, out, v] of [[0.07, 0.1, -0.07], [0.06, 0.055, -0.2]] as const) {
+      ashlar(s, random, 1.04)
+      hew(s, 0.3 + out / 2, tall, halfWidth + out, 0.03, random, { chips: 2, at: [side * (radius + 0.3 - out / 2), v, 0] })
+    }
   }
 }
 
-/** Quarried boulder: a blocky mass sheared by random fracture planes, inside its unit box. */
-function rockGeometry(seed: number, detail = 3): THREE.BufferGeometry {
-  const random = makeRandom(seed), s = new Sculptor(), base = new THREE.Color(0x938b80)
-  const planes: { n: THREE.Vector3; d: number }[] = [{ n: new THREE.Vector3((random() - 0.5) * 0.16, 1, (random() - 0.5) * 0.16).normalize(), d: 0.95 }]
-  for (let i = 0; i < 13; i++) {
-    const a = (i / 13) * Math.PI * 2 * 1.62 + random() * 0.8, n = new THREE.Vector3(Math.cos(a), (random() - 0.32) * 1.5, Math.sin(a)).normalize()
-    const support = Math.pow(Math.abs(n.x) ** 1.25 + Math.abs(n.y) ** 1.25 + Math.abs(n.z) ** 1.25, 0.8)
-    planes.push({ n, d: support * (0.74 + random() * 0.17) })
+/** Where a bay tore away: rubble fill, bent reinforcing bars and a snapped rail beam. */
+function tearEnd(stone: Sculptor, scrap: Sculptor, arch: ArenaArch, end: number, dir: number, beam: boolean, random: () => number): void {
+  const u = (end * 2 - 1) * arch.radius, outer = arch.radius + 0.5, low = Math.sqrt(Math.max(0, outer * outer - u * u)) + 0.05, high = arch.deckY - arch.springY - 0.42
+  stone.at(arch.x, arch.springY, arch.z, arch.yaw); scrap.matrix.copy(stone.matrix)
+  const base = stone.matrix.clone(), spin = new THREE.Matrix4(), euler = new THREE.Euler()
+  for (let i = 0; i < 22; i++) {
+    const t = random(), size = 0.1 + random() * 0.15, v = (random() * 2 - 1) * (arch.halfWidth - 0.2)
+    stone.matrix.copy(base).multiply(spin.makeRotationFromEuler(euler.set(random() * 3, random() * 3, random() * 3)).setPosition(u + dir * (random() * 0.16 - 0.05) * (1 - t * 0.3), lerp(low, high, t), v))
+    ashlar(stone, random, random() < 0.3 ? 0.55 : 0.85)
+    hew(stone, size * 1.3, size * 0.8, size, 0.05, random, { chips: 2 })
   }
-  const sphere = new THREE.IcosahedronGeometry(1, detail), at = sphere.getAttribute('position'), v = new THREE.Vector3()
-  const corner = (i: number): Vec3 => {
+  scrap.color(IRON, 1)
+  for (let i = 0; i < 9; i++) {
+    scrap.flex = random()
+    const v = lerp(0.18 - arch.halfWidth, arch.halfWidth - 0.18, (i + 0.5) / 9), y = i % 2 ? high - 0.08 : high + 0.22
+    const tip = torn(scrap, [u - dir * 0.3, y, v], [dir, (random() - 0.4) * 0.3, 0], 0.6 + random() * 1.05, 0.15 + random() * 0.6, 0.016, random)
+    if (i === 3 || i === 6) {
+      // A lump of fill still hangs from its bar.
+      stone.matrix.copy(base).multiply(spin.makeRotationFromEuler(euler.set(random(), random() * 3, random())).setPosition(tip[0], tip[1] - 0.06, tip[2]))
+      ashlar(stone, random, 0.8)
+      hew(stone, 0.17, 0.13, 0.15, 0.05, random, { chips: 3 })
+    }
+  }
+  if (!beam) return
+  // Rail beam: web and flanges, sheared on a slant and sagging under its own weight.
+  scrap.matrix.copy(base).multiply(spin.makeRotationZ(-dir * 0.17).setPosition(u, high - 0.2, -0.42))
+  scrap.flex = random(); scrap.color(IRON, 1.1)
+  const length = 1.05
+  for (const [hy, hz, y] of [[0.018, 0.13, 0.17], [0.018, 0.13, -0.17], [0.17, 0.014, 0]] as const) {
+    hew(scrap, length, hy, hz, 0.006, random, { at: [dir * (length - 0.45), y, 0], cuts: [[dir * 0.86, 0.5, 0.1, 0.86 * (length - 0.12) - 0.5 * y]] })
+  }
+}
+
+/** Fallen pieces break along their old joints. */
+function layFallen(s: Sculptor, stone: ArenaStone, random: () => number): void {
+  s.at(stone.x, stone.y, stone.z, stone.yaw, stone.tilt * 0.6, stone.tilt)
+  const long = stone.hx >= stone.hz, run = long ? stone.hx : stone.hz, deep = long ? stone.hz : stone.hx
+  s.color(MORTAR)
+  s.box(stone.hx - 0.16, stone.hy - 0.16, stone.hz - 0.16, 0.05)
+  let index = 0
+  for (const [v, hy] of stone.hy > 0.52 ? pieces(stone.hy * 2, 0.45, 0.8, random) : [[0, stone.hy] as const]) {
+    const shrink = index++ ? random() * 0.1 : 0
+    for (const [u, half] of pieces(run * 2, 0.7, 1.5, random)) {
+      ashlar(s, random, 0.96)
+      const hu = half - 0.012 - shrink, hv = deep - random() * 0.05 - shrink
+      hew(s, long ? hu : hv, hy - 0.006, long ? hv : hu, 0.085, random, { chips: 2, at: long ? [u, v, 0] : [0, v, u] })
+    }
+  }
+}
+
+/** Treads: two or three stones each, hollowed at the nosing by traffic but level underfoot. */
+function layTread(s: Sculptor, stone: ArenaStone, random: () => number): void {
+  s.at(stone.x, stone.y, stone.z, stone.yaw)
+  for (const [u, half] of pieces(stone.hz * 2, 0.62, 1.3, random)) {
+    ashlar(s, random, 0.94)
+    const drop = random() * 0.012
+    hew(s, stone.hx - random() * 0.012, stone.hy - drop, half - 0.009, 0.042, random, { chips: random() < 0.6 ? 1 : 0, hide: HIDE.ny, at: [0, -drop, u] })
+  }
+}
+
+/** Fluted drum with a chipped bed; the topmost is sheared. */
+function layDrum(s: Sculptor, r: number, y0: number, y1: number, broken: boolean, random: () => number): void {
+  const flutes = 13, sides = flutes * 2, slant = broken ? 0.14 + random() * 0.1 : 0, way = random() * 6.28, bite = random() * 6.28
+  const at = (k: number, [v, pinch]: readonly [number, number]): Vec3 => {
+    const a = (k / sides) * Math.PI * 2, gap = Math.max(0, Math.cos(a - bite) - 0.8) * 0.3
+    const radius = r * (k % 2 ? 0.925 : 1) * pinch - gap * r
+    return [Math.cos(a) * radius, v - (v > y0 + 0.1 ? slant * (0.5 + 0.5 * Math.cos(a - way)) : 0), Math.sin(a) * radius]
+  }
+  const rows = [[y0 + 0.006, 0.95], [y0 + 0.045, 1], [y1 - 0.045, 1], [y1 - 0.006, 0.95]] as const, mid: Vec3 = [0, (y0 + y1) / 2, 0]
+  s.flex = random()
+  for (let k = 0; k < sides; k++) {
+    for (let i = 0; i < 3; i++) s.quad(at(k, rows[i]!), at(k + 1, rows[i]!), at(k + 1, rows[i + 1]!), at(k, rows[i + 1]!), i === 1 ? 1 : 0.9, mid)
+    s.tri([0, y1 - 0.006 - slant * 0.5, 0], at(k, rows[3]), at(k + 1, rows[3]), 0.9, mid)
+  }
+}
+
+/**
+ * Natural boulder: a mass sheared by fracture planes, then eaten back along its beds and pocked by
+ * frost. Stays inside its unit box. Creased normals keep the breaks sharp and the faces soft.
+ */
+function rockGeometry(seed: number, detail = 4): THREE.BufferGeometry {
+  const random = makeRandom(seed), planes: { n: THREE.Vector3; d: number }[] = [{ n: new THREE.Vector3((random() - 0.5) * 0.3, 1, (random() - 0.5) * 0.3).normalize(), d: 0.93 }]
+  for (let i = 0; i < 15; i++) {
+    const a = (i / 15) * Math.PI * 2 * 1.62 + random() * 0.8, n = new THREE.Vector3(Math.cos(a), (random() - 0.3) * 1.7, Math.sin(a)).normalize()
+    const support = Math.pow(Math.abs(n.x) ** 1.25 + Math.abs(n.y) ** 1.25 + Math.abs(n.z) ** 1.25, 0.8)
+    planes.push({ n, d: support * (0.7 + random() * 0.2) })
+  }
+  const shape = new THREE.IcosahedronGeometry(1, detail), at = shape.getAttribute('position') as THREE.BufferAttribute, v = new THREE.Vector3()
+  const dipX = (random() - 0.5) * 0.5, dipZ = (random() - 0.5) * 0.5, shift = random() * 50
+  const colors = new Float32Array(at.count * 3)
+  for (let i = 0; i < at.count; i++) {
     v.fromBufferAttribute(at, i)
+    const dx = v.x, dy = v.y, dz = v.z
     v.multiplyScalar(Math.pow(Math.abs(v.x) ** 5 + Math.abs(v.y) ** 5 + Math.abs(v.z) ** 5, -0.2))
     for (const { n, d } of planes) { const over = v.dot(n) - d; if (over > 0) v.addScaledVector(n, -over) }
-    return [v.x, v.y, v.z]
+    // Softer beds weather back into shallow ledges; hollows stay a little darker.
+    const bed = (v.y + v.x * dipX + v.z * dipZ) * 3.4 + shift, soft = noise(Math.floor(bed), shift), ledge = soft * Math.min(1, (bed - Math.floor(bed)) * 5)
+    const pock = noise(dx * 3.1 + dy * 1.7 + shift, dz * 3.1 - dy * 2.3 + shift) * 0.11 + noise(dx * 7 - dy * 4 + shift, dz * 7 + dy * 5) * 0.045
+    const flat = Math.sqrt(Math.max(0, 1 - dy * dy)), eaten = detail > 1 ? 1 - pock - ledge * 0.1 * flat : 1
+    v.set(v.x * eaten, v.y * (1 - pock * 0.5), v.z * eaten)
+    at.setXYZ(i, v.x, v.y, v.z)
+    const tone = 1.1 - pock * 1.9 - ledge * 0.16
+    colors[i * 3] = 0.43 * tone; colors[i * 3 + 1] = 0.375 * tone; colors[i * 3 + 2] = 0.3 * tone
   }
-  for (let i = 0; i < at.count; i += 3) {
-    s.color(base, 0.96 + random() * 0.05)
-    s.tri(corner(i), corner(i + 1), corner(i + 2), 1, ZERO)
-  }
-  sphere.dispose()
-  return s.build()
+  shape.deleteAttribute('uv')
+  shape.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+  const out = toCreasedNormals(shape, detail > 1 ? 0.5 : 0.2)
+  if (out !== shape) shape.dispose()
+  out.computeBoundingSphere()
+  return out
 }
-const ZERO: Vec3 = [0, 0, 0]
 
-/** Leafy strands hanging from an edge; `flex` grows toward the loose end. */
-export function hangVine(s: Sculptor, x: number, y: number, z: number, length: number, random: () => number): void {
-  s.matrix.identity()
-  const yaw = random() * 3.14, c = Math.cos(yaw), d = Math.sin(yaw), steps = Math.max(3, Math.round(length / 0.17))
-  let px = x, py = y, pz = z
-  for (let i = 0; i < steps; i++) {
-    const t = (i + 1) / steps, nx = x + Math.sin(t * 5 + yaw) * 0.05 * t, ny = y - length * t, nz = z + Math.cos(t * 4 + yaw) * 0.05 * t
-    s.flex = t
-    s.color(VINE, 0.55)
-    s.tri([px - c * 0.012, py, pz - d * 0.012], [px + c * 0.012, py, pz + d * 0.012], [nx, ny, nz])
+/** Timber centring left under a gate that would otherwise have dropped its crown. Well overhead. */
+function propArch(s: Sculptor, arch: ArenaArch, random: () => number): void {
+  s.at(arch.x, arch.springY, arch.z, arch.yaw)
+  const r = arch.radius, on = (deg: number, k = 1): [number, number] => [Math.cos(deg * Math.PI / 180) * r * k, Math.sin(deg * Math.PI / 180) * r * k]
+  for (const z of [-0.5, 0.52]) {
+    timber(s, [-r - 0.1, 0.12, z], [r + 0.1, 0.06, z], 0.115, 0.1, random, 0.01)
+    timber(s, [0.06, 0.1, z + 0.02], [-0.04, r - 0.12, z + 0.02], 0.085, 0.075, random)
     for (const side of [-1, 1]) {
-      if (random() < 0.12) continue
-      const a = yaw + side * (0.7 + random() * 1.1), size = (0.12 + random() * 0.08) * (1.1 - t * 0.5), lx = Math.cos(a), lz = Math.sin(a)
-      s.color(VINE, 0.75 + random() * 0.75)
-      const tip: Vec3 = [nx + lx * size, ny - size * 0.75, nz + lz * size], w = size * 0.42
-      s.tri([nx, ny + 0.03, nz], [nx + lx * size * 0.5 - lz * w, ny - size * 0.2, nz + lz * size * 0.5 + lx * w], tip)
-      s.tri([nx, ny + 0.03, nz], tip, [nx + lx * size * 0.5 + lz * w, ny - size * 0.2, nz + lz * size * 0.5 - lx * w])
+      const [hx, hy] = on(side < 0 ? 128 : 50, 0.93)
+      timber(s, [side * 0.55, 0.14, z + side * 0.07], [hx, hy, z + side * 0.07], 0.075, 0.06, random)
+      lash(s, [side * 0.62, 0.14, z], [1, 0, 0], 0.15, 4, random, side < 0 ? HEMP : HEMP_MADDER, 0.017)
     }
-    px = nx; py = ny; pz = nz
+    lash(s, [0.03, 0.12, z], [1, 0, 0], 0.15, 5, random, HEMP, 0.018)
   }
-  s.flex = 0
-}
-
-export function vineMaterial(shared: Shared): THREE.MeshLambertMaterial {
-  const material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })
-  patch(material, 'vine', { uTime: shared.uTime, uNoise: shared.uNoise }, [
-    ['common', `${WIND_GLSL}\nattribute float flex;`],
-    ['begin_vertex', /* glsl */ `
-{
-  vec3 wind = valeWind(position.xz);
-  transformed.xz += (wind.xy * 0.14 + 0.04 * sin(uTime * 1.7 + position.x * 2.0 + position.y)) * flex * flex;
-}`],
-  ], [])
-  return material
+  for (const deg of [24, 50, 76, 104, 128, 156]) {
+    const [x, y] = on(deg, 0.955)
+    timber(s, [x, y, -arch.halfWidth - 0.1 - random() * 0.15], [x, y, arch.halfWidth + 0.08 + random() * 0.2], 0.062, 0.055, random, 0.01)
+  }
 }
 
 export function buildRuins(scope: Scope, shared: Shared, layout: ArenaLayout): void {
-  const random = makeRandom(5150), s = new Sculptor()
+  const random = makeRandom(5150), s = new Sculptor(), scrap = new Sculptor(), vines = new Sculptor()
+  s.edge = 0.92
+  const fallen = layout.stones.filter((stone) => stone.style === 'block' && Math.min(stone.hx, stone.hz) > 0.4)
+  // The bulkiest piece of the collapsed bays is not stone at all.
+  const husk = fallen.reduce((a, b) => b.hx * b.hy * b.hz > a.hx * a.hy * a.hz ? b : a)
   for (const stone of layout.stones) {
-    if (stone.style === 'masonry') { layCourses(s, stone, random); continue }
-    s.color(LIMESTONE[Math.floor(random() * 5)]!, 0.86 + random() * 0.24)
-    s.at(stone.x, stone.y, stone.z, stone.yaw, stone.tilt * 0.6, stone.tilt)
-    s.box(stone.hx, stone.hy, stone.hz, Math.min(0.11, stone.hx * 0.3))
+    if (stone.style === 'masonry') layCourses(s, stone, random)
+    else if (stone === husk) buildHusk(scope, shared, stone, s, scrap)
+    else if (Math.min(stone.hx, stone.hz) > 0.4) layFallen(s, stone, random)
+    else layTread(s, stone, random)
   }
-  for (const arch of layout.arches) layArch(s, arch, random)
+  for (const arch of layout.arches) {
+    layArch(s, arch, random)
+    if (arch.to < 1) tearEnd(s, scrap, arch, arch.to, 1, arch.to > 0.3, random)
+    if (arch.from > 0) tearEnd(s, scrap, arch, arch.from, -1, true, random)
+  }
   for (const c of layout.columns) {
-    s.at(c.x, c.y - c.halfHeight, c.z)
-    s.color(LIMESTONE[1]!, 1)
-    const h = c.halfHeight * 2, r = c.radius, drums = Math.max(1, Math.round(h / 0.75))
+    const h = c.halfHeight * 2, drums = Math.max(1, Math.round(h / 0.75)), yaw = random() * 6
     for (let i = 0; i < drums; i++) {
-      const y0 = (i / drums) * h, y1 = ((i + 1) / drums) * h, w = r * (i ? 0.93 : 1.06)
-      s.color(LIMESTONE[i % 5]!, 0.9 + random() * 0.2)
-      s.lathe([[0, y0], [w - 0.03, y0], [w, y0 + 0.05], [w, y1 - 0.05], [w - 0.03, y1 - 0.01], [0, y1 - 0.01]], 12, 0)
+      s.at(c.x + (random() - 0.5) * 0.02, c.y - c.halfHeight, c.z + (random() - 0.5) * 0.02, yaw + random() * 0.12)
+      ashlar(s, random, 1.05)
+      layDrum(s, c.radius * (i ? 0.95 : 1.02), (i / drums) * h, ((i + 1) / drums) * h, i === drums - 1 && h > 0.9, random)
     }
   }
   for (const c of layout.steppingStones) {
+    // Flat river slabs: irregular in plan, level on top.
     s.at(c.x, c.y - c.halfHeight, c.z, random() * 3)
-    s.color(LIMESTONE[2]!, 0.72 + random() * 0.2)
-    const r = c.radius, h = c.halfHeight * 2
-    s.lathe([[r * 0.8, 0], [r * 1.03, h * 0.6], [r * 0.95, h * 0.93], [r * 0.78, h], [0, h]], 8, 0.05)
+    s.color(ASHLAR[2]!, 0.78 + random() * 0.24); s.flex = random()
+    const sides = 11, h = c.halfHeight * 2, lobes = Array.from({ length: sides }, () => 0.9 + random() * 0.14), mid: Vec3 = [0, h * 0.4, 0]
+    const at = (k: number, [r, y]: readonly [number, number]): Vec3 => { const a = (k / sides) * Math.PI * 2, w = c.radius * r * lobes[k % sides]!; return [Math.cos(a) * w, y, Math.sin(a) * w] }
+    const rows = [[0.82, 0], [1.06, h * 0.55], [1.02, h * 0.88], [0.9, h * 0.985], [0.3, h]] as const
+    for (let k = 0; k < sides; k++) {
+      for (let i = 0; i < 4; i++) s.quad(at(k, rows[i]!), at(k + 1, rows[i]!), at(k + 1, rows[i + 1]!), at(k, rows[i + 1]!), i === 2 ? 1.12 : 1, mid)
+      s.tri([0, h, 0], at(k, rows[4]), at(k + 1, rows[4]), 1, mid)
+    }
   }
-  scope.mesh(s.build(), weatheredMaterial(shared, { key: 'ruins', roughness: 0.93, moss: 0.92, grime: 0.8 }), 'ruins', true)
 
-  const rockMaterial = weatheredMaterial(shared, { key: 'rocks', roughness: 0.94, moss: 0.86, grime: 0.8, strata: 0.5 })
+  // Spalls shed at the foot of every pier and fallen stone. Ankle-high, so purely visual.
+  const spin = new THREE.Euler()
+  for (const stone of layout.stones) {
+    if (Math.min(stone.hx, stone.hz) < 0.4 || stone.y - stone.hy > groundHeight(stone.x, stone.z) + 0.3) continue
+    const c = Math.cos(stone.yaw), n = Math.sin(stone.yaw), most = stone.style === 'block' ? 8 : 5
+    for (let i = 0; i < most; i++) {
+      const across = random() < 0.5, side = random() < 0.5 ? -1 : 1, out = 0.06 + random() ** 2 * 0.9
+      const u = across ? side * (stone.hx + out) : (random() * 2 - 1) * stone.hx, v = across ? (random() * 2 - 1) * stone.hz : side * (stone.hz + out)
+      const x = stone.x + c * u + n * v, z = stone.z - n * u + c * v, size = 0.045 + random() ** 2 * 0.12, y = groundHeight(x, z)
+      if (y < 0) continue
+      s.matrix.makeRotationFromEuler(spin.set((random() - 0.5) * 0.8, random() * 6.28, (random() - 0.5) * 0.8)).setPosition(x, y + size * 0.3, z)
+      if (random() < 0.2) s.color(TILE[0]!, 0.8 + random() * 0.3); else ashlar(s, random, 0.95)
+      hew(s, size * (1 + random() * 0.7), size * 0.62, size, 0.04, random, { chips: 2, hide: HIDE.ny })
+    }
+  }
+
+  // Mended places: the lone pier splinted like a broken limb, and the gate on its centring.
+  const gate = layout.arches.reduce((a, b) => b.x > a.x ? b : a)
+  propArch(scrap, gate, random)
+  const shafts = layout.stones.filter((stone) => stone.style === 'masonry' && stone.hy > 1.7 && Math.min(stone.hx, stone.hz) > 0.6)
+  const lone = shafts.reduce((a, b) => b.y + b.hy < a.y + a.hy ? b : a)
+  const ground = (x: number, y: number, z: number): number => y - groundHeight(x, z)
+  for (const stone of shafts) {
+    scrap.at(stone.x, stone.y - stone.hy, stone.z, stone.yaw)
+    const tall = stone.hy * 2
+    if (stone === lone) {
+      for (const [sx, sz, over] of [[-1, 1, 0.5], [1, 1, 0.22], [1, -1, 0.62]] as const) timber(scrap, [sx * (stone.hx - 0.1), 0.02, sz * (stone.hz + 0.05)], [sx * (stone.hx - 0.16), tall + over, sz * (stone.hz + 0.04)], 0.075, 0.055, random, 0.006)
+      for (const [t, tone, turns] of [[0.2, HEMP, 5], [0.52, HEMP_INDIGO, 4], [0.8, HEMP, 6]] as const) { scrap.color(tone); bind(scrap, stone.hx + 0.02, stone.hz + 0.11, tall * t, turns, 0.02, random) }
+    } else if (noise(stone.x * 0.7, stone.z * 0.7) > 0.45) {
+      // Old iron hoops, bolted where the shaft had begun to split.
+      for (const t of [0.34, 0.5]) {
+        scrap.color(IRON, 1.15); scrap.flex = random()
+        for (const side of [-1, 1]) {
+          scrap.box(stone.hx + 0.018, 0.055, 0.011, 0.004, 0, tall * t, side * (stone.hz + 0.006))
+          scrap.box(0.011, 0.055, stone.hz + 0.018, 0.004, side * (stone.hx + 0.006), tall * t, 0)
+          scrap.box(0.05, 0.085, 0.035, 0.012, side * stone.hx * 0.45, tall * t, stone.hz + 0.02)
+        }
+      }
+    }
+  }
+  const stoneAge = { roughness: 0.94, moss: 0.72, stain: 0.95, lichen: 0.5, cracks: 0.9 }
+  scope.mesh(buildAged(s, ground), agedMaterial(shared, { key: 'ruins', ...stoneAge }), 'ruins', true)
+  scope.mesh(buildAged(scrap, ground), salvageMaterial(shared), 'ruins-salvage', true)
+
+  const rockMaterial = agedMaterial(shared, { key: 'rocks', ...stoneAge, moss: 0.62, strata: 0.62, relief: 0.95, baked: false })
   const matrix = new THREE.Matrix4(), turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), at = new THREE.Vector3(), size = new THREE.Vector3(), tint = new THREE.Color()
   for (let v = 0; v < 4; v++) {
     const members = layout.rocks.filter((r) => r.variant === v)
     const mesh = scope.instanced(rockGeometry(100 + v * 7), rockMaterial, members.length, `rocks-${v}`, true)
     members.forEach((r, i) => {
       mesh.setMatrixAt(i, matrix.compose(at.set(r.x, r.y, r.z), turn.setFromAxisAngle(up, r.yaw), size.set(r.hx, r.hy, r.hz)))
-      const k = 0.9 + random() * 0.24
-      mesh.setColorAt(i, tint.setRGB(k * 1.03, k, k * 0.96))
+      const k = 0.88 + random() * 0.3
+      mesh.setColorAt(i, tint.setRGB(k * 1.04, k, k * 0.95))
     })
     mesh.computeBoundingSphere()
   }
@@ -190,127 +416,70 @@ export function buildRuins(scope: Scope, shared: Shared, layout: ArenaLayout): v
       pebbles.push([x, groundHeight(x, z), z, 0.03 + random() ** 2.5 * 0.08])
     }
   }
-  const shingle = scope.instanced(rockGeometry(333, 1), weatheredMaterial(shared, { key: 'shingle', roughness: 0.9, moss: 0.12, grime: 0.6 }), pebbles.length, 'shingle')
+  const shingle = scope.instanced(rockGeometry(333, 1), agedMaterial(shared, { key: 'shingle', roughness: 0.92, moss: 0.08, stain: 0.6, baked: false }), pebbles.length, 'shingle')
   pebbles.forEach(([x, y, z, r], i) => {
     shingle.setMatrixAt(i, matrix.compose(at.set(x, y + r * 0.2, z), turn.setFromAxisAngle(up, random() * 6.283), size.set(r * (1 + random() * 0.5), r * 0.62, r)))
-    const k = 0.8 + random() * 0.5
-    shingle.setColorAt(i, tint.setRGB(k * 1.06, k, k * 0.93))
+    const k = 0.95 + random() * 0.6
+    shingle.setColorAt(i, tint.setRGB(k * 1.08, k, k * 0.9))
   })
   shingle.computeBoundingSphere()
 
-  // Creepers spilling from deck edges and arch crowns.
-  const vines = new Sculptor()
+  growOver(vines, layout, husk, random)
+  scope.mesh(vines.build(true), vineMaterial(shared), 'creepers')
+}
+
+/** Strands from deck edges, mats rooted on the damp faces, straw in the joints. */
+function growOver(vines: Sculptor, layout: ArenaLayout, husk: ArenaStone, random: () => number): void {
   for (const arch of layout.arches) {
     const c = Math.cos(arch.yaw), n = Math.sin(arch.yaw)
+    const world = (u: number, v: number): [number, number] => [arch.x + c * u + n * v, arch.z - n * u + c * v]
     for (const side of [-1, 1]) {
-      for (let i = 0; i < 15; i++) {
+      for (let i = 0; i < 20; i++) {
+        // Growth gathers in a few heavy curtains and leaves the rest of the wall bare.
         const t = random()
-        if (t < arch.from + 0.02 || t > arch.to - 0.02 || noise(t * 6 + arch.x, side * 3 + arch.z) < 0.42) continue
-        const u = (t * 2 - 1) * arch.radius, v = side * (arch.halfWidth + 0.11)
-        hangVine(vines, arch.x + c * u + n * v, arch.deckY - 0.02, arch.z - n * u + c * v, 0.7 + random() * 2.3, random)
+        if (t < arch.from + 0.02 || t > arch.to - 0.02 || noise(t * 5 + arch.x, side * 3 + arch.z) < 0.56) continue
+        const [x, z] = world((t * 2 - 1) * arch.radius, side * (arch.halfWidth + 0.11))
+        hangVine(vines, x, arch.deckY - 0.02, z, 0.6 + random() ** 1.5 * 3, random)
+      }
+      for (let i = 0; i < 9; i++) {
+        const t = lerp(arch.from, arch.to, random()), [x, z] = world((t * 2 - 1) * arch.radius, side * (arch.halfWidth - 0.05 - random() * 0.3))
+        tuft(vines, x, arch.deckY, z, 0.16 + random() * 0.26, random)
       }
     }
-    // Torn ends trail the longest growth.
     for (const [end, open] of [[arch.from, arch.from > 0], [arch.to, arch.to < 1]] as const) {
       if (!open) continue
       for (let i = 0; i < 9; i++) {
-        const u = (end * 2 - 1) * arch.radius + (random() - 0.5) * 0.12, v = (random() * 2 - 1) * arch.halfWidth
-        hangVine(vines, arch.x + c * u + n * v, arch.deckY - 0.35, arch.z - n * u + c * v, 1 + random() * 2.1, random)
+        const [x, z] = world((end * 2 - 1) * arch.radius + (random() - 0.5) * 0.12, (random() * 2 - 1) * arch.halfWidth)
+        hangVine(vines, x, arch.deckY - 0.35, z, 1 + random() * 2.1, random)
       }
     }
   }
   for (const stone of layout.stones) {
-    if (stone.style !== 'masonry' || stone.hy < 1.1) continue
-    const c = Math.cos(stone.yaw), n = Math.sin(stone.yaw), top = stone.y + stone.hy
-    for (let i = 0; i < 4; i++) {
-      if (random() < 0.45) continue
-      const side = random() < 0.5 ? -1 : 1, across = random() < 0.5
-      const u = across ? side * (stone.hx + 0.03) : (random() * 2 - 1) * stone.hx, v = across ? (random() * 2 - 1) * stone.hz : side * (stone.hz + 0.03)
-      hangVine(vines, stone.x + c * u + n * v, top - 0.03, stone.z - n * u + c * v, Math.min(stone.hy * 1.5, 0.6 + random() * 1.6), random)
-    }
-  }
-  scope.mesh(vines.build(true), vineMaterial(shared), 'creepers')
-}
-
-/** Tall swallow-tailed trail pennants, two dye lots. */
-export function buildPennants(scope: Scope, shared: Shared, layout: ArenaLayout): void {
-  const poles = new Sculptor(), cloth: { p: number[]; c: number[]; f: number[]; q: number[]; i: number[] } = { p: [], c: [], f: [], q: [], i: [] }
-  const dyes = [
-    new THREE.Color(0xb5301f), new THREE.Color(0x176f7c),
-  ]
-  const copper = new THREE.Color(0xb9713c)
-  for (const b of layout.banners) {
-    poles.at(b.x, b.y, b.z, b.yaw)
-    poles.color(TIMBER)
-    poles.lathe([[0.075, -0.4], [0.065, b.height * 0.5], [0.045, b.height]], 7)
-    poles.color(copper, 1.1)
-    poles.lathe([[0.05, b.height], [0.1, b.height + 0.07], [0.02, b.height + 0.34], [0, b.height + 0.36]], 6)
-    poles.lathe([[0.066, b.height * 0.42], [0.1, b.height * 0.42 + 0.02], [0.1, b.height * 0.42 + 0.09], [0.064, b.height * 0.42 + 0.11]], 7)
-    const dye = dyes[b.hue]!, long = 14, tall = 6, start = cloth.p.length / 3, length = 1.95, drop = 0.86
-    for (let i = 0; i <= long; i++) {
-      for (let j = 0; j <= tall; j++) {
-        const t = i / long, v = j / tall, notch = t > 0.72 ? (t - 0.72) / 0.28 : 0
-        const centre = Math.abs(v - 0.5) * 2, reach = t - notch * 0.3 * (1 - centre) * t
-        cloth.p.push(b.x, b.y + b.height - 0.14 - drop * lerp(v, 0.5 + (v - 0.5) * 0.72, t), b.z)
-        cloth.f.push(reach * length, t, v)
-        cloth.q.push(b.x * 1.7 + b.z)
-        cloth.c.push(dye.r, dye.g, dye.b)
+    if (stone === husk) continue
+    const c = Math.cos(stone.yaw), n = Math.sin(stone.yaw), top = stone.y + stone.hy, broad = Math.min(stone.hx, stone.hz) > 0.4
+    const world = (u: number, v: number): [number, number] => [stone.x + c * u + n * v, stone.z - n * u + c * v]
+    if (broad || stone.hy < 0.45) {
+      for (let i = 0, most = broad ? 3 : 1; i < most; i++) {
+        if (random() < 0.45) continue
+        const side = random() < 0.5 ? -1 : 1, [x, z] = world((random() * 2 - 1) * stone.hx * 0.9, side * stone.hz * (broad ? 0.92 : 1))
+        tuft(vines, x, top - (broad ? 0.03 : 0.1), z, 0.13 + random() * 0.2, random)
       }
     }
-    for (let i = 0; i < long; i++) {
-      for (let j = 0; j < tall; j++) { const a = start + i * (tall + 1) + j, c = a + tall + 1; cloth.i.push(a, a + 1, c, a + 1, c + 1, c) }
+    if (stone.style !== 'masonry' || stone.hy < 1.1 || !broad) continue
+    const faces: readonly [Vec3, Vec3, number, number][] = [
+      [[c, 0, -n], [n, 0, c], stone.hx, stone.hz], [[c, 0, -n], [-n, 0, -c], stone.hx, stone.hz],
+      [[n, 0, c], [c, 0, -n], stone.hz, stone.hx], [[n, 0, c], [-c, 0, n], stone.hz, stone.hx],
+    ]
+    faces.forEach(([along, out, half, reach], i) => {
+      if (random() > (i === 0 ? 0.72 : 0.4)) return
+      const tall = stone.hy * 2, lean = (random() - 0.5) * half * 1.1
+      const foot: Vec3 = [stone.x + out[0] * (reach - 0.01) + along[0] * lean, stone.y - stone.hy, stone.z + out[2] * (reach - 0.01) + along[2] * lean]
+      climbIvy(vines, foot, along, out, Math.min(tall * 0.95, 1.6 + random() * 3.6), 1.3, random, (u, v) => Math.abs(u + lean) < half - 0.04 && v < tall)
+    })
+    for (let i = 0; i < 3; i++) {
+      if (random() < 0.5) continue
+      const side = random() < 0.5 ? -1 : 1, [x, z] = world((random() * 2 - 1) * stone.hx, side * (stone.hz + 0.03))
+      hangVine(vines, x, top - 0.03, z, Math.min(stone.hy * 1.5, 0.6 + random() * 1.8), random)
     }
   }
-  scope.mesh(poles.build(), weatheredMaterial(shared, { key: 'timber', roughness: 0.85, moss: 0.15, grime: 0.5 }), 'pennant-poles', true)
-  const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(cloth.p, 3))
-  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(new Float32Array(cloth.p.length).map((_, i) => i % 3 === 2 ? 1 : 0), 3))
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(cloth.c, 3))
-  geometry.setAttribute('cloth', new THREE.Float32BufferAttribute(cloth.f, 3))
-  geometry.setAttribute('phase', new THREE.Float32BufferAttribute(cloth.q, 1))
-  geometry.setIndex(cloth.i)
-  const material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })
-  patch(material, 'pennant', { uTime: shared.uTime, uNoise: shared.uNoise, uSun: shared.uSun }, [
-    ['common', `${WIND_GLSL}\nattribute vec3 cloth;\nattribute float phase;\nvarying vec2 vCloth;`],
-    // Travelling wave along the fly; the normal follows its slope analytically.
-    ['beginnormal_vertex', /* glsl */ `
-float flagTime = uTime * 4.2 + phase;
-vec2 flagDir = normalize(vec2(0.9, 0.32));
-float flagWave = 0.16 * cloth.y;
-float flagSlope = flagWave * 4.4 * cos(cloth.x * 4.4 - flagTime) + 0.05 * cos(cloth.x * 9.0 - flagTime * 1.7);
-objectNormal = normalize(vec3(-flagDir.y, 0.15, flagDir.x) - vec3(flagDir.x, 0.0, flagDir.y) * flagSlope);`],
-    ['begin_vertex', /* glsl */ `
-{
-  float gust = valeWind(position.xz).z;
-  float wave = flagWave * sin(cloth.x * 4.4 - flagTime) + 0.012 * sin(cloth.x * 9.0 - flagTime * 1.7);
-  transformed.xz += flagDir * cloth.x * (0.93 + 0.05 * gust) + vec2(-flagDir.y, flagDir.x) * wave;
-  transformed.y -= cloth.x * cloth.x * mix(0.17, 0.05, gust);
-  vCloth = cloth.yz;
-}`],
-  ], [
-    ['common', 'varying vec2 vCloth;\nuniform vec3 uSun;'],
-    ['color_fragment', /* glsl */ `
-{
-  // Woven border and the split-halo sign, drawn in the shader so edges stay crisp.
-  vec2 q = vec2((vCloth.x - 0.38) * 2.27, vCloth.y - 0.5);
-  float px = max(fwidth(q.x) + fwidth(q.y), 0.002);
-  float border = smoothstep(0.405, 0.405 + px, abs(q.y)) * (1.0 - smoothstep(0.445, 0.445 + px, abs(q.y)));
-  border = max(border, 1.0 - smoothstep(0.018, 0.018 + px, abs(vCloth.x - 0.075)));
-  border = max(border, 1.0 - smoothstep(0.03, 0.03 + px, abs(vCloth.x - 0.72 + abs(q.y) * 0.2)));
-  float turnAt = atan(q.y, q.x);
-  float gap = smoothstep(0.12, 0.17, abs(turnAt - 1.15)) * smoothstep(0.12, 0.17, abs(turnAt + 1.75));
-  float ring = (1.0 - smoothstep(0.034, 0.034 + px, abs(length(q) - 0.255))) * gap;
-  float seed = 1.0 - smoothstep(1.0, 1.0 + px * 9.0, abs(q.x) / 0.062 + abs(q.y) / 0.15);
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.8, 0.62, 0.36), max(border, max(ring, seed)));
-  diffuseColor.rgb *= 0.9 + 0.1 * sin(vCloth.y * 210.0) * sin(vCloth.x * 420.0) * (1.0 - smoothstep(0.002, 0.012, px));
-}`],
-    ['lights_fragment_end', /* glsl */ `
-{
-  // Thin dyed cloth glows when the sun is behind it.
-  vec3 sunView = normalize((viewMatrix * vec4(uSun, 0.0)).xyz);
-  totalEmissiveRadiance += diffuseColor.rgb * clamp(-dot(normal, sunView), 0.0, 1.0) * 0.45;
-}`],
-  ])
-  const mesh = scope.mesh(geometry, material, 'pennants')
-  mesh.frustumCulled = false
 }

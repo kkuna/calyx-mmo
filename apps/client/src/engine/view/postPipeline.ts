@@ -2,6 +2,7 @@ import {
   AdditiveBlending,
   BufferAttribute,
   BufferGeometry,
+  DepthTexture,
   HalfFloatType,
   LinearFilter,
   Mesh,
@@ -11,12 +12,23 @@ import {
   Scene,
   ShaderMaterial,
   UnsignedByteType,
+  UnsignedIntType,
   Vector2,
   Vector3,
   WebGLRenderTarget,
 } from 'three';
-import type { PerspectiveCamera, Texture, WebGLRenderer } from 'three';
+import type { DirectionalLightShadow, IUniform, PerspectiveCamera, Texture, WebGLRenderer } from 'three';
+import {
+  AIR_FILTER_FRAGMENT,
+  AIR_GATHER_FRAGMENT,
+  AIR_RESOLVE_GLSL,
+  SHAFT_PHASE_GLSL,
+  aimAir,
+  createAirTarget,
+  createAirUniforms,
+} from './airPass';
 import { SUN_DIRECTION } from './atmosphere';
+import type { ViewPreset } from './presets';
 
 const MAX_BLOOM_LEVELS = 5;
 
@@ -87,7 +99,7 @@ void main() {
 }
 `;
 
-/** Bloom, sun veil, colour grade, ACES tone mapping, sRGB and dither in one pass. */
+/** Occlusion, light shafts, bloom, grade, ACES tone mapping, sRGB and dither in one pass. */
 const COMPOSITE_FRAGMENT = /* glsl */ `
 uniform sampler2D uScene;
 #ifdef CALYX_BLOOM
@@ -97,30 +109,51 @@ uniform sampler2D uScene;
 uniform vec3 uSunView;
 uniform vec2 uViewTan;
 varying vec2 vUv;
+#ifdef CALYX_AIR
+	${AIR_RESOLVE_GLSL}
+#endif
+${SHAFT_PHASE_GLSL}
 
 float ign( vec2 p ) {
 	return fract( 52.9829189 * fract( dot( p, vec2( 0.06711056, 0.00583715 ) ) ) );
 }
 
 void main() {
-	vec3 color = max( texture2D( uScene, vUv ).rgb, vec3( 0.0 ) );
+	vec3 color = texture2D( uScene, vUv ).rgb;
+	// A custom shader without the fog chunk can still emit NaN; never show or spread it.
+	bool broken = any( greaterThanEqual( floatBitsToUint( color ) & 0x7fffffffu, uvec3( 0x7f800000u ) ) );
+	color = broken ? vec3( 0.0 ) : max( color, vec3( 0.0 ) );
+	vec2 centred = vUv * 2.0 - 1.0;
+	vec3 ray = normalize( vec3( centred * uViewTan, - 1.0 ) );
+	float facing = dot( ray, uSunView );
+	float luma = dot( color, vec3( 0.2126, 0.7152, 0.0722 ) );
+
+	#ifdef CALYX_AIR
+		vec3 air = resolveAir( vUv );
+		// Occlusion belongs to skylight, so surfaces in full sun keep most of their light.
+		// Shaded warm surfaces lose blue last, as light bouncing in a crevice does.
+		float depth = 1.0 - ( 1.0 - air.x ) * mix( 1.0, 0.45, smoothstep( 0.12, 0.9, luma ) );
+		color *= pow( vec3( depth ), vec3( 0.94, 1.0, 1.04 ) );
+		color += vec3( 1.0, 0.72, 0.42 ) * ( air.y * shaftPhase( facing ) );
+	#else
+		color += vec3( 1.0, 0.72, 0.42 ) * ( shaftPhase( facing ) * 0.12 );
+	#endif
 	#ifdef CALYX_BLOOM
 		color += texture2D( uBloom, vUv ).rgb * uBloomStrength;
 	#endif
 
-	// Warm light scattering in the lens and air when facing the sun.
-	vec2 centred = vUv * 2.0 - 1.0;
-	vec3 ray = normalize( vec3( centred * uViewTan, - 1.0 ) );
-	float facing = max( dot( ray, uSunView ), 0.0 );
-	color += vec3( 1.0, 0.66, 0.32 ) * ( pow( facing, 4.0 ) * 0.045 );
-
-	// Split tone: deep blue-green shadows, honeyed highlights.
-	float luma = dot( color, vec3( 0.2126, 0.7152, 0.0722 ) );
-	color *= mix( vec3( 0.89, 1.01, 1.15 ), vec3( 1.045, 1.0, 0.945 ), smoothstep( 0.02, 0.5, luma ) );
-	color += vec3( 0.0012, 0.0040, 0.0062 );
+	// A touch of contrast around middle grey seats the shadows before the filmic shoulder.
 	luma = dot( color, vec3( 0.2126, 0.7152, 0.0722 ) );
-	color = max( mix( vec3( luma ), color, 1.09 ), vec3( 0.0 ) );
-	color *= 1.0 - 0.13 * smoothstep( 0.45, 1.9, dot( centred, centred ) );
+	color *= pow( max( luma, 1e-4 ) / 0.18, 0.10 );
+
+	// Gentle split tone: shade leans to the sky, light to the sun. Mid tones stay neutral.
+	luma = dot( color, vec3( 0.2126, 0.7152, 0.0722 ) );
+	color *= mix( vec3( 0.95, 1.0, 1.08 ), vec3( 1.025, 1.0, 0.965 ), smoothstep( 0.02, 0.45, luma ) );
+	// Strong chroma compresses first, which keeps sunlit leaves green rather than neon.
+	float peak = max( color.r, max( color.g, color.b ) );
+	float chroma = ( peak - min( color.r, min( color.g, color.b ) ) ) / max( peak, 1e-4 );
+	color = max( mix( vec3( luma ), color, 1.06 - 0.16 * smoothstep( 0.55, 1.0, chroma ) ), vec3( 0.0 ) );
+	color *= 1.0 - 0.20 * smoothstep( 0.35, 1.9, dot( centred, centred ) );
 
 	gl_FragColor = vec4( color, 1.0 );
 	#include <tonemapping_fragment>
@@ -137,7 +170,16 @@ interface PassUniforms {
 
 function createPass(name: string, fragmentShader: string, additive: boolean) {
   const uniforms: PassUniforms = { uSource: { value: null }, uTexel: { value: new Vector2() } };
-  const material = new ShaderMaterial({
+  return { material: createPassMaterial(name, fragmentShader, uniforms, additive), uniforms };
+}
+
+function createPassMaterial(
+  name: string,
+  fragmentShader: string,
+  uniforms: Record<string, IUniform>,
+  additive = false,
+): ShaderMaterial {
+  return new ShaderMaterial({
     name,
     uniforms,
     vertexShader: FULLSCREEN_VERTEX,
@@ -146,7 +188,6 @@ function createPass(name: string, fragmentShader: string, additive: boolean) {
     depthWrite: false,
     blending: additive ? AdditiveBlending : NoBlending,
   });
-  return { material, uniforms };
 }
 
 /** Renders the scene in HDR, then resolves bloom, grading and tone mapping to the canvas. */
@@ -161,22 +202,23 @@ export class PostPipeline {
   private readonly prefilter = createPass('calyx-bloom-prefilter', PREFILTER_FRAGMENT, false);
   private readonly downsample = createPass('calyx-bloom-down', DOWNSAMPLE_FRAGMENT, false);
   private readonly upsample = createPass('calyx-bloom-up', UPSAMPLE_FRAGMENT, true);
+  private readonly airUniforms = createAirUniforms();
+  private readonly airGather = createPassMaterial('calyx-air-gather', AIR_GATHER_FRAGMENT, this.airUniforms);
+  private readonly airFilter = createPass('calyx-air-filter', AIR_FILTER_FRAGMENT, false);
+  private readonly airRaw = createAirTarget('calyx-air-raw');
+  private readonly airSmooth = createAirTarget('calyx-air');
+  private airEnabled = false;
   private readonly compositeUniforms = {
     uScene: { value: null as Texture | null },
     uBloom: { value: null as Texture | null },
     uBloomStrength: { value: 0 },
     uSunView: { value: new Vector3(0, 0, 1) },
-    uViewTan: { value: new Vector2(1, 1) },
+    uViewTan: this.airUniforms.uViewTan,
+    uClip: this.airUniforms.uClip,
+    uDepth: this.airUniforms.uDepth,
+    uAir: { value: null as Texture | null },
   };
-  private readonly composite = new ShaderMaterial({
-    name: 'calyx-composite',
-    uniforms: this.compositeUniforms,
-    vertexShader: FULLSCREEN_VERTEX,
-    fragmentShader: COMPOSITE_FRAGMENT,
-    depthTest: false,
-    depthWrite: false,
-    blending: NoBlending,
-  });
+  private readonly composite = createPassMaterial('calyx-composite', COMPOSITE_FRAGMENT, this.compositeUniforms);
   private readonly geometry = new BufferGeometry();
   private readonly triangle: Mesh<BufferGeometry, ShaderMaterial>;
   private readonly passScene = new Scene();
@@ -203,9 +245,11 @@ export class PostPipeline {
     return this.target;
   }
 
-  configure(width: number, height: number, msaa: number, bloomLevels: number): void {
-    const samples = Math.min(msaa, this.renderer.capabilities.maxSamples);
-    if (this.target === null || this.target.samples !== samples) {
+  configure(width: number, height: number, preset: ViewPreset): void {
+    const samples = Math.min(preset.msaa, this.renderer.capabilities.maxSamples);
+    // The gather stores metres of depth, which needs a float target.
+    const air = preset.occlusionTaps > 0 && this.hdrType === HalfFloatType;
+    if (this.target === null || this.target.samples !== samples || air !== this.airEnabled) {
       this.target?.dispose();
       this.target = new WebGLRenderTarget(width, height, {
         type: this.hdrType,
@@ -214,17 +258,19 @@ export class PostPipeline {
         magFilter: LinearFilter,
         generateMipmaps: false,
         samples,
-        resolveDepthBuffer: false,
+        resolveDepthBuffer: air,
+        depthTexture: air ? new DepthTexture(width, height, UnsignedIntType) : null,
       });
       this.target.texture.name = 'calyx-scene';
     } else {
       this.target.setSize(width, height);
     }
     this.compositeUniforms.uScene.value = this.target.texture;
+    this.configureAir(air, width, height, preset);
 
     // Mips below a few pixels add nothing, so small windows use a shorter chain.
     const usable = Math.max(1, Math.floor(Math.log2(Math.min(width, height))) - 2);
-    this.bloomLevels = Math.min(bloomLevels, MAX_BLOOM_LEVELS, usable);
+    this.bloomLevels = Math.min(preset.bloomLevels, MAX_BLOOM_LEVELS, usable);
     while (this.bloom.length > this.bloomLevels) this.bloom.pop()?.dispose();
     for (let i = 0; i < this.bloomLevels; i++) {
       const w = Math.max(1, width >> (i + 1));
@@ -248,15 +294,36 @@ export class PostPipeline {
 
     const first = this.bloom[0];
     this.compositeUniforms.uBloom.value = first?.texture ?? null;
-    const enabled = first !== undefined;
-    if (('CALYX_BLOOM' in this.composite.defines) !== enabled) {
-      if (enabled) this.composite.defines.CALYX_BLOOM = '';
-      else delete this.composite.defines.CALYX_BLOOM;
-      this.composite.needsUpdate = true;
+    this.define('CALYX_BLOOM', first !== undefined);
+  }
+
+  private configureAir(enabled: boolean, width: number, height: number, preset: ViewPreset): void {
+    this.airEnabled = enabled;
+    this.airUniforms.uDepth.value = this.target?.depthTexture ?? null;
+    this.compositeUniforms.uAir.value = enabled ? this.airSmooth.texture : null;
+    this.define('CALYX_AIR', enabled);
+    if (!enabled) return;
+    const w = Math.max(1, width >> 1);
+    const h = Math.max(1, height >> 1);
+    this.airRaw.setSize(w, h);
+    this.airSmooth.setSize(w, h);
+    const { defines } = this.airGather;
+    if (defines.CALYX_TAPS !== preset.occlusionTaps || defines.CALYX_STEPS !== preset.shaftSteps) {
+      defines.CALYX_TAPS = preset.occlusionTaps;
+      defines.CALYX_STEPS = preset.shaftSteps;
+      this.airGather.needsUpdate = true;
     }
   }
 
-  render(scene: Scene, camera: PerspectiveCamera): void {
+  private define(name: string, enabled: boolean): void {
+    const { defines } = this.composite;
+    if (name in defines === enabled) return;
+    if (enabled) defines[name] = '';
+    else delete defines[name];
+    this.composite.needsUpdate = true;
+  }
+
+  render(scene: Scene, camera: PerspectiveCamera, sunShadow: DirectionalLightShadow | null): void {
     const { renderer, target, bloom, compositeUniforms } = this;
     if (target === null) return;
 
@@ -264,6 +331,12 @@ export class PostPipeline {
     renderer.setRenderTarget(target);
     renderer.render(scene, camera);
     renderer.autoClear = false;
+
+    aimAir(this.airUniforms, camera, sunShadow);
+    if (this.airEnabled) {
+      this.drawMaterial(this.airGather, this.airRaw);
+      this.draw(this.airFilter, this.airRaw, this.airSmooth);
+    }
 
     if (this.bloomLevels > 0) {
       for (let i = 0; i < this.bloomLevels; i++) {
@@ -282,11 +355,7 @@ export class PostPipeline {
 
     compositeUniforms.uBloomStrength.value = this.bloomStrength;
     compositeUniforms.uSunView.value.copy(SUN_DIRECTION).transformDirection(camera.matrixWorldInverse);
-    const tan = Math.tan((camera.fov * Math.PI) / 360);
-    compositeUniforms.uViewTan.value.set(tan * camera.aspect, tan);
-    this.triangle.material = this.composite;
-    renderer.setRenderTarget(null);
-    renderer.render(this.passScene, this.passCamera);
+    this.drawMaterial(this.composite, null);
     renderer.autoClear = true;
   }
 
@@ -295,6 +364,10 @@ export class PostPipeline {
     this.target = null;
     for (const level of this.bloom) level.dispose();
     this.bloom.length = 0;
+    this.airRaw.dispose();
+    this.airSmooth.dispose();
+    this.airGather.dispose();
+    this.airFilter.material.dispose();
     this.prefilter.material.dispose();
     this.downsample.material.dispose();
     this.upsample.material.dispose();
@@ -309,7 +382,11 @@ export class PostPipeline {
   ): void {
     pass.uniforms.uSource.value = source.texture;
     pass.uniforms.uTexel.value.set(1 / source.width, 1 / source.height);
-    this.triangle.material = pass.material;
+    this.drawMaterial(pass.material, destination);
+  }
+
+  private drawMaterial(material: ShaderMaterial, destination: WebGLRenderTarget | null): void {
+    this.triangle.material = material;
     this.renderer.setRenderTarget(destination);
     this.renderer.render(this.passScene, this.passCamera);
   }

@@ -90,8 +90,7 @@ export function createView(canvas: HTMLCanvasElement, cast: SphereCast, quality:
     post.configure(
       Math.max(1, Math.round(bufferWidth * scale)),
       Math.max(1, Math.round(bufferHeight * scale)),
-      preset.msaa,
-      preset.bloomLevels,
+      preset,
     );
   };
 
@@ -153,7 +152,7 @@ export function createView(canvas: HTMLCanvasElement, cast: SphereCast, quality:
     render() {
       if (disposed) return;
       if (warming === 0 && governor.tick(performance.now())) allocate();
-      post.render(scene, camera);
+      post.render(scene, camera, sun.arenaShadow);
     },
 
     async warmup() {
@@ -176,7 +175,7 @@ export function createView(canvas: HTMLCanvasElement, cast: SphereCast, quality:
           unculled.push(object);
         });
         sun.refresh();
-        post.render(scene, camera);
+        post.render(scene, camera, sun.arenaShadow);
         sun.refresh();
       } finally {
         for (const object of unculled) object.frustumCulled = true;
