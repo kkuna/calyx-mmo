@@ -31,6 +31,7 @@ Settled on 1 January 2027, all as recommended.
 - **Names:** "Ravager-Walker" becomes "the Walker" until it has its own name, and the "Alpha Stalker" bounty becomes a Veil Lynx bounty. Both borrowed another game's machine names. (Decided by Claude, as recommended in the roster plan.)
 - **Research lives in this repository:** the nine background documents move to `docs/research/background`, cleaned of claims about the old browser architecture. All documents are being aligned with the game as it is, for new contributors.
 - **Enemy roster:** all of it agreed by the owner. The Lantern Crane is in and added to the world bible. A beaten Raider drops their weapon and runs. Machines are shorter-tempered nearer the Crater and calm down after the finale.
+- **Bellow-Bull's level:** 6 while it is reached through the ring in the Reach, where it ends the Reach's story. It becomes 12, as the roster plans, when the Foundry moves to the end of the road in world stage 4. (Settled by Claude.)
 - **Boar and deer:** kept, as the owner agreed. Harmless animals that run from players and machines, added with world stage 3.
 - **Main readme:** it is about the Unreal game now. The browser material, with the owner's pending edits, moved to [apps/README.md](../apps/README.md), as the owner agreed.
 - **Alpha Scrap-Hound:** lives in the wreck at the West Depot. A pack holds the Broken Overpass. The world plan said the overpass; the roster, the world bible and the placement table said the depot. (Settled by Claude.)
@@ -43,7 +44,7 @@ Settled on 1 January 2027, all as recommended.
 
 ## In progress
 
-Five helpers are working. Each line below is marked **(now)** further down.
+Four helpers are working. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. Bull valve commissions, choose-after-you-see retuning and the temper rule are done and committed. Save format 6
 2. **World stage 2:** done and committed
@@ -51,7 +52,7 @@ Five helpers are working. Each line below is marked **(now)** further down.
 6. **Fab search:** done. Megascans are free again; a shortlist for every region is in [art/README.md](../art/README.md#world-and-ground). The first batch is claimed and a trial in the Reach is under way
 8. **Combat pacing:** weapon pace, shared skill cooldown, bow draw and movement, following [the rules](12-combat-pacing.md)
 9. **Debug menu:** F9 opens a panel for testing: set level, give gear, teleport, spawn machines, change combat numbers live
-7. **Levels and experience:** building to [the rules](11-levels-and-experience.md)
+7. **Levels and experience:** done and committed. Save format 7
 10. **Documents:** done. The background research is in and cleaned; documents 01 to 08, the setup guide, the art notes and 18 design notes agree with the game; [docs/README.md](README.md) is the way in; `check_links.py` found 618 links and none broken
 3. **Gear looks:** done and committed for all five weapons, the helm and the pauldrons
 4. **Screens and small fixes:** done and committed
@@ -101,7 +102,7 @@ Five helpers are working. Each line below is marked **(now)** further down.
 - [ ] Try the 120-second wreck hold and the field weapon swap in live play
 - [ ] In-game check of loot notices
 - [x] Save and multiplayer checks with rolled gear: hunt save, grouped profiles and the four-player Bull save all pass. Save format is now version 5
-- [ ] 20-player run on the current save format (6, soon 7), and `check_party.py`
+- [ ] `check_party.py` on save format 7. The saved 20-player Bull fight passed on it, 21 of 21
 - [ ] Outfit checks in motion, seen by a second player and a late joiner
 - [ ] Hosted sign-in with Discord and an allowlist
 - [ ] Remote playtest
@@ -124,12 +125,15 @@ Five helpers are working. Each line below is marked **(now)** further down.
 - [x] Jobs pay rolled gear
 - [x] Job rewards can't be rerolled by abandoning and re-accepting
 - [ ] In-game check of job rewards
-- [ ] **(now)** Levels and experience, following the [rules](11-levels-and-experience.md):
-  - [ ] New level table from the time targets (about 30 hours), saved characters keep their level
-  - [ ] Machine experience by level, kind and tier, scaled by the level gap; paid at the kill, not at the wreck
-  - [ ] Party sharing within 60 m, measured from the highest level near the kill
-  - [ ] Jobs re-priced in kills' worth; small experience for crafting, gathering, landmarks and Relays
-  - [ ] Experience log and report by source and level, like the shard one
+- [x] Levels and experience, following the [rules](11-levels-and-experience.md). Save format 7:
+  - [x] New level table from the time targets (about 30 hours), saved characters keep their level
+  - [x] Machine experience by level, kind and tier, scaled by the level gap; paid at the kill, not at the wreck
+  - [x] Party sharing within 60 m, measured from the highest level near the kill
+  - [x] Jobs re-priced in kills' worth; small experience for crafting, gathering, landmarks and Relays
+  - [x] Experience log and report by source and level, like the shard one
+  - [ ] Compare the pace with a real evening, using `experience_report.py`. The estimate for levels 1 to 6 is about three hours
+  - [ ] Corrupted and Apex machines have no payment yet, because they are not in the data
+  - [ ] Recipes made before this change do not count as made; an older character is paid the first-time bonus again
   - [x] Section 4 of [gameplay systems](02-gameplay-systems.md) now gives the current rule and links here
 - [ ] The rest of the level 1–20 campaign. Thirty hours of levels needs jobs and machines in every region
 - [ ] Further routes and relays
@@ -274,6 +278,7 @@ From a checklist of rendering terms the owner shared on 1 January 2027. Most of 
 - [ ] **(now)** Debug menu on F9 for testing: character (level, experience, shards, gear, no damage, no cooldowns), world (teleport, time of day), machines (spawn, clear, freeze, show level and health), live combat numbers, and readouts. Only where the server allows it, and every change to a saved character is logged
 - [x] Documents for new contributors: the background research is in `docs/research/background`, cleaned; documents 01 to 08, the setup guide, the art notes and 18 design notes agree with the game; [docs/README.md](README.md) is the way in; `unreal/scripts/check_links.py` checks every link
 - [ ] Second document pass when the current builds land: `valley.md` still says no machines stand past the first region, and the new notes on machine placement and the debug menu are not committed yet
+- [ ] **`main` does not build from a fresh copy right now.** The committed machine and experience work refers to debug menu and combat pacing files that are not committed yet. It mends itself when those two land; check with a clean build
 - [ ] Combined build and full checks of `main`. Several helpers now commit and push their own pieces, and no single commit has been built on its own
 - [ ] New playable build with everything since: town board, gear looks, valley, frame-limit row, commissions, populated Reach, level rule, combat pacing, debug menu
 - [ ] Let more than one Unreal run at a time, now that the page file allows it

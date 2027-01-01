@@ -105,7 +105,7 @@ The Reach teaches the basics in order: sidestep a charge, time a combo, read a l
 | **Lantern Crane** · new | 8–9 | Mesa tops, overlooking roads | Can you get to it first? It does not fight. Alarmed, it raises a mirrored mast and flashes, and every machine within 60 m comes. Break the lamp arm and it can only run | Mirror lens |
 | **Scrap-Hound pack**, rust-coloured | 7–9 | Wrecks along the East road | The same pack, now near a Crane | Jaw spring |
 | **Bellow-Bull**, ordinary | 10–11 | The foundry road | The Alpha's sweeps at a size one or two friends can handle | Valve |
-| **Alpha Bellow-Bull** | 12 | Foundry | Exists today | Alpha valve |
+| **Alpha Bellow-Bull** | 12, and 6 until the Foundry moves | Foundry | Exists today. It is level 6 while it is reached through the ring in the Reach, where it ends the Reach's story. It becomes level 12 when the Foundry moves to the end of the road in world stage 4 | Alpha valve |
 | **Blank Hounds** · new | 10–12 | Forge-Vault Alpha only | Half-built hounds off the line, weak, in groups of 6–8. Work for the maul and the Pulse Staff | — |
 | **Forge-Warden** · new boss, 3–5 players | 12 | Forge-Vault Alpha | Three element canisters on its back change what the floor does. Break them in the right order to stop the production run | Warden core (town upgrade) |
 

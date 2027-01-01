@@ -71,7 +71,7 @@ Today the whole table adds up to 85,025 and a Scrap-Hound alone pays 110, so the
 
 ### Machines
 
-A machine of your level pays 40 + 10 × its level, times a weight for its kind. A Sower is worth less than a Scrap-Hound.
+A machine of your level pays 40 + 10 × its level, times a weight for its kind. A Scrap-Hound and a Fanear weigh 1. A Sower weighs 0.8.
 
 | What | Pays |
 | --- | --- |
@@ -79,7 +79,7 @@ A machine of your level pays 40 + 10 × its level, times a weight for its kind. 
 | Corrupted | 1.5 |
 | Alpha | 3 |
 | Apex | 4 |
-| Bellow-Bull and other bosses | A set amount for each, about 8 for the Bull |
+| Bellow-Bull and other bosses | A set amount for each. The Bull pays 8 kills' worth at its level, and its broken valves add nothing |
 | Each part broken | +10%, up to +30% |
 
 The gap changes the payment too. It is measured from the highest level in the party.
@@ -94,7 +94,7 @@ The gap changes the payment too. It is measured from the highest level in the pa
 | 4 below | 30% |
 | 5 or more below | 10%, level shown in grey |
 
-Experience arrives at the moment of the kill. Salvage, shards and gear still wait at the wreck.
+Experience arrives at the moment of the kill. Salvage, shards and gear still wait at the wreck. Each kill writes one receipt for each character, so nobody is paid twice.
 
 ### Jobs
 
@@ -112,15 +112,15 @@ Small on purpose. Together these should make up about a tenth of a level.
 | What | Pays |
 | --- | --- |
 | Making a recipe for the first time | 2 kills' worth at the recipe's level |
-| Every craft after that, and each temper or retune | A tenth of a kill at the recipe's or item's level |
+| Every craft after that, and each temper, retune or commission | A tenth of a kill at the recipe's or item's level |
 | Picking Sunleaf or stripping a scrap pile | A twentieth of a kill at the region's level |
 | Finding a landmark or tuning a Relay for the first time | 2 to 3 kills' worth at the region's level |
 
-Crafting and gathering pay by the level of the recipe or the region, not yours, so brewing salves at level 15 does not move the bar.
+Crafting and gathering pay by the level of the recipe or the region, not yours, so brewing salves at level 15 does not move the bar. The Emerald Reach counts as level 3 for this. Its landmarks are the Dish, the Broken Overpass, Surveyor's Hill, the Aqueduct Gate and the Sower Fields, at 2 kills' worth each. The Ford Relay pays 3.
 
 ## Parties
 
-- **Everyone near is paid.** A party member within 60 m of the kill gets experience, whether or not they struck it. Healing and shielding count as being there.
+- **Everyone near is paid.** A party member within 60 m of the kill gets experience, whether or not they struck it. Healing and shielding count as being there. A member who struck the machine is paid from any distance, so an archer on a ridge is not left out.
 - **The share shrinks a little with size.** Machines gain health for every extra player, so a party still levels somewhat faster than the same players apart.
 
 | Party members near the kill | Each gets |
@@ -135,6 +135,15 @@ Crafting and gathering pay by the level of the recipe or the region, not yours, 
 - **Playing a little above yourself with friends is the fast way up.** A level 5 in a party of level 7s, fighting level 7 machines, glances and gets hit hard, and is paid on the level 7 scale.
 - **Players outside the party** who damaged the machine are paid as if alone, by their own level. Nobody loses a kill to a stranger.
 - **Jobs keep their own rule:** kills and part breaks count for party members within 30 m.
+
+## What the first build showed
+
+Built on 1 January 2027. These are estimates from the numbers, not a measured evening.
+
+- **The Reach can carry levels 1 to 6.** They need 9,650 experience. Jobs, the Bull, landmarks, the Relay and first recipes give about 6,110 once. About 37 kills make up the rest, in roughly three hours.
+- **The mix leans on jobs.** Jobs and the Bull give about half and other machines about 37%, against a target of 55% from machines. That suits a first region.
+- **After level 6 the valley runs dry.** Level 7 needs 4,725 more, and only a handful of level 7 machines and the repeatable hunt are left. Redrock has to exist before anyone levels past the Reach.
+- **Measure real evenings** with `unreal/scripts/experience_report.py`, which totals experience by source and level and gives experience an hour.
 
 ## Later, if needed
 
