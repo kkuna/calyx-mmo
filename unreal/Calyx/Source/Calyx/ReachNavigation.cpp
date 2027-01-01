@@ -272,6 +272,8 @@ FBox DefaultValleyBounds()
 		FVector(HalfXY, HalfXY, static_cast<double>(DefaultBoundsMaxZCm)));
 }
 
+bool NeedsSolidAt(const FVector& At) { return IsBaking() || DefaultValleyBounds().ExpandBy(FVector(1100, 1100, 0)).IsInsideXY(At); }
+
 float ComputeSweepCenterZ(float RadiusCm)
 {
 	const float R = FMath::Clamp(RadiusCm, 20.f, MaxSupportedBeastRadiusCm);

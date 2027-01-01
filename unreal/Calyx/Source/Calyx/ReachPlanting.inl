@@ -347,8 +347,14 @@ template <class F> void GrassTile(const int32 TX, const int32 TY, F&& Put)
 	FWildDrift Near[16];
 	const FVector2D Lo(TX * TileCells * GrassCell, TY * TileCells * GrassCell), Hi = Lo + FVector2D(TileCells * GrassCell, TileCells * GrassCell);
 	const int32 Count = WildDriftsNear(Lo, Hi, Near);
+	// The first region's own meadow knows nothing of the machines at West Depot. Their grass is cropped to the knee
+	auto Cropped = [&Put](const EKind K, const FVector& At, const FRotator& Rot, const FVector& Scale)
+	{
+		const float Low = At.X > -10500 ? 0.f : Smooth(1.25f, 0.85f, ClearingEdge(FVector2D(At.X, At.Y)));
+		Put(Low > 0.5f && K == GrassSeed ? GrassA : K, At, Rot, FVector(Scale.X, Scale.Y, Scale.Z * (1 - 0.5f * Low)));
+	};
 	for (int32 J = TY * TileCells; J < (TY + 1) * TileCells; ++J)
 		for (int32 I = TX * TileCells; I < (TX + 1) * TileCells; ++I)
-			if (!MeadowCell(I, J, Put)) WildCell(I, J, Near, Count, Put);
+			if (!MeadowCell(I, J, Cropped)) WildCell(I, J, Near, Count, Put);
 }
 }

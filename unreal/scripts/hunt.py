@@ -32,6 +32,8 @@ def arguments(argv=None):
                    help="For --saved-hunt: no dice, so every total is known beforehand. The default rolls loot like the real game.")
     p.add_argument("--population", action="store_true",
                    help="With test --target hound: every machine of the valley lives there too, and the server logs its cost")
+    p.add_argument("--no-plants", action="store_true",
+                   help="Leave out the trunks and rocks past the first region on every process, to see what they cost the server")
     p.add_argument("--players", type=int, choices=range(1, 21), default=1)
     p.add_argument("--worlds-per-process", type=int, choices=range(1, 21), default=1,
                    help="Maximum independent headless clients per process, for local test runs only")
@@ -210,6 +212,8 @@ def run(args):
         common.append("-CalyxPilot" if movement else "-HuntTest")
         if args.population:
             common += ["-CalyxPopulation", "-CalyxServerCost"]
+        if args.no_plants:
+            common.append("-CalyxNoPlants")
     if bull:
         common.append("-HuntBull")
     if saved_hunt:

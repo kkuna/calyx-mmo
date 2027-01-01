@@ -37,6 +37,8 @@ constexpr float DefaultBoundsMaxZCm = 2700.f;
 
 /** Default valley navigation bounds: ReachTraversal::Rim round the line WestReach.h draws from the hunting ground to the depot. */
 FBox DefaultValleyBounds();
+/** Whether navigation built in this process has to go round something solid here. Further out the saved tiles already do, so only the bake needs it. */
+bool NeedsSolidAt(const FVector& At);
 
 /** Sphere-sweep center height above ground that clears 44.5 deg slopes and 36 cm steps while catching obstacles. */
 float ComputeSweepCenterZ(float RadiusCm);

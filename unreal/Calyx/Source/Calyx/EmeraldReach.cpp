@@ -1018,6 +1018,7 @@ TArray<FReachSolid> ReachSolids()
 		const double R = Reach::InValley(FVector2D(At.X, At.Y), 500) ? 0.0 : WestReach::DistanceToSpine(FVector2D(At.X, At.Y));
 		const FTransform Frame(Rot, At, Scale);
 		const float Wide = (float)Scale.X;
+		const int32 Before = Out.Num();
 		switch (K)
 		{
 		case Reach::LowerA: case Reach::LowerB: // half a pier at each end and the wall above the arch
@@ -1040,6 +1041,7 @@ TArray<FReachSolid> ReachSolids()
 			break;
 		default: break;
 		}
+		if (Out.Num() > Before && ((K >= Reach::OakA && K <= Reach::PineB) || K == Reach::BoulderA || K == Reach::BoulderB)) Out.Last().bPlanted = Reach::Ruled(FVector2D(At.X, At.Y));
 	});
 
 	// ---- the relay. Measured from its meshes, whose placement is in RelayLandmark.cpp

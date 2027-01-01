@@ -43,8 +43,9 @@ void UReachTraversalComponent::InitializeComponent()
 	USceneComponent* Root = Owner ? Owner->GetRootComponent() : nullptr;
 	if (!Root || !GetWorld() || !GetWorld()->IsGameWorld()) return;
 
-	const bool bAffectNav = ReachNavigation::IsAuthorityNavWorld(GetWorld());
-	auto Place = [Root, bAffectNav](UPrimitiveComponent* C, const FTransform& At, const bool bStep)
+	const bool bAuthorityNav = ReachNavigation::IsAuthorityNavWorld(GetWorld());
+	bool bAffectNav = bAuthorityNav;
+	auto Place = [Root, &bAffectNav](UPrimitiveComponent* C, const FTransform& At, const bool bStep)
 	{
 		C->SetNetAddressable();
 		C->SetMobility(EComponentMobility::Static);
@@ -137,10 +138,15 @@ void UReachTraversalComponent::InitializeComponent()
 	// ---- stones, trunks, masonry, ford and relay. Names follow the list's order, so a missing asset shifts nothing
 	TMap<FString, UStaticMesh*> Hulls;
 	const TArray<FReachSolid> Solids = ReachSolids();
-	int32 Missing = 0;
+	const bool bBare = !UE_BUILD_SHIPPING && FParse::Param(FCommandLine::Get(), TEXT("CalyxNoPlants"));
+	int32 Missing = 0, Planted = 0, LeftOut = 0;
 	for (int32 I = 0; I < Solids.Num(); ++I)
 	{
 		const FReachSolid& S = Solids[I];
+		Planted += S.bPlanted;
+		if (S.bPlanted && bBare) { ++LeftOut; continue; }
+		// The saved navigation already goes round whatever stands far out, so the server need not keep its shape for that a second time.
+		bAffectNav = bAuthorityNav && ReachNavigation::NeedsSolidAt(S.At.GetLocation());
 		const FString Name = FString::Printf(TEXT("ReachSolid%d"), I);
 		if (S.Shape == EReachShape::Hull)
 		{
@@ -161,12 +167,12 @@ void UReachTraversalComponent::InitializeComponent()
 	}
 	if (bValley)
 	{
-		UE_LOG(LogCalyx, Display, TEXT("Reach traversal: %d solid pieces, %d pieces of valley ground, %d walls"), Solids.Num() - Missing, Tiles, Valley::Walls().Num());
+		UE_LOG(LogCalyx, Display, TEXT("Reach traversal: %d solid pieces, %d of them planted past the first region, %d pieces of valley ground, %d walls"), Solids.Num() - Missing - LeftOut, Planted - LeftOut, Tiles, Valley::Walls().Num());
 	}
 	else
 	{
 		UE_LOG(LogCalyx, Display, TEXT("Reach traversal: %d solid pieces inside a %.0f m rim, open %.0f m to the west"), Solids.Num() - Missing, Rim / 100, West / 100);
 	}
-	if (bAffectNav) ReachNavigation::EnsureBoundsVolume(GetWorld());
+	if (bAuthorityNav) ReachNavigation::EnsureBoundsVolume(GetWorld());
 	if (Missing) UE_LOG(LogCalyx, Error, TEXT("Reach traversal: %d stones have no hull. Run scripts/traversal_import.py."), Missing);
 }

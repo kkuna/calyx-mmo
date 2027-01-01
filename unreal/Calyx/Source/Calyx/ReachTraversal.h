@@ -28,6 +28,7 @@ struct FReachSolid
 	FVector Half = FVector::ZeroVector;
 	const TCHAR* Hull = nullptr;
 	bool bStep = true;   // a Seeker may step up on to it
+	bool bPlanted = false; // a trunk or a rock past the first region. -CalyxNoPlants leaves it out, to measure what it costs a server
 	bool bCamera = true; // pulls the camera in. Off for thin things, which would make it jump
 };
 
