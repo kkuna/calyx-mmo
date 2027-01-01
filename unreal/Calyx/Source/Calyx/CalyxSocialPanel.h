@@ -12,12 +12,16 @@ enum class ECalyxChatChannel : uint8;
  * Controller-owned local Slate social panel for Calyx (desktop keyboard/mouse).
  *
  * Features:
- * - Chat composer (Enter) with /say and /party, plain/international text via SEditableTextBox,
- *   bounded 60-line mute-filtered history, private notices, and subtle fading feed in multiplayer.
- * - Players panel (P) with editable display name and party label, online/away roster, and
- *   per-guest-ID mute toggles.
+ * - Chat composer (Enter) with /say, /party, /invite, /accept, /decline, /leave, plain/international
+ *   text via SEditableTextBox, bounded 60-line mute-filtered history, private notices, and subtle fading
+ *   feed in multiplayer.
+ * - Players panel (P) with private party invitations (roster Invite by stable GuestId, live incoming
+ *   invite Accept/Decline + countdown, Leave Party, accurate Private Party vs Open Tag membership),
+ *   editable display name / open tag, online/away roster, and per-guest-ID mute toggles.
+ * - Unobtrusive top-right incoming party invite banner while panels are closed (hit-test-invisible during
+ *   mouse-look gameplay; directly clickable when cursor is free or via P / slash commands).
  * - Deferred keyboard focus so WASD/gameplay never triggers while typing, cursor release/restore,
- *   Escape dismissal, Meta-menu suppression, and zero work in headless/dedicated/test-NPC windows.
+ *   Escape dismissal, Meta-menu/Fitting suppression, and zero work in headless/dedicated/test-NPC windows.
  *
  * No world globals. Owned per ACalyxController via TSharedPtr<FCalyxSocialPanel>.
  */
@@ -37,8 +41,8 @@ public:
 	void Shutdown();
 
 	/**
-	 * Call from ACalyxController::PostProcessInput after Fitting exclusion and before Escape-to-quit / gameplay controls.
-	 * Pass bExternalMenuOpen = true whenever a Meta menu or modal overlay is active so social stays suppressed.
+	 * Call from ACalyxController::PostProcessInput before Fitting/Escape-to-quit/gameplay controls.
+	 * Pass bExternalMenuOpen = true whenever Fitting, a Meta menu, or a modal overlay is active so social stays suppressed.
 	 * Returns true when the social panel owns input for this frame (suppressing Escape-quit, Tab, WASD, look, attacks).
 	 */
 	bool HandleInput(ACalyxController& Controller, float DeltaTime, bool bExternalMenuOpen = false);
@@ -77,7 +81,10 @@ private:
 	// Callbacks from SCalyxSocialOverlay
 	void HandleChatCommitted(const FString& RawText, bool bOnEnter);
 	void HandleChannelToggleClicked();
-	void HandleProfileSubmitted(const FString& RequestedName, const FString& RequestedParty);
+	void HandleProfileSubmitted(const FString& RequestedName, const FString& RequestedOpenTag);
+	void HandleInviteGuestClicked(const FString& TargetGuestId);
+	void HandleAcceptInviteClicked();
+	void HandleDeclineInviteClicked();
 	void HandleLeavePartyClicked();
 	void HandleMuteToggled(const FString& TargetGuestId);
 	void HandleTogglePlayersFromUi();
@@ -97,13 +104,14 @@ private:
 	bool bCursorWasFreeBeforeOpen = false;
 	bool bExternalSuppressed = false;
 	bool bHasInitialChatSnapshot = false;
-	bool bUserHasSentChat = false;
+	bool bUserHasInteracted = false;
 
 	ECalyxChatChannel ActiveChannel;
 	uint64 LastConsumedFrame = 0;
 
 	double LastMessagePollTime = -100.0;
 	double LastRosterPollTime = -100.0;
+	double LastInvitePollTime = -100.0;
 	int32 LastObservedNoticeId = 0;
 	int32 LastDismissedNoticeId = 0;
 	double LastNoticeArrivalTime = -100.0;
@@ -111,4 +119,5 @@ private:
 	FString LastSyncedSelfName;
 	FString LastSyncedSelfParty;
 	bool bLastSyncedSelfAway = false;
+	bool bLastSyncedSelfInvitedParty = false;
 };

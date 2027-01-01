@@ -1,6 +1,7 @@
 #include "CalyxSocial.h"
 
 #include "Calyx.h"
+#include "CalyxParty.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
@@ -316,6 +317,24 @@ namespace CalyxSocial
 		return Out;
 	}
 
+	bool ValidateExactInviteTargetName(FStringView Raw, FString& OutTrimmedName)
+	{
+		OutTrimmedName.Reset();
+		if (Raw.IsEmpty() || HasDisallowedText(Raw))
+		{
+			return false;
+		}
+		const FStringView Trimmed = TrimSpaceSeparators(Raw);
+		if (Trimmed.IsEmpty() || Trimmed.Len() > MaxGuestNameLength)
+		{
+			return false;
+		}
+		// Preserve exact internal spaces (including single spaces in names like "Sunreach Ridge" or "Tala 2")
+		// without collapsing mismatched double spaces into an unintended name.
+		OutTrimmedName = FString(Trimmed);
+		return true;
+	}
+
 	bool ValidateOptionalPartyLabel(FStringView Raw, FString& OutSanitized)
 	{
 		OutSanitized.Reset();
@@ -466,7 +485,7 @@ namespace CalyxSocial
 			{
 				Result.Kind = ECalyxChatParseKind::Error;
 				Result.NoticeKind = ECalyxSocialNoticeKind::ValidationError;
-				Result.Text = TEXT("Use /say or /party to choose a chat channel.");
+				Result.Text = TEXT("Use /say, /party, /invite, /accept, /decline, or /leave.");
 				return Result;
 			}
 
@@ -522,9 +541,70 @@ namespace CalyxSocial
 				return Result;
 			}
 
+			if (Command.Equals(TEXTVIEW("invite"), ESearchCase::IgnoreCase))
+			{
+				if (Remainder.IsEmpty())
+				{
+					Result.Kind = ECalyxChatParseKind::Error;
+					Result.NoticeKind = ECalyxSocialNoticeKind::ValidationError;
+					Result.Text = TEXT("Usage: /invite <player name>");
+					return Result;
+				}
+				FString TargetName;
+				if (!ValidateExactInviteTargetName(Remainder, TargetName))
+				{
+					Result.Kind = ECalyxChatParseKind::Error;
+					Result.NoticeKind = ECalyxSocialNoticeKind::ValidationError;
+					Result.Text = FString::Printf(TEXT("Player name must be 1-%d single-line characters."), MaxGuestNameLength);
+					return Result;
+				}
+				Result.Kind = ECalyxChatParseKind::Invite;
+				Result.Text = MoveTemp(TargetName);
+				return Result;
+			}
+
+			if (Command.Equals(TEXTVIEW("accept"), ESearchCase::IgnoreCase))
+			{
+				if (!Remainder.IsEmpty())
+				{
+					Result.Kind = ECalyxChatParseKind::Error;
+					Result.NoticeKind = ECalyxSocialNoticeKind::ValidationError;
+					Result.Text = TEXT("Usage: /accept");
+					return Result;
+				}
+				Result.Kind = ECalyxChatParseKind::AcceptInvite;
+				return Result;
+			}
+
+			if (Command.Equals(TEXTVIEW("decline"), ESearchCase::IgnoreCase))
+			{
+				if (!Remainder.IsEmpty())
+				{
+					Result.Kind = ECalyxChatParseKind::Error;
+					Result.NoticeKind = ECalyxSocialNoticeKind::ValidationError;
+					Result.Text = TEXT("Usage: /decline");
+					return Result;
+				}
+				Result.Kind = ECalyxChatParseKind::DeclineInvite;
+				return Result;
+			}
+
+			if (Command.Equals(TEXTVIEW("leave"), ESearchCase::IgnoreCase))
+			{
+				if (!Remainder.IsEmpty())
+				{
+					Result.Kind = ECalyxChatParseKind::Error;
+					Result.NoticeKind = ECalyxSocialNoticeKind::ValidationError;
+					Result.Text = TEXT("Usage: /leave");
+					return Result;
+				}
+				Result.Kind = ECalyxChatParseKind::LeaveParty;
+				return Result;
+			}
+
 			Result.Kind = ECalyxChatParseKind::Error;
 			Result.NoticeKind = ECalyxSocialNoticeKind::ValidationError;
-			Result.Text = TEXT("Unknown command. Use /say or /party.");
+			Result.Text = TEXT("Unknown command. Use /say, /party, /invite, /accept, /decline, or /leave.");
 			return Result;
 		}
 
@@ -553,6 +633,29 @@ namespace CalyxSocial
 
 	bool ShouldDeliverChatMessage(ECalyxChatChannel Channel, FStringView SenderPartyKey, FStringView RecipientPartyKey, bool bRecipientAway, bool bRecipientInactive)
 	{
+		return ShouldDeliverChatMessage(
+			Channel,
+			/*bSenderInInvitedParty=*/false,
+			/*SenderInvitedPartyId=*/0,
+			SenderPartyKey,
+			/*bRecipientInInvitedParty=*/false,
+			/*RecipientInvitedPartyId=*/0,
+			RecipientPartyKey,
+			bRecipientAway,
+			bRecipientInactive);
+	}
+
+	bool ShouldDeliverChatMessage(
+		ECalyxChatChannel Channel,
+		bool bSenderInInvitedParty,
+		uint32 SenderInvitedPartyId,
+		FStringView SenderOpenPartyKey,
+		bool bRecipientInInvitedParty,
+		uint32 RecipientInvitedPartyId,
+		FStringView RecipientOpenPartyKey,
+		bool bRecipientAway,
+		bool bRecipientInactive)
+	{
 		if (bRecipientAway || bRecipientInactive)
 		{
 			return false;
@@ -563,9 +666,17 @@ namespace CalyxSocial
 		}
 		if (Channel == ECalyxChatChannel::Party)
 		{
-			return !SenderPartyKey.IsEmpty()
-				&& !RecipientPartyKey.IsEmpty()
-				&& SenderPartyKey.Equals(RecipientPartyKey, ESearchCase::IgnoreCase);
+			// Invited party channels are strictly isolated from manual open tags and from other invited parties.
+			if (bSenderInInvitedParty || bRecipientInInvitedParty)
+			{
+				return bSenderInInvitedParty
+					&& bRecipientInInvitedParty
+					&& SenderInvitedPartyId != 0
+					&& SenderInvitedPartyId == RecipientInvitedPartyId;
+			}
+			return !SenderOpenPartyKey.IsEmpty()
+				&& !RecipientOpenPartyKey.IsEmpty()
+				&& SenderOpenPartyKey.Equals(RecipientOpenPartyKey, ESearchCase::IgnoreCase);
 		}
 		return false;
 	}
@@ -622,6 +733,31 @@ void ACalyxPlayerState::BeginPlay()
 	}
 }
 
+void ACalyxPlayerState::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (HasAuthority() && !GuestId.IsEmpty())
+	{
+		const UWorld* World = GetWorld();
+		const bool bWorldTearingDown = !World
+			|| World->bIsTearingDown
+			|| EndPlayReason == EEndPlayReason::EndPlayInEditor
+			|| EndPlayReason == EEndPlayReason::Quit
+			|| EndPlayReason == EEndPlayReason::LevelTransition;
+
+		// Preserve server party/invite state when this PlayerState was superseded by a restored/copied one
+		// (e.g. 12s reconnect in AdmitGuest or SeamlessTravel CopyProperties).
+		if (!bWorldTearingDown && !HasOtherLivePlayerStateWithGuestId(GuestId))
+		{
+			if (UCalyxPartySubsystem* PartySys = World->GetSubsystem<UCalyxPartySubsystem>())
+			{
+				PartySys->ServerHandleGuestDeparted(GuestId, GuestDisplayName);
+			}
+		}
+	}
+
+	Super::EndPlay(EndPlayReason);
+}
+
 void ACalyxPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
@@ -629,6 +765,13 @@ void ACalyxPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 	DOREPLIFETIME(ACalyxPlayerState, GuestDisplayName);
 	DOREPLIFETIME(ACalyxPlayerState, PartyLabel);
 	DOREPLIFETIME(ACalyxPlayerState, bAway);
+	DOREPLIFETIME(ACalyxPlayerState, bInInvitedParty);
+
+	// Private party membership and pending invite metadata replicate strictly to the owning player.
+	DOREPLIFETIME_CONDITION(ACalyxPlayerState, PartyMemberGuestIds, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(ACalyxPlayerState, PendingInviteSenderGuestId, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(ACalyxPlayerState, PendingInviteSenderDisplayName, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(ACalyxPlayerState, PendingInviteExpiresAtServerTime, COND_OwnerOnly);
 }
 
 FString ACalyxPlayerState::GetPlayerNameCustom() const
@@ -654,8 +797,15 @@ void ACalyxPlayerState::CopyProperties(APlayerState* PlayerState)
 		Dest->GuestDisplayName = GuestDisplayName;
 		Dest->PartyLabel = PartyLabel;
 		Dest->bAway = bAway;
+		Dest->bInInvitedParty = bInInvitedParty;
+		Dest->ServerInvitedPartyId = ServerInvitedPartyId;
+		Dest->PartyMemberGuestIds = PartyMemberGuestIds;
+		Dest->PendingInviteSenderGuestId = PendingInviteSenderGuestId;
+		Dest->PendingInviteSenderDisplayName = PendingInviteSenderDisplayName;
+		Dest->PendingInviteExpiresAtServerTime = PendingInviteExpiresAtServerTime;
 		Dest->ChatRateLimiter = ChatRateLimiter;
 		Dest->ProfileRateLimiter = ProfileRateLimiter;
+		Dest->PartyActionRateLimiter = PartyActionRateLimiter;
 		if (!GuestDisplayName.IsEmpty())
 		{
 			Dest->SetPlayerNameInternal(GuestDisplayName);
@@ -672,8 +822,15 @@ void ACalyxPlayerState::OverrideWith(APlayerState* PlayerState)
 		GuestDisplayName = Old->GuestDisplayName;
 		PartyLabel = Old->PartyLabel;
 		bAway = Old->bAway;
+		bInInvitedParty = Old->bInInvitedParty;
+		ServerInvitedPartyId = Old->ServerInvitedPartyId;
+		PartyMemberGuestIds = Old->PartyMemberGuestIds;
+		PendingInviteSenderGuestId = Old->PendingInviteSenderGuestId;
+		PendingInviteSenderDisplayName = Old->PendingInviteSenderDisplayName;
+		PendingInviteExpiresAtServerTime = Old->PendingInviteExpiresAtServerTime;
 		ChatRateLimiter = Old->ChatRateLimiter;
 		ProfileRateLimiter = Old->ProfileRateLimiter;
+		PartyActionRateLimiter = Old->PartyActionRateLimiter;
 		if (!GuestDisplayName.IsEmpty())
 		{
 			SetPlayerNameInternal(GuestDisplayName);
@@ -688,6 +845,257 @@ void ACalyxPlayerState::OnRep_SocialState()
 	{
 		SetPlayerNameInternal(GuestDisplayName);
 	}
+}
+
+bool ACalyxPlayerState::IsInParty() const
+{
+	return bInInvitedParty || !CalyxSocial::NormalizePartyKey(PartyLabel).IsEmpty();
+}
+
+bool ACalyxPlayerState::IsInSameParty(const ACalyxPlayerState* Other) const
+{
+	if (!IsValid(Other))
+	{
+		return false;
+	}
+	if (Other == this || (!GuestId.IsEmpty() && GuestId == Other->GuestId))
+	{
+		return IsInParty();
+	}
+
+	if (bInInvitedParty || Other->bInInvitedParty)
+	{
+		if (!bInInvitedParty || !Other->bInInvitedParty || GuestId.IsEmpty() || Other->GuestId.IsEmpty())
+		{
+			return false;
+		}
+
+		if (HasAuthority())
+		{
+			if (const UWorld* World = GetWorld())
+			{
+				if (const UCalyxPartySubsystem* PartySys = World->GetSubsystem<UCalyxPartySubsystem>())
+				{
+					return PartySys->AreInSameInvitedParty(GuestId, Other->GuestId);
+				}
+			}
+			return ServerInvitedPartyId != 0 && ServerInvitedPartyId == Other->ServerInvitedPartyId;
+		}
+
+		if (PartyMemberGuestIds.Num() > 0)
+		{
+			return PartyMemberGuestIds.Contains(Other->GuestId);
+		}
+		if (Other->PartyMemberGuestIds.Num() > 0)
+		{
+			return Other->PartyMemberGuestIds.Contains(GuestId);
+		}
+		return false;
+	}
+
+	const FString SelfKey = CalyxSocial::NormalizePartyKey(PartyLabel);
+	const FString OtherKey = CalyxSocial::NormalizePartyKey(Other->PartyLabel);
+	return !SelfKey.IsEmpty() && SelfKey == OtherKey;
+}
+
+bool ACalyxPlayerState::IsInSamePartyWithGuest(const FString& OtherGuestId) const
+{
+	if (OtherGuestId.IsEmpty())
+	{
+		return false;
+	}
+	if (!GuestId.IsEmpty() && GuestId == OtherGuestId)
+	{
+		return IsInParty();
+	}
+
+	if (bInInvitedParty)
+	{
+		if (HasAuthority())
+		{
+			if (const UWorld* World = GetWorld())
+			{
+				if (const UCalyxPartySubsystem* PartySys = World->GetSubsystem<UCalyxPartySubsystem>())
+				{
+					return PartySys->AreInSameInvitedParty(GuestId, OtherGuestId);
+				}
+			}
+		}
+		return PartyMemberGuestIds.Contains(OtherGuestId);
+	}
+
+	const FString SelfKey = CalyxSocial::NormalizePartyKey(PartyLabel);
+	if (SelfKey.IsEmpty())
+	{
+		return false;
+	}
+
+	const UWorld* World = GetWorld();
+	const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+	if (!GameState)
+	{
+		return false;
+	}
+
+	for (const TObjectPtr<APlayerState>& RawState : GameState->PlayerArray)
+	{
+		const ACalyxPlayerState* Other = Cast<ACalyxPlayerState>(RawState.Get());
+		if (IsValid(Other) && !Other->IsActorBeingDestroyed() && Other->GuestId == OtherGuestId)
+		{
+			if (!Other->bInInvitedParty && CalyxSocial::NormalizePartyKey(Other->PartyLabel) == SelfKey)
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+TArray<FString> ACalyxPlayerState::GetPartyMemberGuestIds() const
+{
+	if (!IsInParty())
+	{
+		return {};
+	}
+
+	if (bInInvitedParty)
+	{
+		if (HasAuthority())
+		{
+			if (const UWorld* World = GetWorld())
+			{
+				if (const UCalyxPartySubsystem* PartySys = World->GetSubsystem<UCalyxPartySubsystem>())
+				{
+					return PartySys->GetPartyMembersForGuest(GuestId);
+				}
+			}
+		}
+		return PartyMemberGuestIds;
+	}
+
+	TArray<FString> Members;
+	const UWorld* World = GetWorld();
+	const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+	if (!GameState)
+	{
+		if (!GuestId.IsEmpty())
+		{
+			Members.Add(GuestId);
+		}
+		return Members;
+	}
+
+	TSet<FString> Seen;
+	for (const TObjectPtr<APlayerState>& RawState : GameState->PlayerArray)
+	{
+		const ACalyxPlayerState* PS = Cast<ACalyxPlayerState>(RawState.Get());
+		if (!IsValid(PS) || PS->IsActorBeingDestroyed() || PS->GuestId.IsEmpty())
+		{
+			continue;
+		}
+		if (IsInSameParty(PS) && !Seen.Contains(PS->GuestId))
+		{
+			Seen.Add(PS->GuestId);
+			Members.Add(PS->GuestId);
+		}
+	}
+	return Members;
+}
+
+TArray<ACalyxPlayerState*> ACalyxPlayerState::GetPartyMemberStates() const
+{
+	TArray<ACalyxPlayerState*> Members;
+	if (!IsInParty())
+	{
+		return Members;
+	}
+
+	const UWorld* World = GetWorld();
+	const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+	if (!GameState)
+	{
+		return Members;
+	}
+
+	TMap<FString, int32> IndexByGuestId;
+	for (const TObjectPtr<APlayerState>& RawState : GameState->PlayerArray)
+	{
+		ACalyxPlayerState* PS = Cast<ACalyxPlayerState>(RawState.Get());
+		if (!IsValid(PS) || PS->IsActorBeingDestroyed() || PS->GuestId.IsEmpty() || !IsInSameParty(PS))
+		{
+			continue;
+		}
+
+		const bool bNewAway = PS->bAway || PS->IsInactive();
+		if (const int32* ExistingIdx = IndexByGuestId.Find(PS->GuestId))
+		{
+			const ACalyxPlayerState* Existing = Members[*ExistingIdx];
+			const bool bExistingAway = Existing->bAway || Existing->IsInactive();
+			if ((bExistingAway && !bNewAway) || PS == this)
+			{
+				Members[*ExistingIdx] = PS;
+			}
+			continue;
+		}
+
+		IndexByGuestId.Add(PS->GuestId, Members.Add(PS));
+	}
+
+	Members.Sort([this](const ACalyxPlayerState& A, const ACalyxPlayerState& B)
+	{
+		const bool bAIsSelf = (&A == this) || (!GuestId.IsEmpty() && A.GuestId == GuestId);
+		const bool bBIsSelf = (&B == this) || (!GuestId.IsEmpty() && B.GuestId == GuestId);
+		if (bAIsSelf != bBIsSelf)
+		{
+			return bAIsSelf;
+		}
+		const bool bAAway = A.bAway || A.IsInactive();
+		const bool bBAway = B.bAway || B.IsInactive();
+		if (bAAway != bBAway)
+		{
+			return !bAAway;
+		}
+		const int32 NameCmp = A.GuestDisplayName.Compare(B.GuestDisplayName, ESearchCase::IgnoreCase);
+		if (NameCmp != 0)
+		{
+			return NameCmp < 0;
+		}
+		return A.GuestId.Compare(B.GuestId, ESearchCase::CaseSensitive) < 0;
+	});
+
+	return Members;
+}
+
+bool ACalyxPlayerState::HasPendingPartyInvite() const
+{
+	if (PendingInviteSenderGuestId.IsEmpty())
+	{
+		return false;
+	}
+	if (PendingInviteExpiresAtServerTime > 0.0 && GetServerSocialClockSeconds() >= PendingInviteExpiresAtServerTime)
+	{
+		return false;
+	}
+	return true;
+}
+
+FString ACalyxPlayerState::GetPendingInviteSenderGuestId() const
+{
+	return HasPendingPartyInvite() ? PendingInviteSenderGuestId : FString();
+}
+
+FString ACalyxPlayerState::GetPendingInviteSenderDisplayName() const
+{
+	return HasPendingPartyInvite() ? PendingInviteSenderDisplayName : FString();
+}
+
+double ACalyxPlayerState::GetPendingInviteRemainingSeconds() const
+{
+	if (!HasPendingPartyInvite() || PendingInviteExpiresAtServerTime <= 0.0)
+	{
+		return 0.0;
+	}
+	return FMath::Max(0.0, PendingInviteExpiresAtServerTime - GetServerSocialClockSeconds());
 }
 
 void ACalyxPlayerState::ServerEnsureDefaultGuestIdentity()
@@ -775,6 +1183,29 @@ void ACalyxPlayerState::GatherOtherGuestNames(const FString& ExcludeGuestId, TAr
 	}
 }
 
+bool ACalyxPlayerState::HasOtherLivePlayerStateWithGuestId(const FString& InGuestId) const
+{
+	if (InGuestId.IsEmpty())
+	{
+		return false;
+	}
+	const UWorld* World = GetWorld();
+	const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+	if (!GameState)
+	{
+		return false;
+	}
+	for (const TObjectPtr<APlayerState>& RawState : GameState->PlayerArray)
+	{
+		const ACalyxPlayerState* Other = Cast<ACalyxPlayerState>(RawState.Get());
+		if (IsValid(Other) && Other != this && !Other->IsActorBeingDestroyed() && Other->GuestId == InGuestId)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 bool ACalyxPlayerState::CanReceiveClientRpc() const
 {
 	const APlayerController* PC = GetPlayerController();
@@ -785,6 +1216,19 @@ double ACalyxPlayerState::GetSocialClockSeconds() const
 {
 	if (const UWorld* World = GetWorld())
 	{
+		return World->GetTimeSeconds();
+	}
+	return FPlatformTime::Seconds();
+}
+
+double ACalyxPlayerState::GetServerSocialClockSeconds() const
+{
+	if (const UWorld* World = GetWorld())
+	{
+		if (const AGameStateBase* GS = World->GetGameState())
+		{
+			return GS->GetServerWorldTimeSeconds();
+		}
 		return World->GetTimeSeconds();
 	}
 	return FPlatformTime::Seconds();
@@ -804,6 +1248,98 @@ void ACalyxPlayerState::PushLocalNotice(ECalyxSocialNoticeKind Kind, const FStri
 	Notice.Message = Clean;
 	Notice.ServerTimeSeconds = GetSocialClockSeconds();
 	ClientChatStore.PushNotice(Notice);
+}
+
+bool ACalyxPlayerState::TryConsumePartyActionRateLimit()
+{
+	const double Now = GetSocialClockSeconds();
+	if (!PartyActionRateLimiter.TryConsume(Now, CalyxParty::PartyActionRateMaxRequests, CalyxParty::PartyActionRateWindowSeconds))
+	{
+		ServerSendNotice(ECalyxSocialNoticeKind::RateLimited, TEXT("You are using party commands too quickly. Please wait a moment."));
+		return false;
+	}
+	return true;
+}
+
+void ACalyxPlayerState::ServerApplyPartyState(
+	bool bNewInInvitedParty,
+	uint32 NewServerInvitedPartyId,
+	const FString& NewInvitedPartyLabel,
+	const TArray<FString>& NewPartyMemberGuestIds,
+	const FString& NewPendingSenderGuestId,
+	const FString& NewPendingSenderDisplayName,
+	double NewPendingExpiresAtServerTime)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	bool bChanged = false;
+
+	if (bNewInInvitedParty)
+	{
+		const FString EffectiveLabel = NewInvitedPartyLabel.IsEmpty()
+			? FString(CalyxParty::DefaultInvitedPartyLabel)
+			: NewInvitedPartyLabel;
+
+		if (!bInInvitedParty)
+		{
+			bInInvitedParty = true;
+			bChanged = true;
+		}
+		ServerInvitedPartyId = NewServerInvitedPartyId;
+		if (!PartyLabel.Equals(EffectiveLabel, ESearchCase::CaseSensitive))
+		{
+			PartyLabel = EffectiveLabel;
+			bChanged = true;
+		}
+		if (PartyMemberGuestIds != NewPartyMemberGuestIds)
+		{
+			PartyMemberGuestIds = NewPartyMemberGuestIds;
+			bChanged = true;
+		}
+	}
+	else
+	{
+		// Only clear PartyLabel when transitioning OUT of an invited party; preserve manual open tags otherwise.
+		if (bInInvitedParty)
+		{
+			bInInvitedParty = false;
+			if (!PartyLabel.IsEmpty())
+			{
+				PartyLabel.Reset();
+			}
+			bChanged = true;
+		}
+		ServerInvitedPartyId = 0;
+		if (!PartyMemberGuestIds.IsEmpty())
+		{
+			PartyMemberGuestIds.Reset();
+			bChanged = true;
+		}
+	}
+
+	if (!PendingInviteSenderGuestId.Equals(NewPendingSenderGuestId, ESearchCase::CaseSensitive))
+	{
+		PendingInviteSenderGuestId = NewPendingSenderGuestId;
+		bChanged = true;
+	}
+	if (!PendingInviteSenderDisplayName.Equals(NewPendingSenderDisplayName, ESearchCase::CaseSensitive))
+	{
+		PendingInviteSenderDisplayName = NewPendingSenderDisplayName;
+		bChanged = true;
+	}
+	if (!FMath::IsNearlyEqual(PendingInviteExpiresAtServerTime, NewPendingExpiresAtServerTime, 1e-4))
+	{
+		PendingInviteExpiresAtServerTime = NewPendingExpiresAtServerTime;
+		bChanged = true;
+	}
+
+	if (bChanged)
+	{
+		ForceNetUpdate();
+	}
 }
 
 void ACalyxPlayerState::ServerRequestGuestProfile_Implementation(const FString& RequestedDisplayName, const FString& RequestedPartyLabel)
@@ -842,9 +1378,11 @@ void ACalyxPlayerState::ServerRequestGuestProfile_Implementation(const FString& 
 		ResolvedName = CalyxSocial::AllocateUniqueGuestName(DesiredBaseName, OtherNames);
 	}
 
+	const bool bNameChanged = !ResolvedName.Equals(GuestDisplayName, ESearchCase::CaseSensitive);
+	const bool bPartyChanged = !SanitizedParty.Equals(PartyLabel, ESearchCase::CaseSensitive);
+
 	// Idempotent no-op when resolved identity and party are already active.
-	if (ResolvedName.Equals(GuestDisplayName, ESearchCase::CaseSensitive)
-		&& SanitizedParty.Equals(PartyLabel, ESearchCase::CaseSensitive))
+	if (!bNameChanged && !bPartyChanged)
 	{
 		return;
 	}
@@ -856,10 +1394,173 @@ void ACalyxPlayerState::ServerRequestGuestProfile_Implementation(const FString& 
 		return;
 	}
 
-	GuestDisplayName = MoveTemp(ResolvedName);
-	PartyLabel = MoveTemp(SanitizedParty);
-	SetPlayerNameInternal(GuestDisplayName);
+	if (bNameChanged)
+	{
+		GuestDisplayName = MoveTemp(ResolvedName);
+		SetPlayerNameInternal(GuestDisplayName);
+	}
+
+	UCalyxPartySubsystem* PartySys = GetWorld() ? GetWorld()->GetSubsystem<UCalyxPartySubsystem>() : nullptr;
+
+	if (bPartyChanged)
+	{
+		// Changing or clearing PartyLabel while in an invited party leaves the invited party cleanly first.
+		// Typing an invited party's label while not in it always sets a separate manual open tag (never bypasses).
+		if (bInInvitedParty)
+		{
+			if (PartySys)
+			{
+				PartySys->ServerLeaveParty(*this, /*bSendNotInPartyNotice=*/false);
+			}
+			else
+			{
+				bInInvitedParty = false;
+				ServerInvitedPartyId = 0;
+				PartyMemberGuestIds.Reset();
+			}
+		}
+
+		PartyLabel = MoveTemp(SanitizedParty);
+	}
+
+	if (bNameChanged && PartySys)
+	{
+		PartySys->ServerHandleGuestRenamed(*this);
+	}
+
 	ForceNetUpdate();
+}
+
+void ACalyxPlayerState::ServerInvitePlayerByName_Implementation(const FString& ExactDisplayName)
+{
+	if (!HasAuthority() || bAway || IsInactive())
+	{
+		return;
+	}
+
+	ServerEnsureDefaultGuestIdentity();
+	if (!TryConsumePartyActionRateLimit())
+	{
+		return;
+	}
+
+	if (UCalyxPartySubsystem* PartySys = GetWorld() ? GetWorld()->GetSubsystem<UCalyxPartySubsystem>() : nullptr)
+	{
+		PartySys->ServerInviteByName(*this, ExactDisplayName);
+	}
+	else
+	{
+		ServerSendNotice(ECalyxSocialNoticeKind::ValidationError, TEXT("Party invitations are unavailable right now."));
+	}
+}
+
+void ACalyxPlayerState::ServerInvitePlayerByGuestId_Implementation(const FString& TargetGuestId)
+{
+	if (!HasAuthority() || bAway || IsInactive())
+	{
+		return;
+	}
+
+	ServerEnsureDefaultGuestIdentity();
+	if (!TryConsumePartyActionRateLimit())
+	{
+		return;
+	}
+
+	if (UCalyxPartySubsystem* PartySys = GetWorld() ? GetWorld()->GetSubsystem<UCalyxPartySubsystem>() : nullptr)
+	{
+		PartySys->ServerInviteByGuestId(*this, TargetGuestId);
+	}
+	else
+	{
+		ServerSendNotice(ECalyxSocialNoticeKind::ValidationError, TEXT("Party invitations are unavailable right now."));
+	}
+}
+
+void ACalyxPlayerState::ServerAcceptPartyInvite_Implementation()
+{
+	if (!HasAuthority() || bAway || IsInactive())
+	{
+		return;
+	}
+
+	ServerEnsureDefaultGuestIdentity();
+	if (!TryConsumePartyActionRateLimit())
+	{
+		return;
+	}
+
+	if (UCalyxPartySubsystem* PartySys = GetWorld() ? GetWorld()->GetSubsystem<UCalyxPartySubsystem>() : nullptr)
+	{
+		PartySys->ServerAcceptInvite(*this);
+	}
+	else
+	{
+		ServerSendNotice(ECalyxSocialNoticeKind::ValidationError, TEXT("You have no pending party invite."));
+	}
+}
+
+void ACalyxPlayerState::ServerDeclinePartyInvite_Implementation()
+{
+	if (!HasAuthority() || bAway || IsInactive())
+	{
+		return;
+	}
+
+	ServerEnsureDefaultGuestIdentity();
+	if (!TryConsumePartyActionRateLimit())
+	{
+		return;
+	}
+
+	if (UCalyxPartySubsystem* PartySys = GetWorld() ? GetWorld()->GetSubsystem<UCalyxPartySubsystem>() : nullptr)
+	{
+		PartySys->ServerDeclineInvite(*this);
+	}
+	else
+	{
+		ServerSendNotice(ECalyxSocialNoticeKind::ValidationError, TEXT("You have no pending party invite."));
+	}
+}
+
+void ACalyxPlayerState::ServerLeaveParty_Implementation()
+{
+	if (!HasAuthority() || bAway || IsInactive())
+	{
+		return;
+	}
+
+	ServerEnsureDefaultGuestIdentity();
+	if (!TryConsumePartyActionRateLimit())
+	{
+		return;
+	}
+
+	if (bInInvitedParty)
+	{
+		if (UCalyxPartySubsystem* PartySys = GetWorld() ? GetWorld()->GetSubsystem<UCalyxPartySubsystem>() : nullptr)
+		{
+			PartySys->ServerLeaveParty(*this, /*bSendNotInPartyNotice=*/true);
+			return;
+		}
+		bInInvitedParty = false;
+		ServerInvitedPartyId = 0;
+		PartyMemberGuestIds.Reset();
+		PartyLabel.Reset();
+		ForceNetUpdate();
+		ServerSendNotice(ECalyxSocialNoticeKind::Info, TEXT("You left the party."));
+		return;
+	}
+
+	if (!CalyxSocial::NormalizePartyKey(PartyLabel).IsEmpty())
+	{
+		PartyLabel.Reset();
+		ForceNetUpdate();
+		ServerSendNotice(ECalyxSocialNoticeKind::Info, TEXT("You left the party."));
+		return;
+	}
+
+	ServerSendNotice(ECalyxSocialNoticeKind::PartyRequired, TEXT("You are not in a party."));
 }
 
 void ACalyxPlayerState::ServerSendChatMessage_Implementation(ECalyxChatChannel Channel, const FString& RawText)
@@ -884,11 +1585,21 @@ void ACalyxPlayerState::ServerSendChatMessage_Implementation(ECalyxChatChannel C
 		return;
 	}
 
-	const FString SenderPartyKey = CalyxSocial::NormalizePartyKey(PartyLabel);
-	if (Channel == ECalyxChatChannel::Party && SenderPartyKey.IsEmpty())
+	const UWorld* World = GetWorld();
+	const UCalyxPartySubsystem* PartySys = World ? World->GetSubsystem<UCalyxPartySubsystem>() : nullptr;
+	const uint32 SenderInvitedPartyId = bInInvitedParty
+		? (PartySys ? PartySys->GetInvitedPartyIdForGuest(GuestId) : ServerInvitedPartyId)
+		: 0;
+	const FString SenderOpenPartyKey = bInInvitedParty ? FString() : CalyxSocial::NormalizePartyKey(PartyLabel);
+
+	if (Channel == ECalyxChatChannel::Party)
 	{
-		ServerSendNotice(ECalyxSocialNoticeKind::PartyRequired, TEXT("Join a party to use /party chat."));
-		return;
+		const bool bHasValidParty = bInInvitedParty ? (SenderInvitedPartyId != 0) : !SenderOpenPartyKey.IsEmpty();
+		if (!bHasValidParty)
+		{
+			ServerSendNotice(ECalyxSocialNoticeKind::PartyRequired, TEXT("Join a party to use /party chat."));
+			return;
+		}
 	}
 
 	const double Now = GetSocialClockSeconds();
@@ -906,7 +1617,6 @@ void ACalyxPlayerState::ServerSendChatMessage_Implementation(ECalyxChatChannel C
 	Message.Text = CleanText;
 	Message.ServerTimeSeconds = Now;
 
-	const UWorld* World = GetWorld();
 	const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
 	if (!GameState)
 	{
@@ -926,8 +1636,21 @@ void ACalyxPlayerState::ServerSendChatMessage_Implementation(ECalyxChatChannel C
 			continue;
 		}
 
-		const FString RecipientPartyKey = CalyxSocial::NormalizePartyKey(Target->PartyLabel);
-		if (CalyxSocial::ShouldDeliverChatMessage(Channel, SenderPartyKey, RecipientPartyKey, Target->bAway, Target->IsInactive()))
+		const uint32 RecipientInvitedPartyId = Target->bInInvitedParty
+			? (PartySys ? PartySys->GetInvitedPartyIdForGuest(Target->GuestId) : Target->ServerInvitedPartyId)
+			: 0;
+		const FString RecipientOpenPartyKey = Target->bInInvitedParty ? FString() : CalyxSocial::NormalizePartyKey(Target->PartyLabel);
+
+		if (CalyxSocial::ShouldDeliverChatMessage(
+			Channel,
+			bInInvitedParty,
+			SenderInvitedPartyId,
+			SenderOpenPartyKey,
+			Target->bInInvitedParty,
+			RecipientInvitedPartyId,
+			RecipientOpenPartyKey,
+			Target->bAway,
+			Target->IsInactive()))
 		{
 			Target->ClientReceiveChatMessage(Message);
 		}
@@ -1003,6 +1726,25 @@ FCalyxGuestSnapshot ACalyxPlayerState::ExportGuestSnapshot() const
 	Snapshot.DisplayName = GuestDisplayName;
 	Snapshot.PartyLabel = PartyLabel;
 	Snapshot.bAway = bAway;
+	Snapshot.bInInvitedParty = bInInvitedParty;
+	if (bInInvitedParty && HasAuthority())
+	{
+		if (const UWorld* World = GetWorld())
+		{
+			if (const UCalyxPartySubsystem* PartySys = World->GetSubsystem<UCalyxPartySubsystem>())
+			{
+				Snapshot.InvitedPartyId = PartySys->GetInvitedPartyIdForGuest(GuestId);
+			}
+			else
+			{
+				Snapshot.InvitedPartyId = ServerInvitedPartyId;
+			}
+		}
+		else
+		{
+			Snapshot.InvitedPartyId = ServerInvitedPartyId;
+		}
+	}
 	return Snapshot;
 }
 
@@ -1013,21 +1755,51 @@ bool ACalyxPlayerState::ServerRestoreGuestSnapshot(const FCalyxGuestSnapshot& Sn
 		return false;
 	}
 
-	FString SanitizedParty;
-	if (!CalyxSocial::ValidateOptionalPartyLabel(Snapshot.PartyLabel, SanitizedParty))
-	{
-		SanitizedParty.Reset();
-	}
-
 	const FString BaseName = CalyxSocial::SanitizeGuestName(Snapshot.DisplayName);
 	TArray<FString> OtherNames;
 	GatherOtherGuestNames(Snapshot.GuestId, OtherNames);
 
 	GuestId = Snapshot.GuestId;
 	GuestDisplayName = CalyxSocial::AllocateUniqueGuestName(BaseName.IsEmpty() ? FStringView(CalyxSocial::DefaultGuestBaseName) : FStringView(BaseName), OtherNames);
-	PartyLabel = MoveTemp(SanitizedParty);
 	bAway = bMarkOnline ? false : Snapshot.bAway;
 	SetPlayerNameInternal(GuestDisplayName);
+
+	if (UCalyxPartySubsystem* PartySys = GetWorld() ? GetWorld()->GetSubsystem<UCalyxPartySubsystem>() : nullptr)
+	{
+		FCalyxGuestSnapshot Resolved;
+		TArray<FString> ResolvedMembers;
+		FCalyxPendingInviteView ResolvedInvite;
+		PartySys->ServerSyncGuestAfterSnapshotRestore(*this, Snapshot, Resolved, ResolvedMembers, ResolvedInvite);
+
+		bInInvitedParty = Resolved.bInInvitedParty;
+		ServerInvitedPartyId = Resolved.bInInvitedParty ? Resolved.InvitedPartyId : 0;
+		PartyLabel = Resolved.PartyLabel;
+		PartyMemberGuestIds = MoveTemp(ResolvedMembers);
+		PendingInviteSenderGuestId = ResolvedInvite.SenderGuestId;
+		PendingInviteSenderDisplayName = ResolvedInvite.SenderDisplayName;
+		PendingInviteExpiresAtServerTime = ResolvedInvite.ExpiresAtServerTime;
+	}
+	else
+	{
+		FString SanitizedParty;
+		if (!CalyxSocial::ValidateOptionalPartyLabel(Snapshot.PartyLabel, SanitizedParty))
+		{
+			SanitizedParty.Reset();
+		}
+
+		bInInvitedParty = Snapshot.bInInvitedParty;
+		ServerInvitedPartyId = Snapshot.bInInvitedParty ? Snapshot.InvitedPartyId : 0;
+		if (bInInvitedParty && SanitizedParty.IsEmpty())
+		{
+			SanitizedParty = CalyxParty::DefaultInvitedPartyLabel;
+		}
+		PartyLabel = MoveTemp(SanitizedParty);
+		PartyMemberGuestIds.Reset();
+		PendingInviteSenderGuestId.Reset();
+		PendingInviteSenderDisplayName.Reset();
+		PendingInviteExpiresAtServerTime = 0.0;
+	}
+
 	ForceNetUpdate();
 	return true;
 }
@@ -1036,7 +1808,10 @@ bool ACalyxPlayerState::SubmitChatInput(const FString& RawInput, ECalyxChatChann
 {
 	OutActiveChannel = DefaultChannel;
 
-	const FCalyxParsedChatCommand Parsed = CalyxSocial::ParseChatCommand(RawInput, DefaultChannel, PartyLabel);
+	const FString EffectivePartyLabel = (bInInvitedParty && PartyLabel.IsEmpty())
+		? FString(CalyxParty::DefaultInvitedPartyLabel)
+		: PartyLabel;
+	const FCalyxParsedChatCommand Parsed = CalyxSocial::ParseChatCommand(RawInput, DefaultChannel, EffectivePartyLabel);
 	switch (Parsed.Kind)
 	{
 	case ECalyxChatParseKind::Empty:
@@ -1054,6 +1829,26 @@ bool ACalyxPlayerState::SubmitChatInput(const FString& RawInput, ECalyxChatChann
 		OutActiveChannel = Parsed.Channel;
 		ServerSendChatMessage(Parsed.Channel, Parsed.Text);
 		return true;
+
+	case ECalyxChatParseKind::Invite:
+		ServerInvitePlayerByName(Parsed.Text);
+		return true;
+
+	case ECalyxChatParseKind::AcceptInvite:
+		ServerAcceptPartyInvite();
+		return true;
+
+	case ECalyxChatParseKind::DeclineInvite:
+		ServerDeclinePartyInvite();
+		return true;
+
+	case ECalyxChatParseKind::LeaveParty:
+		if (OutActiveChannel == ECalyxChatChannel::Party)
+		{
+			OutActiveChannel = ECalyxChatChannel::Say;
+		}
+		ServerLeaveParty();
+		return true;
 	}
 
 	return false;
@@ -1069,7 +1864,6 @@ TArray<FCalyxRosterEntry> ACalyxPlayerState::GetRoster() const
 		return Entries;
 	}
 
-	const FString SelfPartyKey = CalyxSocial::NormalizePartyKey(PartyLabel);
 	TMap<FString, int32> IndexByGuestId;
 	Entries.Reserve(GameState->PlayerArray.Num());
 
@@ -1088,8 +1882,8 @@ TArray<FCalyxRosterEntry> ACalyxPlayerState::GetRoster() const
 		Entry.bAway = PS->bAway || PS->IsInactive();
 		Entry.bIsSelf = (PS == this) || (!GuestId.IsEmpty() && PS->GuestId == GuestId);
 		Entry.bIsMuted = !Entry.bIsSelf && ClientChatStore.IsMuted(Entry.GuestId, GuestId);
-		const FString EntryPartyKey = CalyxSocial::NormalizePartyKey(Entry.PartyLabel);
-		Entry.bSameParty = !SelfPartyKey.IsEmpty() && SelfPartyKey == EntryPartyKey;
+		Entry.bSameParty = IsInSameParty(PS);
+		Entry.bInInvitedParty = PS->bInInvitedParty;
 
 		// Deduplicate by GuestId if an old away PlayerState briefly overlaps a rejoining one.
 		if (const int32* ExistingIdx = IndexByGuestId.Find(Entry.GuestId))

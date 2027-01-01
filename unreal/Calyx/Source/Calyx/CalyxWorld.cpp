@@ -18,6 +18,7 @@
 #include "ScrapHound.h"
 #include "ReachMachine.h"
 #include "ReachMachineCheck.h"
+#include "CalyxPartyCheck.h"
 #include "HuntPlayerComponent.h"
 #include "AssetCompilingManager.h"
 #include "UnrealClient.h"
@@ -422,6 +423,11 @@ void ACalyxController::PreProcessInput(const float Dt, const bool bPaused)
 {
 	Super::PreProcessInput(Dt, bPaused);
 	if (!IsLocalController() || bPaused) return;
+	if (CalyxPartyCheck::IsClientEnabled())
+	{
+		CalyxPartyCheck::TickClient(*this, Dt);
+		return;
+	}
 	if (ReachMachineCheck::IsClientEnabled())
 	{
 		ReachMachineCheck::TickClient(*this, Dt);
@@ -519,7 +525,7 @@ void ACalyxController::PostProcessInput(const float Dt, const bool bPaused)
 #if WITH_EDITOR
 	// A scripted client supplied its input in PreProcessInput. A physical mouse
 	// button release from an empty viewport would undo its bow zoom here.
-	if (ReachMachineCheck::IsClientEnabled()) return;
+	if (ReachMachineCheck::IsClientEnabled() || CalyxPartyCheck::IsClientEnabled()) return;
 	if (C && StrideCheck)
 	{
 		StrideCheck->Step(*this, *C, Dt);

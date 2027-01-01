@@ -10,7 +10,7 @@ For a solo game on this PC, open [Play Standalone](../Play-Standalone.cmd). The 
 - **Hunt the Scrap-Hound.** Break its jaw to shorten its reach and stop its second swipe. Help defeat it, approach the wreck and press **F** to claim your own mantle. Press **F** again away from the wreck to remove or wear it.
 - **Listen for the Fanear.** Head right from spawn past the training court. Tear off a fan to silence its focused pulse. Keep room for its lunge.
 - **Follow the Sowers.** Look for a pair grazing behind the starting trail, toward the workshop side. Shoot the plow to interrupt a charge. As the machine backs away, aim a Fire Arrow at the exposed fuel canister. Step away from the blast. Press **F** by the wreck for your share of salvage.
-- **Meet a friend.** Press **P** to change your name, set a shared party label or mute a guest. Press **Enter** to open chat. Use `/say` for the world and `/party` for matching labels. Anyone who knows the label can join. Guest progress lives in this running world.
+- **Meet a friend.** Press **P** to pick a display name, invite a player from the roster or mute a guest. Press **Enter** for chat. Try `/invite Maren Vale` using a friend's full name, then `/accept`, `/decline` or `/leave`. Use `/say` for the world and `/party` for the group. An invited party has a private channel. An open tag groups anyone who types the same tag.
 
 ## Controls
 
@@ -64,6 +64,7 @@ Run these from `game/unreal` in the Python environment used during setup. The la
 | `python.exe scripts/check_route.py --connected` | Walk a networked route through both loom choices and all three beacons |
 | `python.exe scripts/check_rules.py` | Run Unreal's Calyx automation cases with no rendered window |
 | `python.exe scripts/check_guests.py` | Three guests, party chat, mute and a short absence with a return to the same world |
+| `python.exe scripts/check_party.py` | Private invitations, acceptance, decline, channel isolation, reconnect and a founder leaving |
 | `python.exe scripts/check_combat.py --render` | Two players against the shared automaton. Omit `--render` for a headless check |
 | `python.exe scripts/check_stride.py` | Rapid lateral reversals, foot movement and frame times |
 | `python.exe scripts/check_return.py` | A guest reconnects mid-hunt, keeps their outfit and gets one reward |
