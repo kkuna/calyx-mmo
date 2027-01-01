@@ -368,9 +368,19 @@ namespace
 			Select(TEXT("combat.attack-time"));
 			Press(EKeys::Right);
 			Expect(TEXT("attacks take a little longer"), []() { return FMath::IsNearlyEqual(CalyxPacing::Get().AttackTimeScale, CalyxPacing::Defaults().AttackTimeScale + .05f, .001f); });
+			Select(TEXT("combat.gap-dealt"));
+			Press(EKeys::Right);
+			Expect(TEXT("a machine two levels up takes a little more"), []() { return FMath::IsNearlyEqual(CalyxMachines::GapFor(5, 3).PlayerDamage, CalyxMachines::FileGapRule().Dealt + .05f, .001f); });
+			Select(TEXT("combat.gap-taken"));
+			Press(EKeys::Right);
+			Expect(TEXT("and hits a little harder"), []() { return FMath::IsNearlyEqual(CalyxMachines::GapFor(5, 3).MachineDamage, CalyxMachines::FileGapRule().Taken + .05f, .001f); });
+			Select(TEXT("combat.gap-on"));
+			Press(EKeys::Enter);
+			Expect(TEXT("the level gap does not count"), []() { return CalyxMachines::GapFor(7, 3).Gap == 0; });
 			Do([this]() { return Debug()->MarkText().Contains(TEXT("Combat numbers")) || Fail(TEXT("the mark does not name the combat numbers")); });
 			Says(TEXT("combat.file-numbers"), TEXT("the file's again"));
 			Expect(TEXT("the pace is the file's again"), []() { return CalyxPacing::Get() == CalyxPacing::Defaults(); });
+			Expect(TEXT("and so is the level gap"), []() { return CalyxMachines::GapRule() == CalyxMachines::FileGapRule(); });
 			Says(TEXT("town.reset-job"), TEXT("starts again"));
 			Do([this]()
 			{

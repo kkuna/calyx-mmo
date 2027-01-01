@@ -57,6 +57,8 @@ its health and damage at the species' own level (Hound 2, Fanear 3, Sower 1), an
   Healing, shields and training are not touched.
 - A player without a saved Seeker has no level, and then the gap is always 0. The Bellow-Bull has no level of this kind yet either.
 - At +4, moves still stagger, tether and mark as before. Only build-up and part breaks stop.
+- A server can change the +2 row, or switch the whole rule off, while people play: `CalyxMachines::ServerOverrideGap`. The [debug menu](debug-menu.md)
+  does it from its Combat tab. Every client follows, nothing is saved, and it ends with the server.
 - A machine above you shows its plate from 26 m instead of 10 to 14, so you can read the colour before it notices you.
 
 If the gear numbers change, `Calyx.Population.LevelGrowth` compares both growths and fails beyond 15%.

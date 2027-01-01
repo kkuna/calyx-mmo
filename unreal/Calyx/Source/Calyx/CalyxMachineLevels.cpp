@@ -1,7 +1,11 @@
 #include "CalyxMachineLevels.h"
+#include "Calyx.h"
 #include "CalyxCharacter.h"
 #include "CalyxGear.h"
 #include "CalyxProfileComponent.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "HuntPlayerComponent.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "ReachMachine.h"
@@ -26,6 +30,33 @@ int32 CheckLevel(int32 Seat)
 	return Levels.IsValidIndex(Seat) ? Levels[Seat] : 0;
 }
 #endif
+
+// The row of the gap table that an override stands in for.
+constexpr int32 ChangedGap = 2;
+
+// Unset means the file's table.
+TOptional<FCalGapRule> GGapRule;
+FCalLevelGap GGapRow;
+TWeakObjectPtr<const UWorld> GGapWorld;
+
+void ForgetGap()
+{
+	GGapRule.Reset();
+	GGapWorld.Reset();
+}
+
+/** An override must not outlive the map it was set on. */
+void WatchGapWorld()
+{
+	static bool bWatching = false;
+	if (bWatching) return;
+	bWatching = true;
+	FWorldDelegates::OnWorldCleanup.AddLambda([](UWorld* World, bool, bool)
+	{
+		if (!GGapRule.IsSet() || (GGapWorld.IsValid() && GGapWorld.Get() != World)) return;
+		if (World && World->IsGameWorld()) ForgetGap();
+	});
+}
 
 void Scale(int32& Damage, float By)
 {
@@ -85,7 +116,64 @@ const FCalLevelGap& GapFor(int32 MachineLevel, int32 SeekerLevel)
 {
 	const TConstArrayView<FCalLevelGap> Rows = LevelGaps();
 	if (MachineLevel <= 0 || SeekerLevel <= 0) return Rows[0];
-	return Rows[FMath::Clamp(MachineLevel - SeekerLevel, 0, Rows.Num() - 1)];
+	const int32 Gap = FMath::Clamp(MachineLevel - SeekerLevel, 0, Rows.Num() - 1);
+	if (GGapRule.IsSet())
+	{
+		if (!GGapRule->bOn) return Rows[0];
+		if (Gap == ChangedGap) return GGapRow;
+	}
+	return Rows[Gap];
+}
+
+FCalGapRule FileGapRule()
+{
+	const FCalLevelGap& Row = LevelGaps()[ChangedGap];
+	FCalGapRule Rule;
+	Rule.Dealt = Row.PlayerDamage;
+	Rule.Taken = Row.MachineDamage;
+	return Rule;
+}
+
+FCalGapRule GapRule()
+{
+	return GGapRule.IsSet() ? GGapRule.GetValue() : FileGapRule();
+}
+
+void SetLocalGap(const FCalGapRule& Rule)
+{
+	const FCalGapRule File = FileGapRule();
+	FCalGapRule Next = Rule;
+	Next.Dealt = FMath::IsFinite(Rule.Dealt) ? FMath::Clamp(Rule.Dealt, 0.f, 1.f) : File.Dealt;
+	Next.Taken = FMath::IsFinite(Rule.Taken) ? FMath::Clamp(Rule.Taken, 1.f, 10.f) : File.Taken;
+	if (Next == File) return ForgetGap();
+	WatchGapWorld();
+	GGapRow = LevelGaps()[ChangedGap];
+	GGapRow.PlayerDamage = GGapRow.Status = Next.Dealt;
+	GGapRow.MachineDamage = Next.Taken;
+	GGapRule = Next;
+}
+
+bool ServerOverrideGap(UWorld& World, const FCalGapRule& Rule)
+{
+	check(IsInGameThread());
+	if (World.GetNetMode() == NM_Client) return false;
+	SetLocalGap(Rule);
+	const FCalGapRule Now = GapRule();
+	if (GGapRule.IsSet()) GGapWorld = &World;
+	for (TActorIterator<ACalyxCharacter> It(&World); It; ++It)
+	{
+		if (!It->Hunt || It->Hunt->GapRule == Now) continue;
+		It->Hunt->GapRule = Now;
+		It->ForceNetUpdate();
+	}
+	UE_LOG(LogCalyx, Display, TEXT("Level gap %s: %s, two levels up x%.2f dealt and x%.2f taken"),
+		GGapRule.IsSet() ? TEXT("overridden") : TEXT("back to the machine file"), Now.bOn ? TEXT("on") : TEXT("off"), Now.Dealt, Now.Taken);
+	return true;
+}
+
+bool ServerClearGap(UWorld& World)
+{
+	return ServerOverrideGap(World, FileGapRule());
 }
 
 int32 ScaleByGap(int32 Damage, float By)

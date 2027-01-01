@@ -4,6 +4,7 @@
 #include "Components/ActorComponent.h"
 #include "Engine/NetSerialization.h"
 #include "TimerManager.h"
+#include "CalyxMachineLevels.h"
 #include "CalyxPassage.h"
 #include "CalyxRescue.h"
 #include "HuntPlayerComponent.generated.h"
@@ -221,6 +222,10 @@ public:
 	UPROPERTY(Replicated)
 	FCalPassageState Passage;
 
+	/** The server's level-gap rule, for the plate and the word "Glancing". Sent once, and again only when CalyxMachines::ServerOverrideGap changes it. */
+	UPROPERTY(ReplicatedUsing = OnRep_GapRule)
+	FCalGapRule GapRule;
+
 	// ---- UI hit feedback (populated via reliable multicast; zero per-tick traffic) ----
 	int32 LastDamage = 0;
 	float LastHitTime = -100.f;
@@ -243,6 +248,9 @@ private:
 
 	UFUNCTION()
 	void OnRep_Rescue();
+
+	UFUNCTION()
+	void OnRep_GapRule();
 
 	UFUNCTION(NetMulticast, Reliable)
 	void MulticastDamaged(int32 AppliedDamage, FVector_NetQuantizeNormal DirToSource);

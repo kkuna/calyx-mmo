@@ -3,11 +3,13 @@
 #include "CalyxMachineGroup.h"
 #include "CalyxMachineLevels.h"
 #include "CalyxPlacementData.h"
+#include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/Crc.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include <limits>
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -194,6 +196,43 @@ bool FCalyxLevelGapTest::RunTest(const FString&)
 		const FCalElementResult Fuel = None.Apply(ECalAction::Fire, 1.0 + I * 0.1, false, true, false, 1.f, 0.f);
 		TestFalse(TEXT("No status at all at the last step"), Cell.bAppliedBuildup || Cell.bShockTriggered || Cell.bShockCellInstant || Fuel.bFireTriggered || Fuel.bFuseLit);
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCalyxGapOverrideTest, "Calyx.Population.GapCanBeChangedWhilePlaying", TestFlags)
+bool FCalyxGapOverrideTest::RunTest(const FString&)
+{
+	using namespace CalyxMachines;
+	const FCalGapRule File = FileGapRule();
+	if (!TestTrue(TEXT("The file's rule is in force"), GapRule() == File)) return false;
+	TestTrue(TEXT("What a client assumes before it hears from the server is the file's rule"), FCalGapRule() == File);
+	UWorld* World = UWorld::CreateWorld(EWorldType::Game, false, NAME_None, nullptr, false);
+	ON_SCOPE_EXIT { SetLocalGap(FileGapRule()); };
+	if (!TestNotNull(TEXT("A world"), World)) return false;
+
+	FCalGapRule Rule = File;
+	Rule.Dealt = .8f;
+	Rule.Taken = 2.f;
+	TestTrue(TEXT("The server takes it"), ServerOverrideGap(*World, Rule));
+	TestTrue(TEXT("Your blows, build-up and its blows follow"), GapFor(5, 3).PlayerDamage == .8f && GapFor(5, 3).Status == .8f && GapFor(5, 3).MachineDamage == 2.f);
+	TestTrue(TEXT("It is still two levels up, and its parts still break"), GapFor(5, 3).Gap == 2 && GapFor(5, 3).bBreaksParts);
+	for (const int32 Other : { 0, 1, 3, 4 }) TestTrue(TEXT("Every other gap keeps the file's row"), &GapFor(3 + Other, 3) == &LevelGaps()[Other]);
+
+	Rule.bOn = false;
+	ServerOverrideGap(*World, Rule);
+	for (int32 Gap = 0; Gap < 6; ++Gap) TestEqual(TEXT("Switched off, every machine is of your own level"), GapFor(3 + Gap, 3).Gap, 0);
+
+	TestTrue(TEXT("Back to the file"), ServerClearGap(*World) && GapRule() == File && &GapFor(5, 3) == &LevelGaps()[2]);
+
+	Rule.bOn = true;
+	Rule.Dealt = std::numeric_limits<float>::quiet_NaN();
+	Rule.Taken = -4.f;
+	ServerOverrideGap(*World, Rule);
+	TestTrue(TEXT("A number that is none is the file's, and one out of range is brought in"), GapRule().Dealt == File.Dealt && GapRule().Taken == 1.f);
+
+	World->CleanupWorld();
+	TestTrue(TEXT("Nothing outlives the map"), GapRule() == File);
+	World->DestroyWorld(false);
 	return true;
 }
 

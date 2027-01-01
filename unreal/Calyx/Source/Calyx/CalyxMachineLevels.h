@@ -1,9 +1,28 @@
 #pragma once
 
+#include "CoreMinimal.h"
 #include "CalyxMachineData.h"
+#include "CalyxMachineLevels.generated.h"
 
 class AActor;
 class ACalyxCharacter;
+class UWorld;
+
+/** What a server may change about the level gap while playing. The file's numbers are in Config/Machines.json. */
+USTRUCT()
+struct FCalGapRule
+{
+	GENERATED_BODY()
+
+	/** Off: every machine fights as if it were of your own level. */
+	UPROPERTY() bool bOn = true;
+	/** A machine two levels up: what is left of your damage and build-up, and what its damage is multiplied by. */
+	UPROPERTY() float Dealt = .55f;
+	UPROPERTY() float Taken = 1.45f;
+
+	bool operator==(const FCalGapRule& Other) const { return bOn == Other.bOn && Dealt == Other.Dealt && Taken == Other.Taken; }
+	bool operator!=(const FCalGapRule& Other) const { return !(*this == Other); }
+};
 
 /**
  * Levels in two layers.
@@ -23,6 +42,17 @@ namespace CalyxMachines
 
 	/** The one rule for a level gap. A level of 0 on either side means nobody knows it, and changes nothing. */
 	const FCalLevelGap& GapFor(int32 MachineLevel, int32 SeekerLevel);
+
+	/** The file's gap rule, and the one in force here. GapFor already follows it. */
+	FCalGapRule FileGapRule();
+	FCalGapRule GapRule();
+
+	/** Server only: false and no change on a client. Every player's client follows. It lasts until cleared or the map closes, and is never saved. */
+	bool ServerOverrideGap(UWorld& World, const FCalGapRule& Rule);
+	bool ServerClearGap(UWorld& World);
+
+	/** For a client following its server, and for tests. Gameplay code uses ServerOverrideGap. */
+	void SetLocalGap(const FCalGapRule& Rule);
 
 	/** Unchanged at 1, and never rounded away to nothing. */
 	int32 ScaleByGap(int32 Damage, float Scale);

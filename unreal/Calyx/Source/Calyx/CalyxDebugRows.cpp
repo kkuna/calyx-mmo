@@ -198,15 +198,31 @@ void Pace(FCalyxDebugRegistry& Menu, const TCHAR* Section, const TCHAR* Id, cons
 		});
 }
 
+/** One number of the level-gap table, for a machine two levels up. */
+void GapNumber(FCalyxDebugRegistry& Menu, const TCHAR* Section, const TCHAR* Id, const TCHAR* Label, float FCalGapRule::* Member, float Min, float Max, const TCHAR* Note)
+{
+	const FString Name = Label;
+	Menu.Add(ECalDebugTab::Combat, Section, Id, Label, EKind::Number).Range(Min, Max, .05f, CalyxMachines::FileGapRule().*Member, TEXT("x")).Help(Note)
+		.Reads([Member](const UCalyxDebugComponent&) { return CalyxMachines::GapRule().*Member; })
+		.Does([Member, Name](const FCalDebugCall& Call)
+		{
+			FCalGapRule Rule = CalyxMachines::GapRule();
+			Rule.*Member = Call.Value;
+			if (!CalyxMachines::ServerOverrideGap(*Call.Player.GetWorld(), Rule)) return Call.Fail(TEXT("The server did not take that number."));
+			Call.Ok(FString::Printf(TEXT("%s is now %.2fx, %.2f in the file"), *Name, CalyxMachines::GapRule().*Member, CalyxMachines::FileGapRule().*Member));
+		});
+}
+
 void CombatRows(FCalyxDebugRegistry& Menu)
 {
 	constexpr ETab Tab = ETab::Combat;
 	Menu.Add(Tab, TEXT("Files"), TEXT("combat.file-numbers"), TEXT("Back to the file's numbers")).Says(TEXT("Restore")).Marks(TEXT("Combat numbers"))
 		.Help(TEXT("Undoes everything below. Nothing here is written to a file: note down what you like."))
-		.Reads([](const UCalyxDebugComponent&) { return CalyxPacing::Get() != CalyxPacing::Defaults() ? 1.f : 0.f; })
+		.Reads([](const UCalyxDebugComponent&) { return CalyxPacing::Get() != CalyxPacing::Defaults() || CalyxMachines::GapRule() != CalyxMachines::FileGapRule() ? 1.f : 0.f; })
 		.Does([](const FCalDebugCall& Call)
 		{
-			if (CalyxPacing::ServerClearOverride(*Call.Player.GetWorld())) Call.Ok(TEXT("The numbers are the file's again"));
+			UWorld& World = *Call.Player.GetWorld();
+			if (CalyxPacing::ServerClearOverride(World) && CalyxMachines::ServerClearGap(World)) Call.Ok(TEXT("The numbers are the file's again"));
 			else Call.Fail(TEXT("The server did not put them back."));
 		});
 
@@ -225,10 +241,19 @@ void CombatRows(FCalyxDebugRegistry& Menu)
 	Pace(Menu, Feet, TEXT("combat.move-charge"), TEXT("While charging"), &FCalPacing::ChargingMoveShare, 0, 1, .05f, TEXT("x"), TEXT("A maul smash or a Pulse lob."));
 	Pace(Menu, Feet, TEXT("combat.move-beam"), TEXT("While healing"), &FCalPacing::HealBeamMoveShare, 0, 1, .05f, TEXT("x"), TEXT("The Mender's beam."));
 
-	// PLACEHOLDERS. They need what CalyxPacing has: one value on the server that stands in for the levelGap table of Config/Machines.json.
-	const TCHAR* Gap = TEXT("Waiting for the level-gap table in CalyxMachineData to take a server-side override.");
-	Menu.Add(Tab, TEXT("Level gap"), TEXT("combat.gap-dealt"), TEXT("Your damage, machine 2 levels up"), EKind::Number).Range(0, 1, .05f, .55f, TEXT("x")).NotYet(Gap);
-	Menu.Add(Tab, TEXT("Level gap"), TEXT("combat.gap-taken"), TEXT("Its damage, 2 levels up"), EKind::Number).Range(1, 4, .05f, 1.45f, TEXT("x")).NotYet(Gap);
+	const TCHAR* Gap = TEXT("Level gap");
+	Menu.Add(Tab, Gap, TEXT("combat.gap-on"), TEXT("Level gap counts"), EKind::Toggle).Range(0, 1, 1, 1)
+		.Help(TEXT("Off, every machine fights as if it were of your own level, whatever its plate says."))
+		.Reads([](const UCalyxDebugComponent&) { return CalyxMachines::GapRule().bOn ? 1.f : 0.f; })
+		.Does([](const FCalDebugCall& Call)
+		{
+			FCalGapRule Rule = CalyxMachines::GapRule();
+			Rule.bOn = Call.Value != 0.f;
+			if (!CalyxMachines::ServerOverrideGap(*Call.Player.GetWorld(), Rule)) return Call.Fail(TEXT("The server did not take that."));
+			Call.Ok(Rule.bOn ? TEXT("The level gap counts") : TEXT("The level gap does not count"));
+		});
+	GapNumber(Menu, Gap, TEXT("combat.gap-dealt"), TEXT("Your damage, machine 2 levels up"), &FCalGapRule::Dealt, 0, 1, TEXT("Also what you do to its parts, and frost, shock and fire. The other levels keep the file's numbers."));
+	GapNumber(Menu, Gap, TEXT("combat.gap-taken"), TEXT("Its damage, 2 levels up"), &FCalGapRule::Taken, 1, 4, TEXT("What you take from it. The other levels keep the file's numbers."));
 }
 
 void TownRows(FCalyxDebugRegistry& Menu)

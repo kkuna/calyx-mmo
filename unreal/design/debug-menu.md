@@ -68,7 +68,7 @@ Menu.Add(ETab::World, TEXT("Getting about"), TEXT("world.gravity"), TEXT("Gravit
 - **Answer exactly once,** with `Call.Ok` or `Call.Fail`. A handler may keep a copy of the call and answer when a save returns.
 - **The id** is `tab.name` in lower case. `audit_log` keeps only `debug_menu.` and the name, so the name must not be used on another tab either, and the two together have to fit in 32 characters. A test checks that.
 - **A row that cannot work yet** gets `.NotYet(TEXT("what it is waiting for"))`. It is drawn greyed out with that text, and the server refuses it.
-- **A combat number** that is part of `FCalPacing` is one `Pace(...)` line.
+- **A combat number** that is part of `FCalPacing` is one `Pace(...)` line. The level gap has its own three rows, which change `FCalGapRule` through `CalyxMachines::ServerOverrideGap`. "Back to the file's numbers" resets both.
 - **A place** is one line in [CalyxDebugPlaces.cpp](../Calyx/Source/Calyx/CalyxDebugPlaces.cpp). Its coordinates come from `PLACES` in `scripts/world_plan_map.py`, and the check fails if the two differ. The player arrives at the nearest open point of a road, since the spot itself may be a building or a lake.
 
 The registry is built in the same order on the server and the client, and values travel by position. Client and server therefore have to be the same build, which they already do.

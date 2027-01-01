@@ -49,11 +49,13 @@ void UHuntPlayerComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>&
 	DOREPLIFETIME(UHuntPlayerComponent, bInvulnerable);
 	DOREPLIFETIME(UHuntPlayerComponent, Rescue);
 	DOREPLIFETIME_CONDITION(UHuntPlayerComponent, Passage, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(UHuntPlayerComponent, GapRule, COND_OwnerOnly);
 }
 
 void UHuntPlayerComponent::BeginPlay()
 {
 	Super::BeginPlay();
+	if (HasOwnerAuthority()) GapRule = CalyxMachines::GapRule();
 
 	if (const AActor* Owner = GetOwner())
 	{
@@ -422,6 +424,12 @@ bool UHuntPlayerComponent::CanSalvage(const ABellowBull* Wreck) const
 	}
 	const ACalyxCharacter* Player = Cast<ACalyxCharacter>(GetOwner());
 	return Player != nullptr && Wreck->HasClaimLineOfSight(Player);
+}
+
+void UHuntPlayerComponent::OnRep_GapRule()
+{
+	const APawn* Seeker = Cast<APawn>(GetOwner());
+	if (!HasOwnerAuthority() && Seeker && Seeker->IsLocallyControlled()) CalyxMachines::SetLocalGap(GapRule);
 }
 
 void UHuntPlayerComponent::OnRep_Salvage(int32 Previous)
