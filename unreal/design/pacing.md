@@ -38,7 +38,7 @@ It returns false on a client. Values are brought into a safe range, every player
 - **A kept press** starts the next attack. A skill pressed during a basic attack is kept until the blow has landed, however early it came, and then cuts the recovery.
 - **A dodge** gets out of a basic attack at any time. Before the blow lands, the attack does nothing and the next one may start at once. After it, the weapon still takes its full time. A skill can only be dodged out of once it has hit. A dodge pressed during a skill's wind-up is kept for 0.3 s.
 - **Blocking** drops a thrust at once and waits for a skill to land.
-- **A heavy hit** is judged on the damage in `Machines.json`. A higher level or a level gap makes a bite hurt more, and it is still a bite: today only the charge of a Sower and of the Bellow-Bull, and the bull's smash, break a draw.
+- **A heavy hit** is judged on the damage in `Machines.json`. A higher level or a level gap makes a bite hurt more, and it is still a bite: today the charge of a Sower and of the Bellow-Bull, the bull's smash and the Focused Pulse of a Fanear break a draw.
 - **The shared second** is `SharedEndTime` beside the cooldowns. Cooldown gear does not touch it.
 
 ## The bow
@@ -63,7 +63,7 @@ python unreal/scripts/weapon_report.py
 
 `CalyxWeaponReport` plays the combat rules for two minutes against a target that stands still and adds up the damage. `Calyx.Weapons.DamageReport` holds each weapon to its share of the Shock-Maul within three points, and to skills adding between a quarter and two fifths.
 
-The last column counts the time a machine is open to half as much damage again after Arc Slam, Rending Cleave, Frost Arrow, Tearblast and Cryo Nova. Use it when setting machine health.
+The last column counts the time a machine is open to three tenths more damage after Arc Slam, Rending Cleave, Frost Arrow, Tearblast and Cryo Nova. Use it when setting machine health.
 
 ## What you see and hear
 

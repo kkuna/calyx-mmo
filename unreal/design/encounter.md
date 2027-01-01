@@ -22,8 +22,8 @@ How the fight works for guests and saved Seekers. The tuning numbers live in [Ma
 | `Patrol` | Continuous | Cycles 4 scavenge waypoints around `HomeLocation` at `165 cm/s` with `1.85 s` scavenge pauses. Waypoints stay east/north/south of `(300, 0)` so initial player spawns remain outside `DetectRadius` (`640 cm`). | Proximity (`<= 640 cm`) or first `ServerHit` → `Chase`. |
 | `Chase` | Continuous | Picks primary target by accumulated threat + proximity hysteresis; turns at `240 °/s`, chases at `435 cm/s` (vs player `550 cm/s` jog), maintains `140 cm` standoff inside `1400 cm` arena. | Within engage range (`250 cm` intact / `195 cm` broken) and facing within `38°` → `Windup`. No valid target in `1550 cm` leash for `5.5 s` → `Patrol` (heals after `3.0 s` out of combat). |
 | `Windup` | `0.85 s` | Readable jaw-ratchet telegraph (`Windup01()` ramps `0 -> 1`). Softly tracks target (`135 °/s`) for the first `58%` (`~0.49 s`), then locks heading so side-steps evade cleanly. | `t >= 0.85 s` → `Swipe1`. |
-| `Swipe1` | `0.38 s` | Short forward lunge (`300 cm/s` intact, `175 cm/s` broken) for `0.20 s`. Frontal cleave at `t = 0.14 s`: `290 cm` reach / `62°` half-angle / `18 dmg` when intact; `220 cm` reach / `52°` half-angle / `14 dmg` when jaw is broken. | `t >= 0.38 s` → `Swipe2` if jaw intact, else directly to `Cooldown`. |
-| `Swipe2` | `0.42 s` | Intact jaw only. Slight re-aim (`110 °/s`) for `0.12 s`, lunge, wider follow-up cleave at `t = 0.18 s`: `305 cm` reach / `68°` half-angle / `22 dmg`. | `t >= 0.42 s` → `Cooldown`. |
+| `Swipe1` | `0.38 s` | Short forward lunge (`300 cm/s` intact, `175 cm/s` broken) for `0.20 s`. Frontal cleave at `t = 0.14 s`: `290 cm` reach / `62°` half-angle / `14 dmg` when intact; `220 cm` reach / `52°` half-angle / `11 dmg` when jaw is broken. | `t >= 0.38 s` → `Swipe2` if jaw intact, else directly to `Cooldown`. |
+| `Swipe2` | `0.64 s` | Intact jaw only. Holds the jaws cocked open as a tell, re-aims slowly (`110 °/s`) for `0.20 s`, then snaps and lunges: wider follow-up cleave at `t = 0.40 s`, `0.64 s` after the first bite: `305 cm` reach / `68°` half-angle / `17 dmg`. | `t >= 0.64 s` → `Cooldown`. |
 | `Cooldown` | `1.25 s` (double) / `1.05 s` (single) | Stationary recovery window; slowly faces target (`95 °/s`). Clear punish window for melee and bow aim. | Timer expires → `Chase`. |
 | `Stagger` | `3.20 s` | Immediately interrupts any active phase (including `Windup`, `Swipe1`, `Swipe2`) the moment `JawHp` reaches `0`. Immobilized and unable to attack. | `t >= 3.20 s` → `Chase`. |
 | `Dead` | `25.0 s` | Collapses; collision disabled so participants can walk in and claim loot (`LootClaimRadius = 420 cm`). | `t >= 25.0 s` → `ServerResetEncounter()` (restores scaled HP/JawHP, clears participants/claims/threat, teleports to home, returns to `Patrol`). |
@@ -35,16 +35,16 @@ How the fight works for guests and saved Seekers. The tuning numbers live in [Ma
 - **Player damage** comes from [Weapons.json](../Calyx/Config/Weapons.json), gear and mastery.
 - **Jaw Spring weakpoint**:
   - While `JawHp > 0`, hits with `bJaw == true` deal `1.75×` damage to both `Hp` and `JawHp` (`bLastWeak = true`).
-  - Reaching `JawHp == 0` breaks the jaw spring: emits `break` telemetry, triggers `3.20 s` `Stagger` (unless the same hit kills the hound), shortens `Swipe1` reach (`290 -> 220 cm`), reduces `Swipe1` damage (`18 -> 14`), and permanently disables `Swipe2` for the rest of the encounter.
+  - Reaching `JawHp == 0` breaks the jaw spring: emits `break` telemetry, triggers `3.20 s` `Stagger` (unless the same hit kills the hound), shortens `Swipe1` reach (`290 -> 220 cm`), reduces `Swipe1` damage (`14 -> 11`), and permanently disables `Swipe2` for the rest of the encounter.
   - Subsequent hits to `JawCollider` after the break still register as normal `1.0×` hits (`bLastWeak = false`) rather than whiffing.
 - **Dynamic 1–20 player HP scaling**:
-  - Formula: `MaxHp(N) = 220 + (N - 1) * 120 + max(0, N - 2) * 30`, `MaxJawHp(N) = round(MaxHp(N) * 0.30)`.
+  - Formula: `MaxHp(N) = 1460 + (N - 1) * 796 + max(0, N - 2) * 199`, `MaxJawHp(N) = round(MaxHp(N) * 0.30)`.
   - Sample table:
-    - **1 player**: `MaxHp = 220`, `MaxJawHp = 66`
-    - **2 players**: `MaxHp = 340`, `MaxJawHp = 102`
-    - **5 players**: `MaxHp = 790`, `MaxJawHp = 237`
-    - **10 players**: `MaxHp = 1540`, `MaxJawHp = 462`
-    - **20 players**: `MaxHp = 3040`, `MaxJawHp = 912`
+    - **1 player**: `MaxHp = 1460`, `MaxJawHp = 438`
+    - **2 players**: `MaxHp = 2256`, `MaxJawHp = 677`
+    - **5 players**: `MaxHp = 5241`, `MaxJawHp = 1572`
+    - **10 players**: `MaxHp = 10216`, `MaxJawHp = 3065`
+    - **20 players**: `MaxHp = 20166`, `MaxJawHp = 6050`
   - Before combat (`Patrol`), pools track active players in the clearing (`[1..20]`). Mid-combat, additional players scale `MaxHp`/`MaxJawHp` up while preserving remaining HP percentages; pools never scale down mid-fight.
 
 ---

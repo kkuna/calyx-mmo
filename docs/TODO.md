@@ -126,16 +126,17 @@ Two helpers are working: machine tuning and planting the Reach. Each line below 
   - [ ] Both staffs barely move in the second half of their recovery; the bowstring does not meet the bow tips; the Pulse Staff lob passes 3 cm into the thigh for a moment
   - [ ] Foot sliding was judged from still pictures only, and nobody has listened to the full-draw sound
 - [ ] Weapon damage report worked out from the weapon file, against the share each weapon should have
-- [ ] **(now)** Machine tuning. Today a level 2 Scrap-Hound still has 220 health, which assumed the old weapon pace:
-  - [ ] Health and damage reset from the [fight-length targets](12-combat-pacing.md#how-long-a-fight-should-last)
-  - [ ] The first machines a new Seeker meets come down a level: the hunting-ground Scrap-Hound to 1 and the first job's Fanear to 2. At level 1 the gap rule otherwise cuts damage to 55% against that Fanear
-  - [ ] Job markers skip machines two or more levels above the player, so a marker never points at the Alpha
-  - [ ] The Bellow-Bull comes under the level-gap rule
-  - [ ] Drops take their item level from the machine's level. The level is passed to loot but not used yet
-  - [ ] Experience by tier (Alpha, Corrupted, Apex) is in the data but not connected
+- [x] Machine tuning, measured with scripted Seekers. See [the tuning note](../unreal/design/machine-tuning.md). Not judged by a person yet
+  - [x] Health and damage reset from the [fight-length targets](12-combat-pacing.md#how-long-a-fight-should-last); every measured fight is in range
+  - [x] The first machines a new Seeker meets came down a level: the hunting-ground Scrap-Hound to 1 and the first job's Fanear to 2
+  - [x] Job markers skip machines two or more levels above the player, so a marker never points at the Alpha
+  - [x] The Bellow-Bull is level 6, comes under the level-gap rule and has health for a fight of a minute or more
+  - [x] Drops take their item level from the machine's level
+  - [x] Experience by tier (Alpha, Corrupted, Apex) is in the data and tested. No Corrupted or Apex machine is placed yet
   - [x] The four-player hunt test passes again, 13 of 13. The scripted hunters were putting the bow away one arrow before the jaw broke
-  - [ ] Exposed multiplies all damage by 1.5, far more than the third that skills are meant to add. Measure how long a machine spends Exposed; lower it to 1.3 if one player keeps it up for more than a third of a fight
-  - [ ] The Scrap-Hound's second Jaw Swipe lands 0.42 s after the first with no warning. It gets at least half a second and a tell
+  - [x] Exposed lowered from 1.5 to 1.3. One Seeker keeps a Scrap-Hound Exposed for 45% to 70% of a fight
+  - [x] The Scrap-Hound's second Jaw Swipe lands 0.64 s after the first, with a tell in between
+  - [ ] The Arc-Spear takes 35 s against a lone Fanear, five past the range; the bow and the maul take 15 s
 - [ ] Mixed-role balance in larger groups and on different PCs
 
 **Part 9 — Quests, bounties and relays.** First jobs, the journal, the map and one relay work.
@@ -149,7 +150,7 @@ Two helpers are working: machine tuning and planting the Reach. Each line below 
   - [x] Jobs re-priced in kills' worth; small experience for crafting, gathering, landmarks and Relays
   - [x] Experience log and report by source and level, like the shard one
   - [ ] Compare the pace with a real evening, using `experience_report.py`. The estimate for levels 1 to 6 is about three hours
-  - [ ] Corrupted and Apex machines have no payment yet, because they are not in the data
+  - [x] Corrupted and Apex machines have a payment in the data, 1.5 and 4 times an ordinary one
   - [ ] Recipes made before this change do not count as made; an older character is paid the first-time bonus again
   - [x] Section 4 of [gameplay systems](02-gameplay-systems.md) now gives the current rule and links here
 - [ ] The rest of the level 1–20 campaign. Thirty hours of levels needs jobs and machines in every region

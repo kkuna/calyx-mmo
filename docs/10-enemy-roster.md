@@ -51,7 +51,7 @@ A tier is a set of changes applied to any machine. It is data, so each tier mult
 | Tier | Where | What changes | Cost |
 | --- | --- | --- | --- |
 | **Ordinary** | Everywhere | The machine as designed, at the level of its place | None |
-| **Alpha** | One per species, at a fixed place | Larger, about four times the health, one extra move, calls two ordinary packmates once. Always drops its named part. Returns after 15 minutes | Small: scale, plates and a new move |
+| **Alpha** | One per species, at a fixed place | Larger, four to five times the health alone, one extra move, calls two ordinary packmates once. Always drops its named part. Returns after 15 minutes | Small: scale, plates and a new move |
 | **Corrupted** | Frostveil and beyond | Crimson veins, notices you from further, does not flee. Its hits build **Corrupt** on the player | Small: a material and a status |
 | **Apex** | The Crater only | Levels 18 to 20, faster wind-ups, both attacks chain | Small: numbers and a material |
 
@@ -61,7 +61,7 @@ A tier is a set of changes applied to any machine. It is data, so each tier mult
 
 The full rule, with the experience side, is in [Levels and experience](11-levels-and-experience.md).
 
-- **A machine takes the level of the place it stands in.** The same Scrap-Hound is level 2 at the hunting ground and level 7 at the Aqueduct Gate. Health and damage grow with level at the pace a player grows, so a machine of your own level is a fair fight anywhere.
+- **A machine takes the level of the place it stands in.** The same Scrap-Hound is level 1 at the hunting ground and level 7 at the Aqueduct Gate. Health and damage grow with level at the pace a player grows, so a machine of your own level is a fair fight anywhere.
 - **The gap does the rest.** Against a machine above your level your blows glance and it hits harder: 90% of your damage at one level above, 55% at two, 30% at three, 10% at four or more. Two above means bring friends or level up first. Three above is not a solo fight.
 - **Passes stay open.** A careful level 3 friend can slip past a level 7 pack, which is what open passes are for. They cannot fight through it.
 - **Show the level.** A machine above you shows its level in a warning colour before you are close enough to wake it.
@@ -88,9 +88,9 @@ Levels and places follow the world plan. "New" marks what has to be built.
 | Enemy | Level | Where | The question it asks | Part for Nell |
 | --- | --- | --- | --- | --- |
 | **Sower herd** of 4–6, one lead animal | 1–3 | Sower Fields, meadow | Can you take one without starting a stampede? Hurt the lead and the herd runs through you | Seed comb |
-| **Scrap-Hound**, alone | 2–3 | Hunting ground, wrecks | Can you time two hits? | Jaw spring |
+| **Scrap-Hound**, alone | 1–3 | Hunting ground, wrecks | Can you time two hits? | Jaw spring |
 | **Scrap-Hound pack** of 3 | 4–6 | West Depot, Broken Overpass | Who first? One circles behind while two hold your eye | Jaw spring |
-| **Fanear**, alone or a pair | 3–5 | Surveyor's Hill, the river crossing | Can you break the right side while a second one lines you up? | Fan ribs |
+| **Fanear**, alone or a pair | 2–5 | Surveyor's Hill, the river crossing | Can you break the right side while a second one lines you up? | Fan ribs |
 | **Alpha Scrap-Hound** · new | 6 | West Depot, inside the wreck | The first fight built for a group, still possible alone. It anchors its rear feet and shears a line across the floor, and calls two packmates at half health | Alpha jaw spring |
 | **Pass guard** at the Aqueduct Gate | 7 | The gate | A pack of three and a Fanear pair. A warning from Sella, and the first place a low-level Seeker should turn back | — |
 

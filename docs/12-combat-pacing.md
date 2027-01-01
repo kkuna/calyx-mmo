@@ -107,4 +107,5 @@ Solo, at your own level, playing reasonably.
 
 - A machine of your level should need six to eight ordinary hits to down a player who never dodges, and two or three of its big warned attacks.
 - No machine attack may land faster than a player can react out of their own attack. Every warning lasts at least half a second.
-- Machine health is set from these times once the new weapon pace is in. Today's numbers assume the old pace.
+- The Bellow-Bull is longer: a minute to a minute and a half for four to twenty players, two to three minutes alone.
+- Machine health follows from these times, measured with scripted players. [Machine tuning](../unreal/design/machine-tuning.md) has the numbers.

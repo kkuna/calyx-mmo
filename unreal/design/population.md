@@ -55,7 +55,7 @@ its health and damage at the species' own level (Hound 2, Fanear 3, Sower 1), an
 - There is no bonus for hunting below your level, and a blow never misses. A reduced one shows "Glancing" and sounds duller.
 - `CalyxMachines::GapFor` is the one rule. It is applied once where a blow lands on a machine, and once where a machine hurts a player.
   Healing, shields and training are not touched.
-- A player without a saved Seeker has no level, and then the gap is always 0. The Bellow-Bull has no level of this kind yet either.
+- A player without a saved Seeker has no level, and then the gap is always 0. The Bellow-Bull is level 6 and follows the same rule.
 - At +4, moves still stagger, tether and mark as before. Only build-up and part breaks stop.
 - A server can change the +2 row, or switch the whole rule off, while people play: `CalyxMachines::ServerOverrideGap`. The [debug menu](debug-menu.md)
   does it from its Combat tab. Every client follows, nothing is saved, and it ends with the server.
@@ -63,12 +63,14 @@ its health and damage at the species' own level (Hound 2, Fanear 3, Sower 1), an
 
 If the gear numbers change, `Calyx.Population.LevelGrowth` compares both growths and fails beyond 15%.
 
+Job markers use the same gap: they lead to the nearest machine at most one level above you, and there is none if every one is higher.
+
 ## Tiers
 
-A tier is a named row of multipliers on top of any machine at any level. Ordinary changes nothing. Alpha has four times
-the health, stands 1.3 times as large with a longer reach, always drops its named part, and returns after 15 minutes.
-Its damage is the same. Corrupted and Apex need a row here, a name in `ECalTier`, and their own moves. A tier's loot
-beyond the named part belongs to the loot rules; the machine only passes its level on.
+A tier is a named row of multipliers on top of any machine at any level. Ordinary changes nothing. Alpha has four and a half times
+the health, less extra for each further Seeker, stands 1.3 times as large with a longer reach, always drops its named part, and returns after 15 minutes.
+Its damage is the same. Corrupted and Apex have a row with their experience, and wait for their own numbers and moves.
+A drop's item level is the level of the machine it came from. Health and damage are set in [machine tuning](machine-tuning.md).
 
 ## Groups
 
@@ -80,7 +82,8 @@ One alarm is shared by the whole group. What each member does with it depends on
   starts a stampede: each one charges once through you for half its damage, then runs.
 - **Fanear pair.** Both warn, then pulse. Two pulses never start or let go in the same instant.
 
-`group` in Machines.json sets how many hold, the least time between two wind-ups, and the stampede's damage.
+`group` in Machines.json sets how many hold, the least time between two wind-ups, the stampede's damage, and `packHealth`, the
+share of its health each of three or more keeps.
 
 ## Sleep
 

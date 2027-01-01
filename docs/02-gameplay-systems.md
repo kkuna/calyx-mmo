@@ -197,6 +197,7 @@ Every machine rolls loot separately for each contributor. Rolled gear has a qual
 
 - The first kill of each machine type gives its signature piece. After that a Sower drops gear 45% of the time, a Fanear 50% and a Scrap-Hound 55%. Each broken part adds 15 points and improves the quality odds.
 - A Bellow-Bull drops two pieces, never common.
+- A piece has the level of the machine it came from, whoever claims it. So a level 5 pack drops level 5 gear for a level 3 and a level 9 alike.
 - Each item level adds 7% to base stats. A piece needs a character level two below its item level.
 - Jobs 1, 2 and 6 pay an uncommon piece, and jobs 4 and 5 a rare one. The reward favors the armor slot where the best piece you own, worn or in the bag, is weakest, so undressing before the hand-in changes nothing. The repeatable hunt pays shards and XP only.
 - A full bag blocks the claim or hand-in, so nothing is lost. A Bellow-Bull waits up to two minutes for somebody with a full bag, and the screen says so and counts down.
