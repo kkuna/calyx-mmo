@@ -259,8 +259,18 @@ bool FCalyxDebugGrantsTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Nothing was lost and the big pieces are in the bag"), Last.Items.Num() >= Pieces
 			&& CalyxGear::Find(Last, Epic)->Equipped == ECalSlot::None && CalyxGear::Find(Last, Chest)->Equipped == ECalSlot::None);
 		TestTrue(TEXT("They still hold a spear"), CalyxGear::Wields(Last, ECalItem::ArcSpear));
-		Grant(TEXT("character.xp"), TEXT("Experience"), [](FCalProgress& P, FString& E, FString& D) { return AddXP(P, 250, E, D); });
-		TestEqual(TEXT("From the start of level 1"), Last.XP, CalyxGear::LevelXP(1) + 250);
+		// Experience is paid by the store, the way UCalyxProfileComponent::ServerGain asks for it.
+		FCalGain Gain = Experience(TEXT("character.xp"), 250, CalyxGear::Level(Last.XP));
+		Gain.Key = TEXT("once:debugtest");
+		for (int32 I = 0; I < 2; ++I)
+		{
+			Store.Commit(1, Session, Last, TEXT("experience"), FString(), Keep, FString(), FCalTownGift(), { Gain });
+			Store.Flush();
+			TestTrue(TEXT("Experience is saved. ") + Result.Error, Result.bOk);
+			Last = Result.State;
+			TestEqual(TEXT("From the start of level 1, and once"), Last.XP, CalyxGear::LevelXP(1) + 250);
+		}
+		TestEqual(TEXT("The audit row names the menu"), Save.Count(TEXT("SELECT COUNT(*) FROM audit_log WHERE summary LIKE '%gain:debug_menu.xp:%';")), int64(1));
 
 		// A job: one step at a time, then from the start.
 		const FCalJobDef* Job = CalyxJobs::All().FindByPredicate([&](const FCalJobDef& It) { return !It.Goals.IsEmpty() && CalyxJobs::Available(Last, It.Id); });

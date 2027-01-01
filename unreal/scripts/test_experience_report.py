@@ -70,6 +70,13 @@ class TestExperienceReport(unittest.TestCase):
         self.assertIn("WARNING: 2 change(s)", text)
         self.assertIn("+1,650", text)
 
+    def test_experience_from_the_debug_menu_is_not_earned(self) -> None:
+        self.log((2, "experience", 580, "xp:0:580 gain:debug_menu.xp:1:1:500 gain:kill.hound:2:1:80"))
+        report = self.report()
+        self.assertEqual({name: flow.amount for name, flow in report.other.items()}, {er.DEBUG: 500})
+        self.assertEqual(sum(flow.amount for flow in report.by_source.values()), 80)
+        self.assertNotIn("WARNING", er.render(report))
+
     def test_output_is_private_and_leaves_the_save_alone(self) -> None:
         self.log((2, "experience", 66, "xp:0:66 gain:kill.hound:2:1:66"))
         before = self.path.read_bytes()

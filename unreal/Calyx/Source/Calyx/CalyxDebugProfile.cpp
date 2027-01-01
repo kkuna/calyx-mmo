@@ -53,7 +53,7 @@ bool SetLevel(FCalProgress& State, int32 Level, FString& Error, FString& Done)
 		return false;
 	}
 	FCalProgress Next = State;
-	Next.XP = CalyxGear::LevelXP(Level);
+	CalyxExperience::SetLevel(Next, Level);
 	int32 Off = 0;
 	const auto TooHigh = [Level](const FCalItemRow& Row) { return CalyxGear::IsGear(Row.Kind) && CalyxGear::RequiredLevel(Row) > Level; };
 
@@ -113,20 +113,14 @@ bool SetLevel(FCalProgress& State, int32 Level, FString& Error, FString& Done)
 	return true;
 }
 
-bool AddXP(FCalProgress& State, int32 XP, FString& Error, FString& Done)
+FCalGain Experience(FName Row, int32 Amount, int32 Level)
 {
-	const int32 Was = CalyxGear::Level(State.XP);
-	const int32 Top = CalyxGear::LevelXP(CalyxGear::MaxLevel);
-	if (XP < 1 || State.XP >= Top)
-	{
-		Error = XP < 1 ? TEXT("That is no experience at all.") : TEXT("You are at the highest level already.");
-		return false;
-	}
-	const int32 Before = State.XP;
-	State.XP = int32(FMath::Min<int64>(int64(State.XP) + XP, Top));
-	const int32 Is = CalyxGear::Level(State.XP);
-	Done = FString::Printf(TEXT("+%s experience%s"), *FString::FormatAsNumber(State.XP - Before), Is > Was ? *FString::Printf(TEXT(". You are level %d"), Is) : TEXT(""));
-	return true;
+	FCalGain Gain;
+	Gain.Source = Source(Row);
+	Gain.Amount = Amount;
+	Gain.Level = Level;
+	Gain.What = TEXT("Debug menu");
+	return Gain;
 }
 
 bool AddShards(FCalProgress& State, int32 Count, FString& Error, FString& Done) { return AddCount(State.Shards, Count, TEXT("shards"), Error, Done); }
@@ -297,6 +291,17 @@ void FCalyxDebugAccess::Commit(UCalyxProfileComponent& Profile, const TCHAR* Act
 void FCalyxDebugAccess::Change(UCalyxProfileComponent& Profile, FName Row, FWork Work, FAnswer Done)
 {
 	Commit(Profile, CalyxDebugChanges::Action, Row, MoveTemp(Work), MoveTemp(Done));
+}
+
+void FCalyxDebugAccess::Gain(UCalyxProfileComponent& Profile, FName Row, int32 Amount, FAnswer Done)
+{
+	if (CalyxDebug::Access() == CalyxDebug::EAccess::Off) return Done(false, TEXT("Debug is not on."));
+	if (!Profile.Enabled()) return Done(false, TEXT("You are playing as a guest. This needs a saved Seeker."));
+	if (!Profile.Playing()) return Done(false, TEXT("Enter the world first."));
+	if (Profile.State.XP >= CalyxGear::LevelXP(CalyxGear::MaxLevel)) return Done(false, TEXT("You are at the highest level already."));
+	// Paid like a kill: it waits its turn behind a running save, and the store adds it and writes the audit row.
+	Profile.ServerGain(CalyxDebugChanges::Experience(Row, Amount, CalyxGear::Level(Profile.State.XP)));
+	Done(true, FString::Printf(TEXT("+%s experience"), *FString::FormatAsNumber(Amount)));
 }
 
 void FCalyxDebugAccess::ResetTown(UCalyxProfileComponent& Profile, FName Row, FAnswer Done)

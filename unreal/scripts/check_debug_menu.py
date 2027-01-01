@@ -85,7 +85,10 @@ def check_save(path):
         audit = sorted(re.search(r"from:(\S+)", row[0])[1] for row in db.execute("SELECT summary FROM audit_log WHERE action = 'debug_menu'"))
         receipts = db.execute("SELECT COUNT(*) FROM grant_receipts WHERE action = 'debug_menu'").fetchone()[0]
         level = db.execute("SELECT level FROM characters").fetchone()[0]
+        paid = db.execute("SELECT COUNT(*) FROM audit_log WHERE summary LIKE '%gain:debug_menu.xp:%:500%'").fetchone()[0]
     print("Audit rows:", ", ".join(audit))
+    if paid != 1:
+        raise SystemExit(f"Expected one audit row for 500 experience, got {paid}")
     if audit != GRANTS or receipts != len(GRANTS) or level != 11:
         raise SystemExit(f"Expected {GRANTS} once each, {len(GRANTS)} receipts and level 11. Got {receipts} receipts and level {level}")
     if shard_report.main([str(path)]):

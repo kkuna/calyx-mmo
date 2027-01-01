@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CalyxExperience.h"
 #include "CalyxProfileTypes.h"
 
 class UCalyxCombatComponent;
@@ -16,7 +17,8 @@ namespace CalyxDebugChanges
 
 	/** Exactly the start of that level. Going down takes off whatever the Seeker is now too low for. Nothing is thrown away. */
 	bool SetLevel(FCalProgress& State, int32 Level, FString& Error, FString& Done);
-	bool AddXP(FCalProgress& State, int32 XP, FString& Error, FString& Done);
+	/** Experience is not a change to the state. Only the store may add it. */
+	FCalGain Experience(FName Row, int32 Amount, int32 Level);
 	bool AddShards(FCalProgress& State, int32 Count, FString& Error, FString& Done);
 	bool AddSalvage(FCalProgress& State, int32 Count, FString& Error, FString& Done);
 	bool AddSunleaf(FCalProgress& State, int32 Count, FString& Error, FString& Done);
@@ -42,6 +44,8 @@ struct FCalyxDebugAccess
 
 	/** One change, saved the way every other one is: one immediate transaction, one receipt, one row in the audit log. */
 	static void Change(UCalyxProfileComponent& Profile, FName Row, FWork Work, FAnswer Done);
+	/** Experience, paid through UCalyxProfileComponent::ServerGain like any other. */
+	static void Gain(UCalyxProfileComponent& Profile, FName Row, int32 Amount, FAnswer Done);
 	static void ResetTown(UCalyxProfileComponent& Profile, FName Row, FAnswer Done);
 	static void Refill(UCalyxCombatComponent& Combat, bool bStamina, bool bCooldowns);
 

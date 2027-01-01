@@ -26,7 +26,7 @@ The switch is a flag on the **server's** command line. Nothing in the game can t
 
 ## What is saved and what is not
 
-- **Saved:** level, experience, shards, salvage, Sunleaf, gear, job steps and the town project. Each goes through `UCalyxProfileComponent::CommitCandidate` like any other change: one `BEGIN IMMEDIATE` transaction, one receipt and one row in `audit_log`. The action is `debug_menu` (`debug_town_reset` for the town) and the summary ends in `from:debug_menu.<row>`. `shard_report.py` lists them as "Debug menu".
+- **Saved:** level, experience, shards, salvage, Sunleaf, gear, job steps and the town project. Each goes through `UCalyxProfileComponent::CommitCandidate` like any other change: one `BEGIN IMMEDIATE` transaction, one receipt and one row in `audit_log`. The action is `debug_menu` (`debug_town_reset` for the town) and the summary ends in `from:debug_menu.<row>`. `shard_report.py` lists them as "Debug menu". Experience alone is paid through `UCalyxProfileComponent::ServerGain`, like a kill, and its audit row has `gain:debug_menu.xp`. `experience_report.py` keeps it apart from what was earned.
 - **Never saved:** every toggle, the damage multiplier, frozen machines and the combat numbers. They are in the server's memory and end when it stops. The player's own toggles also end when they leave.
 
 While anything unsaved is switched on, the top right corner shows **DEBUG** and what it is. Frozen machines and changed combat numbers show there for every player on a debug server.

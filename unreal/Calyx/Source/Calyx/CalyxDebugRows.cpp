@@ -49,8 +49,8 @@ void CharacterRows(FCalyxDebugRegistry& Menu)
 		.Reads([](const UCalyxDebugComponent& Debug) { const FCalProgress* P = Saved(Debug); return P ? float(CalyxGear::Level(P->XP)) : 1.f; })
 		.Does(Adds(TEXT("character.level"), &CalyxDebugChanges::SetLevel));
 	Menu.Add(Tab, TEXT("Progress"), TEXT("character.xp"), TEXT("Experience"), EKind::Number)
-		.Range(50, 5000, 50, 250).Says(TEXT("Add")).Help(TEXT("Up to the start of the highest level."))
-		.Does(Adds(TEXT("character.xp"), &CalyxDebugChanges::AddXP));
+		.Range(100, 20000, 100, 500).Says(TEXT("Add")).Help(TEXT("Paid like a kill, up to the start of the highest level."))
+		.Does([](const FCalDebugCall& Call) { FCalyxDebugAccess::Gain(*Call.Seeker.Profile, TEXT("character.xp"), Call.Whole(), Call.Done); });
 	Menu.Add(Tab, TEXT("Progress"), TEXT("character.shards"), TEXT("Shards"), EKind::Number)
 		.Range(50, 10000, 50, 500).Says(TEXT("Add")).Help(TEXT("Shown as \"Debug menu\" in the shard report."))
 		.Does(Adds(TEXT("character.shards"), &CalyxDebugChanges::AddShards));

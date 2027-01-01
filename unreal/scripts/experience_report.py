@@ -108,6 +108,9 @@ def read_database(path: str, report: Report) -> None:
         gained = 0
         for name, _, level, amount in GAIN.findall(summary):
             gained += int(amount)
+            if name.startswith("debug_"):
+                unexplained(DEBUG, int(amount))
+                continue
             report.by_source[source_name(name, jobs)].add(int(amount))
             report.by_kind[KINDS.get(name.partition(".")[0], "Crafting")] += int(amount)
             report.by_level[int(level)].add(int(amount))

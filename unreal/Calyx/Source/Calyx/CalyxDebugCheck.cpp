@@ -262,6 +262,9 @@ namespace
 			Do([this]() { const float Dialled = Panel()->ShownValue(*FCalyxDebugRegistry::Get().Find(TEXT("character.level"))); return Dialled == 11.f || Fail(FString::Printf(TEXT("dialled %.1f instead of 11"), Dialled)); });
 			Press(EKeys::Enter);
 			Expect(TEXT("level 11 is set"), [this]() { return CalyxGear::Level(Me->Profile->Progress().XP) == 11 && !Me->Profile->Busy(); });
+			Select(TEXT("character.xp"));
+			Press(EKeys::Enter);
+			Expect(TEXT("500 experience arrives"), [this]() { return Me->Profile->Progress().XP >= CalyxGear::LevelXP(11) + 500 && !Me->Profile->Busy(); });
 			Select(TEXT("character.shards"));
 			Press(EKeys::Enter);
 			Expect(TEXT("500 shards arrive"), [this]() { return Me->Profile->Progress().Shards >= 500 && !Me->Profile->Busy(); });
