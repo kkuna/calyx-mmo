@@ -8,6 +8,7 @@
 #include "CalyxJobWorld.h"
 #include "CalyxPassage.h"
 #include "CalyxProfileComponent.h"
+#include "CalyxRescue.h"
 #include "CalyxWorld.h"
 #include "HuntPlayerComponent.h"
 #include "LodgeBoard.h"
@@ -61,6 +62,17 @@ namespace CalyxJobUI
 		return bFound;
 	}
 
+	/** Where to go for a machine: the player's own wreck first when salvage is wanted, then one that still has what the goal needs. */
+	template <typename T, typename FWanted>
+	static bool FindPrey(const ACalyxCharacter& Seeker, ECalJobEvent Event, FVector& OutPlace, FWanted Wanted)
+	{
+		if (Event == ECalJobEvent::Collect && Seeker.Hunt && Nearest<T>(Seeker, OutPlace, [&](const T& It)
+		{
+			return Wanted(It) && Seeker.Hunt->HasUnclaimedSalvage(&It);
+		})) return true;
+		return Nearest<T>(Seeker, OutPlace, [&Wanted](const T& It) { return !It.IsDead() && Wanted(It); });
+	}
+
 	bool KnowsRelay(const FCalJournal& Journal) { return (Journal.Discovered & RelayBit) != 0; }
 
 	ECalJobShelf Shelf(const FCalProgress& Player, const FCalJobDef& Job)
@@ -100,7 +112,7 @@ namespace CalyxJobUI
 	{
 		switch (Site)
 		{
-		case ECalJobSite::Mechanic: return TEXT("Mechanic");
+		case ECalJobSite::Mechanic: return TEXT("Nell");
 		case ECalJobSite::Lodge:    return TEXT("Lodge board");
 		case ECalJobSite::Cart:     return TEXT("Salvage cart");
 		case ECalJobSite::Relay:    return TEXT("Ford relay");
@@ -129,16 +141,22 @@ namespace CalyxJobUI
 		{
 			const FString Prey = Goal.Target.ToString();
 			if (Prey.StartsWith(TEXT("hound")))
-				bFound = Nearest<AScrapHound>(Seeker, OutPlace, [](const AScrapHound& It) { return !It.IsDead(); });
+				bFound = FindPrey<AScrapHound>(Seeker, Goal.Event, OutPlace, [](const AScrapHound&) { return true; });
 			else if (Prey.StartsWith(TEXT("fanear")) || Prey.StartsWith(TEXT("sower")))
 			{
 				const ECalMachine Kind = Prey.StartsWith(TEXT("sower")) ? ECalMachine::Sower : ECalMachine::Fanear;
-				bFound = Nearest<AReachMachine>(Seeker, OutPlace, [Kind](const AReachMachine& It) { return It.Kind() == Kind && !It.IsDead(); });
+				// A Fanear that has lost both fans has nothing left to break.
+				const bool bNeedsFan = Goal.Event == ECalJobEvent::BreakPart && Kind == ECalMachine::Fanear;
+				bFound = FindPrey<AReachMachine>(Seeker, Goal.Event, OutPlace, [Kind, bNeedsFan](const AReachMachine& It)
+				{
+					return It.Kind() == Kind && (!bNeedsFan || !It.IsPartBroken(0) || !It.IsPartBroken(1));
+				});
 			}
 			else if (Prey.StartsWith(TEXT("bull")))
 			{
-				bFound = Nearest<ABellowBull>(Seeker, OutPlace, [](const ABellowBull& It) { return !It.IsDead(); });
-				if (!bFound) { OutPlace = CalyxPassage::ReachOutboundMarkerLocation(); bFound = true; }
+				bFound = FindPrey<ABellowBull>(Seeker, Goal.Event, OutPlace, [](const ABellowBull&) { return true; });
+				// The passage leads to the Bull only from the Reach. Inside, a fallen Bull leaves nowhere to point.
+				if (!bFound && !CalyxRescue::IsInFoundry(Seeker.GetActorLocation())) { OutPlace = CalyxPassage::ReachOutboundMarkerLocation(); bFound = true; }
 			}
 		}
 		else if (Goal.Event == ECalJobEvent::ReachZone && Goal.Target == FName(TEXT("foundry")))

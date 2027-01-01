@@ -137,6 +137,9 @@ public:
 	bool CanSalvage(const AScrapHound* Wreck) const;
 	bool CanSalvage(const AReachMachine* Wreck) const;
 	bool CanSalvage(const ABellowBull* Wreck) const;
+	// The journal and wreck beam need to see personal salvage beyond interaction range.
+	bool HasUnclaimedSalvage(const AScrapHound* Wreck) const;
+	bool HasUnclaimedSalvage(const AReachMachine* Wreck) const;
 	bool HasUnclaimedSalvage(const ABellowBull* Wreck) const;
 	UPROPERTY(ReplicatedUsing = OnRep_Salvage) int32 Salvage = 0;
 	int32 LastSalvageGain = 0;

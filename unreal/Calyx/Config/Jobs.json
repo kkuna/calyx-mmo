@@ -45,6 +45,37 @@
       "goals": [
         { "event": "kill", "target": "hound", "need": 1, "label": "Defeat a Scrap-Hound on the trail to the ford", "hint": "none" }
       ]
+    },
+    {
+      "id": 4,
+      "title": "One Cart, Two Signals",
+      "giver": "mechanic",
+      "offer": "The guard swears there's one cart on the road. My receiver says the other one's in the west meadow. We lost a cart there last spring. Salvage a Sower before it gets back up. See what its plow dug up.",
+      "return": "I drilled those three holes myself. It's the old cart's rescue beacon. The crew got home last spring. The beacon never stopped calling.",
+      "repeatable": false,
+      "requires": 2,
+      "minLevel": 1,
+      "xp": 70,
+      "shards": 20,
+      "goals": [
+        { "event": "collect", "target": "sower", "need": 1, "label": "Salvage a Sower in the west meadow", "hint": "none" }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "An Answer in Redrock",
+      "giver": "mechanic",
+      "offer": "Every call gets an answer from Redrock. I need a little quiet to hear it. Take the passage at the broken ring and bring down the Bellow-Bull. Bring friends if you like. Grab your salvage before you go.",
+      "return": "I heard the reply. The Foundry was waiting for an all-clear. I've sent it now. One lamp on the road, one lamp on my receiver. That's more like it.",
+      "repeatable": false,
+      "requires": 4,
+      "minLevel": 1,
+      "xp": 140,
+      "shards": 45,
+      "goals": [
+        { "event": "reach_zone", "target": "foundry", "need": 1, "label": "Enter the Foundry through the broken ring", "hint": "none" },
+        { "event": "kill", "target": "bull", "need": 1, "label": "Defeat the Bellow-Bull", "hint": "none" }
+      ]
     }
   ]
 }

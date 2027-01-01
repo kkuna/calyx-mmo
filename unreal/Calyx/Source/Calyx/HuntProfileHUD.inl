@@ -268,28 +268,6 @@
 		return CalyxCombatConstants::RollStaminaCost / CalyxCombatConstants::MaxStamina;
 	}
 
-	/**
-	 * Resolves personal unclaimed salvage eligibility for any dead wreck.
-	 * Uses UHuntPlayerComponent::HasUnclaimedSalvage(Wreck) when present (full sightline range on clients),
-	 * otherwise falls back cleanly to authority EarnedSalvage(Me) or claim-range CanSalvage(Wreck).
-	 */
-	template <typename TComp, typename TWreck>
-	static bool HasPersonalUnclaimedWreck(const TComp* HuntComp, const TWreck* Wreck, const ACalyxCharacter* Me)
-	{
-		if (!HuntComp || !Wreck || !Wreck->IsDead())
-		{
-			return false;
-		}
-		if constexpr (requires { HuntComp->HasUnclaimedSalvage(Wreck); })
-		{
-			return HuntComp->HasUnclaimedSalvage(Wreck);
-		}
-		else
-		{
-			return (Me && Wreck->EarnedSalvage(Me)) || HuntComp->CanSalvage(Wreck);
-		}
-	}
-
 	// ------------------------------------------------------------------ Hand-crafted glyphs (padlock, salve vial, gear crest)
 
 	/** Crisp padlock glyph for mastery-gated locked skills. */

@@ -32,6 +32,9 @@
 #include "CollisionQueryParams.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/Canvas.h"
+#include "Async/ParallelFor.h"
+#include "Engine/Texture2D.h"
+#include "TextureResource.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
 #include "Engine/HitResult.h"
@@ -4613,7 +4616,7 @@ void ACalyxHUD::DrawHUD()
 					bDeadHoundPersonalSalvage = true;
 				}
 			}
-			else if (bProfileMode && DistToPlayer <= 1650.f && HasPersonalUnclaimedWreck(HuntComp, Hound, Me))
+			else if (bProfileMode && DistToPlayer <= 1650.f && HuntComp && HuntComp->HasUnclaimedSalvage(Hound))
 			{
 				bDeadHoundPersonalSalvage = true;
 				if (ClosestClaimableHoundLoc.IsNearlyZero())
@@ -5169,7 +5172,7 @@ void ACalyxHUD::DrawHUD()
 					ReticleBull == PrimaryBull, ReticleBull == PrimaryBull ? ReticleBullPart : INDEX_NONE, bCombatAiming,
 					bBullSalvageWaiting && !bCanSalvageBull && !bProfileMode);
 			}
-			if (bProfileMode && !bPlayerDead && PrimaryBull->IsDead() && HasPersonalUnclaimedWreck(HuntComp, PrimaryBull, Me))
+			if (bProfileMode && !bPlayerDead && HuntComp && HuntComp->HasUnclaimedSalvage(PrimaryBull))
 			{
 				DrawProfileWreckSalvageBeam(Batch, Text, this, World, PC, Me, PrimaryBull,
 					PrimaryBull->GetActorLocation(), WreckDropRarity(PrimaryBull),
@@ -5212,7 +5215,7 @@ void ACalyxHUD::DrawHUD()
 				CamLoc, CamFwd, PlayerLoc, W, H, S, Now,
 				bIsFocused, (ReticleHound == Hound) && bReticleOnWeak, bHasMantle, bOtherFocused, bProfileMode, InteractKeyView);
 		}
-		if (bProfileMode && !bPlayerDead && Hound->IsDead() && HasPersonalUnclaimedWreck(HuntComp, Hound, Me))
+		if (bProfileMode && !bPlayerDead && HuntComp && HuntComp->HasUnclaimedSalvage(Hound))
 		{
 			const bool bInHoundClaim = HuntComp && HuntComp->CanSalvage(Hound);
 			DrawProfileWreckSalvageBeam(Batch, Text, this, World, PC, Me, Hound,
@@ -5262,7 +5265,7 @@ void ACalyxHUD::DrawHUD()
 		{
 			for (const AReachMachine* Machine : Machines)
 			{
-				if (Machine->IsDead() && HasPersonalUnclaimedWreck(HuntComp, Machine, Me))
+				if (HuntComp && HuntComp->HasUnclaimedSalvage(Machine))
 				{
 					const bool bInMachClaim = HuntComp && HuntComp->CanSalvage(Machine);
 					DrawProfileWreckSalvageBeam(Batch, Text, this, World, PC, Me, Machine,

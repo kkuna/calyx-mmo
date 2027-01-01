@@ -2163,6 +2163,23 @@ bool FCalyxRoadJobSaveTest::RunTest(const FString& Parameters)
 			&& CalyxJobs::Act(Late, V::Accept, S::Mechanic, 1, 0, Error)
 			&& CalyxJobs::Act(Late, V::Use, S::Cart, 0, 0, Error)
 			&& CalyxJobs::Act(Late, V::TurnIn, S::Mechanic, 1, 1, Error));
+		// Each objective consumes only its own event. The bounty stays independent of the mechanic's chain.
+		TestFalse(TEXT("A Sower job waits for the Fanear hand-in"), CalyxJobs::Available(Late, 4));
+		if (!TestTrue(TEXT("Silence a fan and turn in"), CalyxJobs::Act(Late, V::Accept, S::Mechanic, 2, 0, Error)
+			&& !CalyxJobs::Advance(Late, ECalJobEvent::Kill, TEXT("fanear"))
+			&& CalyxJobs::Advance(Late, ECalJobEvent::BreakPart, TEXT("fanear_fan"))
+			&& CalyxJobs::Act(Late, V::TurnIn, S::Mechanic, 2, 1, Error))) return false;
+		if (!TestTrue(TEXT("Claim a personal Sower wreck"), CalyxJobs::Act(Late, V::Accept, S::Mechanic, 4, 0, Error)
+			&& !CalyxJobs::Advance(Late, ECalJobEvent::Kill, TEXT("sower"))
+			&& !CalyxJobs::Advance(Late, ECalJobEvent::Collect, TEXT("hound"))
+			&& CalyxJobs::Advance(Late, ECalJobEvent::Collect, TEXT("sower"))
+			&& CalyxJobs::Act(Late, V::TurnIn, S::Mechanic, 4, 1, Error))) return false;
+		if (!TestTrue(TEXT("Redrock needs the passage and the Bull"), CalyxJobs::Act(Late, V::Accept, S::Mechanic, 5, 0, Error)
+			&& CalyxJobs::Advance(Late, ECalJobEvent::ReachZone, TEXT("foundry"))
+			&& !CalyxJobs::Act(Late, V::TurnIn, S::Mechanic, 5, 1, Error)
+			&& CalyxJobs::Advance(Late, ECalJobEvent::Kill, TEXT("bull"))
+			&& CalyxJobs::Act(Late, V::TurnIn, S::Mechanic, 5, 1, Error)
+			&& !CalyxJobs::Available(Late, 5))) return false;
 		TestTrue(TEXT("Accept and complete a bounty"), CalyxJobs::Act(Late, V::Accept, S::Lodge, 3, 0, Error)
 			&& CalyxJobs::Advance(Late, ECalJobEvent::Kill, TEXT("hound"))
 			&& CalyxJobs::Act(Late, V::TurnIn, S::Lodge, 3, 1, Error));

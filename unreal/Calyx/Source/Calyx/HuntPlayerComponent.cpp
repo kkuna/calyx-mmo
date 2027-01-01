@@ -397,6 +397,16 @@ bool UHuntPlayerComponent::CanSalvage(const AReachMachine* Wreck) const
 	return IsValid(Wreck) && Wreck->IsDead() && InClaimRange(Wreck, Wreck->Epoch(), Wreck->LootClaimRadiusCm());
 }
 
+bool UHuntPlayerComponent::HasUnclaimedSalvage(const AScrapHound* Wreck) const
+{
+	return IsValid(Wreck) && Wreck->IsDead() && HasSalvageRight(Wreck, Wreck->Epoch());
+}
+
+bool UHuntPlayerComponent::HasUnclaimedSalvage(const AReachMachine* Wreck) const
+{
+	return IsValid(Wreck) && Wreck->IsDead() && HasSalvageRight(Wreck, Wreck->Epoch());
+}
+
 bool UHuntPlayerComponent::HasUnclaimedSalvage(const ABellowBull* Wreck) const
 {
 	return IsValid(Wreck) && Wreck->IsDead() && IsInFoundry() && HasSalvageRight(Wreck, Wreck->Epoch());
