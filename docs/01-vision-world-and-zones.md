@@ -1,8 +1,10 @@
 # 01 — Vision, World Bible & Zones
 
 > **Title:** *Calyx*  
-> **Genre** · Third-person desktop action MMORPG for 20 friends in one shared world
-> **Creative North Star:** *Horizon Zero Dawn* — **"The world kept moving, with or without us."**
+> **Genre:** Third-person desktop action MMORPG (massively multiplayer online role-playing game) for 20 friends in one shared world  
+> **Creative North Star:** *Horizon Zero Dawn*. **"The world kept moving, with or without us."**
+
+This is the vision for the finished game. Today the Emerald Reach and Sunreach are built, and the rest of the valley is bare ground you can walk. The [world plan](09-world-plan.md) has the map, distances and build stages. The [enemy roster](10-enemy-roster.md) says which machine stands where. The [to-do list](TODO.md) says what is done.
 
 ---
 
@@ -29,7 +31,7 @@ Centuries ago, humanity built a planetary restoration network — **Calyx** (fro
 For generations, humans and machines existed in an uneasy truce: Seekers hunted stragglers for salvage, while grazing herds ignored settlements.
 
 **Then the Signal woke up.**  
-A rhythmic crimson-and-cyan pulse began radiating from **The Signal Crater** on the valley's northern rim. Terraforming machines grew hostile, underground **Forge-Vaults** began printing heavily armed hunter-killer variants, and rival scavenger **Raider** bands started worshipping or weaponizing the corrupted tech.
+A rhythmic crimson-and-cyan pulse began radiating from **The Signal Crater** in the valley's northeast. Terraforming machines grew hostile, underground **Forge-Vaults** began printing heavily armed hunter-killer variants, and rival scavenger **Raider** bands started worshipping or weaponizing the corrupted tech.
 
 Your 20 friends are **Seekers of Sunreach** — a frontier settlement pushing out into the valley to restore dormant **Relay Towers**, upgrade the town, clear corrupted Forge-Vaults, and uncover what is broadcasting from the Crater.
 
@@ -37,9 +39,11 @@ Your 20 friends are **Seekers of Sunreach** — a frontier settlement pushing ou
 
 ## 3. World Map & Progression Flow (Lv 1–20)
 
+One walkable valley, 1.4 km across. Passes between regions are open, and tougher machines are the barrier. Only the Ash stair, the short way home from the Crater, waits for the finale.
+
 ```mermaid
 flowchart TB
-    HUB["Sunreach Outpost (Safe Hub · Upgradeable Tiers 1–3)<br/>Forge · Apothecary · Bounty Board · Guild Vault · Sparring Ring"]
+    HUB["Sunreach (Safe Hub · Grows through town projects)<br/>Forge · Apothecary · Bounty Board · Guild Vault · Sparring Ring"]
 
     Z1["Zone 1 (Lv 1–6): The Emerald Reach<br/>Sunlit pines, river, mossy overpass<br/>Relay Tower 1"]
     Z2["Zone 2 (Lv 6–12): Redrock Ruins<br/>Terracotta canyons + sunken skyscrapers<br/>Relay Tower 2"]
@@ -58,14 +62,15 @@ flowchart TB
     Z4 --> RAID
 ```
 
-### Hub — Sunreach Outpost (Safe Social Anchor)
-Built around a massive tilted Old-World satellite dish overlooking the Emerald Reach. Every friend starts here, returns here to craft/trade/duel, and contributes to **Server-Wide Town Upgrades** shared by all 20 players:
+### Hub — Sunreach (Safe Social Anchor)
+A fenced settlement below a massive tilted Old-World satellite dish, overlooking the Emerald Reach. Every friend starts here, returns here to craft, trade and duel, and gives to **town upgrades** shared by all 20 players. Town upgrades unlock recipes and stay cheap. They never sell raw power.
+
+Sunreach has two gates, Nell's forge, the loom, the Lodge, a bunkhouse, a well, market stalls and a watchtower. The town board takes gifts toward [the first project](02-gameplay-systems.md#town-projects), lanterns over the lane. The tiers below are planned and not built.
 
 | Town Tier | Unlock Milestone (Group Contribution) | Visible World Changes & Unlocks |
 | :---: | :--- | :--- |
-| **Tier 1 — Camp** *(Start)* | Default at launch | Campfires, tents, basic Workbench, Hunter's Lodge Bounty Board, Shared Guild Vault (Tab 1), Training Dummy. |
-| **Tier 2 — Outpost** | Restore Relay 1 & 2 + turn in Forge-Vault Alpha Core + salvage | Timber walls, warm hanging lanterns, upgraded **Relic-Forge** (Blue/Rare gear & Tier 2 Mod Coils), **Apothecary Tent**, **Sparring Arena Ring**, Guild Vault Tab 2. |
-| **Tier 3 — Bastion** | Restore Relay 3 & 4 + Cradle Bunker 09 Core + salvage | Powered Old-World dish glowing softly at dusk, **Master Relic-Forge** (Purple/Epic blueprints & Tier 3 Coils), Raid Preparation Banquet Table, Fast-Travel Network hub to all 4 Relays, Guild Vault Tab 3. |
+| **Tier 2 — Outpost** | Restore Relay 1 & 2 + turn in Forge-Vault Alpha Core + salvage | Upgraded **Relic-Forge** recipes (Tier 2 Mod Coils), **Apothecary Tent**, **Sparring Arena Ring**, shared Guild Vault. |
+| **Tier 3 — Bastion** | Restore Relay 3 & 4 + Cradle Bunker 09 Core + salvage | Powered Old-World dish glowing softly at dusk, **Master Relic-Forge** recipes (Tier 3 Coils), Raid Preparation Banquet Table, Fast-Travel Network hub to all 4 Relays, a larger Guild Vault. |
 
 ---
 
@@ -78,7 +83,7 @@ Built around a massive tilted Old-World satellite dish overlooking the Emerald R
 
 #### Zone 2 (Lv 6–12) — Redrock Ruins
 - **Palette & Vibe:** Sun-baked terracotta red sandstone mesas meeting a half-sunken, vine-draped Old-World city skyline (classic *Meridian / Devil's Grief* contrast).
-- Veil Lynxes ambush travelers in the ruins. Bellow-Bulls work the old foundry roads. Shatter-Raiders use salvaged shock spears and crossbows.
+- Veil Lynxes ambush travelers in the ruins. Bellow-Bulls work the old foundry roads. The Redrock Foundry, home of the first group boss, will stand at the end of the road from Sunreach. Until Redrock is built you reach it through the ring by the river. Shatter-Raiders use salvaged shock spears and crossbows.
 - **Dungeon 1 — Forge-Vault Alpha (3–5 players):** Hidden inside a redrock canyon seam. Dark triangular corridors, conveyor lines of half-built machines, laser-grid timing rooms, and the **Forge-Warden** boss (multi-canister elemental mechanics).
 
 #### Zone 3 (Lv 12–17) — Frostveil Ridge
@@ -88,7 +93,7 @@ Built around a massive tilted Old-World satellite dish overlooking the Emerald R
 
 #### Zone 4 (Lv 17–20) — The Signal Crater
 - **Palette & Vibe:** High-contrast scorched obsidian rock threaded with glowing crimson corruption veins and luminous cyan Old-World conduits; swirling atmospheric dust and pulsing beacon beams.
-- **Enemies:** Corrupted Apex variants of valley machines, heavily armored *Ravager-Walkers*, Signal Relay Pylons.
+- **Enemies:** Corrupted Apex variants of valley machines, the heavily armored *Walker* (a working name), Signal Relay Pylons.
 - **Endgame Raid / World Boss (8–20 players):** **Aegis-Zero / The Corrupted Titan** — a massive Friday-night encounter with destructible turret hardpoints, elemental stun windows, group soak rings, and add phases.
 
 ---
@@ -137,4 +142,4 @@ Calyx aims for a believable, lived-in world with a clear sense of place. The fiv
 
 **The Seeker** carries the history of the valley. Layer woven textiles, tied cords, weathered leather and salvaged ceramic plates over a fitted base. Keep room for the bow, quiver and the [individual equipment pieces](02-gameplay-systems.md#equipment-on-the-character) to read from behind. Give machines a recognizable purpose and a plausible way to move. Separate breakable parts from the frame.
 
-**Desktop performance** · Preserve the thin edges of the relay, individual pieces of clothing and nearby grasses at the normal play distance. Reuse materials, instance plants and simplify distant meshes. Stream terrain, textures and uncommon outfits as needed. Compare gameplay at 1080p on a second PC as well as the development machine. Use the [visual review](05-craft-visuals-and-game-feel.md#visual-review) to check clarity in motion.
+**Desktop performance** · Preserve the thin edges of the relay, individual pieces of clothing and nearby grasses at the normal play distance. Reuse materials, instance plants and simplify distant meshes. Compare gameplay at 1080p on a second PC as well as the development machine. Use the [visual review](05-craft-visuals-and-game-feel.md#visual-review) to check clarity in motion.
