@@ -1765,7 +1765,8 @@ namespace
 				// Display tab starts at Row 0, Current.Mode == 0, Current.Quality == 2 (High).
 				// SubSteps:
 				//   0..1: Down x2 -> Row 2 (Quality)
-				//   2..5: Rollback check: Right (Epic=3) -> Down (Row 3 Apply) -> Enter (Apply) -> verify Q==3 & Escape (Rollback)
+				// Rows: 0 Mode, 1 Resolution, 2 Quality, 3 Frame Limit, 4 Apply. Steps numbered 1xx are the second tap across the Frame Limit row.
+				//   2..5: Rollback check: Right (Epic=3) -> Down x2 (Row 4 Apply) -> Enter (Apply) -> verify Q==3 & Escape (Rollback)
 				//   6: verify Q==2 after rollback -> enter Quality loop (SubStep 10..15 x4 for Q = 3, 0, 1, 2)
 				//   20..29: Exclusive Mode (2) rollback check from Row 3: Up x3 (Row 0) -> Right x2 (Exclusive) -> Down x3 (Row 3) -> Enter -> verify Mode==2 & Escape -> verify Mode==0 -> Up x3 (Row 0)
 				if (!FCalScreen::Simulated())
@@ -1778,7 +1779,8 @@ namespace
 				case 0: TapKey(PC, EKeys::Down); ++SubStep; return;
 				case 1: TapKey(PC, EKeys::Down); ++SubStep; return;
 				case 2: TapKey(PC, EKeys::Right); ++SubStep; return; // Draft Quality 2 -> 3
-				case 3: TapKey(PC, EKeys::Down); ++SubStep; return;  // Row 3 Apply
+				case 3: TapKey(PC, EKeys::Down); SubStep = 103; return; // Row 3 Frame Limit
+				case 103: TapKey(PC, EKeys::Down); SubStep = 4; return; // Row 4 Apply
 				case 4: TapKey(PC, EKeys::Enter); ++SubStep; return; // Apply temporary -> Confirm modal
 				case 5:
 					if (FCalScreen::Current().Quality != 3)
@@ -1806,9 +1808,11 @@ namespace
 					return;
 
 				// Loop over all 4 quality tiers: 3 (Epic), 0 (Low), 1 (Medium), 2 (High)
-				case 10: TapKey(PC, EKeys::Up); ++SubStep; return;    // Row 3 -> Row 2 (Quality)
+				case 10: TapKey(PC, EKeys::Up); SubStep = 110; return; // Row 4 -> Row 3 (Frame Limit)
+				case 110: TapKey(PC, EKeys::Up); SubStep = 11; return; // Row 3 -> Row 2 (Quality)
 				case 11: TapKey(PC, EKeys::Right); ++SubStep; return; // Next Quality mod 4
-				case 12: TapKey(PC, EKeys::Down); ++SubStep; return;  // Row 2 -> Row 3 (Apply)
+				case 12: TapKey(PC, EKeys::Down); SubStep = 112; return; // Row 2 -> Row 3 (Frame Limit)
+				case 112: TapKey(PC, EKeys::Down); SubStep = 13; return; // Row 3 -> Row 4 (Apply)
 				case 13: TapKey(PC, EKeys::Enter); ++SubStep; return; // Apply -> Confirm modal
 				case 14:
 				{
@@ -1856,14 +1860,16 @@ namespace
 				}
 
 				// Simulated Exclusive Fullscreen (Mode 2) Apply + Rollback, then return Display focus to Row 0
-				case 20: TapKey(PC, EKeys::Up); ++SubStep; return;    // Row 3 -> 2
+				case 20: TapKey(PC, EKeys::Up); SubStep = 120; return; // Row 4 -> 3
+				case 120: TapKey(PC, EKeys::Up); SubStep = 21; return; // Row 3 -> 2
 				case 21: TapKey(PC, EKeys::Up); ++SubStep; return;    // Row 2 -> 1
 				case 22: TapKey(PC, EKeys::Up); ++SubStep; return;    // Row 1 -> 0 (Mode)
 				case 23: TapKey(PC, EKeys::Right); ++SubStep; return; // Mode 0 -> 1
 				case 24: TapKey(PC, EKeys::Right); ++SubStep; return; // Mode 1 -> 2 (Exclusive)
 				case 25: TapKey(PC, EKeys::Down); ++SubStep; return;  // Row 0 -> 1
 				case 26: TapKey(PC, EKeys::Down); ++SubStep; return;  // Row 1 -> 2
-				case 27: TapKey(PC, EKeys::Down); ++SubStep; return;  // Row 2 -> 3 (Apply)
+				case 27: TapKey(PC, EKeys::Down); SubStep = 127; return; // Row 2 -> 3 (Frame Limit)
+				case 127: TapKey(PC, EKeys::Down); SubStep = 28; return; // Row 3 -> 4 (Apply)
 				case 28: TapKey(PC, EKeys::Enter); ++SubStep; return; // Apply Exclusive
 				case 29:
 					if (FCalScreen::Current().Mode != 2)
@@ -1880,7 +1886,8 @@ namespace
 						Finish(&PC, false, FString::Printf(TEXT("Display Exclusive Rollback expected Mode=0, got %d"), FCalScreen::Current().Mode));
 						return;
 					}
-					TapKey(PC, EKeys::Up); ++SubStep; return; // Row 3 -> 2
+					TapKey(PC, EKeys::Up); SubStep = 130; return; // Row 4 -> 3
+				case 130: TapKey(PC, EKeys::Up); SubStep = 31; return; // Row 3 -> 2
 				case 31: TapKey(PC, EKeys::Up); ++SubStep; return; // Row 2 -> 1
 				case 32: TapKey(PC, EKeys::Up); ++SubStep; return; // Row 1 -> 0
 				case 33:
