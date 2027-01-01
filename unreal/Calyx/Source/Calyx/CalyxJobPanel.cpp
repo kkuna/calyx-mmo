@@ -459,9 +459,18 @@ void FCalyxJobPanel::CheckRecipes(const FCalProgress& Player, const FCalTown& To
 		FCalRecipeState& Out = Recipes.AddDefaulted_GetRef();
 		Out.Id = TemperId;
 		Out.bStacks = true; // never finished
-		Out.Owned = CalyxGear::ItemLevel(*Row); // goes up by one when a temper is saved
+		Out.Owned = CalyxGear::ItemLevel(*Row); // goes up when a temper is saved
 		FCalProgress Test = Player;
 		Out.bCanMake = CalyxGear::Temper(Test, Piece, Out.Why);
+	}
+	for (int32 Index = 0; Index < CalyxCommission::Orders().Num(); ++Index)
+	{
+		const FCalCommission& It = CalyxCommission::Orders()[Index];
+		FCalRecipeState& Out = Recipes.AddDefaulted_GetRef();
+		Out.Id = FirstOrderId + Index;
+		Out.bStacks = true; // never finished
+		Out.Owned = -CalyxCommission::Count(Player, It.Part); // goes up when the parts are spent
+		Out.bCanMake = CalyxCommission::CanMake(Player, It.Id, Wanted, Out.Why);
 	}
 	Shelf = CalyxGear::Shelf(Player);
 	for (int32 Index = 0; Index < Shelf.Num(); ++Index)
@@ -500,8 +509,13 @@ void FCalyxJobPanel::Rebuild(const ACalyxCharacter& Seeker)
 			Actions.Add({ ECalJobAct::Craft, FString::Printf(TEXT("%s %s"), CalyxCraft::IsBrew(*Want) ? TEXT("Brew") : TEXT("Forge"), CalyxCraft::Name(*Want)),
 				Recipe, Now->bCanMake && Seeker.Profile->AtForge() });
 		if (const FCalItemRow* Row = Recipe == TemperId ? CalyxGear::Find(Player, Piece) : nullptr; Row && Now)
-			Actions.Add({ ECalJobAct::Craft, CalyxGear::ItemLevel(*Row) < CalyxGear::MaxItemLevel ? FString::Printf(TEXT("Temper to item level %d"), CalyxGear::ItemLevel(*Row) + 1)
+		{
+			const CalyxGear::FTemperStep Step = CalyxGear::TemperStep(*Row);
+			Actions.Add({ ECalJobAct::Craft, Step.Grows() ? FString::Printf(TEXT("Temper to item level %d"), Step.Level)
 				: FString(TEXT("Temper")), Recipe, Now->bCanMake && Seeker.Profile->AtForge() });
+		}
+		if (OrderAt(Recipe) && Now)
+			Actions.Add({ ECalJobAct::Craft, FString::Printf(TEXT("Have Nell make the %s"), CalyxGear::Info(Wanted).Name), Recipe, Now->bCanMake && Seeker.Profile->AtForge() });
 		if (const CalyxGear::FShelfItem* Offered = ShelfAt(Recipe); Offered && Now)
 			Actions.Add({ ECalJobAct::Craft, FString::Printf(TEXT("Buy for %d shards"), Offered->Price.Shards), Recipe, Now->bCanMake && Seeker.Profile->AtForge() });
 		Focus = 0;
@@ -617,7 +631,9 @@ void FCalyxJobPanel::AskCraft(ACalyxController& PC, int32 Id)
 	Last.At = JobClock(PC);
 	Last.bWaiting = true;
 	Made = 0;
-	if (Id == TemperId) C->Profile->ServerTemper(Piece, C->Profile->Progress().Revision);
+	MadePiece.Invalidate();
+	if (const FCalCommission* Order = OrderAt(Id)) C->Profile->ServerCommission(Order->Id, Wanted, C->Profile->Progress().Revision);
+	else if (Id == TemperId) C->Profile->ServerTemper(Piece, C->Profile->Progress().Revision);
 	else if (const CalyxGear::FShelfItem* Offered = ShelfAt(Id)) C->Profile->ServerBuy(Id - FirstShelfId, Offered->Row.Id, C->Profile->Progress().Revision);
 	else C->Profile->ServerCraft(Id, C->Profile->Progress().Revision);
 }
@@ -664,6 +680,8 @@ void FCalyxJobPanel::Follow(ACalyxController& PC)
 		Last.bWaiting = false;
 		Made = Last.Id;
 		MadeAt = JobClock(PC);
+		// The new piece goes on at the end of the list.
+		if (OrderAt(Last.Id) && Player.Items.Num() && Player.Items.Last().Kind == Wanted) MadePiece = Player.Items.Last().Id;
 		return;
 	}
 	const FCalJobRun* Run = CalyxJobs::Run(Player.Journal, Last.Id);
@@ -736,6 +754,15 @@ void FCalyxJobPanel::Do(ACalyxController& PC, ECalJobAct Act, int32 Id)
 	case ECalJobAct::ClearWaypoint: OwnPin.Reset(); return;
 	case ECalJobAct::Piece:
 		// Not while the last one is being saved: its answer is read from the piece that is chosen.
+		if (OrderAt(Recipe))
+		{
+			if (!CalyxCommission::Kinds().IsValidIndex(Id) || Last.bWaiting || CalyxCommission::Kinds()[Id] == Wanted) return;
+			Wanted = CalyxCommission::Kinds()[Id];
+			Made = 0;
+			MadePiece.Invalidate();
+			RecipesRevision = INDEX_NONE;
+			return;
+		}
 		if (!Pieces.IsValidIndex(Id) || Last.bWaiting) return;
 		Piece = Pieces[Id];
 		Made = 0;
@@ -837,6 +864,11 @@ void FCalyxJobPanel::HandleInput(ACalyxController& PC)
 	if (Along && View == ECalJobView::Workshop && Recipe == TemperId)
 	{
 		Do(PC, ECalJobAct::Piece, FMath::Clamp(Pieces.IndexOfByKey(Piece) + Along, 0, Pieces.Num() - 1));
+		return;
+	}
+	if (Along && View == ECalJobView::Workshop && OrderAt(Recipe))
+	{
+		Do(PC, ECalJobAct::Piece, FMath::Clamp(CalyxCommission::Kinds().IndexOfByKey(Wanted) + Along, 0, CalyxCommission::Kinds().Num() - 1));
 		return;
 	}
 	if (Down || Along)

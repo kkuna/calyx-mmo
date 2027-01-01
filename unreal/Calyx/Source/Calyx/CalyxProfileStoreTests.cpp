@@ -1,5 +1,6 @@
 #include "CalyxProfileStore.h"
 
+#include "CalyxCommission.h"
 #include "CalyxGear.h"
 #include "CalyxTown.h"
 #include "CalyxCraft.h"
@@ -559,7 +560,7 @@ bool FCalyxProfileStoreLifecycleTest::RunTest(const FString& Parameters)
 
 		// Verify WAL mode, schema version 3, normalized tables, and hashed session token (raw Guid never persisted).
 		TestEqual(TEXT("SQLite journal_mode is WAL"), QueryScalarString(TempDb.Path, TEXT("PRAGMA journal_mode;")).ToLower(), FString(TEXT("wal")));
-		TestEqual(TEXT("Fresh DB schema user_version is 5"), QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(5));
+		TestEqual(TEXT("Fresh DB schema user_version is 6"), QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(6));
 		static const TCHAR* RequiredTables[] = {
 			TEXT("accounts"), TEXT("sessions"), TEXT("characters"),
 			TEXT("weapon_mastery"), TEXT("professions"), TEXT("items"),
@@ -1717,7 +1718,7 @@ bool FCalyxProfileStoreV1MigrationAndFiveTrackRoundTripTest::RunTest(const FStri
 				.Contains(TEXT("'maul'"), ESearchCase::CaseSensitive));
 
 		// Verify migrated live DB schema, version, and indexes.
-		TestEqual(TEXT("Migrated DB user_version is 5"), QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(5));
+		TestEqual(TEXT("Migrated DB user_version is 6"), QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(6));
 		const FString MigratedMasterySql = QueryScalarString(TempDb.Path, TEXT("SELECT sql FROM sqlite_master WHERE type='table' AND name='weapon_mastery';"));
 		TestTrue(TEXT("Migrated weapon_mastery CHECK allows maul/pulse/mender"),
 			MigratedMasterySql.Contains(TEXT("'maul'"), ESearchCase::CaseSensitive)
@@ -1923,8 +1924,8 @@ bool FCalyxProfileStoreFailedMigrationRollbackTest::RunTest(const FString& Param
 			RecoveredStore.Open(1, FGuid::NewGuid(), [&](FCalSaveResult Res) { RetryOpen = MoveTemp(Res); });
 			RecoveredStore.Flush();
 			TestTrue(TEXT("Retry migration succeeded cleanly after rollback"), RetryOpen.bOk && RetryOpen.bExists);
-			TestEqual(TEXT("Recovered DB user_version is now 5"),
-				QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(5));
+			TestEqual(TEXT("Recovered DB user_version is now 6"),
+				QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(6));
 			TestEqual(TEXT("Recovered SpearXP=210"), RetryOpen.State.SpearXP, 210);
 			TestEqual(TEXT("Recovered BowXP=95"), RetryOpen.State.BowXP, 95);
 			TestEqual(TEXT("Recovered MaulXP=0"), RetryOpen.State.MaulXP, 0);
@@ -2062,7 +2063,7 @@ bool FCalyxProfileStoreStrictStoredIdentityVerificationTest::RunTest(const FStri
 			Db.Close();
 		}
 		{
-			AddExpectedMessage(TEXT("FCalyxProfileStore schema initialization failed: Unsupported profile database schema version 99 (max supported 5)"),
+			AddExpectedMessage(TEXT("FCalyxProfileStore schema initialization failed: Unsupported profile database schema version 99 (max supported 6)"),
 				ELogVerbosity::Error, EAutomationExpectedMessageFlags::Contains, 1, false);
 			FCalyxProfileStore Store(TempDb.Path);
 			FCalSaveResult Res;
@@ -2111,6 +2112,7 @@ bool FCalyxProfileStoreRollTest::RunTest(const FString&)
 			&& ExecRawSql(Db, TEXT("ALTER TABLE old RENAME TO items;"))
 			&& ExecRawSql(Db, TEXT("DROP TABLE town_gifts;"))
 			&& ExecRawSql(Db, TEXT("DROP TABLE town_projects;"))
+			&& ExecRawSql(Db, TEXT("DROP TABLE machine_parts;"))
 			&& ExecRawSql(Db, TEXT("PRAGMA user_version = 3;")))) return false;
 	}
 	FCalProgress P;
@@ -2188,6 +2190,8 @@ bool FCalyxRoadJobSaveTest::RunTest(const FString& Parameters)
 			&& ExecRawSql(Db, TEXT("DROP TABLE journal_jobs;"))
 			&& ExecRawSql(Db, TEXT("DROP TABLE journals;"))
 			&& ExecRawSql(Db, TEXT("DROP TABLE world_state;"))
+			&& ExecRawSql(Db, TEXT("DROP TABLE machine_parts;"))
+			&& ExecRawSql(Db, TEXT("ALTER TABLE items DROP COLUMN pending;"))
 			&& ExecRawSql(Db, TEXT("PRAGMA user_version = 2;")))) return false;
 	}
 	using V = ECalJobVerb;
@@ -2518,7 +2522,7 @@ bool FCalyxSignatureSaveTest::RunTest(const FString& Parameters)
 	});
 }
 
-// The four smith requests share one path: an accepted revision, one receipt, one saved change.
+// The smith requests share one path: an accepted revision, one receipt, one saved change.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCalyxSmithSaveTest, "Calyx.ProfileStore.SmithPresses",
 	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
 
@@ -2554,7 +2558,7 @@ bool FCalyxSmithSaveTest::RunTest(const FString& Parameters)
 		const CalyxGear::FShelfItem Offer = CalyxGear::Shelf(Last.State)[0];
 		Bought = Offer.Row.Id;
 		struct FPress { const TCHAR* Action; FGuid Item; };
-		for (const FPress& Press : { FPress{ TEXT("temper"), Row.Id }, FPress{ TEXT("retune"), Row.Id }, FPress{ TEXT("buy"), Bought },
+		for (const FPress& Press : { FPress{ TEXT("temper"), Row.Id }, FPress{ TEXT("retune"), Row.Id }, FPress{ TEXT("retune_choice"), Row.Id }, FPress{ TEXT("buy"), Bought },
 			FPress{ TEXT("scrap"), Row.Id }, FPress{ TEXT("scrap"), Bought } })
 		{
 			const FCalProgress Seen = Last.State;
@@ -2562,6 +2566,7 @@ bool FCalyxSmithSaveTest::RunTest(const FString& Parameters)
 			const FString Action = Press.Action;
 			const bool bDone = Action == TEXT("temper") ? CalyxGear::Temper(P, Press.Item, Error)
 				: Action == TEXT("retune") ? CalyxGear::Retune(P, Press.Item, 77, Error)
+				: Action == TEXT("retune_choice") ? CalyxGear::Choose(P, Press.Item, true, Error)
 				: Action == TEXT("buy") ? CalyxGear::Buy(P, 0, Press.Item, Error) : CalyxGear::Scrap(P, Press.Item, Error);
 			if (!TestTrue(Action + TEXT(" is allowed"), bDone)) return false;
 			const FString Receipt = UCalyxProfileComponent::SmithReceipt(Press.Action, Press.Item, Seen.Revision);
@@ -2659,6 +2664,8 @@ bool FCalyxTownSaveTest::RunTest(const FString& Parameters)
 		if (!TestTrue(TEXT("Put version 4 back"), Db.Open(*Temp.Path, ECalSqlOpenMode::ReadWrite)
 			&& ExecRawSql(Db, TEXT("DROP TABLE town_gifts;"))
 			&& ExecRawSql(Db, TEXT("DROP TABLE town_projects;"))
+			&& ExecRawSql(Db, TEXT("DROP TABLE machine_parts;"))
+			&& ExecRawSql(Db, TEXT("ALTER TABLE items DROP COLUMN pending;"))
 			&& ExecRawSql(Db, TEXT("PRAGMA user_version = 4;")))) return false;
 	}
 
@@ -2669,7 +2676,7 @@ bool FCalyxTownSaveTest::RunTest(const FString& Parameters)
 		Store.Open(1, Ada, Receive);
 		Store.Flush();
 		if (!TestTrue(TEXT("A version 4 save keeps every item, quality and roll"), Last.bOk && Last.State == First)) return false;
-		TestEqual(TEXT("It is version 5 now"), Count(TEXT("PRAGMA user_version;")), int64(5));
+		TestEqual(TEXT("It is version 6 now"), Count(TEXT("PRAGMA user_version;")), int64(6));
 		TestEqual(TEXT("A version 4 copy is kept"), QueryScalarInt(Temp.Path + TEXT(".pre-v5.bak.sqlite"), TEXT("PRAGMA user_version;")), int64(4));
 		Store.Open(2, Bram, Receive);
 		Store.Create(2, Bram, Second, Receive);
@@ -2767,6 +2774,243 @@ bool FCalyxTownSaveTest::RunTest(const FString& Parameters)
 	Store.Close(2, Session);
 	Store.Flush();
 	return true;
+}
+
+// Machine parts: earned with the wreck's own receipt, spent once, and never made up or lost along the way.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCalyxCommissionSaveTest, "Calyx.ProfileStore.Commission",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxCommissionSaveTest::RunTest(const FString& Parameters)
+{
+	constexpr int32 Valve = CalyxCommission::BullValve;
+	const FCalCommission Order = CalyxCommission::Orders()[0];
+	FTempProfileDb Temp;
+	FString Error;
+	FCalSaveResult Last;
+	auto Receive = [&Last](FCalSaveResult Result) { Last = MoveTemp(Result); };
+	auto Count = [&Temp](const TCHAR* Sql) { return QueryScalarInt(Temp.Path, Sql); };
+	FCalProgress First = CalyxGear::Starter(TEXT("Vale"), FCalLook());
+	First.XP = CalyxGear::LevelXP(6);
+	First.Shards = 9000;
+	First.Salvage = 200;
+	FRandomStream Dice(4);
+	FCalItemRow Row = CalyxGear::Roll(ECalItem::ForgeVisor, 6, ECalRarity::Epic, Dice);
+	Row.Id = FGuid::NewGuid();
+	First.Items.Add(Row);
+	{
+		FCalyxProfileStore Store(Temp.Path);
+		const FGuid Session = FGuid::NewGuid();
+		Store.Open(1, Session, Receive);
+		Store.Create(1, Session, First, Receive);
+		Store.Flush();
+		if (!TestTrue(TEXT("Create"), Last.bOk)) return false;
+		First = Last.State;
+		Store.Close(1, Session);
+		Store.Flush();
+	}
+	{
+		FCalSqlDatabase Db;
+		if (!TestTrue(TEXT("Put version 5 back, with a fault in the way"), Db.Open(*Temp.Path, ECalSqlOpenMode::ReadWrite)
+			&& ExecRawSql(Db, TEXT("DROP TABLE machine_parts;"))
+			&& ExecRawSql(Db, TEXT("ALTER TABLE items DROP COLUMN pending;"))
+			&& ExecRawSql(Db, TEXT("CREATE VIEW machine_parts AS SELECT 1 AS x;"))
+			&& ExecRawSql(Db, TEXT("PRAGMA user_version = 5;")))) return false;
+	}
+	{
+		AddExpectedMessage(TEXT("FCalyxProfileStore schema initialization failed"), ELogVerbosity::Error, EAutomationExpectedMessageFlags::Contains, 0, false);
+		FCalyxProfileStore Store(Temp.Path);
+		Store.Open(1, FGuid::NewGuid(), Receive);
+		Store.Flush();
+		TestFalse(TEXT("A migration that fails does not open the save"), Last.bOk);
+	}
+	TestTrue(TEXT("And leaves all of version 5 as it was"), Count(TEXT("PRAGMA user_version;")) == 5
+		&& Count(TEXT("SELECT COUNT(*) FROM pragma_table_info('items') WHERE name = 'pending';")) == 0);
+	{
+		FCalSqlDatabase Db;
+		if (!TestTrue(TEXT("Clear the fault"), Db.Open(*Temp.Path, ECalSqlOpenMode::ReadWrite) && ExecRawSql(Db, TEXT("DROP VIEW machine_parts;")))) return false;
+	}
+
+	auto Copies = [&Temp]()
+	{
+		TArray<FString> Found;
+		IFileManager::Get().FindFiles(Found, *(Temp.Path + TEXT(".pre-v*")), true, false);
+		return Found.Num();
+	};
+	int32 CopiesMade = 0;
+	FCalProgress Final;
+	{
+		FCalyxProfileStore Store(Temp.Path);
+		const FGuid Session = FGuid::NewGuid();
+		Store.Open(1, Session, Receive);
+		Store.Flush();
+		CopiesMade = Copies();
+		if (!TestTrue(TEXT("The second try keeps every item, quality and roll"), Last.bOk && Last.State == First)) return false;
+		TestEqual(TEXT("It is version 6 now"), Count(TEXT("PRAGMA user_version;")), int64(6));
+		TestEqual(TEXT("A version 5 copy is kept"), QueryScalarInt(Temp.Path + TEXT(".pre-v6.bak.sqlite"), TEXT("PRAGMA user_version;")), int64(5));
+		auto Save = [&](const FCalProgress& P, const TCHAR* Action, const FString& Receipt)
+		{
+			Store.Commit(1, Session, P, Action, Receipt, Receive, FString(Action) == TEXT("award") ? FString(TEXT("bellow_bull")) : FString());
+			Store.Flush();
+			return Last.bOk && !Last.bDuplicate;
+		};
+
+		FCalProgress P = First;
+		TestTrue(TEXT("Claim a Bull with both valves broken"), CalyxGear::Award(P, TEXT("bellow_bull"), 3, ECalyxWeapon::Spear, 21, Error));
+		if (!TestTrue(TEXT("It gives two valves"), Save(P, TEXT("award"), TEXT("bull-1")) && CalyxCommission::Count(Last.State, Valve) == 2)) return false;
+		const FCalProgress Claimed = Last.State;
+		Save(P, TEXT("award"), TEXT("bull-1"));
+		TestTrue(TEXT("The same wreck gives them once"), Last.bDuplicate && Last.State == Claimed && Count(TEXT("SELECT quantity FROM machine_parts;")) == 2);
+		TestTrue(TEXT("The audit log counts them"), QueryScalarString(Temp.Path, TEXT("SELECT summary FROM audit_log WHERE grant_key = 'bull-1';")).Contains(TEXT("part_1:0:2"), ESearchCase::CaseSensitive));
+
+		P = Last.State;
+		P.Parts[0].Count = Order.Count + 5;
+		for (const TCHAR* Action : { TEXT("scrap"), TEXT("buy"), TEXT("commission"), TEXT("equip") })
+			TestTrue(FString::Printf(TEXT("%s cannot add a part"), Action), !Save(P, Action, FString(TEXT("x:")) + Action) && Last.State == Claimed);
+		if (!TestTrue(TEXT("More wrecks can"), Save(P, TEXT("award"), TEXT("bull-2")))) return false;
+
+		const FCalProgress Rich = Last.State;
+		P = Rich;
+		P.Parts[0].Count -= Order.Count;
+		for (const TCHAR* Action : { TEXT("scrap"), TEXT("award"), TEXT("equip") })
+			TestTrue(FString::Printf(TEXT("%s cannot spend a part"), Action), !Save(P, Action, FString(TEXT("y:")) + Action) && Last.State == Rich);
+
+		FGuid Made;
+		P = Rich;
+		if (!TestTrue(TEXT("Order a Reed Crown"), CalyxCommission::Make(P, Order.Id, ECalItem::ReedCrown, 5, Made, Error))) return false;
+		FCalProgress Cheat = P;
+		Cheat.Parts = Rich.Parts;
+		TestTrue(TEXT("An order that keeps its parts is refused"), !Save(Cheat, TEXT("commission"), TEXT("commission:1:cheat")) && Last.State == Rich);
+		Cheat.Parts[0].Count -= 1;
+		TestTrue(TEXT("So is one that pays too few"), !Save(Cheat, TEXT("commission"), TEXT("commission:1:cheap")) && Last.State == Rich);
+		TestTrue(TEXT("And one without a receipt"), !Save(P, TEXT("commission"), FString()) && Count(TEXT("SELECT quantity FROM machine_parts;")) == CalyxCommission::Count(Rich, Valve));
+		const FString Receipt = UCalyxProfileComponent::SmithReceipt(TEXT("commission"), FString::FromInt(Order.Id), Rich.Revision);
+		if (!TestTrue(TEXT("The order is saved"), Save(P, TEXT("commission"), Receipt))) return false;
+		const FCalProgress Paid = Last.State;
+		const CalyxGear::FPrice Price = CalyxCommission::Price(Rich, Order);
+		TestTrue(TEXT("For exactly its price"), CalyxCommission::Count(Paid, Valve) == 5 && Paid.Shards == Rich.Shards - Price.Shards
+			&& Paid.Salvage == Rich.Salvage - Price.Salvage && CalyxGear::Find(Paid, Made));
+		Save(P, TEXT("commission"), Receipt);
+		TestTrue(TEXT("A double press makes one piece"), Last.bDuplicate && Last.State == Paid);
+		TestTrue(TEXT("The same parts under another receipt are refused"), !Save(P, TEXT("commission"), Receipt + TEXT("x")) && Last.State == Paid);
+		TestFalse(TEXT("The client's old revision is refused first"), UCalyxProfileComponent::AcceptsPress(Rich.Revision, Paid.Revision, Paid.Revision));
+		P = Paid;
+		TestTrue(TEXT("What is left does not pay for another"), !CalyxCommission::Make(P, Order.Id, ECalItem::ReedCrown, 5, Made, Error) && P == Paid);
+		TestEqual(TEXT("One receipt, one audit row"), Count(TEXT("SELECT (SELECT COUNT(*) FROM grant_receipts WHERE action = 'commission') * 10 + (SELECT COUNT(*) FROM audit_log WHERE action = 'commission');")), int64(11));
+		Final = Paid;
+		Store.Close(1, Session);
+		Store.Flush();
+	}
+	FCalyxProfileStore Store(Temp.Path);
+	const FGuid Session = FGuid::NewGuid();
+	Store.Open(1, Session, Receive);
+	Store.Flush();
+	TestTrue(TEXT("Parts and piece survive a restart"), Last.bOk && Last.State == Final);
+	TestEqual(TEXT("Opening it again makes no further copy"), Copies(), CopiesMade);
+	Store.Close(1, Session);
+	Store.Flush();
+	return true;
+}
+
+// A retune that is paid for waits in the save. Nothing but the choice itself may end it.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCalyxRetuneSaveTest, "Calyx.ProfileStore.Retune",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxRetuneSaveTest::RunTest(const FString& Parameters)
+{
+	FTempProfileDb Temp;
+	FString Error;
+	FCalSaveResult Last;
+	auto Receive = [&Last](FCalSaveResult Result) { Last = MoveTemp(Result); };
+	FCalProgress First = CalyxGear::Starter(TEXT("Wren"), FCalLook());
+	First.XP = CalyxGear::LevelXP(10);
+	First.Shards = 9000;
+	First.Salvage = 200;
+	FRandomStream Dice(8);
+	FCalItemRow Made = CalyxGear::Roll(ECalItem::ForgeVisor, 9, ECalRarity::Epic, Dice);
+	Made.Id = FGuid::NewGuid();
+	const FGuid Id = Made.Id;
+	First.Items.Add(Made);
+	int32 Receipts = 0;
+
+	// Each visit is a new store on the same file: a restart.
+	auto Visit = [&](TFunctionRef<bool(TFunctionRef<bool(const FCalProgress&, const TCHAR*)>)> Do)
+	{
+		FCalyxProfileStore Store(Temp.Path);
+		const FGuid Session = FGuid::NewGuid();
+		Store.Open(1, Session, Receive);
+		Store.Flush();
+		if (!Last.bExists)
+		{
+			Store.Create(1, Session, First, Receive);
+			Store.Flush();
+		}
+		if (!TestTrue(TEXT("The Seeker is there"), Last.bOk)) return false;
+		const bool bDone = Do([&](const FCalProgress& P, const TCHAR* Action)
+		{
+			Store.Commit(1, Session, P, Action, FString::Printf(TEXT("%s:test:%d"), Action, ++Receipts), Receive);
+			Store.Flush();
+			return Last.bOk && !Last.bDuplicate;
+		});
+		Store.Close(1, Session);
+		Store.Flush();
+		return bDone;
+	};
+	const auto Piece = [&Id](FCalProgress& P) -> FCalItemRow& { return *P.Items.FindByPredicate([&Id](const FCalItemRow& It) { return It.Id == Id; }); };
+
+	FCalProgress Waiting;
+	if (!Visit([&](auto Save)
+	{
+		const FCalProgress Before = Last.State;
+		FCalProgress P = Before;
+		if (!TestTrue(TEXT("Retune, holding a stat"), CalyxGear::Retune(P, Id, 31, Error, Piece(P).Affixes[1].Stat))) return false;
+		FCalProgress Cheat = P;
+		Piece(Cheat).Affixes = Piece(Cheat).Pending;
+		TestTrue(TEXT("A retune cannot put the new stats on at once"), !Save(Cheat, TEXT("retune")) && Last.State == Before);
+		TestTrue(TEXT("No other work can offer new stats"), !Save(P, TEXT("temper")) && Last.State == Before);
+		if (!TestTrue(TEXT("The retune is saved"), Save(P, TEXT("retune")))) return false;
+		Waiting = Last.State;
+		return TestTrue(TEXT("Paid, and waiting"), Waiting.Shards == Before.Shards - CalyxGear::RetunePrice(Piece(P), true).Shards && Piece(Waiting).Pending == Piece(P).Pending);
+	})) return false;
+
+	for (const bool bNew : { false, true })
+	{
+		if (!Visit([&](auto Save)
+		{
+			if (!TestTrue(TEXT("The choice survives a restart, roll for roll"), Last.State == Waiting && Piece(Last.State).Pending.Num() == 3)) return false;
+			for (const TCHAR* Action : { TEXT("equip"), TEXT("temper"), TEXT("scrap"), TEXT("retune") })
+			{
+				FCalProgress P = Waiting;
+				Piece(P).Pending.Reset();
+				TestTrue(FString(Action) + TEXT(" cannot drop the choice"), !Save(P, Action) && Last.State == Waiting);
+				Piece(P).Affixes = Piece(Waiting).Pending;
+				TestTrue(FString(Action) + TEXT(" cannot make it"), !Save(P, Action) && Last.State == Waiting);
+				P = Waiting;
+				P.Items.RemoveAll([&Id](const FCalItemRow& It) { return It.Id == Id; });
+				TestTrue(FString(Action) + TEXT(" cannot lose the piece"), !Save(P, Action) && Last.State == Waiting);
+			}
+			FCalProgress P = Waiting;
+			Piece(P).Pending = Piece(P).Affixes;
+			TestTrue(TEXT("The offer cannot be swapped for another"), !Save(P, TEXT("retune")) && Last.State == Waiting);
+			P = Waiting;
+			Piece(P).Affixes[0].Value = Piece(P).Affixes[0].Value > 1 ? Piece(P).Affixes[0].Value - 1 : 2;
+			Piece(P).Pending.Reset();
+			TestTrue(TEXT("A choice is one of the two, nothing else"), !Save(P, TEXT("retune_choice")) && Last.State == Waiting);
+
+			P = Waiting;
+			if (!TestTrue(TEXT("Choose"), CalyxGear::Choose(P, Id, bNew, Error) && Save(P, TEXT("retune_choice")))) return false;
+			TestTrue(TEXT("The chosen stats are on it"), Piece(Last.State).Pending.IsEmpty() && Piece(Last.State).Affixes == (bNew ? Piece(Waiting).Pending : Piece(Waiting).Affixes)
+				&& Last.State.Shards == Waiting.Shards && Last.State.Salvage == Waiting.Salvage);
+			TestTrue(TEXT("The audit log says which"), QueryScalarString(Temp.Path, TEXT("SELECT summary FROM audit_log WHERE action = 'retune_choice' ORDER BY rowid DESC LIMIT 1;"))
+				.Contains(bNew ? TEXT("kept:new") : TEXT("kept:old"), ESearchCase::CaseSensitive));
+			if (bNew) return true;
+			// Once more for the other answer.
+			P = Last.State;
+			if (!TestTrue(TEXT("Retune again"), CalyxGear::Retune(P, Id, 47, Error) && Save(P, TEXT("retune")))) return false;
+			Waiting = Last.State;
+			return true;
+		})) return false;
+	}
+	return Visit([&](auto) { return TestTrue(TEXT("The new stats survive a restart"), Piece(Last.State).Pending.IsEmpty() && Piece(Last.State).Affixes == Piece(Waiting).Pending); });
 }
 
 #endif // WITH_DEV_AUTOMATION_TESTS

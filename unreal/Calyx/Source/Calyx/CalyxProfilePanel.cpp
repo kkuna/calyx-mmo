@@ -641,6 +641,7 @@ namespace CalyxProfileUI
 		int32 KeyboardGridIndex = 0;
 		int32 HoverTile = INDEX_NONE;
 		EGearConfirm Confirm = EGearConfirm::None;
+		ECalAffix HeldStat = ECalAffix::None;
 		bool bAtForge = false;
 		int32 SelectedChooseSlot = 1;
 		FString CreateDraftName;
@@ -933,6 +934,7 @@ struct FCalyxProfilePanel::FImpl
 	int32 PackReturn = INDEX_NONE; // the pack cell that Up left, so that Down goes back to it
 	int32 HoverTile = INDEX_NONE;  // the same index, under the mouse
 	CalyxProfileUI::EGearConfirm Confirm = CalyxProfileUI::EGearConfirm::None;
+	ECalAffix HeldStat = ECalAffix::None; // what the retune being asked about leaves alone
 	float DollView = 0.0f; // 1 frames her between the slots, 0 uses the whole stage
 
 	// Playing Camp Armory state
@@ -1082,6 +1084,7 @@ struct FCalyxProfilePanel::FImpl
 	void OnScrapClicked();
 	void OnTemperClicked();
 	void OnRetuneClicked();
+	void OnRetuneChoiceClicked(bool bNew);
 	void OnConfirmWorkClicked();
 	void OnUseSalveClicked();
 	void OnSaveStyleClicked();
@@ -1790,6 +1793,7 @@ public:
 		Key.KeyboardGridIndex = State.KeyboardGridIndex;
 		Key.HoverTile = State.HoverTile;
 		Key.Confirm = State.Confirm;
+		Key.HeldStat = State.HeldStat;
 		Key.bAtForge = State.bSheetOpen && Profile.AtForge();
 		Key.SelectedChooseSlot = State.SelectedChooseSlot;
 		Key.CreateDraftName = State.CreateDraftName;
@@ -2463,6 +2467,23 @@ private:
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[ Price.Build(Style, 20.0f, Style.FontSmallBold) ]);
 	}
 
+	// One half of a retune's choice.
+	TSharedRef<SWidget> BuildRetuneSide(TSharedPtr<SButton>& Button, TSharedPtr<STextBlock>& Stats, const TCHAR* Head, const TCHAR* Label, const TCHAR* Key, const FButtonStyle& Look, bool bNew)
+	{
+		using namespace CalyxProfileUI;
+		return SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight()[ Words(Head, Style.FontSmallBold, Style.Colors.Gold) ]
+			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 3.0f, 0.0f, 9.0f))
+			[ Words(Stats, Style.FontSmallBold, CalyxGear::QualityColor(ECalRarity::Uncommon), true) ]
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				Press(Button, &Owner, Look, [bNew](FOwner& To) { To.OnRetuneChoiceClicked(bNew); },
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[ Words(Label, Style.FontSection, Style.Colors.Ivory) ]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(9.0f, 2.0f, 0.0f, 0.0f))[ Words(Key, Style.FontSmall, Style.Colors.IvoryMuted) ])
+			];
+	}
+
 	// What is chosen, what it would change and what to do about it. Only the finer detail in the middle scrolls.
 	TSharedRef<SWidget> BuildInspector()
 	{
@@ -2482,6 +2503,20 @@ private:
 			SocketActionTexts.Add(Label);
 		}
 		const FMargin Apart(0.0f, 0.0f, 7.0f, 0.0f);
+
+		// The bonus stats a retune can hold, side by side inside its question.
+		SAssignNew(HoldRow, SHorizontalBox);
+		HoldBtns.Empty();
+		HoldTexts.Empty();
+		for (int32 i = 0; i < 3; ++i)
+		{
+			TSharedPtr<SButton> Button;
+			TSharedPtr<STextBlock> Label;
+			HoldRow->AddSlot().FillWidth(1.0f).Padding(FMargin(0.0f, 0.0f, i < 2 ? 4.0f : 0.0f, 0.0f))
+				[ Press(Button, &Owner, Style.CellFilledButton, [i](FOwner& To) { To.OnSocketChoiceClicked(i); }, Words(Label, Style.FontSmallBold, P.Ivory, true)) ];
+			HoldBtns.Add(Button);
+			HoldTexts.Add(Label);
+		}
 
 		return SAssignNew(InspectorRoot, SBox)
 			.Visibility(EVisibility::Collapsed)
@@ -2539,6 +2574,8 @@ private:
 							SNew(SVerticalBox)
 							+ SVerticalBox::Slot().AutoHeight()[ Words(SocketConfirmTitleText, Style.FontSection, P.Gold) ]
 							+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 3.0f, 0.0f, 0.0f))[ Words(SocketConfirmDetailText, Style.FontSmallBold, P.Ivory, true) ]
+							+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 4.0f, 0.0f, 3.0f))[ Words(HoldHeadText, Style.FontSmall, P.Gold) ]
+							+ SVerticalBox::Slot().AutoHeight()[ HoldRow.ToSharedRef() ]
 							+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 3.0f, 0.0f, 0.0f))[ Words(SocketConfirmDeltaText, Style.FontSmall, P.Gold, true) ]
 							+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Left).Padding(FMargin(0.0f, 5.0f, 0.0f, 0.0f))[ ConfirmPrice.Build(Style, 22.0f, Style.FontBodyBold) ]
 							+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 9.0f, 0.0f, 0.0f))
@@ -2556,6 +2593,13 @@ private:
 								[ BuildSheetAction(SocketCancelBtn, SocketCancelText, TEXT("Esc"), Style.SheetButton, [](FOwner& To) { To.OnCancelSocketFlowClicked(); }) ]
 							]
 						]
+					]
+					// A retune that is paid for: both sets of bonus stats, and a button under each.
+					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 8.0f, 0.0f, 0.0f))
+					[
+						SAssignNew(RetuneChoice, SHorizontalBox)
+						+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(Apart)[ BuildRetuneSide(KeepOldBtn, OldStatsText, TEXT("Old bonus stats"), TEXT("Keep old"), TEXT("1"), Style.SheetButton, false) ]
+						+ SHorizontalBox::Slot().FillWidth(1.0f)[ BuildRetuneSide(TakeNewBtn, NewStatsText, TEXT("New bonus stats"), TEXT("Take new"), TEXT("2"), Style.SheetButton, true) ]
 					]
 					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 8.0f, 0.0f, 0.0f))
 					[
@@ -3030,7 +3074,16 @@ private:
 			Cell->SetWidthOverride(Side);
 			Cell->SetHeightOverride(Side);
 		}
-		InspectorRoot->SetHeightOverride(FMath::Max(200.0f, Free - (Side + 6.0f) * BagRows - PackPad * 2.0f));
+		InspectorHeight = FMath::Max(200.0f, Free - (Side + 6.0f) * BagRows - PackPad * 2.0f);
+		FitInspector(bInspectorGrows);
+	}
+
+	// A retune's question and its choice show everything at once. At a large interface size the pack scrolls to make the room.
+	void FitInspector(bool bGrows)
+	{
+		bInspectorGrows = bGrows;
+		InspectorRoot->SetHeightOverride(bGrows ? FOptionalSize() : FOptionalSize(InspectorHeight));
+		InspectorRoot->SetMinDesiredHeight(bGrows ? FOptionalSize(InspectorHeight) : FOptionalSize());
 	}
 
 	// Keeps the chosen cell and the highlighted coil change in view when the selection moves.
@@ -3193,6 +3246,10 @@ private:
 		InspChangeBox->SetVisibility(EVisibility::Collapsed);
 		SocketConfirmBorder->SetVisibility(EVisibility::Collapsed);
 		ConfirmPrice.Box->SetVisibility(EVisibility::Collapsed);
+		RetuneChoice->SetVisibility(EVisibility::Collapsed);
+		HoldRow->SetVisibility(EVisibility::Collapsed);
+		HoldHeadText->SetVisibility(EVisibility::Collapsed);
+		if (bInspectorGrows) FitInspector(false);
 		ItemActions->SetVisibility(EVisibility::SelfHitTestInvisible);
 		ForgeActions->SetVisibility(EVisibility::Collapsed);
 		InspDetail->SetVisibility(EVisibility::HitTestInvisible);
@@ -3366,8 +3423,21 @@ private:
 		if (bIsGear)
 		{
 			if (Info.Sockets > 0) Offer(InspSocketsBtn, InspSocketsText, TEXT("Sockets"), true);
-			if (!bEquipped) Offer(InspScrapBtn, InspScrapText, TEXT("Scrap"), true);
-			SyncForge(Profile, Saved, Item, bWearable, bBusy);
+			if (!bEquipped && Item.Pending.Num() == 0) Offer(InspScrapBtn, InspScrapText, TEXT("Scrap"), true);
+			if (Item.Pending.Num() == 0) SyncForge(Profile, Saved, Item, bWearable, bBusy);
+			else if (!State.BusyOnSheet())
+			{
+				// Only this decision, and what can be done with the piece meanwhile.
+				InspDetail->SetVisibility(EVisibility::Collapsed);
+				InspSkillsText->SetVisibility(EVisibility::Collapsed);
+				RetuneChoice->SetVisibility(EVisibility::SelfHitTestInvisible);
+				FitInspector(true);
+				OldStatsText->SetText(FText::FromString(BonusLines(Item.Affixes)));
+				NewStatsText->SetText(FText::FromString(BonusLines(Item.Pending)));
+				KeepOldBtn->SetEnabled(!bBusy);
+				TakeNewBtn->SetEnabled(!bBusy);
+				Write(ForgeNoteText, TEXT("Choose one before this piece is tempered, retuned or scrapped."), P.IvorySoft);
+			}
 		}
 
 		// Coil changes, each confirmed before anything is spent
@@ -3440,16 +3510,42 @@ private:
 		}
 		else if (State.Confirm == EGearConfirm::Retune)
 		{
-			FString Lost;
-			for (const FCalAffix& Affix : Item.Affixes) Lost += (Lost.IsEmpty() ? TEXT("") : TEXT("  \u00B7  ")) + CalyxGear::AffixText(Affix);
+			const bool bHold = State.HeldStat != ECalAffix::None;
+			FCalProgress Test = Saved;
+			FString Error;
+			const bool bWorks = CalyxGear::Retune(Test, Item.Id, 1, Error, State.HeldStat);
 			AskFirst(FString::Printf(TEXT("Retune %s?"), *CalyxGear::Title(Item)),
-				TEXT("Nell rolls new bonus stats for the price below. These are lost for good:"), Lost,
-				TEXT("Retune it"), TEXT("Keep it"), Style.SheetPrimaryButton, !bBusy);
+				TEXT("You see both sets and keep one. The price is paid either way."),
+				bWorks ? FString() : Error, TEXT("Retune it"), TEXT("Leave it"), Style.SheetPrimaryButton, !bBusy && bWorks);
+			const CalyxGear::FPrice Price = CalyxGear::RetunePrice(Item, bHold);
 			ConfirmPrice.Box->SetVisibility(EVisibility::HitTestInvisible);
-			ConfirmPrice.Set(CalyxGear::RetunePrice(Item), P.Ivory, P.Ivory);
+			ConfirmPrice.Set(Price, Price.Shards > Saved.Shards ? P.Worse : P.Ivory, Price.Salvage > Saved.Salvage ? P.Worse : P.Ivory);
+			// What it has now. With two or more, one can be held.
+			InspDetail->SetVisibility(EVisibility::Collapsed);
+			InspSkillsText->SetVisibility(EVisibility::Collapsed);
+			FitInspector(true);
+			const bool bCanHold = Item.Affixes.Num() > 1;
+			HoldRow->SetVisibility(Item.Affixes.Num() > 0 ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed);
+			if (Item.Affixes.Num() > 0) Write(HoldHeadText, !bCanHold ? TEXT("It has now") : bHold ? TEXT("Held, for double the price") : TEXT("Hold one as it is, for double the price?"), P.Gold);
+			for (int32 i = 0; i < HoldBtns.Num(); ++i)
+			{
+				const bool bHas = Item.Affixes.IsValidIndex(i), bHeld = bHas && bHold && Item.Affixes[i].Stat == State.HeldStat;
+				HoldBtns[i]->SetVisibility(!bHas ? EVisibility::Collapsed : bCanHold ? EVisibility::Visible : EVisibility::HitTestInvisible);
+				if (!bHas) continue;
+				HoldBtns[i]->SetEnabled(!bBusy);
+				HoldBtns[i]->SetButtonStyle(bHeld ? &Style.CellChosenButton : &Style.CellFilledButton);
+				Say(HoldTexts[i], (bCanHold ? FString::Printf(TEXT("%d  "), i + 1) : FString()) + CalyxGear::AffixText(Item.Affixes[i]), bHeld ? P.Gold : P.Ivory);
+			}
 		}
 
 		SyncStats(Profile, Saved, Shown.IsSet() ? Shown.GetValue() : Saved, ActiveWeapon, SavedStats, ShownStats);
+	}
+
+	static FString BonusLines(const TArray<FCalAffix>& Affixes)
+	{
+		FString Out;
+		for (const FCalAffix& Affix : Affixes) Out += (Out.IsEmpty() ? TEXT("") : TEXT("\n")) + CalyxGear::AffixText(Affix);
+		return Out.IsEmpty() ? FString(TEXT("None")) : Out;
 	}
 
 	// One decision at a time: the item's own actions return once this is settled.
@@ -3513,7 +3609,7 @@ private:
 		RetuneText->SetText(FText::FromString(TEXT("Retune")));
 		// What a temper gives comes first, whether or not it can be paid for. It is bought with one press.
 		const FString Gain = Step.Grows() ? FString::Printf(TEXT("Tempering to item level %d: %s."), Step.Level, *CalyxGear::TemperText(Step)) : FString();
-		if (Reasons.IsEmpty()) Say(ForgeNoteText, Gain + TEXT("  Retuning rolls new bonus stats."), P.IvorySoft);
+		if (Reasons.IsEmpty()) Say(ForgeNoteText, Gain + TEXT("  Retuning rolls new bonus stats, and you choose which to keep."), P.IvorySoft);
 		else Say(ForgeNoteText, Gain + TEXT("  ") + FString::Join(Reasons, TEXT("  ")), P.Ember);
 	}
 
@@ -4007,6 +4103,8 @@ private:
 	CalyxProfileUI::FItemCard WornCard;
 
 	TSharedPtr<SBox> InspectorRoot;
+	float InspectorHeight = 200.0f;
+	bool bInspectorGrows = false;
 	TSharedPtr<SBorder> InspectorBorder;
 	TSharedPtr<SScrollBox> DetailScrollBox;
 	TSharedPtr<SBox> InspIconBox;
@@ -4031,6 +4129,12 @@ private:
 	TSharedPtr<STextBlock> InspSocketsText;
 	TSharedPtr<SButton> InspScrapBtn;
 	TSharedPtr<STextBlock> InspScrapText;
+	TSharedPtr<SHorizontalBox> RetuneChoice, HoldRow;
+	TSharedPtr<STextBlock> HoldHeadText;
+	TArray<TSharedPtr<SButton>> HoldBtns;
+	TArray<TSharedPtr<STextBlock>> HoldTexts;
+	TSharedPtr<SButton> KeepOldBtn, TakeNewBtn;
+	TSharedPtr<STextBlock> OldStatsText, NewStatsText;
 	TSharedPtr<SHorizontalBox> ForgeActions;
 	TSharedPtr<SButton> TemperBtn;
 	TSharedPtr<STextBlock> TemperText;
@@ -4313,6 +4417,7 @@ void FCalyxProfilePanel::FImpl::ResetSocketFlow()
 	PendingSocketCoilId.Invalidate();
 	PendingUnsocketIndex = INDEX_NONE;
 	Confirm = CalyxProfileUI::EGearConfirm::None;
+	HeldStat = ECalAffix::None;
 }
 
 void FCalyxProfilePanel::FImpl::ReturnCamera()
@@ -4439,6 +4544,16 @@ void FCalyxProfilePanel::FImpl::OpenSheet(ACalyxController& PC, CalyxProfileUI::
 	else
 	{
 		SelectEquippedSlot(Profile, ECalSlot::Primary);
+	}
+	// A retune that still waits for its choice is the first thing to see.
+	for (int32 Index = 0; Tab == CalyxProfileUI::ESheetTab::Gear && Index < CalyxProfileUI::SheetTiles; ++Index)
+	{
+		const FCalItemRow* Row = CalyxProfileUI::TileRow(Saved, Index);
+		if (!Row || Row->Pending.Num() == 0) continue;
+		KeyboardGridIndex = Index;
+		SelectedItemId = Row->Id;
+		SelectedEquipSlot = Row->Equipped;
+		break;
 	}
 
 	if (OverlayWidget.IsValid()) OverlayWidget->ScrollToTop();
@@ -5245,6 +5360,16 @@ void FCalyxProfilePanel::FImpl::OnSocketChoiceClicked(int32 ChoiceIndex)
 	const FCalItemRow* SelRow = SelectedRow(Saved);
 	if (!SelRow) return;
 
+	if (Confirm == CalyxProfileUI::EGearConfirm::Retune)
+	{
+		// Hold this bonus stat, or let it go again.
+		if (SelRow->Affixes.Num() < 2 || !SelRow->Affixes.IsValidIndex(ChoiceIndex)) return;
+		const ECalAffix Stat = SelRow->Affixes[ChoiceIndex].Stat;
+		HeldStat = HeldStat == Stat ? ECalAffix::None : Stat;
+		MarkInputConsumedThisFrame();
+		return;
+	}
+
 	const ACalyxCharacter* C = ResolveCharacter(*PC);
 	const ECalyxWeapon ActiveWeapon = CalyxProfileUI::ResolveActiveWeapon(C, Saved);
 	TArray<CalyxProfileUI::FSocketChoice> Choices;
@@ -5338,7 +5463,7 @@ void FCalyxProfilePanel::FImpl::OnCancelSocketFlowClicked()
 	MarkInputConsumedThisFrame();
 }
 
-// The first press only asks. Scrapping and retuning both lose something for good.
+// The first press only asks. Scrapping loses the piece for good, and a retune is paid for whatever it rolls.
 void FCalyxProfilePanel::FImpl::OnScrapClicked()
 {
 	ACalyxController* PC = OwnerController.Get();
@@ -5367,6 +5492,20 @@ void FCalyxProfilePanel::FImpl::OnRetuneClicked()
 	LocalNotice = bWorks ? FString() : Err;
 	bLocalNoticeError = !bWorks;
 	if (bWorks) Confirm = CalyxProfileUI::EGearConfirm::Retune;
+}
+
+void FCalyxProfilePanel::FImpl::OnRetuneChoiceClicked(bool bNew)
+{
+	ACalyxController* PC = OwnerController.Get();
+	UCalyxProfileComponent* Profile = PC ? ResolveProfile(*PC) : nullptr;
+	const FCalItemRow* Row = Profile && Profile->Playing() && !Profile->Busy() ? SelectedRow(Profile->Progress()) : nullptr;
+	if (!Row || Row->Pending.Num() == 0) return;
+	const FGuid Id = Row->Id;
+	LocalNotice.Reset();
+	bActionSubmitted = true;
+	Profile->ServerRetuneChoice(Id, bNew, Profile->Progress().Revision);
+	FinishSubmittedActionIfReady(Profile);
+	MarkInputConsumedThisFrame();
 }
 
 void FCalyxProfilePanel::FImpl::OnTemperClicked()
@@ -5399,11 +5538,15 @@ void FCalyxProfilePanel::FImpl::OnConfirmWorkClicked()
 	const CalyxProfileUI::EGearConfirm Work = Confirm;
 	if (!Row || Work == CalyxProfileUI::EGearConfirm::None) return;
 	const FGuid Id = Row->Id;
+	const ECalAffix Hold = HeldStat;
+	FCalProgress Test = Profile->Progress();
+	FString Err;
+	if (Work == CalyxProfileUI::EGearConfirm::Retune && !CalyxGear::Retune(Test, Id, 1, Err, Hold)) return; // the question already says why
 	ClearDraftAndEndPreview(Profile); // also settles the question
 	LocalNotice.Reset();
 	bActionSubmitted = true;
 	if (Work == CalyxProfileUI::EGearConfirm::Scrap) Profile->ServerScrap(Id, Profile->Progress().Revision);
-	else Profile->ServerRetune(Id, Profile->Progress().Revision);
+	else Profile->ServerRetune(Id, Hold, Profile->Progress().Revision);
 	FinishSubmittedActionIfReady(Profile);
 	MarkInputConsumedThisFrame();
 }
@@ -5837,6 +5980,11 @@ bool FCalyxProfilePanel::FImpl::HandleInput(ACalyxController& PC, float Dt, bool
 			if (Confirm != CalyxProfileUI::EGearConfirm::None)
 			{
 				if (!bBusy && (PC.WasInputKeyJustPressed(EKeys::Enter) || PC.WasInputKeyJustPressed(EKeys::SpaceBar))) OnConfirmWorkClicked();
+				else if (Confirm == CalyxProfileUI::EGearConfirm::Retune)
+				{
+					const FKey Stats[] = { EKeys::One, EKeys::Two, EKeys::Three };
+					for (int32 i = 0; i < UE_ARRAY_COUNT(Stats); ++i) if (PC.WasInputKeyJustPressed(Stats[i])) OnSocketChoiceClicked(i);
+				}
 				SyncOverlay(PC, *Profile);
 				return true;
 			}
@@ -5893,6 +6041,8 @@ bool FCalyxProfilePanel::FImpl::HandleInput(ACalyxController& PC, float Dt, bool
 			else if (!bBusy && !bAltDown && !bCtrlDown && PC.WasInputKeyJustPressed(EKeys::X)) OnScrapClicked();
 			else if (!bBusy && !bAltDown && !bCtrlDown && PC.WasInputKeyJustPressed(EKeys::T)) OnTemperClicked();
 			else if (!bBusy && !bAltDown && !bCtrlDown && PC.WasInputKeyJustPressed(EKeys::G)) OnRetuneClicked();
+			else if (!bBusy && !bAltDown && !bCtrlDown && PC.WasInputKeyJustPressed(EKeys::One)) OnRetuneChoiceClicked(false);
+			else if (!bBusy && !bAltDown && !bCtrlDown && PC.WasInputKeyJustPressed(EKeys::Two)) OnRetuneChoiceClicked(true);
 
 			// The arrows follow the picture: two columns beside her, two weapons below, the pack to the right.
 			using namespace CalyxProfileUI;

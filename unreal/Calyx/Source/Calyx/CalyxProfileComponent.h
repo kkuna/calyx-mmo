@@ -75,6 +75,7 @@ public:
 	bool AwardNeedsSpace() const { return bAwardNeedsSpace; }
 	// Server-side names for one paid action each, so a second press or a lost answer can neither charge nor pay twice.
 	static FString SmithReceipt(const TCHAR* Action, const FGuid& Item, int32 Revision);
+	static FString SmithReceipt(const TCHAR* Action, const FString& What, int32 Revision);
 	static bool AcceptsPress(int32 SeenRevision, int32 Settled, int32 Current) { return SeenRevision >= Settled && SeenRevision <= Current; }
 	// Authority only. Credit for something this Seeker really did, or a party member did nearby. Safe to call during a save.
 	void ServerJobEvent(ECalJobEvent Event, FName Target, int32 Count = 1);
@@ -113,8 +114,12 @@ public:
 	// Scrapping works anywhere out of combat. Tempering, retuning and buying need Nell's forge (AtForge).
 	UFUNCTION(Server, Reliable) void ServerScrap(FGuid Item, int32 SeenRevision);
 	UFUNCTION(Server, Reliable) void ServerTemper(FGuid Item, int32 SeenRevision);
-	UFUNCTION(Server, Reliable) void ServerRetune(FGuid Item, int32 SeenRevision);
+	UFUNCTION(Server, Reliable) void ServerRetune(FGuid Item, ECalAffix Hold, int32 SeenRevision);
+	// Settles a retune that was paid for. Works anywhere out of combat.
+	UFUNCTION(Server, Reliable) void ServerRetuneChoice(FGuid Item, bool bNew, int32 SeenRevision);
 	UFUNCTION(Server, Reliable) void ServerBuy(int32 ShelfIndex, FGuid Expected, int32 SeenRevision);
+	// One piece of the player's choosing from CalyxCommission. The server works out the price, the level and the roll.
+	UFUNCTION(Server, Reliable) void ServerCommission(int32 Order, ECalItem Kind, int32 SeenRevision);
 	// Gives up to Want at the town board: never more than this Seeker carries, and never more than is still needed.
 	UFUNCTION(Server, Reliable) void ServerGive(int32 Project, ECalTownSupply Supply, int32 Want, int32 SeenRevision);
 
@@ -164,7 +169,7 @@ private:
 	void Refuse(const FString& Why);
 	bool SawCurrentProgress(int32 SeenRevision) const;
 	void ShowGathered();
-	void SmithWork(const TCHAR* Action, const FGuid& Item, int32 SeenRevision, bool bNeedsForge,
+	void SmithWork(const TCHAR* Action, const FString& What, int32 SeenRevision, bool bNeedsForge,
 		TFunctionRef<bool(FCalProgress&, FString& Error, FString& Done)> Work);
 	void FinishFieldWork(const FCalProgress& Before, const FString& Made);
 	void Travel(ECalJobSite Site);

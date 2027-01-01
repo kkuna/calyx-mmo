@@ -87,21 +87,25 @@ namespace CalyxGear
 	// ---- What shards and salvage are for ----
 	struct FPrice { int32 Shards = 0; int32 Salvage = 0; };
 	FPrice ScrapValue(const FCalItemRow& Row);   // What breaking it down returns.
-	FPrice TemperPrice(const FCalItemRow& Row);  // Raise the item level by one.
-	FPrice RetunePrice(const FCalItemRow& Row);  // Roll new bonus stats, same quality and level.
-	// What one temper would do, to show before anybody pays. Small pieces gain nothing on some levels, because stats are whole numbers.
+	FPrice TemperPrice(const FCalItemRow& Row);  // The next press of Temper, for every level it passes. Nothing when it would gain nothing.
+	FPrice RetunePrice(const FCalItemRow& Row, bool bHold = false); // Roll new bonus stats, same quality and level. Holding one costs double.
+	// What one temper does, shown before anybody pays. Stats are whole numbers, so some levels would add nothing to a small piece.
+	// One press goes straight to the next level that raises armor or power, and costs what the levels on the way cost together.
 	struct FTemperStep
 	{
-		int32 Level = 0;   // The item level it would reach. 0 when it is already at the top.
+		int32 Level = 0; // The item level it reaches. 0 when no level up to the top would improve it.
 		int32 Armor = 0, ArmorThen = 0, Power = 0, PowerThen = 0;
-		int32 GainsAt = 0; // The next item level at which armor or power goes up. 0 when neither ever will.
-		bool Grows() const { return ArmorThen > Armor || PowerThen > Power; }
+		FPrice Price;
+		bool Grows() const { return Level > 0; }
 	};
 	FTemperStep TemperStep(const FCalItemRow& Row);
-	FString TemperText(const FTemperStep& Step); // "Armor 24 to 25", or how long nothing changes
+	FString TemperText(const FTemperStep& Step); // "Armor 24 to 25", or that nothing is left to gain
 	bool Scrap(FCalProgress& State, const FGuid& Id, FString& Error);   // Bagged gear only. Coils come out first.
 	bool Temper(FCalProgress& State, const FGuid& Id, FString& Error);
-	bool Retune(FCalProgress& State, const FGuid& Id, int32 Seed, FString& Error);
+	// Paid for at once. The new stats wait in Pending until Choose keeps them or the old ones. Until then the piece cannot be
+	// tempered, retuned again or scrapped. Hold is a stat of the piece that the roll leaves alone. It needs at least two.
+	bool Retune(FCalProgress& State, const FGuid& Id, int32 Seed, FString& Error, ECalAffix Hold = ECalAffix::None);
+	bool Choose(FCalProgress& State, const FGuid& Id, bool bNew, FString& Error);
 	// Nell's shelf. Worked out from the Seeker alone, so the owner and the server always agree on what is for sale.
 	// It changes on a new level and after every 1,000 Salvaging XP, about forty wrecks or twenty scrap piles.
 	inline constexpr int32 ShelfSize = 4;

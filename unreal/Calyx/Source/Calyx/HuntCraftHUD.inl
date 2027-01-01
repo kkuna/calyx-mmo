@@ -206,7 +206,7 @@
 		B.AddRect(float(C.X) - 0.48f * R, float(C.Y) + 0.38f * R, 1.16f * R, 0.24f * R, J.Soft);
 		if (Is->bCanMake) B.AddDiamond(FVector2D(X + W - 20.f * S, Y + Body * 0.5f), 4.5f * S, J.Sage);
 		B.Flush(Text.Canvas);
-		DrawWorkshopLines(Text, TEXT("Temper your gear"), bChosen ? J.GoldLeaf : J.Ivory, TEXT("One item level at a time"), J.Muted, TextX, Y, Body, TextW, S);
+		DrawWorkshopLines(Text, TEXT("Temper your gear"), bChosen ? J.GoldLeaf : J.Ivory, TEXT("Raise armor and power"), J.Muted, TextX, Y, Body, TextW, S);
 		Panel.AddHit(FBox2D(FVector2D(X, Y), FVector2D(X + W, Y + Body)), ECalJobAct::Select, Id);
 	}
 
@@ -217,7 +217,7 @@
 		const FJournalInk& J = JournalInks();
 		const FCalProgress& Player = Me.Profile->Progress();
 		Text.Draw(TEXT("Temper your gear"), X, Y + 18.f * S, 28.f * S, J.Ivory, EWeight::Title, 0.f, 0.5f);
-		Text.Draw(FitTextToWidth(Text, TEXT("One item level at a time. Bonus stats stay as they are."), 12.6f * S, EWeight::Regular, 0.f, W),
+		Text.Draw(FitTextToWidth(Text, TEXT("Each press goes to the next item level that adds armor or power. Bonus stats stay as they are."), 12.6f * S, EWeight::Regular, 0.f, W),
 			X, Y + 46.f * S, 12.6f * S, J.Soft, EWeight::Regular, 0.f, 0.5f);
 		DrawJournalHeading(B, Text, TEXT("What you wear"), X, Y + 70.f * S, W, S);
 		const float ListTop = Y + 100.f * S, ButtonH = JobButtonH * S;
@@ -271,6 +271,150 @@
 		const float ButtonW = FMath::Max(226.f * S, float(Text.Measure(Panel.Buttons()[0].Label, 12.f * S, EWeight::Bold).X) + 46.f * S);
 		DrawJobButton(B, Text, Panel, 0, X, ButtonY, ButtonW, ButtonH, S);
 		if (Panel.Buttons()[0].bEnabled) DrawKeycap(B, Text, State.Keys.Get(ECalBind::Interact), X + ButtonW + 16.f * S, ButtonY + ButtonH * 0.5f, S, J.Gold, J.Ivory);
+	}
+
+	/** Work Nell takes on for machine parts. One row for each kind of order. */
+	static void DrawOrderRows(FTriBatch& B, const FTextDrawer& Text, FCalyxJobPanel& Panel, const FCalProgress& Player, float X, float Y, float W, float RowH, float S)
+	{
+		const FJournalInk& J = JournalInks();
+		const float Body = RowH - 4.f * S;
+		for (const int32 Id : Panel.Rows())
+		{
+			const FCalCommission* Order = FCalyxJobPanel::OrderAt(Id);
+			const FCalForgePart* Part = Order ? CalyxCommission::FindPart(Order->Part) : nullptr;
+			const FCalRecipeState* Is = Panel.StateOf(Id);
+			if (!Part || !Is) continue;
+			const bool bChosen = Id == Panel.RecipeId();
+			const int32 Have = CalyxCommission::Count(Player, Part->Id);
+			DrawJournalRow(B, X, Y, W, Body, S, bChosen, Panel.IsHovered(ECalJobAct::Select, Id));
+			DrawPartGlyph(B, FVector2D(X + 40.f * S, Y + Body * 0.5f), 12.f * S);
+			if (Is->bCanMake) B.AddDiamond(FVector2D(X + W - 20.f * S, Y + Body * 0.5f), 4.5f * S, J.Sage);
+			B.Flush(Text.Canvas);
+			DrawWorkshopLines(Text, Order->Title, bChosen ? J.GoldLeaf : J.Ivory,
+				Is->bCanMake ? FString(TEXT("Ready to make")) : FString::Printf(TEXT("%d of %d %s"), Have, Order->Count, Part->Plural),
+				Is->bCanMake || Have >= Order->Count ? J.Sage : J.Gold, X + 66.f * S, Y, Body, W - 102.f * S, S);
+			Panel.AddHit(FBox2D(FVector2D(X, Y), FVector2D(X + W, Y + Body)), ECalJobAct::Select, Id);
+			Y += RowH;
+		}
+	}
+
+	/** Choose the piece, then see what it will be, what it would replace and what it costs. Shows the real piece once it is made. */
+	static void DrawOrder(FTriBatch& B, const FTextDrawer& Text, FCalyxJobPanel& Panel, const ACalyxController& PC, const ACalyxCharacter& Me,
+		const FHudState& State, const FCalCommission& Order, const FString& Reply, float X, float Y, float W, float H, float S)
+	{
+		const FJournalInk& J = JournalInks();
+		const FCalProgress& Player = Me.Profile->Progress();
+		const FCalForgePart* Part = CalyxCommission::FindPart(Order.Part);
+		if (!Part) return;
+		Text.Draw(Order.Title, X, Y + 18.f * S, 28.f * S, J.Ivory, EWeight::Title, 0.f, 0.5f);
+		Text.Draw(FitTextToWidth(Text, Order.Note, 12.6f * S, EWeight::Regular, 0.f, W), X, Y + 46.f * S, 12.6f * S, J.Soft, EWeight::Regular, 0.f, 0.5f);
+
+		DrawJournalHeading(B, Text, TEXT("Choose a piece"), X, Y + 66.f * S, W, S);
+		constexpr int32 Columns = 5;
+		const float CellW = W / Columns, CellH = 34.f * S, GridY = Y + 97.f * S;
+		const int32 Level = CalyxGear::Level(Player.XP);
+		for (int32 Index = 0; Index < CalyxCommission::Kinds().Num(); ++Index)
+		{
+			const ECalItem Kind = CalyxCommission::Kinds()[Index];
+			const FCalItemInfo& Info = CalyxGear::Info(Kind);
+			const bool bChosen = Kind == Panel.ChosenKind(), bOver = Panel.IsHovered(ECalJobAct::Piece, Index), bLocked = Level < Info.Level;
+			const float CX = X + CellW * (Index % Columns), CY = GridY + CellH * (Index / Columns), Body = CellH - 3.f * S, MidY = CY + Body * 0.5f, Wide = CellW - 6.f * S;
+			if (bChosen || bOver) B.AddRectGradH(CX, CY, Wide, Body, WithAlpha(J.Wash, bChosen ? 0.55f : 0.26f), WithAlpha(J.Wash, bChosen ? 0.18f : 0.f));
+			if (bChosen) AddJournalRule(B, CX, CY + Body - FMath::Max(1.f, 1.4f * S), Wide, 1.4f * S, J.Gold);
+			DrawLootItemGlyph(B, Kind, FVector2D(CX + 15.f * S, MidY), 10.f * S, WithAlpha(J.Ivory, bLocked ? 0.4f : 1.f), WithAlpha(bChosen ? J.GoldLeaf : J.Gold, bLocked ? 0.4f : 1.f));
+			B.Flush(Text.Canvas);
+			const float TextX = CX + 31.f * S, TextW = Wide - 33.f * S;
+			Text.Draw(FitTextToWidth(Text, Info.Name, 11.2f * S, EWeight::Bold, 0.f, TextW), TextX, bLocked ? CY + Body * 0.32f : MidY, 11.2f * S,
+				bChosen ? J.GoldLeaf : bLocked ? J.Muted : J.Ivory, EWeight::Bold, 0.f, 0.5f);
+			if (bLocked) Text.Draw(FString::Printf(TEXT("Level %d"), Info.Level), TextX, CY + Body * 0.76f, 9.2f * S, J.Muted, EWeight::Regular, 0.f, 0.5f);
+			Panel.AddHit(FBox2D(FVector2D(CX, CY), FVector2D(CX + Wide, CY + Body)), ECalJobAct::Piece, Index);
+		}
+
+		const ECalItem Kind = Panel.ChosenKind();
+		const FCalItemInfo& Info = CalyxGear::Info(Kind);
+		const FCalItemRow* New = CalyxGear::Find(Player, Panel.Commissioned());
+		const FCalItemRow Rare = CalyxCommission::Preview(Player, Kind, ECalRarity::Rare), Epic = CalyxCommission::Preview(Player, Kind, ECalRarity::Epic);
+		const FCalItemRow* Worn = CalyxGear::IsWeapon(Kind)
+			? Player.Items.FindByPredicate([&](const FCalItemRow& It) { return It.Kind == Kind && It.Equipped != ECalSlot::None; })
+			: CalyxGear::Worn(Player, Info.Slot);
+		const float Gap = 22.f * S, Wide = (W - Gap * 2.f) / 3.f, Top = GridY + CellH * 3.f + 8.f * S;
+		float At = X, LineY = 0.f;
+		auto Head = [&](const TCHAR* Title, int32 Column)
+		{
+			At = X + (Wide + Gap) * Column;
+			DrawJournalHeading(B, Text, Title, At, Top, Wide, S);
+			LineY = Top + 38.f * S;
+		};
+		auto Say = [&](const FString& Value, const FLinearColor& Color, EWeight Face)
+		{
+			Text.Draw(FitTextToWidth(Text, Value, 12.4f * S, Face, 0.f, Wide), At, LineY, 12.4f * S, Color, Face, 0.f, 0.5f);
+			LineY += 19.5f * S;
+		};
+		auto Span = [](int32 Low, int32 High, const TCHAR* What) { return Low == High ? FString::Printf(TEXT("%d %s"), Low, What) : FString::Printf(TEXT("%d or %d %s"), Low, High, What); };
+		auto Sockets = [&]() { if (Info.Sockets) Say(FString::Printf(TEXT("%d coil socket%s"), Info.Sockets, Info.Sockets == 1 ? TEXT("") : TEXT("s")), J.Soft, EWeight::Regular); };
+		auto Stats = [&](const FCalItemRow& It)
+		{
+			Say(CalyxGear::Title(It), CalyxGear::QualityColor(CalyxGear::Quality(It)), EWeight::Bold);
+			Say(FString::Printf(TEXT("%s, item level %d"), CalyxGear::QualityName(CalyxGear::Quality(It)), CalyxGear::ItemLevel(It)), J.Soft, EWeight::Regular);
+			if (CalyxGear::Armor(It) > 0) Say(FString::Printf(TEXT("%d armor"), CalyxGear::Armor(It)), J.Ivory, EWeight::Bold);
+			if (CalyxGear::Power(It) > 0) Say(FString::Printf(TEXT("%d power"), CalyxGear::Power(It)), J.Ivory, EWeight::Bold);
+			for (const FCalAffix& Affix : It.Affixes) Say(CalyxGear::AffixText(Affix), CalyxGear::QualityColor(ECalRarity::Uncommon), EWeight::Regular);
+		};
+		if (New)
+		{
+			Head(TEXT("Nell made this"), 0);
+			Stats(*New);
+		}
+		else
+		{
+			Head(TEXT("What you will get"), 0);
+			Say(Info.Name, CalyxGear::QualityColor(ECalRarity::Rare), EWeight::Bold);
+			Say(FString::Printf(TEXT("Item level %d"), CalyxGear::ItemLevel(Rare)), J.Soft, EWeight::Regular);
+			if (CalyxGear::Armor(Rare) > 0) Say(Span(CalyxGear::Armor(Rare), CalyxGear::Armor(Epic), TEXT("armor")), J.Ivory, EWeight::Bold);
+			if (CalyxGear::Power(Rare) > 0) Say(Span(CalyxGear::Power(Rare), CalyxGear::Power(Epic), TEXT("power")), J.Ivory, EWeight::Bold);
+			Say(FString::Printf(TEXT("Rare, 2 bonus stats: %d in 100"), 100 - FMath::RoundToInt(Order.EpicOdds * 100.f)), CalyxGear::QualityColor(ECalRarity::Rare), EWeight::Regular);
+			Say(FString::Printf(TEXT("Epic, 3 bonus stats: %d in 100"), FMath::RoundToInt(Order.EpicOdds * 100.f)), CalyxGear::QualityColor(ECalRarity::Epic), EWeight::Regular);
+		}
+		Sockets();
+		Head(TEXT("You are wearing"), 1);
+		if (Worn) { Stats(*Worn); Sockets(); }
+		else Say(TEXT("Nothing"), J.Muted, EWeight::Regular);
+
+		Head(TEXT("It costs"), 2);
+		const CalyxGear::FPrice Price = CalyxCommission::Price(Player, Order);
+		const int32 Parts = CalyxCommission::Count(Player, Part->Id);
+		auto Cost = [&](int32 Have, int32 Need, const TCHAR* Name, const ESupply* Glyph)
+		{
+			const FVector2D Mark(At + 10.f * S, LineY + 2.f * S);
+			if (Glyph) DrawSupplyGlyph(B, *Glyph, Mark, 9.f * S); else DrawPartGlyph(B, Mark, 9.5f * S);
+			B.Flush(Text.Canvas);
+			const bool bMet = Have >= Need;
+			const float CountW = float(Text.Draw(FString::Printf(TEXT("%d / %d"), Have, Need), At + Wide, Mark.Y, 13.4f * S, bMet ? J.Sage : J.GoldLeaf, EWeight::Bold, 1.f, 0.5f).X);
+			Text.Draw(FitTextToWidth(Text, Name, 12.4f * S, EWeight::Bold, 0.f, Wide - CountW - 36.f * S), At + 27.f * S, Mark.Y, 12.4f * S, J.Ivory, EWeight::Bold, 0.f, 0.5f);
+			LineY += 27.f * S;
+		};
+		const ESupply Salvage = ESupply::Salvage, Shards = ESupply::Shards;
+		Cost(Parts, Order.Count, Part->Plural, nullptr);
+		Cost(Player.Salvage, Price.Salvage, TEXT("Salvage"), &Salvage);
+		Cost(Player.Shards, Price.Shards, TEXT("Shards"), &Shards);
+
+		const FCalRecipeState* Is = Panel.StateOf(Panel.RecipeId());
+		const bool bForge = Me.Profile->AtForge(), bMade = New && Panel.MadeAge(PC, Panel.RecipeId()) < 10.0;
+		const float ButtonH = JobButtonH * S, ButtonY = FMath::Min(Y + H - ButtonH, Top + 38.f * S + 19.5f * 7.f * S + 44.f * S);
+		const FStringView Bag = State.Keys.Get(ECalBind::Inventory);
+		const FString Line = bMade ? FString::Printf(TEXT("It's yours. Press %.*s to wear it."), Bag.Len(), Bag.GetData())
+			: !Reply.IsEmpty() ? Reply
+			: Parts < Order.Count ? FString::Printf(TEXT("%s."), Part->Source)
+			: Is && !Is->bCanMake ? Is->Why
+			: bForge ? FString(TEXT("You have everything. The level, quality and bonus stats are settled when Nell makes it."))
+			: FString(TEXT("You have everything. Take it to Nell's forge."));
+		Text.Draw(FitTextToWidth(Text, Line, 11.4f * S, EWeight::Regular, 0.f, W), X, ButtonY - 18.f * S, 11.4f * S, bMade ? J.Sage : J.Soft, EWeight::Regular, 0.f, 0.5f);
+		if (!Panel.Buttons().Num()) return;
+		const float ButtonW = FMath::Max(226.f * S, float(Text.Measure(Panel.Buttons()[0].Label, 12.f * S, EWeight::Bold).X) + 46.f * S);
+		DrawJobButton(B, Text, Panel, 0, X, ButtonY, ButtonW, ButtonH, S);
+		float NoteX = X + ButtonW + 16.f * S;
+		if (Panel.Buttons()[0].bEnabled) NoteX += DrawKeycap(B, Text, State.Keys.Get(ECalBind::Interact), NoteX, ButtonY + ButtonH * 0.5f, S, J.Gold, J.Ivory) + 16.f * S;
+		Text.Draw(TEXT("Left and Right choose a piece"), NoteX, ButtonY + ButtonH * 0.5f, 10.4f * S, J.Muted, EWeight::Regular, 0.f, 0.5f);
 	}
 
 	static constexpr float ShelfHeadH = 34.f;
@@ -410,20 +554,31 @@
 		const FCalProgress& Player = Me.Profile->Progress();
 		const FCalRecipe* Recipe = CalyxCraft::Find(Panel.RecipeId());
 		const FCalRecipeState* Is = Panel.StateOf(Panel.RecipeId());
-		// The recipes close up a little if there would be no room for the skills below them.
+		// The recipes close up a little if there would be no room for the skills below them. In a very low window the skills stay out.
 		const float ListW = 288.f * S, SkillsH = (32.f + 35.f * CraftSkillCount) * S, SkillsGap = 22.f * S;
 		const int32 Rows = FMath::Max(1, Panel.Rows().Num());
 		const float ShelfTop = 14.f * S, ShelfHead = ShelfTop + ShelfHeadH * S;
-		const float RowH = FMath::Clamp((H - SkillsH - SkillsGap - ShelfHead) / Rows, 38.f * S, 54.f * S);
+		const float Tight = (H - SkillsH - SkillsGap - ShelfHead) / Rows;
+		const bool bSkills = Tight >= 33.f * S;
+		const float RowH = bSkills ? FMath::Min(Tight, 54.f * S) : FMath::Clamp((H - ShelfHead) / Rows, 33.f * S, 54.f * S);
+		const int32 Orders = CalyxCommission::Orders().Num();
 		DrawRecipeRows(B, Text, Panel, Player, Me.Profile->Town(), X, Y, ListW, RowH, S);
 		DrawTemperRow(B, Text, Panel, X, Y + RowH * CalyxCraft::Recipes().Num(), ListW, RowH, S);
-		DrawShelfRows(B, Text, Panel, Player, X, Y + RowH * (CalyxCraft::Recipes().Num() + 1) + ShelfTop, ListW, RowH, S);
+		DrawOrderRows(B, Text, Panel, Player, X, Y + RowH * (CalyxCraft::Recipes().Num() + 1), ListW, RowH, S);
+		DrawShelfRows(B, Text, Panel, Player, X, Y + RowH * (CalyxCraft::Recipes().Num() + 1 + Orders) + ShelfTop, ListW, RowH, S);
+		const FCalCommission* Order = FCalyxJobPanel::OrderAt(Panel.RecipeId());
 		// Same order as CraftSkillName.
-		DrawCraftSkills(B, Text, Player, Recipe ? (CalyxCraft::IsBrew(*Recipe) ? 2 : 3) : Panel.RecipeId() == FCalyxJobPanel::TemperId ? 3 : INDEX_NONE, X, Y + RowH * Rows + ShelfHead + SkillsGap, ListW, S);
+		if (bSkills) DrawCraftSkills(B, Text, Player, Recipe ? (CalyxCraft::IsBrew(*Recipe) ? 2 : 3) : Order || Panel.RecipeId() == FCalyxJobPanel::TemperId ? 3 : INDEX_NONE, X, Y + RowH * Rows + ShelfHead + SkillsGap, ListW, S);
 		if (const CalyxGear::FShelfItem* Piece = Panel.ShelfAt(Panel.RecipeId()))
 		{
 			const float PieceX = X + ListW + 44.f * S;
 			DrawShelfPiece(B, Text, Panel, PC, Me, State, *Piece, Reply, PieceX, Y, X + W - PieceX, H, S);
+			return;
+		}
+		if (Order)
+		{
+			const float OrderX = X + ListW + 44.f * S;
+			DrawOrder(B, Text, Panel, PC, Me, State, *Order, Reply, OrderX, Y, X + W - OrderX, H, S);
 			return;
 		}
 		if (Panel.RecipeId() == FCalyxJobPanel::TemperId)

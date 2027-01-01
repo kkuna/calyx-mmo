@@ -92,19 +92,23 @@ bool FCalyxLootSpendTest::RunTest(const FString&)
 	TestTrue(TEXT("Temper"), CalyxGear::Temper(P, Spear.Id, Error));
 	TestTrue(TEXT("It did what the preview said"), Shown.Level == 4 && Shown.PowerThen == CalyxGear::Power(*CalyxGear::Find(P, Spear.Id))
 		&& Shown.ArmorThen == CalyxGear::Armor(*CalyxGear::Find(P, Spear.Id)));
-	TestTrue(TEXT("Charged once, one level up"), P.Shards == 5000 - Price.Shards && P.Salvage == 50 - Price.Salvage
+	TestTrue(TEXT("Charged once"), P.Shards == 5000 - Price.Shards && P.Salvage == 50 - Price.Salvage
 		&& CalyxGear::ItemLevel(*CalyxGear::Find(P, Spear.Id)) == 4);
 	const TArray<FCalAffix> Bonus = CalyxGear::Find(P, Spear.Id)->Affixes;
 	TestTrue(TEXT("Retune"), CalyxGear::Retune(P, Spear.Id, 99, Error));
-	TestTrue(TEXT("New bonuses, same number"), CalyxGear::Find(P, Spear.Id)->Affixes != Bonus && CalyxGear::Find(P, Spear.Id)->Affixes.Num() == 2);
+	TestTrue(TEXT("New bonuses are offered, the old ones are still on it"), CalyxGear::Find(P, Spear.Id)->Affixes == Bonus
+		&& CalyxGear::Find(P, Spear.Id)->Pending != Bonus && CalyxGear::Find(P, Spear.Id)->Pending.Num() == 2);
+	TestTrue(TEXT("Take the new ones"), CalyxGear::Choose(P, Spear.Id, true, Error) && CalyxGear::Find(P, Spear.Id)->Affixes != Bonus);
 
 	// No item may ever be worth more as scrap than it cost to improve or buy.
 	for (int32 Level = 1; Level < CalyxGear::MaxItemLevel; ++Level)
 		for (int32 Quality = 0; Quality < 4; ++Quality)
 		{
 			FCalItemRow Low = CalyxGear::Roll(ECalItem::ReedCrown, Level, ECalRarity(Quality), Dice), High = Low;
-			++High.ItemLevel;
-			if (!TestTrue(TEXT("Temper then scrap loses shards"), CalyxGear::ScrapValue(High).Shards - CalyxGear::ScrapValue(Low).Shards < CalyxGear::TemperPrice(Low).Shards)) return false;
+			const CalyxGear::FTemperStep Step = CalyxGear::TemperStep(Low);
+			if (!Step.Grows()) continue;
+			High.ItemLevel = uint8(Step.Level);
+			if (!TestTrue(TEXT("Temper then scrap loses shards"), CalyxGear::ScrapValue(High).Shards - CalyxGear::ScrapValue(Low).Shards < Step.Price.Shards)) return false;
 		}
 
 	const TArray<CalyxGear::FShelfItem> Shelf = CalyxGear::Shelf(P);
@@ -125,6 +129,103 @@ bool FCalyxLootSpendTest::RunTest(const FString&)
 	Bad.Items.Last().Affixes.Add({ ECalAffix::Might, 5000 });
 	TestFalse(TEXT("An impossible bonus is rejected"), CalyxGear::IsValid(Bad));
 	return CalyxGear::IsValid(P);
+}
+
+// A retune is paid for first, shows both sets of bonus stats, and holds up everything else until one is kept.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCalyxRetuneTest, "Calyx.Loot.Retune",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxRetuneTest::RunTest(const FString& Parameters)
+{
+	FString Error;
+	FRandomStream Dice(23);
+	FCalProgress Start = CalyxGear::Starter(TEXT("Retune Tester"), FCalLook());
+	Start.XP = CalyxGear::LevelXP(10);
+	FGuid Ids[4];
+	for (int32 Quality = 0; Quality < 4; ++Quality)
+	{
+		FCalItemRow Row = CalyxGear::Roll(ECalItem::ForgeVisor, 9, ECalRarity(Quality), Dice);
+		Row.Id = Ids[Quality] = FGuid::NewGuid();
+		Start.Items.Add(Row);
+	}
+	const auto Row = [](const FCalProgress& P, const FGuid& Id) -> const FCalItemRow& { return *CalyxGear::Find(P, Id); };
+
+	// No look at a roll without the whole price.
+	for (int32 Quality = 1; Quality < 4; ++Quality)
+		for (const bool bHold : { false, true })
+		{
+			const CalyxGear::FPrice Price = CalyxGear::RetunePrice(Row(Start, Ids[Quality]), bHold), Plain = CalyxGear::RetunePrice(Row(Start, Ids[Quality]));
+			TestTrue(TEXT("Holding a stat costs double"), Price.Shards == Plain.Shards * (bHold ? 2 : 1) && Price.Salvage == Plain.Salvage * (bHold ? 2 : 1));
+			const ECalAffix Hold = bHold ? Row(Start, Ids[Quality]).Affixes[0].Stat : ECalAffix::None;
+			FCalProgress P = Start;
+			P.Shards = Price.Shards - 1;
+			P.Salvage = Price.Salvage;
+			const FCalProgress Short = P;
+			TestTrue(TEXT("One shard short shows nothing"), !CalyxGear::Retune(P, Ids[Quality], 5, Error, Hold) && P == Short);
+			P.Shards = Price.Shards;
+			const bool bAllowed = !bHold || Quality > 1;
+			TestEqual(TEXT("Only a piece with two or more can hold one"), CalyxGear::Retune(P, Ids[Quality], 5, Error, Hold), bAllowed);
+			if (bAllowed) TestTrue(TEXT("The price is taken at once"), P.Shards == 0 && P.Salvage == 0 && Row(P, Ids[Quality]).Pending.Num() == Quality);
+		}
+
+	FCalProgress Rich = Start;
+	Rich.Shards = 100000;
+	Rich.Salvage = 1000;
+	FCalProgress P = Rich;
+	TestTrue(TEXT("A common piece has nothing to retune"), !CalyxGear::Retune(P, Ids[0], 5, Error) && P == Rich);
+	TestTrue(TEXT("There is nothing to choose before a retune"), !CalyxGear::Choose(P, Ids[3], true, Error) && P == Rich);
+
+	// While a choice waits.
+	const FGuid Id = Ids[3];
+	if (!TestTrue(TEXT("Retune"), CalyxGear::Retune(P, Id, 5, Error))) return false;
+	const FCalProgress Waiting = P;
+	TestTrue(TEXT("It wears its old stats until then"), Row(P, Id).Affixes == Row(Rich, Id).Affixes && CalyxGear::IsValid(P));
+	TestTrue(TEXT("It can't be retuned again"), !CalyxGear::Retune(P, Id, 6, Error) && P == Waiting);
+	TestTrue(TEXT("Or tempered"), !CalyxGear::Temper(P, Id, Error) && P == Waiting);
+	TestTrue(TEXT("Or scrapped"), !CalyxGear::Scrap(P, Id, Error) && P == Waiting);
+	TestTrue(TEXT("Another piece can be worked on"), CalyxGear::Temper(P, Ids[2], Error) && Row(P, Id).Pending == Row(Waiting, Id).Pending);
+	P = Waiting;
+	TestTrue(TEXT("It can be worn"), CalyxGear::Equip(P, Id, true, Error) && Row(P, Id).Pending == Row(Waiting, Id).Pending);
+	TestTrue(TEXT("And still settled"), CalyxGear::Choose(P, Id, true, Error) && Row(P, Id).Affixes == Row(Waiting, Id).Pending);
+
+	// Either way it costs nothing more, and only the bonus stats differ.
+	for (const bool bNew : { false, true })
+	{
+		P = Waiting;
+		TestTrue(TEXT("Choose"), CalyxGear::Choose(P, Id, bNew, Error));
+		FCalProgress Want = Waiting;
+		FCalItemRow& Piece = *Want.Items.FindByPredicate([&Id](const FCalItemRow& It) { return It.Id == Id; });
+		if (bNew) Piece.Affixes = Piece.Pending;
+		Piece.Pending.Reset();
+		TestTrue(TEXT("The choice is all that changes"), P == Want && CalyxGear::IsValid(P));
+		const FCalProgress Settled = P;
+		TestTrue(TEXT("It is made once"), !CalyxGear::Choose(P, Id, !bNew, Error) && P == Settled);
+	}
+
+	// A held stat stays as it is, in its place, and never comes twice.
+	TestTrue(TEXT("A stat the piece does not have can't be held"), [&]
+	{
+		for (int32 Stat = 1; Stat < int32(ECalAffix::Count); ++Stat)
+		{
+			const ECalAffix Hold = ECalAffix(Stat);
+			if (Row(Rich, Id).Affixes.ContainsByPredicate([Hold](const FCalAffix& It) { return It.Stat == Hold; })) continue;
+			FCalProgress Try = Rich;
+			if (CalyxGear::Retune(Try, Id, 5, Error, Hold) || !(Try == Rich)) return false;
+		}
+		return true;
+	}());
+	for (int32 Seed = 0; Seed < 200; ++Seed)
+	{
+		const int32 At = Seed % 3;
+		P = Rich;
+		const FCalAffix Held = Row(P, Id).Affixes[At];
+		if (!CalyxGear::Retune(P, Id, Seed, Error, Held.Stat)) return TestTrue(TEXT("Hold: ") + Error, false);
+		const TArray<FCalAffix>& New = Row(P, Id).Pending;
+		TSet<ECalAffix> Kinds;
+		for (const FCalAffix& It : New) Kinds.Add(It.Stat);
+		if (!TestTrue(TEXT("The held stat is untouched and no stat comes twice"), New.Num() == 3 && New[At] == Held && Kinds.Num() == 3 && CalyxGear::IsValid(P))) return false;
+	}
+	return true;
 }
 
 namespace CalyxLootTestHelpers
@@ -362,11 +463,23 @@ bool FCalyxLootJobRewardTest::RunTest(const FString&)
 	return true;
 }
 
-// Nobody may pay for a temper without being told what it does. Also prints how often a level adds nothing, for docs/02.
+// One press of Temper always improves the piece, does what the preview said and costs what the levels it passes cost one by one.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCalyxLootTemperPreviewTest, "Calyx.Loot.TemperPreview",
 	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
 bool FCalyxLootTemperPreviewTest::RunTest(const FString&)
 {
+	using namespace CalyxLootTestHelpers;
+	FString Error;
+	// The price of each single level as it has always been, written out again so that a change to the rule shows up here.
+	auto LevelShards = [](int32 From, int32 Quality)
+	{
+		static constexpr float Scale[] = { 1.f, 1.5f, 2.2f, 3.5f };
+		return FMath::RoundToInt(float(6 + 4 * From) * Scale[Quality]);
+	};
+	FCalProgress Base = CalyxGear::Starter(TEXT("Temper Tester"), FCalLook());
+	Base.XP = CalyxGear::LevelXP(CalyxGear::MaxLevel);
+	Base.Shards = 1000000;
+	Base.Salvage = 10000;
 	for (int32 Kind = 1; Kind < int32(ECalItem::Count); ++Kind)
 	{
 		if (!CalyxGear::IsGear(ECalItem(Kind))) continue;
@@ -375,36 +488,64 @@ bool FCalyxLootTemperPreviewTest::RunTest(const FString&)
 			FCalItemRow Row;
 			Row.Kind = ECalItem(Kind);
 			Row.Quality = ECalRarity(Quality);
-			int32 Empty = 0, Longest = 0, Run = 0;
-			for (int32 Level = 1; Level < CalyxGear::MaxItemLevel; ++Level)
+			int32 Longest = 0, Dearest = 0, Presses = 0;
+			for (int32 Level = 1; Level <= CalyxGear::MaxItemLevel; ++Level)
 			{
 				Row.ItemLevel = uint8(Level);
-				const CalyxGear::FTemperStep Step = CalyxGear::TemperStep(Row);
+				const int32 Was = CalyxGear::Armor(Row) + CalyxGear::Power(Row);
 				FCalItemRow Next = Row;
-				++Next.ItemLevel;
-				if (!TestTrue(TEXT("The preview is the result"), Step.Level == Level + 1 && Step.ArmorThen == CalyxGear::Armor(Next) && Step.PowerThen == CalyxGear::Power(Next))) return false;
-				if (!TestTrue(TEXT("It says so when nothing is gained"), Step.Grows() != CalyxGear::TemperText(Step).StartsWith(TEXT("No ")))) return false;
-				if (Step.Grows()) Run = 0;
-				else
+				int32 Shards = 0, Salvage = 0;
+				while (Next.ItemLevel < CalyxGear::MaxItemLevel && CalyxGear::Armor(Next) + CalyxGear::Power(Next) == Was)
 				{
-					++Empty;
-					Longest = FMath::Max(Longest, ++Run);
-					if (Step.GainsAt > 0)
-					{
-						Next.ItemLevel = uint8(Step.GainsAt);
-						FCalItemRow Before = Next;
-						--Before.ItemLevel;
-						if (!TestTrue(TEXT("The promised level does gain"), CalyxGear::Armor(Next) + CalyxGear::Power(Next) > CalyxGear::Armor(Before) + CalyxGear::Power(Before))) return false;
-					}
+					Shards += LevelShards(Next.ItemLevel, Quality);
+					Salvage += 1 + Next.ItemLevel / 5;
+					++Next.ItemLevel;
 				}
+				const bool bGains = CalyxGear::Armor(Next) + CalyxGear::Power(Next) > Was;
+				const CalyxGear::FTemperStep Step = CalyxGear::TemperStep(Row);
+				FCalProgress P = Base;
+				const FGuid Id = Give(P, Row);
+				const FCalProgress Before = P;
+				if (!bGains)
+				{
+					if (!TestTrue(TEXT("Nothing left to gain: no price, and it says so"), !Step.Grows() && Step.Price.Shards == 0 && Step.Price.Salvage == 0
+						&& CalyxGear::TemperText(Step).Contains(TEXT("can't improve")))) return false;
+					if (!TestTrue(TEXT("And nothing is taken"), !CalyxGear::Temper(P, Id, Error) && !Error.IsEmpty() && P == Before)) return false;
+					continue;
+				}
+				if (!TestTrue(TEXT("It goes to the first level that helps"), Step.Level == Next.ItemLevel
+					&& Step.ArmorThen == CalyxGear::Armor(Next) && Step.PowerThen == CalyxGear::Power(Next))) return false;
+				if (!TestTrue(TEXT("It costs the levels it passes"), Step.Price.Shards == Shards && Step.Price.Salvage == Salvage)) return false;
+				if (!TestTrue(TEXT("Temper"), CalyxGear::Temper(P, Id, Error))) return false;
+				const FCalItemRow& Now = *CalyxGear::Find(P, Id);
+				if (!TestTrue(TEXT("The result is the preview, for the price shown"), Now.ItemLevel == Step.Level && CalyxGear::Armor(Now) == Step.ArmorThen
+					&& CalyxGear::Power(Now) == Step.PowerThen && P.Shards == Before.Shards - Shards && P.Salvage == Before.Salvage - Salvage)) return false;
+				if (!TestEqual(TEXT("Smith practice counts every level"), P.ForgingXP, CalyxGear::AddSkillXP(Before.ForgingXP, 40 * (Step.Level - Level)))) return false;
+
+				// One shard short of the sum is refused whole. Nobody gets part of the way.
+				P = Before;
+				P.Shards = Shards - 1;
+				const FCalProgress Poor = P;
+				if (!TestTrue(TEXT("Short of the price"), !CalyxGear::Temper(P, Id, Error) && P == Poor)) return false;
+				Longest = FMath::Max(Longest, Step.Level - Level);
+				Dearest = FMath::Max(Dearest, Shards);
 			}
+			for (Row.ItemLevel = 1; CalyxGear::TemperStep(Row).Grows(); ++Presses) Row.ItemLevel = uint8(CalyxGear::TemperStep(Row).Level);
 			if (Quality == 0 || Quality == 2)
-				AddInfo(FString::Printf(TEXT("TEMPER %s %s: %d of %d levels add nothing, at most %d in a row"), CalyxGear::QualityName(ECalRarity(Quality)),
-					CalyxGear::Info(ECalItem(Kind)).Name, Empty, CalyxGear::MaxItemLevel - 1, Longest));
-			Row.ItemLevel = CalyxGear::MaxItemLevel;
-			TestEqual(TEXT("Nothing to show at the top"), CalyxGear::TemperStep(Row).Level, 0);
+				AddInfo(FString::Printf(TEXT("TEMPER %s %s: %d presses from level 1 to %d, at most %d levels and %d shards in one"), CalyxGear::QualityName(ECalRarity(Quality)),
+					CalyxGear::Info(ECalItem(Kind)).Name, Presses, int32(Row.ItemLevel), Longest, Dearest));
 		}
 	}
+
+	// A jump may never carry a piece past what its owner can wear.
+	FCalProgress Young = Base;
+	Young.XP = 0;
+	FCalItemRow Charm;
+	Charm.Kind = ECalItem::ReedCharm;
+	Charm.ItemLevel = 3;
+	const FGuid Small = Give(Young, Charm);
+	const FCalProgress Before = Young;
+	TestTrue(TEXT("The level it lands on decides who may do it"), !CalyxGear::Temper(Young, Small, Error) && Error.StartsWith(TEXT("Reach level")) && Young == Before);
 	return true;
 }
 
@@ -448,11 +589,13 @@ bool FCalyxLootIncomeTest::RunTest(const FString&)
 			if (FCString::Strcmp(Machine, TEXT("bellow_bull")) == 0) TestTrue(TEXT("The Bull pays at least twice a Hound"), Paid / Kills > 2. * Hound);
 		}
 		FRandomStream Dice(3);
-		int32 Temper[4], Retune[4];
+		int32 Temper[4], Passed[4], Retune[4];
 		for (int32 Quality = 0; Quality < 4; ++Quality)
 		{
 			const FCalItemRow Row = CalyxGear::Roll(ECalItem::ReedCrown, Level, ECalRarity(Quality), Dice);
-			Temper[Quality] = CalyxGear::TemperPrice(Row).Shards;
+			const CalyxGear::FTemperStep Step = CalyxGear::TemperStep(Row);
+			Temper[Quality] = Step.Price.Shards;
+			Passed[Quality] = Step.Level - CalyxGear::ItemLevel(Row);
 			Retune[Quality] = CalyxGear::RetunePrice(Row).Shards;
 		}
 		double Shelf = 0.;
@@ -461,9 +604,9 @@ bool FCalyxLootIncomeTest::RunTest(const FString&)
 			Base.SalvagingXP = Visit * CalyxGear::RestockXP;
 			for (const CalyxGear::FShelfItem& Item : CalyxGear::Shelf(Base)) Shelf += Item.Price.Shards / 400.;
 		}
-		AddInfo(FString::Printf(TEXT("PRICES item level %d: temper %d/%d/%d/%d, retune -/%d/%d/%d, shelf piece %.0f on average"),
-			Level, Temper[0], Temper[1], Temper[2], Temper[3], Retune[1], Retune[2], Retune[3], Shelf));
-		TestTrue(TEXT("A fitting uncommon piece is never more than a few Hounds away from one temper"), Temper[1] < 4. * Hound);
+		AddInfo(FString::Printf(TEXT("PRICES item level %d: temper %d/%d/%d/%d for %d/%d/%d/%d levels, retune -/%d/%d/%d, shelf piece %.0f on average"),
+			Level, Temper[0], Temper[1], Temper[2], Temper[3], Passed[0], Passed[1], Passed[2], Passed[3], Retune[1], Retune[2], Retune[3], Shelf));
+		TestTrue(TEXT("Each level of a fitting uncommon piece costs no more than a few Hounds"), Temper[1] < 4. * Hound * Passed[1]);
 	}
 	return true;
 }

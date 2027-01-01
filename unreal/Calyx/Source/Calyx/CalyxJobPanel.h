@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "CalyxCommission.h"
 #include "CalyxGear.h"
 #include "CalyxJournalTypes.h"
 #include "CalyxPreferences.h"
@@ -116,6 +117,12 @@ public:
 	static constexpr int32 TemperId = 201;
 	const TArray<FGuid>& WornPieces() const { return Pieces; }
 	const FGuid& ChosenPiece() const { return Piece; }
+	/** Pieces Nell makes from machine parts. Left and Right choose which one. */
+	static constexpr int32 FirstOrderId = 401;
+	static const FCalCommission* OrderAt(int32 Id) { return CalyxCommission::Orders().IsValidIndex(Id - FirstOrderId) ? &CalyxCommission::Orders()[Id - FirstOrderId] : nullptr; }
+	ECalItem ChosenKind() const { return Wanted; }
+	/** What Nell last made from parts, until another kind is chosen. */
+	const FGuid& Commissioned() const { return MadePiece; }
 	/** The town board lists the materials of its bill under these ids, from shards on. */
 	static constexpr int32 FirstSupplyId = 301;
 	/** What the board is about: the first thing still to be paid for, otherwise the last one finished. */
@@ -170,10 +177,12 @@ private:
 	FRequest Last;
 	double OpenedAt = -100, UsedAt = -100;
 
-	TArray<FCalRecipeState> Recipes; // then tempering, then what is on the shelf
+	TArray<FCalRecipeState> Recipes; // then tempering, then the commissions, then what is on the shelf
 	TArray<CalyxGear::FShelfItem> Shelf;
 	TArray<FGuid> Pieces; // worn, in the order of the slots
 	FGuid Piece;
+	ECalItem Wanted = CalyxCommission::Kinds()[0];
+	FGuid MadePiece;
 	int32 RecipesRevision = INDEX_NONE, RecipesBuilt = 0; // how many town projects were finished then
 	int32 Recipe = 0, Made = 0;
 	double MadeAt = -100;

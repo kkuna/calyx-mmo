@@ -4,6 +4,7 @@
 #include "Calyx.h"
 #include "CalyxCharacter.h"
 #include "CalyxCombatComponent.h"
+#include "CalyxCommission.h"
 #include "CalyxCraft.h"
 #include "CalyxJobs.h"
 #include "CalyxJobWorld.h"
@@ -3382,10 +3383,16 @@ bool UCalyxProfileComponent::TownBuiltIn(const UWorld* World, int32 Project)
 // The store looks for "buy" receipts under this name to know what Nell has already sold.
 FString UCalyxProfileComponent::SmithReceipt(const TCHAR* Action, const FGuid& Item, int32 Revision)
 {
-	return FString::Printf(TEXT("%s:%s:%d"), Action, *Item.ToString(EGuidFormats::DigitsWithHyphensLower), Revision);
+	return SmithReceipt(Action, Item.ToString(EGuidFormats::DigitsWithHyphensLower), Revision);
 }
 
-void UCalyxProfileComponent::SmithWork(const TCHAR* Action, const FGuid& Item, int32 SeenRevision, bool bNeedsForge,
+FString UCalyxProfileComponent::SmithReceipt(const TCHAR* Action, const FString& What, int32 Revision)
+{
+	return FString::Printf(TEXT("%s:%s:%d"), Action, *What, Revision);
+}
+
+// What names the item or order the work is about, in the receipt.
+void UCalyxProfileComponent::SmithWork(const TCHAR* Action, const FString& What, int32 SeenRevision, bool bNeedsForge,
 	TFunctionRef<bool(FCalProgress&, FString&, FString&)> Work)
 {
 	if (Busy() || !SawCurrentProgress(SeenRevision))
@@ -3418,7 +3425,7 @@ void UCalyxProfileComponent::SmithWork(const TCHAR* Action, const FGuid& Item, i
 		Refuse(Error.IsEmpty() ? TEXT("You can't do that right now.") : Error);
 		return;
 	}
-	const FString Receipt = SmithReceipt(Action, Item, State.Revision);
+	const FString Receipt = SmithReceipt(Action, What, State.Revision);
 	TWeakObjectPtr<UCalyxProfileComponent> WeakSelf(this);
 	CommitCandidate(Candidate, Action, Receipt,
 		[WeakSelf, Done, Before = State, RequestSession = Session](bool bCommitted)
@@ -3439,7 +3446,7 @@ void UCalyxProfileComponent::ServerScrap_Implementation(FGuid Item, int32 SeenRe
 	{
 		return;
 	}
-	SmithWork(TEXT("scrap"), Item, SeenRevision, false, [&Item](FCalProgress& Next, FString& Why, FString& Done)
+	SmithWork(TEXT("scrap"), Item.ToString(EGuidFormats::DigitsWithHyphensLower), SeenRevision, false, [&Item](FCalProgress& Next, FString& Why, FString& Done)
 	{
 		const FCalItemRow* Row = CalyxGear::Find(Next, Item);
 		if (Row)
@@ -3461,7 +3468,7 @@ void UCalyxProfileComponent::ServerTemper_Implementation(FGuid Item, int32 SeenR
 	{
 		return;
 	}
-	SmithWork(TEXT("temper"), Item, SeenRevision, true, [&Item](FCalProgress& Next, FString& Why, FString& Done)
+	SmithWork(TEXT("temper"), Item.ToString(EGuidFormats::DigitsWithHyphensLower), SeenRevision, true, [&Item](FCalProgress& Next, FString& Why, FString& Done)
 	{
 		if (!CalyxGear::Temper(Next, Item, Why))
 		{
@@ -3473,21 +3480,40 @@ void UCalyxProfileComponent::ServerTemper_Implementation(FGuid Item, int32 SeenR
 	});
 }
 
-void UCalyxProfileComponent::ServerRetune_Implementation(FGuid Item, int32 SeenRevision)
+void UCalyxProfileComponent::ServerRetune_Implementation(FGuid Item, ECalAffix Hold, int32 SeenRevision)
 {
 	FString Error;
 	if (!ValidateServerRpc(Error) || !Playing()
-		|| HoldForCredit([this, Item, SeenRevision]() { ServerRetune_Implementation(Item, SeenRevision); }))
+		|| HoldForCredit([this, Item, Hold, SeenRevision]() { ServerRetune_Implementation(Item, Hold, SeenRevision); }))
 	{
 		return;
 	}
-	SmithWork(TEXT("retune"), Item, SeenRevision, true, [&Item](FCalProgress& Next, FString& Why, FString& Done)
+	SmithWork(TEXT("retune"), Item.ToString(EGuidFormats::DigitsWithHyphensLower), SeenRevision, true, [&Item, Hold](FCalProgress& Next, FString& Why, FString& Done)
 	{
-		if (!CalyxGear::Retune(Next, Item, FMath::Rand32(), Why))
+		if (!CalyxGear::Retune(Next, Item, FMath::Rand32(), Why, Hold))
 		{
 			return false;
 		}
-		Done = FString::Printf(TEXT("Retuned into %s"), *CalyxGear::Title(*CalyxGear::Find(Next, Item)));
+		Done = FString::Printf(TEXT("New bonus stats for %s. Choose which to keep"), *CalyxGear::Title(*CalyxGear::Find(Next, Item)));
+		return true;
+	});
+}
+
+void UCalyxProfileComponent::ServerRetuneChoice_Implementation(FGuid Item, bool bNew, int32 SeenRevision)
+{
+	FString Error;
+	if (!ValidateServerRpc(Error) || !Playing()
+		|| HoldForCredit([this, Item, bNew, SeenRevision]() { ServerRetuneChoice_Implementation(Item, bNew, SeenRevision); }))
+	{
+		return;
+	}
+	SmithWork(TEXT("retune_choice"), Item.ToString(EGuidFormats::DigitsWithHyphensLower), SeenRevision, false, [&Item, bNew](FCalProgress& Next, FString& Why, FString& Done)
+	{
+		if (!CalyxGear::Choose(Next, Item, bNew, Why))
+		{
+			return false;
+		}
+		Done = FString::Printf(TEXT("%s keeps its %s bonus stats"), *CalyxGear::Title(*CalyxGear::Find(Next, Item)), bNew ? TEXT("new") : TEXT("old"));
 		return true;
 	});
 }
@@ -3500,13 +3526,34 @@ void UCalyxProfileComponent::ServerBuy_Implementation(int32 ShelfIndex, FGuid Ex
 	{
 		return;
 	}
-	SmithWork(TEXT("buy"), Expected, SeenRevision, true, [&Expected, ShelfIndex](FCalProgress& Next, FString& Why, FString& Done)
+	SmithWork(TEXT("buy"), Expected.ToString(EGuidFormats::DigitsWithHyphensLower), SeenRevision, true, [&Expected, ShelfIndex](FCalProgress& Next, FString& Why, FString& Done)
 	{
 		if (!CalyxGear::Buy(Next, ShelfIndex, Expected, Why))
 		{
 			return false;
 		}
 		Done = FString::Printf(TEXT("Bought %s"), *CalyxGear::Title(*CalyxGear::Find(Next, Expected)));
+		return true;
+	});
+}
+
+void UCalyxProfileComponent::ServerCommission_Implementation(int32 Order, ECalItem Kind, int32 SeenRevision)
+{
+	FString Error;
+	if (!ValidateServerRpc(Error) || !Playing()
+		|| HoldForCredit([this, Order, Kind, SeenRevision]() { ServerCommission_Implementation(Order, Kind, SeenRevision); }))
+	{
+		return;
+	}
+	SmithWork(TEXT("commission"), FString::FromInt(Order), SeenRevision, true, [Order, Kind](FCalProgress& Next, FString& Why, FString& Done)
+	{
+		FGuid Made;
+		if (!CalyxCommission::Make(Next, Order, Kind, FMath::Rand32(), Made, Why))
+		{
+			return false;
+		}
+		const FCalItemRow& Row = *CalyxGear::Find(Next, Made);
+		Done = FString::Printf(TEXT("Nell made you %s, %s"), *CalyxGear::Title(Row), CalyxGear::QualityName(CalyxGear::Quality(Row)));
 		return true;
 	});
 }

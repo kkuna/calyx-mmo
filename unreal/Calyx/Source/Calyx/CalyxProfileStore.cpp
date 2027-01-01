@@ -1,6 +1,7 @@
 #include "CalyxProfileStore.h"
 
 #include "Calyx.h"
+#include "CalyxCommission.h"
 #include "CalyxGear.h"
 #include "CalyxJobs.h"
 #include "CalyxTown.h"
@@ -37,9 +38,13 @@ constexpr int32 AppearanceSchemaVersion = 1;
 constexpr int32 MasterySchemaVersion = 2; // Five weapon mastery tracks.
 constexpr int32 JournalSchemaVersion = 3; // Journals and the shared world state.
 constexpr int32 RollSchemaVersion = 4; // Rolled items: four qualities, item level and bonus stats.
-constexpr int32 ProfileSchemaVersion = 5; // Town projects and who paid for them.
-constexpr const TCHAR* SetSchemaVersionSql = TEXT("PRAGMA user_version = 5;");
+constexpr int32 TownSchemaVersion = 5; // Town projects and who paid for them.
+constexpr int32 ProfileSchemaVersion = 6; // Machine parts, and a retune that waits for its choice.
+constexpr const TCHAR* SetSchemaVersionSql = TEXT("PRAGMA user_version = 6;");
 constexpr const TCHAR* TownGiveAction = TEXT("town_give");
+constexpr const TCHAR* CommissionAction = TEXT("commission");
+constexpr const TCHAR* RetuneAction = TEXT("retune");
+constexpr const TCHAR* RetuneChoiceAction = TEXT("retune_choice");
 constexpr int32 SessionTtlDays = 7;
 constexpr const TCHAR* MemoryDbPath = TEXT(":memory:");
 constexpr const TCHAR* DefaultZoneId = TEXT("emerald_reach");
@@ -142,6 +147,9 @@ bool ActionRequiresGrantKey(const FString& Action)
 		Lower == TEXT("gather") ||
 		Lower == TEXT("craft") ||
 		Lower == TownGiveAction ||
+		Lower == CommissionAction ||
+		Lower == RetuneAction ||
+		Lower == RetuneChoiceAction ||
 		Lower.StartsWith(TEXT("award_")) ||
 		Lower.StartsWith(TEXT("grant_")) ||
 		Lower.StartsWith(TEXT("drop_")) ||
@@ -414,7 +422,8 @@ bool PickPreMigrationBackupPath(const FString& DbFileName, int64 FromVersion, FS
 	// Named after the first upgrade the save still needs, so a two-weapon save keeps its .pre-v2 name.
 	const FString Base = DbFileName + (FromVersion < MasterySchemaVersion ? TEXT(".pre-v2.bak")
 		: FromVersion < JournalSchemaVersion ? TEXT(".pre-v3.bak")
-		: FromVersion < RollSchemaVersion ? TEXT(".pre-v4.bak") : TEXT(".pre-v5.bak"));
+		: FromVersion < RollSchemaVersion ? TEXT(".pre-v4.bak")
+		: FromVersion < TownSchemaVersion ? TEXT(".pre-v5.bak") : TEXT(".pre-v6.bak"));
 	const FString First = Base + TEXT(".sqlite");
 	if (!PathOrSidecarExists(First))
 	{
@@ -463,7 +472,7 @@ bool CreatePreMigrationBackup(FCalSqlDatabase& Db, const FString& DbFileName, in
 // A save must have every table of the version it says it is, before anything touches it.
 bool VerifyRequiredTablesExist(FCalSqlDatabase& Db, FDbError& OutErr, int64 Version)
 {
-	constexpr int32 JournalTableCount = 3, TownTableCount = 2; // The last entries below, absent before versions 3 and 5.
+	constexpr int32 JournalTableCount = 3, TownTableCount = 2, PartTableCount = 1; // The last entries below, absent before versions 3, 5 and 6.
 	static const TCHAR* RequiredTables[] = {
 		TEXT("accounts"),
 		TEXT("sessions"),
@@ -478,10 +487,12 @@ bool VerifyRequiredTablesExist(FCalSqlDatabase& Db, FDbError& OutErr, int64 Vers
 		TEXT("world_state"),
 		TEXT("town_projects"),
 		TEXT("town_gifts"),
+		TEXT("machine_parts"),
 	};
 
 	const int32 TableCount = static_cast<int32>(UE_ARRAY_COUNT(RequiredTables))
-		- (Version < JournalSchemaVersion ? JournalTableCount : 0) - (Version < ProfileSchemaVersion ? TownTableCount : 0);
+		- (Version < JournalSchemaVersion ? JournalTableCount : 0) - (Version < TownSchemaVersion ? TownTableCount : 0)
+		- (Version < ProfileSchemaVersion ? PartTableCount : 0);
 	for (int32 Index = 0; Index < TableCount; ++Index)
 	{
 		const TCHAR* TableName = RequiredTables[Index];
@@ -855,19 +866,51 @@ bool ParseIntListJson(const FString& Json, TArray<int32>& OutValues)
 	return Pos == Json.Len();
 }
 
-// "item level;stat:value,stat:value". Quality has its own column.
-FString SerializeRoll(const FCalItemRow& Row)
+// "stat:value,stat:value"
+FString SerializeAffixes(const TArray<FCalAffix>& Affixes)
 {
-	if (Row.ItemLevel == 0)
+	FString Out;
+	for (int32 i = 0; i < Affixes.Num(); ++i)
 	{
-		return FString();
-	}
-	FString Out = FString::Printf(TEXT("%d;"), static_cast<int32>(Row.ItemLevel));
-	for (int32 i = 0; i < Row.Affixes.Num(); ++i)
-	{
-		Out += FString::Printf(TEXT("%s%d:%d"), i > 0 ? TEXT(",") : TEXT(""), static_cast<int32>(Row.Affixes[i].Stat), Row.Affixes[i].Value);
+		Out += FString::Printf(TEXT("%s%d:%d"), i > 0 ? TEXT(",") : TEXT(""), static_cast<int32>(Affixes[i].Stat), Affixes[i].Value);
 	}
 	return Out;
+}
+
+// "item level;" and then the bonus stats. Quality has its own column.
+FString SerializeRoll(const FCalItemRow& Row)
+{
+	return Row.ItemLevel == 0 ? FString()
+		: FString::Printf(TEXT("%d;%s"), static_cast<int32>(Row.ItemLevel), *SerializeAffixes(Row.Affixes));
+}
+
+// The text must be exactly what this build would write, so nothing is silently dropped on the next save.
+bool ParseAffixes(const FString& Text, TArray<FCalAffix>& Affixes)
+{
+	Affixes.Reset();
+	if (Text.Len() > 64)
+	{
+		return false;
+	}
+	TArray<FString> Parts;
+	Text.ParseIntoArray(Parts, TEXT(","));
+	for (const FString& Part : Parts)
+	{
+		FString StatText, ValueText;
+		if (!Part.Split(TEXT(":"), &StatText, &ValueText) || !StatText.IsNumeric() || !ValueText.IsNumeric())
+		{
+			return false;
+		}
+		const int32 Stat = FCString::Atoi(*StatText);
+		if (Stat <= 0 || Stat >= static_cast<int32>(ECalAffix::Count) || Affixes.Num() >= CalyxGear::MaxAffixes)
+		{
+			return false;
+		}
+		FCalAffix& Affix = Affixes.AddDefaulted_GetRef();
+		Affix.Stat = static_cast<ECalAffix>(Stat);
+		Affix.Value = FCString::Atoi(*ValueText);
+	}
+	return SerializeAffixes(Affixes).Equals(Text, ESearchCase::CaseSensitive);
 }
 
 bool ParseRoll(const FString& Text, ECalRarity Quality, FCalItemRow& Row)
@@ -888,26 +931,7 @@ bool ParseRoll(const FString& Text, ECalRarity Quality, FCalItemRow& Row)
 	}
 	Row.ItemLevel = static_cast<uint8>(ItemLevel);
 	Row.Quality = Quality;
-	TArray<FString> Parts;
-	AffixText.ParseIntoArray(Parts, TEXT(","));
-	for (const FString& Part : Parts)
-	{
-		FString StatText, ValueText;
-		if (!Part.Split(TEXT(":"), &StatText, &ValueText) || !StatText.IsNumeric() || !ValueText.IsNumeric())
-		{
-			return false;
-		}
-		const int32 Stat = FCString::Atoi(*StatText);
-		if (Stat <= 0 || Stat >= static_cast<int32>(ECalAffix::Count) || Row.Affixes.Num() >= CalyxGear::MaxAffixes)
-		{
-			return false;
-		}
-		FCalAffix& Affix = Row.Affixes.AddDefaulted_GetRef();
-		Affix.Stat = static_cast<ECalAffix>(Stat);
-		Affix.Value = FCString::Atoi(*ValueText);
-	}
-	// The text must be exactly what this build would write, so nothing is silently dropped on the next save.
-	return SerializeRoll(Row).Equals(Text, ESearchCase::CaseSensitive);
+	return ParseAffixes(AffixText, Row.Affixes) && SerializeRoll(Row).Equals(Text, ESearchCase::CaseSensitive);
 }
 
 bool ParseCoilsJson(const FString& Json, TArray<ECalItem>& OutCoils)
@@ -1021,6 +1045,66 @@ bool KeepsProfessionXp(const FCalProgress& Current, const FCalProgress& Candidat
 	return true;
 }
 
+// Parts come only from a claimed wreck and go only into a commission, and then exactly as many as it takes.
+bool KeepsParts(const FCalProgress& Current, const FCalProgress& Candidate, const FString& Action)
+{
+	const bool bAward = Action == TEXT("award"), bCommission = Action == CommissionAction;
+	int32 Paid = 0;
+	for (const FCalForgePart& Part : CalyxCommission::Parts())
+	{
+		const int32 Had = CalyxCommission::Count(Current, Part.Id), Has = CalyxCommission::Count(Candidate, Part.Id);
+		if (Has > Had && !bAward)
+		{
+			return false;
+		}
+		if (Has < Had)
+		{
+			if (!bCommission || !CalyxCommission::Orders().ContainsByPredicate([&](const FCalCommission& Order)
+				{ return Order.Part == Part.Id && Order.Count == Had - Has; }))
+			{
+				return false;
+			}
+			++Paid;
+		}
+	}
+	return !bCommission || Paid == 1;
+}
+
+// A paid retune can only be settled by its owner's choice, and the choice is between exactly two sets of stats.
+bool KeepsChoices(const FCalProgress& Current, const FCalProgress& Candidate, const FString& Action)
+{
+	for (const FCalItemRow& New : Candidate.Items)
+	{
+		if (New.Pending.Num() > 0 && !CalyxGear::Find(Current, New.Id))
+		{
+			return false;
+		}
+	}
+	for (const FCalItemRow& Old : Current.Items)
+	{
+		const FCalItemRow* New = CalyxGear::Find(Candidate, Old.Id);
+		if (Old.Pending.Num() == 0)
+		{
+			if (New && New->Pending.Num() > 0 && (Action != RetuneAction || New->Affixes != Old.Affixes))
+			{
+				return false;
+			}
+			continue;
+		}
+		if (!New || New->ItemLevel != Old.ItemLevel || New->Quality != Old.Quality)
+		{
+			return false;
+		}
+		const bool bWaits = New->Pending == Old.Pending && New->Affixes == Old.Affixes;
+		const bool bSettled = Action == RetuneChoiceAction && New->Pending.Num() == 0 && (New->Affixes == Old.Affixes || New->Affixes == Old.Pending);
+		if (!bWaits && !bSettled)
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
 // What moved and by how much, old:new. The audit row's own shards and salvage columns hold only the new totals, and
 // scripts/shard_report.py needs the change itself.
 void AppendFieldSummary(const FCalProgress& Current, const FCalProgress& Candidate, FString& Summary)
@@ -1039,6 +1123,18 @@ void AppendFieldSummary(const FCalProgress& Current, const FCalProgress& Candida
 	for (const FProfessionBinding& Binding : ProfessionBindings)
 	{
 		Add(Binding.DbKey, Current.*(Binding.XpMember), Candidate.*(Binding.XpMember));
+	}
+	for (const FCalForgePart& Part : CalyxCommission::Parts())
+	{
+		Add(*FString::Printf(TEXT("part_%d"), Part.Id), CalyxCommission::Count(Current, Part.Id), CalyxCommission::Count(Candidate, Part.Id));
+	}
+	for (const FCalItemRow& Old : Current.Items)
+	{
+		const FCalItemRow* New = Old.Pending.Num() > 0 ? CalyxGear::Find(Candidate, Old.Id) : nullptr;
+		if (New && New->Pending.Num() == 0)
+		{
+			Summary += FString::Printf(TEXT("%skept:%s"), Summary.IsEmpty() ? TEXT("") : TEXT(" "), New->Affixes == Old.Pending ? TEXT("new") : TEXT("old"));
+		}
 	}
 }
 
@@ -1398,7 +1494,7 @@ bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemo
 	const bool bBrandNewDb = (ExistingTableCount == 0 && UserVersion == 0);
 	bool bNeedsMigration = false;
 	bool bNeedsMasteryRebuild = false;
-	static_assert(ProfileSchemaVersion == 5, "Update SetSchemaVersionSql and the migration steps together");
+	static_assert(ProfileSchemaVersion == 6, "Update SetSchemaVersionSql and the migration steps together");
 
 	if (!bBrandNewDb)
 	{
@@ -1512,6 +1608,7 @@ bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemo
 		TEXT("quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1), ")
 		TEXT("coils_json TEXT NOT NULL DEFAULT '[]', ")
 		TEXT("roll TEXT NOT NULL DEFAULT '', ") // Empty for a plain piece, otherwise SerializeRoll.
+		TEXT("pending TEXT NOT NULL DEFAULT '', ") // SerializeAffixes of a paid retune that waits for its choice.
 		TEXT("equipped_slot INTEGER NOT NULL DEFAULT 0 CHECK (equipped_slot >= 0 AND equipped_slot <= 7), ")
 		TEXT("slot_index INTEGER NOT NULL DEFAULT 0 CHECK (slot_index >= 0), ")
 		TEXT("CHECK ((owner_type = 'equipped' AND equipped_slot > 0) OR (owner_type != 'equipped' AND equipped_slot = 0))")
@@ -1602,6 +1699,16 @@ bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemo
 		TEXT(");"),
 	};
 
+	// Added in version 6, also once only.
+	static const TCHAR* PartStatements[] = {
+		TEXT("CREATE TABLE machine_parts (")
+		TEXT("character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE, ")
+		TEXT("part_id INTEGER NOT NULL CHECK (part_id >= 1), ")
+		TEXT("quantity INTEGER NOT NULL CHECK (quantity >= 0), ")
+		TEXT("PRIMARY KEY (character_id, part_id)")
+		TEXT(");"),
+	};
+
 	static const TCHAR* IndexStatements[] = {
 		TEXT("CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_active_account ")
 		TEXT("ON sessions(account_id) WHERE revoked_at IS NULL;"),
@@ -1635,6 +1742,13 @@ bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemo
 			}
 		}
 		for (const TCHAR* Sql : TownStatements)
+		{
+			if (!ExecNoRows(Db, Sql, OutErr))
+			{
+				return false;
+			}
+		}
+		for (const TCHAR* Sql : PartStatements)
 		{
 			if (!ExecNoRows(Db, Sql, OutErr))
 			{
@@ -1814,7 +1928,22 @@ bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemo
 				}
 			}
 		}
-		for (const TCHAR* Sql : TownStatements)
+		if (UserVersion < TownSchemaVersion)
+		{
+			for (const TCHAR* Sql : TownStatements)
+			{
+				if (!ExecNoRows(Db, Sql, OutErr))
+				{
+					return false;
+				}
+			}
+		}
+		// Version 6. Nobody has a part or an open choice yet, so nothing else in the save changes.
+		if (!ExecNoRows(Db, TEXT("ALTER TABLE items ADD COLUMN pending TEXT NOT NULL DEFAULT '';"), OutErr))
+		{
+			return false;
+		}
+		for (const TCHAR* Sql : PartStatements)
 		{
 			if (!ExecNoRows(Db, Sql, OutErr))
 			{
@@ -2526,10 +2655,39 @@ ELookupStatus LoadCharacterForAccount(
 		}
 	}
 
+	// Machine parts. Kinds this build does not know are left alone, here and when saving.
+	for (const FCalForgePart& Part : CalyxCommission::Parts())
+	{
+		FCalSqlStatement Stmt = Db.PrepareStatement(
+			TEXT("SELECT quantity FROM machine_parts WHERE character_id = ?1 AND part_id = ?2;"));
+		if (!Stmt.IsValid() || !Stmt.SetBindingValueByIndex(1, OutCharacterId) || !Stmt.SetBindingValueByIndex(2, Part.Id))
+		{
+			OutErr.Message = TEXT("Failed to prepare machine parts query");
+			return ELookupStatus::Error;
+		}
+		const EStepStatus Step = StepStatement(Db, Stmt, OutErr);
+		FCalPartCount Row;
+		Row.Part = Part.Id;
+		const bool bRead = Step == EStepStatus::Done || (Step == EStepStatus::Row && Stmt.GetColumnValueByIndex(0, Row.Count) && Row.Count >= 0);
+		Stmt.Reset();
+		if (!bRead)
+		{
+			if (OutErr.Message.IsEmpty())
+			{
+				OutErr.Message = TEXT("Corrupted machine parts row");
+			}
+			return ELookupStatus::Error;
+		}
+		if (Row.Count > 0)
+		{
+			OutState.Parts.Add(Row);
+		}
+	}
+
 	// Load normalized item rows in deterministic slot_index order.
 	{
 		FCalSqlStatement Stmt = Db.PrepareStatement(
-			TEXT("SELECT uid, owner_type, template_id, rarity, quantity, coils_json, equipped_slot, roll ")
+			TEXT("SELECT uid, owner_type, template_id, rarity, quantity, coils_json, equipped_slot, roll, pending ")
 			TEXT("FROM items WHERE owner_id = ?1 ORDER BY slot_index ASC;"));
 		if (!Stmt.IsValid() || !Stmt.SetBindingValueByIndex(1, OutCharacterId))
 		{
@@ -2556,7 +2714,7 @@ ELookupStatus LoadCharacterForAccount(
 			int32 RarityInt = 0;
 			int32 Quantity = 0;
 			FString CoilsJson;
-			FString RollText;
+			FString RollText, PendingText;
 			int32 EquippedSlotInt = 0;
 			const bool bReadOk =
 				Stmt.GetColumnValueByIndex(0, UidStr) &&
@@ -2566,7 +2724,8 @@ ELookupStatus LoadCharacterForAccount(
 				Stmt.GetColumnValueByIndex(4, Quantity) &&
 				Stmt.GetColumnValueByIndex(5, CoilsJson) &&
 				Stmt.GetColumnValueByIndex(6, EquippedSlotInt) &&
-				Stmt.GetColumnValueByIndex(7, RollText);
+				Stmt.GetColumnValueByIndex(7, RollText) &&
+				Stmt.GetColumnValueByIndex(8, PendingText);
 			if (!bReadOk)
 			{
 				Stmt.Reset();
@@ -2611,7 +2770,7 @@ ELookupStatus LoadCharacterForAccount(
 				return ELookupStatus::Error;
 			}
 
-			if (!ParseRoll(RollText, static_cast<ECalRarity>(RarityInt), Row))
+			if (!ParseRoll(RollText, static_cast<ECalRarity>(RarityInt), Row) || !ParseAffixes(PendingText, Row.Pending))
 			{
 				Stmt.Reset();
 				OutErr.Message = TEXT("Corrupted item roll");
@@ -2731,6 +2890,33 @@ bool SaveProfessions(
 	return true;
 }
 
+// Previous is null for a new character. Only counts that changed are written. Zero stays as a row, which is harmless.
+bool SaveParts(FCalSqlDatabase& Db, const FString& CharacterId, const FCalProgress& State, const FCalProgress* Previous, FDbError& OutErr)
+{
+	for (const FCalForgePart& Part : CalyxCommission::Parts())
+	{
+		const int32 Now = CalyxCommission::Count(State, Part.Id);
+		if (Now == (Previous ? CalyxCommission::Count(*Previous, Part.Id) : 0))
+		{
+			continue;
+		}
+		FCalSqlStatement Stmt = Db.PrepareStatement(
+			TEXT("INSERT INTO machine_parts (character_id, part_id, quantity) VALUES (?1, ?2, ?3) ")
+			TEXT("ON CONFLICT(character_id, part_id) DO UPDATE SET quantity = excluded.quantity;"));
+		if (!Stmt.IsValid() || !Stmt.SetBindingValueByIndex(1, CharacterId) || !Stmt.SetBindingValueByIndex(2, Part.Id) ||
+			!Stmt.SetBindingValueByIndex(3, Now))
+		{
+			OutErr.Message = TEXT("Failed to bind machine parts statement");
+			return false;
+		}
+		if (!StepDone(Db, Stmt, OutErr))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
 bool ReplaceCharacterItems(FCalSqlDatabase& Db, const FString& CharacterId, const TArray<FCalItemRow>& Items, FDbError& OutErr)
 {
 	{
@@ -2747,11 +2933,11 @@ bool ReplaceCharacterItems(FCalSqlDatabase& Db, const FString& CharacterId, cons
 		const FString Uid = Row.Id.ToString(EGuidFormats::DigitsWithHyphensLower);
 		const TCHAR* OwnerType = (Row.Equipped != ECalSlot::None) ? TEXT("equipped") : TEXT("inventory");
 		const FString CoilsJson = SerializeCoilsJson(Row.Coils);
-		const FString RollText = SerializeRoll(Row);
+		const FString RollText = SerializeRoll(Row), PendingText = SerializeAffixes(Row.Pending);
 
 		FCalSqlStatement InsStmt = Db.PrepareStatement(
-			TEXT("INSERT INTO items (uid, owner_type, owner_id, template_id, rarity, quantity, coils_json, equipped_slot, slot_index, roll) ")
-			TEXT("VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10);"));
+			TEXT("INSERT INTO items (uid, owner_type, owner_id, template_id, rarity, quantity, coils_json, equipped_slot, slot_index, roll, pending) ")
+			TEXT("VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11);"));
 		const bool bBound =
 			InsStmt.IsValid() &&
 			InsStmt.SetBindingValueByIndex(1, Uid) &&
@@ -2763,7 +2949,8 @@ bool ReplaceCharacterItems(FCalSqlDatabase& Db, const FString& CharacterId, cons
 			InsStmt.SetBindingValueByIndex(7, CoilsJson) &&
 			InsStmt.SetBindingValueByIndex(8, static_cast<int32>(Row.Equipped)) &&
 			InsStmt.SetBindingValueByIndex(9, i) &&
-			InsStmt.SetBindingValueByIndex(10, RollText);
+			InsStmt.SetBindingValueByIndex(10, RollText) &&
+			InsStmt.SetBindingValueByIndex(11, PendingText);
 		if (!bBound || !StepDone(Db, InsStmt, OutErr))
 		{
 			return false;
@@ -3397,6 +3584,7 @@ private:
 		// Persist all five mastery tracks and exact caller items (no extra weapon items synthesized).
 		if (!UpsertAllWeaponMasteries(Db, CharacterId, CleanState, DbErr) ||
 			!SaveProfessions(Db, CharacterId, CleanState, nullptr, DbErr) ||
+			!SaveParts(Db, CharacterId, CleanState, nullptr, DbErr) ||
 			!ReplaceCharacterItems(Db, CharacterId, CleanState.Items, DbErr) ||
 			!SaveJournal(Db, CharacterId, CleanState.Journal, DbErr) ||
 			!SaveSignatures(Db, CharacterId, CleanState, NowUtc, DbErr) ||
@@ -3569,6 +3757,15 @@ private:
 			return Out;
 		}
 
+		if (!KeepsParts(CurrentState, CleanState, Action) || !KeepsChoices(CurrentState, CleanState, Action))
+		{
+			Out.bExists = true;
+			Out.Error = TEXT("That does not match what you have saved. Please try again.");
+			Out.State = MoveTemp(CurrentState);
+			Out.Checkpoint = CurrentCheckpoint;
+			return Out;
+		}
+
 		// The giver pays exactly what the town is given.
 		if (bGift && (CurrentState.Shards - CleanState.Shards != Gift.Sum.Shards
 			|| CurrentState.Salvage - CleanState.Salvage != Gift.Sum.Salvage
@@ -3676,6 +3873,7 @@ private:
 		uint32 WorldRelays = 0;
 		if (!UpsertAllWeaponMasteries(Db, CharacterId, CleanState, DbErr) ||
 			!SaveProfessions(Db, CharacterId, CleanState, &CurrentState, DbErr) ||
+			!SaveParts(Db, CharacterId, CleanState, &CurrentState, DbErr) ||
 			!ReplaceCharacterItems(Db, CharacterId, CleanState.Items, DbErr) ||
 			(!(CleanState.Journal == CurrentState.Journal) && !SaveJournal(Db, CharacterId, CleanState.Journal, DbErr)) ||
 			!SaveSignatures(Db, CharacterId, CleanState, NowUtc, DbErr) ||

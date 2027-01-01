@@ -46,7 +46,7 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 PNG_IEND_TRAILER = b"IEND\xaeB`\x82"
 
 GEAR_SHOTS = tuple(f"gear_{name}.png" for name in
-                   "weapon_armory refused_combat refused_level refused_full tempered retune_ask retuned".split())
+                   "weapon_armory refused_combat refused_level refused_full tempered retune_ask retune_choice retuned".split())
 GEAR_MILESTONES = tuple(f"WARDROBECHECK MILESTONE {name}" for name in ("gear_tempered", "gear_retuned", "gear_run_complete"))
 
 EXPECTED_SHOTS = (

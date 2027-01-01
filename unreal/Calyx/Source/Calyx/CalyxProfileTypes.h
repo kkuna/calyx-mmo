@@ -101,7 +101,19 @@ struct FCalItemRow
 	UPROPERTY() uint8 ItemLevel = 0;
 	UPROPERTY() ECalRarity Quality = ECalRarity::Common;
 	UPROPERTY() TArray<FCalAffix> Affixes;
+	// A paid retune that waits for its owner to keep these or the ones above. Empty the rest of the time.
+	UPROPERTY() TArray<FCalAffix> Pending;
 	bool operator==(const FCalItemRow&) const = default;
+};
+
+// How many of one machine part a Seeker carries. What each part is stands in CalyxCommission.h.
+USTRUCT()
+struct FCalPartCount
+{
+	GENERATED_BODY()
+	UPROPERTY() int32 Part = 0;
+	UPROPERTY() int32 Count = 0;
+	bool operator==(const FCalPartCount&) const = default;
 };
 
 USTRUCT()
@@ -129,6 +141,7 @@ struct FCalProgress
 	UPROPERTY() uint32 Signatures = 0;
 	// What they have already bought from Nell's current shelf, kept or not. Rebuilt from the purchase receipts.
 	UPROPERTY() TArray<FGuid> Bought;
+	UPROPERTY() TArray<FCalPartCount> Parts; // In order of Part, and none of them zero. They take no bag space.
 	UPROPERTY() FCalJournal Journal; // Private. Travels only inside this owner-only struct.
 	bool operator==(const FCalProgress&) const = default;
 };

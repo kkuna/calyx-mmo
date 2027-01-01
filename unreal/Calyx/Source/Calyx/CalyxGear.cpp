@@ -1,5 +1,7 @@
 #include "CalyxGear.h"
 
+#include "CalyxCommission.h"
+
 #include "Math/NumericLimits.h"
 #include "Misc/Crc.h"
 #include "Misc/Guid.h"
@@ -394,23 +396,29 @@ namespace CalyxGearInternal
 	{
 		if (Row.ItemLevel == 0)
 		{
-			return Row.Quality == ECalRarity::Common && Row.Affixes.Num() == 0;
+			return Row.Quality == ECalRarity::Common && Row.Affixes.Num() == 0 && Row.Pending.Num() == 0;
 		}
-		if (!CalyxGear::IsGear(Row.Kind) || Row.ItemLevel > CalyxGear::MaxItemLevel
-			|| Row.Quality >= ECalRarity::Count || Row.Affixes.Num() > CalyxGear::MaxAffixes)
+		if (!CalyxGear::IsGear(Row.Kind) || Row.ItemLevel > CalyxGear::MaxItemLevel || Row.Quality >= ECalRarity::Count)
 		{
 			return false;
 		}
-		uint32 Seen = 0;
-		for (const FCalAffix& Affix : Row.Affixes)
+		for (const TArray<FCalAffix>* Set : { &Row.Affixes, &Row.Pending })
 		{
-			const uint32 Bit = 1u << static_cast<uint32>(Affix.Stat);
-			if (Affix.Stat == ECalAffix::None || Affix.Stat >= ECalAffix::Count || (Seen & Bit) != 0u
-				|| Affix.Value < 1 || Affix.Value > 1000)
+			if (Set->Num() > CalyxGear::MaxAffixes)
 			{
 				return false;
 			}
-			Seen |= Bit;
+			uint32 Seen = 0;
+			for (const FCalAffix& Affix : *Set)
+			{
+				const uint32 Bit = 1u << static_cast<uint32>(Affix.Stat);
+				if (Affix.Stat == ECalAffix::None || Affix.Stat >= ECalAffix::Count || (Seen & Bit) != 0u
+					|| Affix.Value < 1 || Affix.Value > 1000)
+				{
+					return false;
+				}
+				Seen |= Bit;
+			}
 		}
 		return true;
 	}
@@ -865,6 +873,7 @@ namespace CalyxGear
 			|| State.BrewingXP < 0
 			|| (State.Signatures & ~AllSignatures) != 0u
 			|| State.Bought.Num() > ShelfSize
+			|| !CalyxCommission::AreValid(State.Parts)
 			|| !IsLookValid(State.Look))
 		{
 			return false;
@@ -1681,6 +1690,7 @@ namespace CalyxGear
 		*XpField = AddClamped(*XpField, WeaponXpGain, MasteryXP(MaxLevel));
 		Next.Salvage = AddClamped(Next.Salvage, SalvageGain, MAX_int32);
 		Next.Shards = AddClamped(Next.Shards, ShardGain, MAX_int32);
+		CalyxCommission::AddParts(Next, Kind, MaskedParts);
 		if (Hunt != EHuntKind::BellowBull)
 		{
 			Next.SalvagingXP = AddSkillXP(Next.SalvagingXP, WreckSkillXP);

@@ -44,17 +44,24 @@ namespace CalyxLootInternal
 		return FMath::Max(1, FMath::RoundToInt(float(Base) * Quality * (1.f + LevelGain * float(Row.ItemLevel - 1))));
 	}
 
-	void RollAffixes(FCalItemRow& Row, FRandomStream& Dice)
+	// Keep is an index into the bonus stats the piece has now. That one stays as it is, in its place.
+	void RollAffixes(FCalItemRow& Row, FRandomStream& Dice, int32 Keep = INDEX_NONE)
 	{
+		const TArray<FCalAffix> Old = MoveTemp(Row.Affixes);
 		Row.Affixes.Reset();
 		const int32 Wanted = QualityIndex(Row.Quality); // Common 0, Uncommon 1, Rare 2, Epic 3
 		TArray<ECalAffix, TInlineAllocator<8>> Pool;
 		for (int32 i = 1; i < static_cast<int32>(ECalAffix::Count); ++i)
 		{
-			Pool.Add(static_cast<ECalAffix>(i));
+			if (Keep == INDEX_NONE || Old[Keep].Stat != static_cast<ECalAffix>(i)) Pool.Add(static_cast<ECalAffix>(i));
 		}
 		for (int32 i = 0; i < Wanted; ++i)
 		{
+			if (i == Keep)
+			{
+				Row.Affixes.Add(Old[Keep]);
+				continue;
+			}
 			const int32 Pick = Dice.RandRange(0, Pool.Num() - 1);
 			const FAffixInfo& Info = AffixTable[static_cast<int32>(Pool[Pick])];
 			FCalAffix Affix;
@@ -85,6 +92,21 @@ namespace CalyxLootInternal
 			return INDEX_NONE;
 		}
 		return Index;
+	}
+
+	// A retune that is paid for comes first. Otherwise its choice could be lost, sold or rolled over.
+	bool Waits(const FCalItemRow& Row, FString& Error)
+	{
+		if (Row.Pending.Num() == 0) return false;
+		Error = TEXT("Keep the old or the new bonus stats first.");
+		return true;
+	}
+
+	// From item level L to L + 1.
+	CalyxGear::FPrice TemperLevelPrice(int32 L, ECalRarity Quality)
+	{
+		static constexpr float Scale[QualityCount] = { 1.f, 1.5f, 2.2f, 3.5f };
+		return { FMath::RoundToInt(float(6 + 4 * L) * Scale[QualityIndex(Quality)]), 1 + L / 5 };
 	}
 
 	bool Pay(FCalProgress& State, const CalyxGear::FPrice& Price, FString& Error)
@@ -278,9 +300,7 @@ namespace CalyxGear
 
 	FPrice TemperPrice(const FCalItemRow& Row)
 	{
-		static constexpr float Scale[QualityCount] = { 1.f, 1.5f, 2.2f, 3.5f };
-		const int32 L = ItemLevel(Row);
-		return { FMath::RoundToInt(float(6 + 4 * L) * Scale[QualityIndex(Quality(Row))]), 1 + L / 5 };
+		return TemperStep(Row).Price;
 	}
 
 	FTemperStep TemperStep(const FCalItemRow& Row)
@@ -288,46 +308,46 @@ namespace CalyxGear
 		FTemperStep Out;
 		Out.Armor = Out.ArmorThen = Armor(Row);
 		Out.Power = Out.PowerThen = Power(Row);
-		if (!IsGear(Row.Kind) || ItemLevel(Row) >= MaxItemLevel)
+		if (!IsGear(Row.Kind))
 		{
 			return Out;
 		}
 		FCalItemRow Next = Row;
 		Next.Quality = Quality(Row);
-		Out.Level = ItemLevel(Row) + 1;
-		for (int32 At = Out.Level; At <= MaxItemLevel && Out.GainsAt == 0; ++At)
+		FPrice Sum;
+		for (int32 At = ItemLevel(Row) + 1; At <= MaxItemLevel; ++At)
 		{
+			const FPrice One = TemperLevelPrice(At - 1, Next.Quality);
+			Sum.Shards += One.Shards;
+			Sum.Salvage += One.Salvage;
 			Next.ItemLevel = static_cast<uint8>(At);
-			if (At == Out.Level)
+			if (Armor(Next) > Out.Armor || Power(Next) > Out.Power)
 			{
+				Out.Level = At;
 				Out.ArmorThen = Armor(Next);
 				Out.PowerThen = Power(Next);
+				Out.Price = Sum;
+				break;
 			}
-			if (Armor(Next) > Out.Armor || Power(Next) > Out.Power) Out.GainsAt = At;
 		}
 		return Out;
 	}
 
 	FString TemperText(const FTemperStep& Step)
 	{
-		if (Step.Level == 0) return TEXT("It can't be tempered any further");
-		if (!Step.Grows())
-		{
-			const TCHAR* What = Step.Armor > 0 && Step.Power > 0 ? TEXT("armor or power") : Step.Power > 0 ? TEXT("power") : TEXT("armor");
-			return Step.GainsAt > 0 ? FString::Printf(TEXT("No %s gained until item level %d"), What, Step.GainsAt)
-				: FString::Printf(TEXT("No %s gained"), What);
-		}
+		if (!Step.Grows()) return TEXT("Tempering can't improve it any further");
 		FString Out;
 		if (Step.ArmorThen > Step.Armor) Out = FString::Printf(TEXT("Armor %d to %d"), Step.Armor, Step.ArmorThen);
 		if (Step.PowerThen > Step.Power) Out += FString::Printf(TEXT("%s %d to %d"), Out.IsEmpty() ? TEXT("Power") : TEXT(", power"), Step.Power, Step.PowerThen);
 		return Out;
 	}
 
-	FPrice RetunePrice(const FCalItemRow& Row)
+	FPrice RetunePrice(const FCalItemRow& Row, bool bHold)
 	{
 		const int32 Q = QualityIndex(Quality(Row));
 		static constexpr int32 Scale[QualityCount] = { 0, 1, 2, 4 };
-		return { (10 + 5 * ItemLevel(Row)) * Scale[Q], Q };
+		const int32 Times = bHold ? 2 : 1;
+		return { (10 + 5 * ItemLevel(Row)) * Scale[Q] * Times, Q * Times };
 	}
 
 	bool Scrap(FCalProgress& State, const FGuid& Id, FString& Error)
@@ -338,6 +358,10 @@ namespace CalyxGear
 			return false;
 		}
 		const FCalItemRow& Row = State.Items[Index];
+		if (Waits(Row, Error))
+		{
+			return false;
+		}
 		if (Row.Equipped != ECalSlot::None)
 		{
 			Error = TEXT("Take it off before scrapping it.");
@@ -365,28 +389,33 @@ namespace CalyxGear
 		}
 		FCalProgress Next = State;
 		FCalItemRow& Row = Next.Items[Index];
-		const FPrice Price = TemperPrice(Row);
-		if (ItemLevel(Row) >= MaxItemLevel)
+		if (Waits(Row, Error))
 		{
-			Error = TEXT("It can't be tempered any further.");
 			return false;
 		}
+		const FTemperStep Step = TemperStep(Row);
+		if (!Step.Grows())
+		{
+			Error = TemperText(Step) + TEXT(".");
+			return false;
+		}
+		const int32 Passed = Step.Level - ItemLevel(Row);
 		Row.Quality = Quality(Row);
-		Row.ItemLevel = static_cast<uint8>(ItemLevel(Row) + 1);
+		Row.ItemLevel = static_cast<uint8>(Step.Level);
 		if (RequiredLevel(Row) > Level(Next.XP))
 		{
 			Error = FString::Printf(TEXT("Reach level %d to temper this further."), RequiredLevel(Row));
 			return false;
 		}
-		if (!Pay(Next, Price, Error))
+		if (!Pay(Next, Step.Price, Error))
 		{
 			return false;
 		}
-		Next.ForgingXP = AddSkillXP(Next.ForgingXP, TemperSkillXP);
+		Next.ForgingXP = AddSkillXP(Next.ForgingXP, TemperSkillXP * Passed);
 		return Commit(State, MoveTemp(Next), Error);
 	}
 
-	bool Retune(FCalProgress& State, const FGuid& Id, int32 Seed, FString& Error)
+	bool Retune(FCalProgress& State, const FGuid& Id, int32 Seed, FString& Error, ECalAffix Hold)
 	{
 		const int32 Index = FindOwned(State, Id, Error);
 		if (Index == INDEX_NONE)
@@ -395,20 +424,55 @@ namespace CalyxGear
 		}
 		FCalProgress Next = State;
 		FCalItemRow& Row = Next.Items[Index];
+		if (Waits(Row, Error))
+		{
+			return false;
+		}
 		if (Quality(Row) == ECalRarity::Common)
 		{
 			Error = TEXT("Common pieces have no bonus stats to retune.");
 			return false;
 		}
-		if (!Pay(Next, RetunePrice(Row), Error))
+		const bool bHold = Hold != ECalAffix::None;
+		const int32 Keep = bHold ? Row.Affixes.IndexOfByPredicate([Hold](const FCalAffix& It) { return It.Stat == Hold; }) : INDEX_NONE;
+		if (bHold && (Keep == INDEX_NONE || QualityIndex(Quality(Row)) < 2))
+		{
+			Error = TEXT("That bonus stat can't be held.");
+			return false;
+		}
+		if (!Pay(Next, RetunePrice(Row, bHold), Error))
 		{
 			return false;
 		}
 		Row.Quality = Quality(Row);
 		Row.ItemLevel = static_cast<uint8>(ItemLevel(Row));
 		FRandomStream Dice(Seed);
-		RollAffixes(Row, Dice);
+		FCalItemRow Rolled = Row;
+		RollAffixes(Rolled, Dice, Keep);
+		Row.Pending = MoveTemp(Rolled.Affixes);
 		Next.ForgingXP = AddSkillXP(Next.ForgingXP, RetuneSkillXP);
+		return Commit(State, MoveTemp(Next), Error);
+	}
+
+	bool Choose(FCalProgress& State, const FGuid& Id, bool bNew, FString& Error)
+	{
+		const int32 Index = FindOwned(State, Id, Error);
+		if (Index == INDEX_NONE)
+		{
+			return false;
+		}
+		FCalProgress Next = State;
+		FCalItemRow& Row = Next.Items[Index];
+		if (Row.Pending.Num() == 0)
+		{
+			Error = TEXT("There is nothing to choose on that piece.");
+			return false;
+		}
+		if (bNew)
+		{
+			Row.Affixes = Row.Pending;
+		}
+		Row.Pending.Reset();
 		return Commit(State, MoveTemp(Next), Error);
 	}
 

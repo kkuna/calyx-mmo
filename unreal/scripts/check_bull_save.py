@@ -74,6 +74,7 @@ SCHEMA_VERSION_V2 = 2
 SCHEMA_VERSION_V3 = 3
 SCHEMA_VERSION_V4 = 4
 SCHEMA_VERSION_V5 = 5
+SCHEMA_VERSION_V6 = 6
 V1_WEAPON_TRACKS = ("spear", "bow")
 V2_WEAPON_TRACKS = ("spear", "bow", "maul", "pulse", "mender")
 REQUIRED_INDEXES = (
@@ -780,7 +781,7 @@ def verify_saved_bull_run(
             integ_errors.append(f"integrity_check={integrity_rows[:3]}")
         if fk_rows:
             integ_errors.append(f"fk_violations={len(fk_rows)}")
-        if user_version < 0 or user_version > SCHEMA_VERSION_V5:
+        if user_version < 0 or user_version > SCHEMA_VERSION_V6:
             integ_errors.append(f"unsupported_user_version={user_version}")
         elif user_version >= SCHEMA_VERSION_V2 and not has_five_track_ddl:
             integ_errors.append("schema_v2_ddl_mismatch")
@@ -806,6 +807,13 @@ def verify_saved_bull_run(
             town = {"town_projects", "town_gifts"}
             if user_version >= SCHEMA_VERSION_V5 and not town <= tables:
                 integ_errors.append(f"schema_v5_missing={sorted(town - tables)}")
+            if user_version >= SCHEMA_VERSION_V6 and "machine_parts" not in tables:
+                integ_errors.append("schema_v6_missing=['machine_parts']")
+            elif user_version >= SCHEMA_VERSION_V6:
+                # Everyone who helped gets one valve for each that was broken, and a second claim adds none.
+                valves = sorted(row[0] for row in cur.execute("SELECT quantity FROM machine_parts WHERE part_id = 1 AND quantity > 0"))
+                if valves != [rewards["broken_parts"]] * (players if rewards["broken_parts"] else 0):
+                    integ_errors.append(f"bull_valves={valves}!={rewards['broken_parts']}_each")
         is_valid_legacy_v1 = allow_legacy_v1 and user_version == 0 and not has_five_track_ddl
         expected_tracks = V1_WEAPON_TRACKS if is_valid_legacy_v1 else V2_WEAPON_TRACKS
         expected_track_set = set(expected_tracks)

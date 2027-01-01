@@ -21,6 +21,8 @@
 		bool bForged = false;
 		int32 CraftSkill = INDEX_NONE; // a Workshop skill that gained a level
 		int32 CraftLevel = 0;
+		int32 Part = 0;      // a machine part, how many this wreck gave and how many there are now
+		int32 PartGain = 0, PartHave = 0;
 		float SpawnTime = -1000.f;
 	};
 
@@ -59,6 +61,7 @@
 		int32 PrevPlayerMaxHp = UHuntPlayerComponent::MaxHp;
 		FString LastNotice;
 		TSet<FGuid> KnownItemIds;
+		TArray<FCalPartCount> LastParts;
 
 		float ShownXpFrac = 0.f;
 		float ShownMasteryFrac[CalyxRoster::WeaponCount] = {};
@@ -371,6 +374,8 @@
 		int32 Ready = 0;
 		FString Ignored;
 		for (const FCalRecipe& Recipe : CalyxCraft::Recipes()) Ready += CalyxCraft::CanMake(Progress, Recipe.Id, Ignored, Town) ? 1 : 0;
+		for (const FCalCommission& Order : CalyxCommission::Orders())
+			Ready += CalyxCommission::Kinds().ContainsByPredicate([&](ECalItem Kind) { return CalyxCommission::CanMake(Progress, Order.Id, Kind, Ignored); }) ? 1 : 0;
 		return Ready;
 	}
 
@@ -427,6 +432,7 @@
 			PState.LastSalveCount = CurSalves;
 			PState.LastLeaf = CalyxCraft::LeafCount(Prog);
 			for (int32 Skill = 0; Skill < CraftSkillCount; ++Skill) PState.LastCraftXP[Skill] = CraftSkillXP(Prog, Skill);
+			PState.LastParts = Prog.Parts;
 			PState.RecipesReady = CountReadyRecipes(Prog, Profile->Town());
 			PState.LastNotice = Profile->Notice();
 			PState.ShownXpFrac = TargetXpFrac;
@@ -637,6 +643,22 @@
 					PState.Notices.Add(N);
 				}
 			}
+
+			// Last, so it is the card nearest the bottom and never the one that is left out.
+			for (const FCalPartCount& Row : Prog.Parts)
+			{
+				const FCalPartCount* Was = PState.LastParts.FindByPredicate([&Row](const FCalPartCount& It) { return It.Part == Row.Part; });
+				const int32 Gain = Row.Count - (Was ? Was->Count : 0);
+				if (Gain <= 0) continue;
+				FProfileGearNotice N;
+				N.Part = Row.Part;
+				N.PartGain = Gain;
+				N.PartHave = Row.Count;
+				N.SpawnTime = Now;
+				if (PState.Notices.Num() >= 6) PState.Notices.RemoveAt(0);
+				PState.Notices.Add(N);
+			}
+			PState.LastParts = Prog.Parts;
 
 			PState.KnownItemIds.Reset();
 			for (const FCalItemRow& Row : Prog.Items)
@@ -1754,6 +1776,26 @@
 	 * - Weapon Mastery rank-ups & newly unlocked abilities
 	 * Caps visible cards to 2 at once so the viewport stays serene at 720p and 1080p.
 	 */
+	/** Something cut from a machine: a valve wheel on its stem. */
+	static void DrawPartGlyph(FTriBatch& B, const FVector2D& C, float R, float Alpha = 1.f)
+	{
+		const FPalette& P = Colors();
+		const float Line = FMath::Max(1.2f, R * 0.17f);
+		const FLinearColor Metal = WithAlpha(P.Copper, Alpha), Ink = WithAlpha(P.Ivory, Alpha);
+		const FVector2D Hub = C + FVector2D(0, -0.18 * R);
+		B.AddStroke(Hub, C + FVector2D(0, 0.95 * R), Line * 1.7f, Metal);
+		B.AddStroke(C + FVector2D(-0.46 * R, 0.9 * R), C + FVector2D(0.46 * R, 0.9 * R), Line * 1.4f, Metal);
+		for (int32 I = 0; I < 3; ++I)
+		{
+			const double Turn = UE_DOUBLE_PI * (I / 3.0 + 1.0 / 6.0);
+			const FVector2D Out(FMath::Cos(Turn) * R * 0.66, FMath::Sin(Turn) * R * 0.66);
+			B.AddStroke(Hub - Out, Hub + Out, Line * 0.8f, Ink);
+		}
+		B.AddArc(Hub, R * 0.68f, 0.f, 360.f, 24, Line * 1.3f, Metal);
+		B.AddArc(Hub, R * 0.76f, 0.f, 360.f, 24, FMath::Max(1.f, Line * 0.45f), Ink);
+		B.AddDiamond(Hub, R * 0.2f, WithAlpha(P.AmberBright, Alpha));
+	}
+
 	static void DrawProfileGearNotices(FTriBatch& B, const FTextDrawer& Text,
 		const FProfileHudState& PState, const FHudKeyLabels& Keys,
 		float RightAnchorX, float CombatDockTopY, float S, float Now, float MinTopY = 0.f)
@@ -1804,7 +1846,18 @@
 			FLinearColor Accent = P.AmberBright;
 			FLinearColor Secondary = P.IvorySoft;
 
-			if (N.CraftSkill != INDEX_NONE)
+			const FCalForgePart* Part = N.Part ? CalyxCommission::FindPart(N.Part) : nullptr;
+			if (Part)
+			{
+				const FCalCommission* Order = CalyxCommission::Orders().FindByPredicate([&N](const FCalCommission& It) { return It.Part == N.Part; });
+				Secondary = P.AmberBright;
+				Header = TEXT("PART FOR NELL'S FORGE");
+				Title = N.PartGain > 1 ? FString::Printf(TEXT("%d %s"), N.PartGain, Part->Plural) : FString(Part->Name);
+				Sub = !Order ? FString::Printf(TEXT("You have %d"), N.PartHave)
+					: N.PartHave >= Order->Count ? FString(TEXT("Enough to order a piece"))
+					: FString::Printf(TEXT("%d of %d to order a piece"), N.PartHave, Order->Count);
+			}
+			else if (N.CraftSkill != INDEX_NONE)
 			{
 				const FStringView ShopKey = Keys.Get(ECalBind::Workshop);
 				Accent = P.TealBright;
@@ -1864,7 +1917,8 @@
 			const float IconX = X + 8.f * S;
 			const float IconY = Y + (CardH - IconSize) * 0.5f;
 			const FVector2D IconC(IconX + IconSize * 0.5f, IconY + IconSize * 0.5f);
-			if (N.CraftSkill != INDEX_NONE)
+			if (Part) DrawPartGlyph(B, IconC, IconSize * 0.42f, Alpha);
+			else if (N.CraftSkill != INDEX_NONE)
 			{
 				B.AddDiamondOutline(IconC, IconSize * 0.32f, FMath::Max(1.f, 1.4f * S), WithAlpha(Accent, Alpha));
 				B.AddDiamond(IconC, IconSize * 0.15f, WithAlpha(P.Ivory, Alpha));

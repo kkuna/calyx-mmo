@@ -375,6 +375,7 @@ namespace
 			{
 				FString Line = FString::Printf(TEXT("%s kind=%d level=%d quality=%d worn=%d count=%d"), *Row.Id.ToString(), int32(Row.Kind), int32(Row.ItemLevel), int32(Row.Quality), int32(Row.Equipped), Row.Quantity);
 				for (const FCalAffix& Bonus : Row.Affixes) Line += FString::Printf(TEXT(" %d+%d"), int32(Bonus.Stat), int32(Bonus.Value));
+				for (const FCalAffix& Bonus : Row.Pending) Line += FString::Printf(TEXT(" or%d+%d"), int32(Bonus.Stat), int32(Bonus.Value));
 				for (const ECalItem Coil : Row.Coils) Line += FString::Printf(TEXT(" coil%d"), int32(Coil));
 				Lines.Add(MoveTemp(Line));
 			}
@@ -560,9 +561,19 @@ namespace
 				if (!Was || !Is || Saved().Revision <= Before.Revision) return TEXT("the retune was not saved");
 				const CalyxGear::FPrice Price = CalyxGear::RetunePrice(*Was);
 				if (Saved().Shards != Before.Shards - Price.Shards || Saved().Salvage != Before.Salvage - Price.Salvage) return TEXT("the price paid differs from the price shown");
-				if (Is->Affixes.Num() != Was->Affixes.Num() || Is->ItemLevel != Was->ItemLevel || Is->Quality != Was->Quality) return TEXT("the retune changed more than the bonus stats");
+				if (Is->Pending.Num() != Was->Affixes.Num() || Is->Affixes != Was->Affixes || Is->ItemLevel != Was->ItemLevel || Is->Quality != Was->Quality) return TEXT("the retune changed more than what it offers");
+				UE_LOG(LogCalyx, Display, TEXT("WARDROBECHECK MILESTONE gear_retuned shards=%d salvage=%d"), Price.Shards, Price.Salvage);
+				return FWhy();
+			}, TEXT("gear_retune_choice.png") });
+			Acts.Add({ TEXT("take the new stats"), With([this, &PC] { TapKey(PC, EKeys::Two); return true; }), [this, Saved]() -> FWhy
+			{
+				const FCalItemRow* Was = CalyxGear::Find(Before, Retuned);
+				const FCalItemRow* Is = CalyxGear::Find(Saved(), Retuned);
+				if (!Was || !Is || Saved().Revision <= Before.Revision) return TEXT("the choice was not saved");
+				if (Is->Affixes != Was->Pending || Is->Pending.Num() > 0) return TEXT("the piece does not have the stats that were offered");
+				if (Saved().Shards != Before.Shards || Saved().Salvage != Before.Salvage) return TEXT("the choice cost something");
 				if (!FFileHelper::SaveStringToFile(Kept(Saved()), *(ShotsDir / TEXT("gear_saved.txt")))) return TEXT("could not write the record");
-				UE_LOG(LogCalyx, Display, TEXT("WARDROBECHECK MILESTONE gear_retuned shards=%d salvage=%d changed=%d"), Price.Shards, Price.Salvage, Kept(Saved()) != Kept(Before) ? 1 : 0);
+				UE_LOG(LogCalyx, Display, TEXT("WARDROBECHECK MILESTONE gear_retune_chosen"));
 				return FWhy();
 			}, TEXT("gear_retuned.png") });
 			return Acts;

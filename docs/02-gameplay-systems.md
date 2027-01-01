@@ -179,14 +179,39 @@ Shards and salvage come from machines, jobs, scrap piles and unwanted gear. Nell
 
 | Service | Effect |
 | --- | --- |
-| Temper | Raises a piece by one item level, up to 30. The forge and the gear sheet show what you have now and what you would have, before you pay |
-| Retune | Rerolls the bonus stats of an uncommon or better piece |
+| Temper | Takes a piece to the next item level that raises its armor or power, up to 30. The forge and the gear sheet show the level, the numbers before and after, and the whole price before you pay |
+| Retune | Rolls new bonus stats for an uncommon or better piece. You see the old and the new set side by side and keep one. On a Rare or Epic piece you can hold one stat for double the price |
 | Nell's shelf | Four rolled pieces, one of them for a weapon you carry. The stock changes as you level up and salvage machines |
+| Valve commission | Makes one piece of your choosing, Rare or Epic, from Bellow-Bull valves, salvage and shards. See below |
 | Recipes | The table above |
 
 Scrapping returns less than a piece costs to buy or temper. The plain weapons given out by the armory scrap for nothing. Travel, housing and dyes are candidates for later shard costs. They are not built.
 
+Armor and power are whole numbers, so some item levels would add nothing to a small piece. One press of Temper passes over those and costs what the passed levels cost together. When no level up to 30 would help, the button says so and takes nothing.
+
 Tempering stays capped at item level 30. The last levels will later depend on late town upgrades. That link is not built.
+
+### Retuning: see both, keep one
+
+The price is paid when Nell rolls, whichever set you keep. Nobody sees a roll without paying for it. The roll is made by the server and saved with the payment, so leaving, losing the connection or a server restart brings back the same two sets.
+
+- Until you choose, the piece cannot be tempered, retuned again or scrapped. It can still be worn, with its old stats. The gear sheet opens on it, and the choice can be made anywhere outside a fight.
+- **Holding a stat.** On a piece with two or three bonus stats, one of them can be held before you pay. It stays exactly as it is and the others are rolled. Shards and salvage double.
+
+### Commissions: pieces made from machine parts
+
+Breaking a Bellow-Bull's valve in the fight cuts it loose. Everyone who earns loot from that Bull also gets one Bull valve for each valve that was broken, two at most. A card at the kill names the part, how many you have and what it is for. Valves are a count, not items. They take no bag space and cannot be scrapped by mistake.
+
+At the forge, **Valve commission** stands under Temper in Nell's Workshop. You choose any of the fifteen weapons and armor pieces you are high enough to wear. Before you pay, the page shows the item level, the armor and power at each quality, the odds, what you wear now and the whole price.
+
+| Part | Parts | Salvage | Shards | Result |
+| --- | --- | --- | --- | --- |
+| Bull valve | 30 | 40 | 120 + 60 for each item level: 300 at character level 1, 1,440 at level 20 | The chosen piece, two item levels above you, so you can wear it at once. 75% Rare, 25% Epic, bonus stats rolled |
+
+- **How the price was set.** Nell's shelf charges the same formula for a random piece, at about 5.25 times the base for the same mix of Rare and Epic. A commission charges 6 times, so choosing costs a small premium in shards. The valves are the real price. Thirty valves are 15 Bulls with both valves broken, or 30 with one. At the ten Bulls an evening assumed below, that is one and a half to three evenings.
+- **No profit loop.** The best result scraps for 216 shards and 2 salvage. That is less than half of what it cost at every level.
+- **Spent once.** The parts, the payment and the new piece are one database transaction with a receipt and an audit row. The save refuses any other action that adds or removes parts.
+- **More machines later.** A part is one row in `CalyxCommission.cpp` (the machine, which of its parts count, the names) and a commission is another (the part, how many, the price, the odds).
 
 Every change to shards or salvage is written to the save's `audit_log` with its source and the amounts before and after. `python scripts/shard_report.py <save>` adds them up by source and by character level.
 
