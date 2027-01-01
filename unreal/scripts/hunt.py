@@ -208,6 +208,7 @@ def run(args):
             "-CalyxLocalGuests",
             f"-CalyxProfileTest={profile_test_id}",
             "-CalyxBullSaveCheck",
+            "-CalyxPlainLoot",
         ])
     if args.lag:
         common.append(f"-PktLag={args.lag}")

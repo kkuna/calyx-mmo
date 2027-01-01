@@ -11,6 +11,8 @@
 	{
 		ECalItem Kind = ECalItem::None;
 		ECalRarity Rarity = ECalRarity::Common;
+		FString ItemTitle;
+		int32 ItemLevel = 0; // 0 for a plain piece
 		bool bIsCoil = false;
 		bool bSkillUnlock = false;
 		ECalAction UnlockedAction = ECalAction::None;
@@ -137,13 +139,7 @@
 
 	static FLinearColor RarityPrimaryColor(ECalRarity Rarity)
 	{
-		const FPalette& P = Colors();
-		switch (Rarity)
-		{
-		case ECalRarity::Epic:   return SRGB(216, 158, 246, 1.00f);
-		case ECalRarity::Rare:   return P.Frost;
-		default:                 return P.Ivory;
-		}
+		return CalyxGear::QualityColor(Rarity);
 	}
 
 	static FLinearColor RarityRimColor(ECalRarity Rarity)
@@ -159,12 +155,7 @@
 
 	static const TCHAR* RarityLabel(ECalRarity Rarity)
 	{
-		switch (Rarity)
-		{
-		case ECalRarity::Epic:   return TEXT("Epic");
-		case ECalRarity::Rare:   return TEXT("Rare");
-		default:                 return TEXT("Common");
-		}
+		return CalyxGear::QualityName(Rarity);
 	}
 
 	static const TCHAR* GearSlotLabel(ECalSlot Slot)
@@ -631,10 +622,11 @@
 				}
 				if (!PState.KnownItemIds.Contains(Row.Id) && !bSheetOpen)
 				{
-					const FCalItemInfo& Info = CalyxGear::Info(Row.Kind);
 					FProfileGearNotice N;
 					N.Kind = Row.Kind;
-					N.Rarity = Info.Rarity;
+					N.Rarity = CalyxGear::Quality(Row);
+					N.ItemTitle = CalyxGear::Title(Row);
+					N.ItemLevel = Row.ItemLevel;
 					N.bIsCoil = CalyxGear::IsCoil(Row.Kind);
 					N.bForged = bForgedNow;
 					N.SpawnTime = Now;
@@ -1844,10 +1836,11 @@
 				const FCalItemInfo& Info = CalyxGear::Info(N.Kind);
 				const FStringView BagKey = Keys.Get(ECalBind::Inventory);
 				Accent = RarityPrimaryColor(N.Rarity);
+				const FString Rolled = N.ItemLevel > 0 ? FString::Printf(TEXT(" \u00B7 Item level %d"), N.ItemLevel) : FString();
 				Secondary = RarityRimColor(N.Rarity);
 				Header = N.bForged ? (N.bIsCoil ? TEXT("FORGED MOD COIL") : TEXT("FORGED GEAR"))
 					: (N.bIsCoil ? TEXT("SALVAGED MOD COIL") : TEXT("NEW SALVAGED GEAR"));
-				Title = Info.Name;
+				Title = N.ItemTitle;
 
 				const TCHAR* WeightStr = GearWeightLabel(Info.Weight);
 				if (N.bIsCoil)
@@ -1856,11 +1849,11 @@
 				}
 				else if (WeightStr[0] != TEXT('\0'))
 				{
-					Sub = FString::Printf(TEXT("%s %s %s \u00B7 [%.*s] Bag"), RarityLabel(N.Rarity), WeightStr, GearSlotLabel(Info.Slot), BagKey.Len(), BagKey.GetData());
+					Sub = FString::Printf(TEXT("%s %s %s%s \u00B7 [%.*s] Bag"), RarityLabel(N.Rarity), WeightStr, GearSlotLabel(Info.Slot), *Rolled, BagKey.Len(), BagKey.GetData());
 				}
 				else
 				{
-					Sub = FString::Printf(TEXT("%s %s \u00B7 [%.*s] Bag"), RarityLabel(N.Rarity), GearSlotLabel(Info.Slot), BagKey.Len(), BagKey.GetData());
+					Sub = FString::Printf(TEXT("%s %s%s \u00B7 [%.*s] Bag"), RarityLabel(N.Rarity), GearSlotLabel(Info.Slot), *Rolled, BagKey.Len(), BagKey.GetData());
 				}
 			}
 

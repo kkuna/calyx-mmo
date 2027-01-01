@@ -25,6 +25,8 @@ struct FCalJobDef
 	int32 MinLevel = 1;
 	int32 RewardXP = 0;
 	int32 RewardShards = 0;
+	// One rolled piece of at least this quality. Common means no gear at all.
+	ECalRarity RewardGear = ECalRarity::Common;
 	TArray<FCalJobGoal> Goals;
 };
 

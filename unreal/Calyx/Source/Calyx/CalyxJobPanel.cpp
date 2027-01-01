@@ -421,7 +421,7 @@ bool FCalyxJobPanel::Gather(ACalyxController& PC, const ACalyxCharacter& Seeker)
 
 void FCalyxJobPanel::CheckRecipes(const FCalProgress& Player)
 {
-	if (RecipesRevision == Player.Revision && Recipes.Num() == CalyxCraft::Recipes().Num()) return;
+	if (RecipesRevision == Player.Revision && Recipes.Num() > 0) return;
 	RecipesRevision = Player.Revision;
 	Recipes.Reset();
 	for (const FCalRecipe& It : CalyxCraft::Recipes())
@@ -431,6 +431,18 @@ void FCalyxJobPanel::CheckRecipes(const FCalProgress& Player)
 		Out.bStacks = CalyxGear::StackLimit(It.Product) > 1;
 		Out.Owned = Out.bStacks ? CalyxGear::ItemCount(Player, It.Product) : int32(CalyxGear::Owns(Player, It.Product));
 		Out.bCanMake = CalyxCraft::CanMake(Player, It.Id, Out.Why);
+	}
+	Shelf = CalyxGear::Shelf(Player);
+	for (int32 Index = 0; Index < Shelf.Num(); ++Index)
+	{
+		const CalyxGear::FShelfItem& It = Shelf[Index];
+		FCalRecipeState& Out = Recipes.AddDefaulted_GetRef();
+		Out.Id = FirstShelfId + Index;
+		Out.Owned = It.bSold ? 1 : 0;
+		if (It.bSold) Out.Why = TEXT("You already bought that one.");
+		else if (Player.Shards < It.Price.Shards) Out.Why = FString::Printf(TEXT("Needs %d shards. You have %d."), It.Price.Shards, Player.Shards);
+		else if (CalyxGear::BagCount(Player) >= CalyxGear::BagSize) Out.Why = TEXT("Your bag is full. Make space first.");
+		Out.bCanMake = Out.Why.IsEmpty();
 	}
 }
 
@@ -456,6 +468,8 @@ void FCalyxJobPanel::Rebuild(const ACalyxCharacter& Seeker)
 		if (Want && Now)
 			Actions.Add({ ECalJobAct::Craft, FString::Printf(TEXT("%s %s"), CalyxCraft::IsBrew(*Want) ? TEXT("Brew") : TEXT("Forge"), CalyxGear::Info(Want->Product).Name),
 				Recipe, Now->bCanMake && Seeker.Profile->AtForge() });
+		if (const CalyxGear::FShelfItem* Piece = ShelfAt(Recipe); Piece && Now)
+			Actions.Add({ ECalJobAct::Craft, FString::Printf(TEXT("Buy for %d shards"), Piece->Price.Shards), Recipe, Now->bCanMake && Seeker.Profile->AtForge() });
 		Focus = 0;
 		return;
 	}
@@ -540,7 +554,8 @@ void FCalyxJobPanel::AskCraft(ACalyxController& PC, int32 Id)
 	Last.At = JobClock(PC);
 	Last.bWaiting = true;
 	Made = 0;
-	C->Profile->ServerCraft(Id, C->Profile->Progress().Revision);
+	if (const CalyxGear::FShelfItem* Piece = ShelfAt(Id)) C->Profile->ServerBuy(Id - FirstShelfId, Piece->Row.Id, C->Profile->Progress().Revision);
+	else C->Profile->ServerCraft(Id, C->Profile->Progress().Revision);
 }
 
 double FCalyxJobPanel::MadeAge(const ACalyxController& PC, int32 Id) const

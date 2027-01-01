@@ -133,6 +133,22 @@ CREATE TABLE audit_log (
 
 SCHEMA_SQL = _build_schema_sql(five_tracks=True)
 V1_SCHEMA_SQL = _build_schema_sql(five_tracks=False)
+# Version 4 as CalyxProfileStore.cpp writes it: journals from version 3, then four qualities and a roll per item.
+V4_SCHEMA_SQL = SCHEMA_SQL.replace(
+    "rarity INTEGER NOT NULL DEFAULT 0,",
+    "rarity INTEGER NOT NULL DEFAULT 0 CHECK (rarity >= 0 AND rarity <= 3),",
+).replace(
+    "    slot_index INTEGER NOT NULL DEFAULT 0\n);",
+    "    slot_index INTEGER NOT NULL DEFAULT 0,\n    roll TEXT NOT NULL DEFAULT ''\n);",
+) + """
+CREATE TABLE journals (character_id TEXT PRIMARY KEY REFERENCES characters(id) ON DELETE CASCADE,
+    pinned INTEGER NOT NULL DEFAULT 0, discovered INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE journal_jobs (character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    job_id INTEGER NOT NULL, slot_index INTEGER NOT NULL, state INTEGER NOT NULL, run INTEGER NOT NULL,
+    completions INTEGER NOT NULL, counts_json TEXT NOT NULL, PRIMARY KEY (character_id, job_id));
+CREATE TABLE world_state (id INTEGER PRIMARY KEY, relays INTEGER NOT NULL DEFAULT 0, updated_utc TEXT NOT NULL DEFAULT '');
+INSERT INTO world_state (id) VALUES (1);
+"""
 
 
 def find_repo_saved_run() -> Path | None:
@@ -178,6 +194,8 @@ def write_saved_bull_fixture(
     leave_session_active_slot: int | None = None,
     foundry_checkpoint_slot: int | None = None,
     leave_unflushed_wal: bool = False,
+    signature_slots: int | None = None,
+    signature_key: str = "signature:8",
 ) -> tuple[Path, Path, Path]:
     run_dir = root_tmp / "run"
     tests_root = root_tmp / "ProfileTests"
@@ -374,10 +392,12 @@ def write_saved_bull_fixture(
         "players": players, "profileTestId": test_id, "profileDbPath": str(db_path),
     }, indent=2), encoding="utf-8")
 
-    use_five_track_ddl = schema_mode in ("v2", "v1_with_v2_ddl", "future_v99")
-    seed_five_tracks = schema_mode in ("v2", "v1_with_v2_ddl", "future_v99")
+    use_five_track_ddl = schema_mode in ("v2", "v4", "v1_with_v2_ddl", "future_v99")
+    seed_five_tracks = schema_mode in ("v2", "v4", "v1_with_v2_ddl", "future_v99")
     if schema_mode == "v2":
         target_user_version = 2
+    elif schema_mode == "v4":
+        target_user_version = 4
     elif schema_mode == "v1":
         target_user_version = 0
     elif schema_mode == "v2_with_v1_ddl":
@@ -392,7 +412,7 @@ def write_saved_bull_fixture(
     conn = sqlite3.connect(str(db_path))
     try:
         conn.execute("PRAGMA journal_mode = WAL;")
-        conn.executescript(SCHEMA_SQL if use_five_track_ddl else V1_SCHEMA_SQL)
+        conn.executescript(V4_SCHEMA_SQL if schema_mode == "v4" else SCHEMA_SQL if use_five_track_ddl else V1_SCHEMA_SQL)
         conn.execute(f"PRAGMA user_version = {target_user_version};")
         for slot in range(1, players + 1):
             aid = f"local_slot_{slot:02d}"
@@ -469,6 +489,8 @@ def write_saved_bull_fixture(
                 )
             next_slot_index = len(eq_rows)
             for tmpl, rarity, qty in sorted(save_checker.EXPECTED_BAG_ITEMS):
+                if schema_mode != "v4":
+                    rarity = max(0, rarity - 1)  # Uncommon arrived with schema 4.
                 if omit_gauntlets_slot == slot and tmpl == save_checker.ITEM_BULL_GAUNTLETS:
                     continue
                 if omit_coil_slot == slot and tmpl == save_checker.ITEM_FOCUS_COIL:
@@ -493,6 +515,12 @@ def write_saved_bull_fixture(
                     "VALUES (?, ?, 'award', ?, ?);",
                     (cid, gkey, rewards["revision"], now_utc),
                 )
+
+            if schema_mode == "v4":
+                conn.execute("INSERT INTO journals (character_id) VALUES (?);", (cid,))
+            if slot <= (signature_slots if signature_slots is not None else players if schema_mode == "v4" else 0):
+                conn.execute("INSERT INTO grant_receipts VALUES (?, ?, 'signature', ?, ?);",
+                             (cid, signature_key, rewards["revision"], now_utc))
 
             conn.execute(
                 "INSERT INTO audit_log (created_utc, account_id, character_id, action, grant_key, revision, xp, shards, salvage, item_count) "
@@ -584,6 +612,31 @@ class TestCheckBullSave(unittest.TestCase):
                     self.assertEqual(sq["totalBowXp"], players * want_bow)
                     self.assertEqual(sq["totalShards"], players * want_shards)
                     self.assertEqual(sq["totalSalvage"], players * want_salv)
+
+    def test_schema_4_save_with_signature_receipts(self):
+        def check(**kw):
+            with tempfile.TemporaryDirectory() as td:
+                run_dir, tests_root, _db = write_saved_bull_fixture(Path(td), players=4, **kw)
+                res = save_checker.verify_saved_bull_run(
+                    run_dir, players=4, expected_lag=60, expected_loss=1,
+                    profile_tests_root=tests_root, strict_sockets=True, strict_logs=True,
+                )
+                return res, {c["name"] for c in res["checks"] if not c["ok"]}
+
+        res, failed = check(schema_mode="v4")
+        self.assertTrue(res["ok"], [c for c in res["checks"] if not c["ok"]])
+        self.assertEqual(res["metrics"]["sqlite"]["schemaVersion"], 4)
+        self.assertEqual(res["metrics"]["sqlite"]["grantReceipts"], 4)
+        # A schema 4 save from before signature receipts is still a good one.
+        self.assertEqual(check(schema_mode="v4", signature_slots=0)[1], set())
+        for kw in (
+            {"schema_mode": "v4", "signature_slots": 3},
+            {"schema_mode": "v4", "signature_key": "signature:12"},
+            {"schema_mode": "v2", "signature_slots": 4},
+        ):
+            with self.subTest(kw=kw):
+                self.assertIn("sqlite_receipts_revisions_audit", check(**kw)[1])
+        self.assertIn("sqlite_items_and_reward_gear", check(schema_mode="v4", omit_gauntlets_slot=2)[1])
 
     def test_v2_five_track_and_fail_closed_v1_migration_checks(self):
         # 1. Unmigrated v1 DB (user_version=0, spear+bow only) MUST fail closed under default strict v2 mode.

@@ -33,8 +33,9 @@ constexpr int64 MaxStoredSunleaf = 30; // Total carried by one character, across
 constexpr double MaxCheckpointCoord = 1.0e7;
 constexpr int32 AppearanceSchemaVersion = 1;
 constexpr int32 MasterySchemaVersion = 2; // Five weapon mastery tracks.
-constexpr int32 ProfileSchemaVersion = 3; // Journals and the shared world state.
-constexpr const TCHAR* SetSchemaVersionSql = TEXT("PRAGMA user_version = 3;");
+constexpr int32 JournalSchemaVersion = 3; // Journals and the shared world state.
+constexpr int32 ProfileSchemaVersion = 4; // Rolled items: four qualities, item level and bonus stats.
+constexpr const TCHAR* SetSchemaVersionSql = TEXT("PRAGMA user_version = 4;");
 constexpr int32 SessionTtlDays = 7;
 constexpr const TCHAR* MemoryDbPath = TEXT(":memory:");
 constexpr const TCHAR* DefaultZoneId = TEXT("emerald_reach");
@@ -155,6 +156,11 @@ FString MakeCharacterId(int32 Slot)
 }
 
 // Hashes the session Guid with BLAKE3 so raw session Guids are never stored in SQLite or logged.
+FString SignatureKey(int32 Kind)
+{
+	return FString::Printf(TEXT("signature:%d"), Kind);
+}
+
 FString DigestSession(int32 Slot, const FGuid& Session)
 {
 	const uint32 Payload[5] = {
@@ -401,7 +407,8 @@ bool PathOrSidecarExists(const FString& BasePath)
 bool PickPreMigrationBackupPath(const FString& DbFileName, int64 FromVersion, FString& OutBackupPath)
 {
 	// Named after the first upgrade the save still needs, so a two-weapon save keeps its .pre-v2 name.
-	const FString Base = DbFileName + (FromVersion < MasterySchemaVersion ? TEXT(".pre-v2.bak") : TEXT(".pre-v3.bak"));
+	const FString Base = DbFileName + (FromVersion < MasterySchemaVersion ? TEXT(".pre-v2.bak")
+		: FromVersion < JournalSchemaVersion ? TEXT(".pre-v3.bak") : TEXT(".pre-v4.bak"));
 	const FString First = Base + TEXT(".sqlite");
 	if (!PathOrSidecarExists(First))
 	{
@@ -836,6 +843,61 @@ bool ParseIntListJson(const FString& Json, TArray<int32>& OutValues)
 
 	SkipWs(Json, Pos);
 	return Pos == Json.Len();
+}
+
+// "item level;stat:value,stat:value". Quality has its own column.
+FString SerializeRoll(const FCalItemRow& Row)
+{
+	if (Row.ItemLevel == 0)
+	{
+		return FString();
+	}
+	FString Out = FString::Printf(TEXT("%d;"), static_cast<int32>(Row.ItemLevel));
+	for (int32 i = 0; i < Row.Affixes.Num(); ++i)
+	{
+		Out += FString::Printf(TEXT("%s%d:%d"), i > 0 ? TEXT(",") : TEXT(""), static_cast<int32>(Row.Affixes[i].Stat), Row.Affixes[i].Value);
+	}
+	return Out;
+}
+
+bool ParseRoll(const FString& Text, ECalRarity Quality, FCalItemRow& Row)
+{
+	if (Text.IsEmpty())
+	{
+		return true;
+	}
+	FString LevelText, AffixText;
+	if (Text.Len() > 64 || !Text.Split(TEXT(";"), &LevelText, &AffixText) || !LevelText.IsNumeric())
+	{
+		return false;
+	}
+	const int32 ItemLevel = FCString::Atoi(*LevelText);
+	if (ItemLevel < 1 || ItemLevel > CalyxGear::MaxItemLevel)
+	{
+		return false;
+	}
+	Row.ItemLevel = static_cast<uint8>(ItemLevel);
+	Row.Quality = Quality;
+	TArray<FString> Parts;
+	AffixText.ParseIntoArray(Parts, TEXT(","));
+	for (const FString& Part : Parts)
+	{
+		FString StatText, ValueText;
+		if (!Part.Split(TEXT(":"), &StatText, &ValueText) || !StatText.IsNumeric() || !ValueText.IsNumeric())
+		{
+			return false;
+		}
+		const int32 Stat = FCString::Atoi(*StatText);
+		if (Stat <= 0 || Stat >= static_cast<int32>(ECalAffix::Count) || Row.Affixes.Num() >= CalyxGear::MaxAffixes)
+		{
+			return false;
+		}
+		FCalAffix& Affix = Row.Affixes.AddDefaulted_GetRef();
+		Affix.Stat = static_cast<ECalAffix>(Stat);
+		Affix.Value = FCString::Atoi(*ValueText);
+	}
+	// The text must be exactly what this build would write, so nothing is silently dropped on the next save.
+	return SerializeRoll(Row).Equals(Text, ESearchCase::CaseSensitive);
 }
 
 bool ParseCoilsJson(const FString& Json, TArray<ECalItem>& OutCoils)
@@ -1323,7 +1385,7 @@ bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemo
 	const bool bBrandNewDb = (ExistingTableCount == 0 && UserVersion == 0);
 	bool bNeedsMigration = false;
 	bool bNeedsMasteryRebuild = false;
-	static_assert(ProfileSchemaVersion == 3, "Update SetSchemaVersionSql and the migration steps together");
+	static_assert(ProfileSchemaVersion == 4, "Update SetSchemaVersionSql and the migration steps together");
 
 	if (!bBrandNewDb)
 	{
@@ -1433,9 +1495,10 @@ bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemo
 		TEXT("owner_type TEXT NOT NULL CHECK (owner_type IN ('inventory', 'equipped', 'guild_vault')), ")
 		TEXT("owner_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE, ")
 		TEXT("template_id INTEGER NOT NULL CHECK (template_id > 0), ")
-		TEXT("rarity INTEGER NOT NULL DEFAULT 0 CHECK (rarity >= 0 AND rarity <= 2), ")
+		TEXT("rarity INTEGER NOT NULL DEFAULT 0 CHECK (rarity >= 0 AND rarity <= 3), ")
 		TEXT("quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1), ")
 		TEXT("coils_json TEXT NOT NULL DEFAULT '[]', ")
+		TEXT("roll TEXT NOT NULL DEFAULT '', ") // Empty for a plain piece, otherwise SerializeRoll.
 		TEXT("equipped_slot INTEGER NOT NULL DEFAULT 0 CHECK (equipped_slot >= 0 AND equipped_slot <= 7), ")
 		TEXT("slot_index INTEGER NOT NULL DEFAULT 0 CHECK (slot_index >= 0), ")
 		TEXT("CHECK ((owner_type = 'equipped' AND equipped_slot > 0) OR (owner_type != 'equipped' AND equipped_slot = 0))")
@@ -1650,6 +1713,39 @@ bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemo
 			}
 		}
 
+		// Version 4 makes room for a fourth quality. Uncommon sits above Common, so older Rare and Epic pieces move up one.
+		// Nothing refers to items by foreign key, so the table can be rebuilt inside this transaction.
+		static const TCHAR* ItemStatements[] = {
+			TEXT("CREATE TABLE items_v4 (")
+			TEXT("uid TEXT PRIMARY KEY CHECK (length(uid) > 0), ")
+			TEXT("owner_type TEXT NOT NULL CHECK (owner_type IN ('inventory', 'equipped', 'guild_vault')), ")
+			TEXT("owner_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE, ")
+			TEXT("template_id INTEGER NOT NULL CHECK (template_id > 0), ")
+			TEXT("rarity INTEGER NOT NULL DEFAULT 0 CHECK (rarity >= 0 AND rarity <= 3), ")
+			TEXT("quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1), ")
+			TEXT("coils_json TEXT NOT NULL DEFAULT '[]', ")
+			TEXT("roll TEXT NOT NULL DEFAULT '', ") // Empty for a plain piece, otherwise SerializeRoll.
+			TEXT("equipped_slot INTEGER NOT NULL DEFAULT 0 CHECK (equipped_slot >= 0 AND equipped_slot <= 7), ")
+			TEXT("slot_index INTEGER NOT NULL DEFAULT 0 CHECK (slot_index >= 0), ")
+			TEXT("CHECK ((owner_type = 'equipped' AND equipped_slot > 0) OR (owner_type != 'equipped' AND equipped_slot = 0))")
+			TEXT(");"),
+
+			TEXT("INSERT INTO items_v4 (uid, owner_type, owner_id, template_id, rarity, quantity, coils_json, equipped_slot, slot_index) ")
+			TEXT("SELECT uid, owner_type, owner_id, template_id, CASE WHEN rarity > 0 THEN rarity + 1 ELSE 0 END, ")
+			TEXT("quantity, coils_json, equipped_slot, slot_index FROM items;"),
+
+			TEXT("DROP TABLE items;"),
+
+			TEXT("ALTER TABLE items_v4 RENAME TO items;"),
+		};
+		for (const TCHAR* Sql : ItemStatements)
+		{
+			if (!ExecNoRows(Db, Sql, OutErr))
+			{
+				return false;
+			}
+		}
+
 		// Preserve / verify all required indexes remain present.
 		for (const TCHAR* IdxSql : IndexStatements)
 		{
@@ -1660,11 +1756,14 @@ bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemo
 		}
 
 		// Every existing character starts with an empty journal. Nothing else in the save changes.
-		for (const TCHAR* Sql : JournalStatements)
+		if (UserVersion < JournalSchemaVersion)
 		{
-			if (!ExecNoRows(Db, Sql, OutErr))
+			for (const TCHAR* Sql : JournalStatements)
 			{
-				return false;
+				if (!ExecNoRows(Db, Sql, OutErr))
+				{
+					return false;
+				}
 			}
 		}
 		if (!VerifyRequiredTablesExist(Db, OutErr, true) ||
@@ -1956,6 +2055,112 @@ bool AddWorldRelays(FCalSqlDatabase& Db, uint32 Bits, const FString& NowUtc, uin
 	return true;
 }
 
+// True if this character has a receipt whose key is at least From and below To.
+bool HasReceipt(FCalSqlDatabase& Db, const FString& CharacterId, const FString& From, const FString& To, bool& bOutFound, FDbError& OutErr)
+{
+	FCalSqlStatement Stmt = Db.PrepareStatement(
+		TEXT("SELECT 1 FROM grant_receipts WHERE character_id = ?1 AND grant_key >= ?2 AND grant_key < ?3 LIMIT 1;"));
+	if (!Stmt.IsValid() || !Stmt.SetBindingValueByIndex(1, CharacterId) ||
+		!Stmt.SetBindingValueByIndex(2, From) || !Stmt.SetBindingValueByIndex(3, To))
+	{
+		OutErr.Message = TEXT("Failed to prepare receipt query");
+		return false;
+	}
+	const EStepStatus Step = StepStatement(Db, Stmt, OutErr);
+	Stmt.Reset();
+	bOutFound = Step == EStepStatus::Row;
+	return bOutFound || Step == EStepStatus::Done;
+}
+
+// Receipts named "signature:<item>" record which signature pieces were ever given. Every first award writes one, so a
+// character with awards and no such receipt is older than they are. What that character owns now counts as received.
+bool LoadSignatures(FCalSqlDatabase& Db, const FString& CharacterId, FCalProgress& State, FDbError& OutErr)
+{
+	State.Signatures = 0;
+	uint32 Owned = 0;
+	for (const FCalItemRow& Row : State.Items)
+	{
+		Owned |= CalyxGear::SignatureBit(Row.Kind) & CalyxGear::AllSignatures;
+	}
+	for (int32 Kind = 1; Kind < static_cast<int32>(ECalItem::Count); ++Kind)
+	{
+		const uint32 Bit = CalyxGear::SignatureBit(static_cast<ECalItem>(Kind));
+		if ((CalyxGear::AllSignatures & Bit) == 0u)
+		{
+			continue;
+		}
+		const FString Key = SignatureKey(Kind);
+		bool bFound = false;
+		if (!HasReceipt(Db, CharacterId, Key, Key + TEXT(" "), bFound, OutErr))
+		{
+			return false;
+		}
+		State.Signatures |= bFound ? Bit : 0u;
+	}
+	if (State.Signatures != 0u || Owned == 0u)
+	{
+		return true;
+	}
+	FCalSqlStatement Stmt = Db.PrepareStatement(
+		TEXT("SELECT 1 FROM grant_receipts WHERE character_id = ?1 AND action = 'award' LIMIT 1;"));
+	if (!Stmt.IsValid() || !Stmt.SetBindingValueByIndex(1, CharacterId))
+	{
+		OutErr.Message = TEXT("Failed to prepare award history query");
+		return false;
+	}
+	const EStepStatus Step = StepStatement(Db, Stmt, OutErr);
+	Stmt.Reset();
+	State.Signatures = Step == EStepStatus::Row ? Owned : 0u;
+	return Step == EStepStatus::Row || Step == EStepStatus::Done;
+}
+
+// A purchase stays on its receipt after the piece is scrapped. Only the current shelf matters.
+bool LoadBought(FCalSqlDatabase& Db, const FString& CharacterId, FCalProgress& State, FDbError& OutErr)
+{
+	State.Bought.Reset();
+	for (const CalyxGear::FShelfItem& Item : CalyxGear::Shelf(State))
+	{
+		const FString Key = TEXT("buy:") + Item.Row.Id.ToString(EGuidFormats::DigitsWithHyphensLower);
+		bool bFound = false;
+		if (!HasReceipt(Db, CharacterId, Key + TEXT(":"), Key + TEXT(";"), bFound, OutErr)) // ';' follows ':'.
+		{
+			return false;
+		}
+		if (bFound)
+		{
+			State.Bought.Add(Item.Row.Id);
+		}
+	}
+	return true;
+}
+
+bool SaveSignatures(FCalSqlDatabase& Db, const FString& CharacterId, const FCalProgress& State, const FString& NowUtc, FDbError& OutErr)
+{
+	for (int32 Kind = 1; Kind < static_cast<int32>(ECalItem::Count); ++Kind)
+	{
+		if ((State.Signatures & CalyxGear::SignatureBit(static_cast<ECalItem>(Kind))) == 0u)
+		{
+			continue;
+		}
+		FCalSqlStatement Stmt = Db.PrepareStatement(
+			TEXT("INSERT INTO grant_receipts (character_id, grant_key, action, revision, created_utc) ")
+			TEXT("VALUES (?1, ?2, 'signature', ?3, ?4) ON CONFLICT(character_id, grant_key) DO NOTHING;"));
+		if (!Stmt.IsValid() || !Stmt.SetBindingValueByIndex(1, CharacterId) ||
+			!Stmt.SetBindingValueByIndex(2, SignatureKey(Kind)) ||
+			!Stmt.SetBindingValueByIndex(3, State.Revision) ||
+			!Stmt.SetBindingValueByIndex(4, NowUtc) ||
+			!StepDone(Db, Stmt, OutErr))
+		{
+			if (OutErr.Message.IsEmpty())
+			{
+				OutErr.Message = TEXT("Failed to save signature receipts");
+			}
+			return false;
+		}
+	}
+	return true;
+}
+
 ELookupStatus LoadCharacterForAccount(
 	FCalSqlDatabase& Db,
 	const FString& AccountId,
@@ -2158,7 +2363,7 @@ ELookupStatus LoadCharacterForAccount(
 	// Load normalized item rows in deterministic slot_index order.
 	{
 		FCalSqlStatement Stmt = Db.PrepareStatement(
-			TEXT("SELECT uid, owner_type, template_id, rarity, quantity, coils_json, equipped_slot ")
+			TEXT("SELECT uid, owner_type, template_id, rarity, quantity, coils_json, equipped_slot, roll ")
 			TEXT("FROM items WHERE owner_id = ?1 ORDER BY slot_index ASC;"));
 		if (!Stmt.IsValid() || !Stmt.SetBindingValueByIndex(1, OutCharacterId))
 		{
@@ -2185,6 +2390,7 @@ ELookupStatus LoadCharacterForAccount(
 			int32 RarityInt = 0;
 			int32 Quantity = 0;
 			FString CoilsJson;
+			FString RollText;
 			int32 EquippedSlotInt = 0;
 			const bool bReadOk =
 				Stmt.GetColumnValueByIndex(0, UidStr) &&
@@ -2193,7 +2399,8 @@ ELookupStatus LoadCharacterForAccount(
 				Stmt.GetColumnValueByIndex(3, RarityInt) &&
 				Stmt.GetColumnValueByIndex(4, Quantity) &&
 				Stmt.GetColumnValueByIndex(5, CoilsJson) &&
-				Stmt.GetColumnValueByIndex(6, EquippedSlotInt);
+				Stmt.GetColumnValueByIndex(6, EquippedSlotInt) &&
+				Stmt.GetColumnValueByIndex(7, RollText);
 			if (!bReadOk)
 			{
 				Stmt.Reset();
@@ -2238,6 +2445,13 @@ ELookupStatus LoadCharacterForAccount(
 				return ELookupStatus::Error;
 			}
 
+			if (!ParseRoll(RollText, static_cast<ECalRarity>(RarityInt), Row))
+			{
+				Stmt.Reset();
+				OutErr.Message = TEXT("Corrupted item roll");
+				return ELookupStatus::Error;
+			}
+
 			OutState.Items.Add(MoveTemp(Row));
 		}
 		Stmt.Reset();
@@ -2273,6 +2487,10 @@ ELookupStatus LoadCharacterForAccount(
 		return ELookupStatus::Error;
 	}
 	OutState = MoveTemp(Validated);
+	if (!LoadSignatures(Db, OutCharacterId, OutState, OutErr) || !LoadBought(Db, OutCharacterId, OutState, OutErr))
+	{
+		return ELookupStatus::Error;
+	}
 	return ELookupStatus::Found;
 }
 
@@ -2362,23 +2580,24 @@ bool ReplaceCharacterItems(FCalSqlDatabase& Db, const FString& CharacterId, cons
 		const FCalItemRow& Row = Items[i];
 		const FString Uid = Row.Id.ToString(EGuidFormats::DigitsWithHyphensLower);
 		const TCHAR* OwnerType = (Row.Equipped != ECalSlot::None) ? TEXT("equipped") : TEXT("inventory");
-		const FCalItemInfo& Info = CalyxGear::Info(Row.Kind);
 		const FString CoilsJson = SerializeCoilsJson(Row.Coils);
+		const FString RollText = SerializeRoll(Row);
 
 		FCalSqlStatement InsStmt = Db.PrepareStatement(
-			TEXT("INSERT INTO items (uid, owner_type, owner_id, template_id, rarity, quantity, coils_json, equipped_slot, slot_index) ")
-			TEXT("VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9);"));
+			TEXT("INSERT INTO items (uid, owner_type, owner_id, template_id, rarity, quantity, coils_json, equipped_slot, slot_index, roll) ")
+			TEXT("VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10);"));
 		const bool bBound =
 			InsStmt.IsValid() &&
 			InsStmt.SetBindingValueByIndex(1, Uid) &&
 			InsStmt.SetBindingValueByIndex(2, OwnerType) &&
 			InsStmt.SetBindingValueByIndex(3, CharacterId) &&
 			InsStmt.SetBindingValueByIndex(4, static_cast<int32>(Row.Kind)) &&
-			InsStmt.SetBindingValueByIndex(5, static_cast<int32>(Info.Rarity)) &&
+			InsStmt.SetBindingValueByIndex(5, static_cast<int32>(CalyxGear::Quality(Row))) &&
 			InsStmt.SetBindingValueByIndex(6, Row.Quantity) &&
 			InsStmt.SetBindingValueByIndex(7, CoilsJson) &&
 			InsStmt.SetBindingValueByIndex(8, static_cast<int32>(Row.Equipped)) &&
-			InsStmt.SetBindingValueByIndex(9, i);
+			InsStmt.SetBindingValueByIndex(9, i) &&
+			InsStmt.SetBindingValueByIndex(10, RollText);
 		if (!bBound || !StepDone(Db, InsStmt, OutErr))
 		{
 			return false;
@@ -3010,6 +3229,7 @@ private:
 			!SaveProfessions(Db, CharacterId, CleanState, nullptr, DbErr) ||
 			!ReplaceCharacterItems(Db, CharacterId, CleanState.Items, DbErr) ||
 			!SaveJournal(Db, CharacterId, CleanState.Journal, DbErr) ||
+			!SaveSignatures(Db, CharacterId, CleanState, NowUtc, DbErr) ||
 			!AddWorldRelays(Db, CleanState.Journal.Discovered, NowUtc, WorldRelays, DbErr) ||
 			!AppendAuditLog(Db, NowUtc, AccountId, CharacterId, TEXT("create"), FString(), CleanState, TEXT("character_created"), DbErr) ||
 			!RenewActiveSession(Db, AccountId, Digest, NowUtc, ExpiresUtc, DbErr))
@@ -3174,6 +3394,7 @@ private:
 		}
 
 		AppendFieldSummary(CurrentState, CleanState, AuditSummary);
+		CleanState.Signatures |= CurrentState.Signatures; // Never taken back.
 
 		// Check name uniqueness if the character name changed.
 		{
@@ -3251,6 +3472,7 @@ private:
 			!SaveProfessions(Db, CharacterId, CleanState, &CurrentState, DbErr) ||
 			!ReplaceCharacterItems(Db, CharacterId, CleanState.Items, DbErr) ||
 			(!(CleanState.Journal == CurrentState.Journal) && !SaveJournal(Db, CharacterId, CleanState.Journal, DbErr)) ||
+			!SaveSignatures(Db, CharacterId, CleanState, NowUtc, DbErr) ||
 			!AddWorldRelays(Db, CleanState.Journal.Discovered, NowUtc, WorldRelays, DbErr))
 		{
 			Out.Error = DbErr.Message;

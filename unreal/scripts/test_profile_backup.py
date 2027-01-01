@@ -729,6 +729,56 @@ class TestProfileBackup(unittest.TestCase):
                 with self.assertRaisesRegex(pb.DatabaseValidationError, "Too much Sunleaf"):
                     pb.verify_database(src)
 
+    def test_v4_rolled_gear_backs_up_and_bad_rolls_are_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src = root / "rolled.sqlite"
+            with closing(sqlite3.connect(str(src), isolation_level=None)) as writer:
+                _init_calyx_schema(writer, wal=False)
+                _seed_slot(writer, slot=1, char_name=CANARY_CHAR_NAME_1, session_digest=CANARY_SESSION_DIGEST_1)
+                # v4 rebuilds items with four qualities and a roll; journals arrived in v3.
+                ddl = writer.execute("SELECT sql FROM sqlite_master WHERE name='items'").fetchone()[0]
+                writer.execute("ALTER TABLE items RENAME TO items_old")
+                writer.execute(ddl.replace("rarity <= 2", "rarity <= 3").replace(
+                    "slot_index >= 0),", "slot_index >= 0), roll TEXT NOT NULL DEFAULT '',", 1))
+                writer.execute("INSERT INTO items SELECT *, '' FROM items_old")
+                writer.execute("DROP TABLE items_old")
+                writer.execute("CREATE INDEX idx_items_owner ON items(owner_id, slot_index)")
+                writer.execute("CREATE UNIQUE INDEX idx_items_equipped_slot ON items(owner_id, equipped_slot) "
+                               "WHERE owner_type = 'equipped' AND equipped_slot > 0")
+                for table, columns in pb.JOURNAL_SCHEMA.items():
+                    writer.execute(f"CREATE TABLE {table} ({', '.join(columns)})")
+                writer.execute("INSERT INTO world_state VALUES (1, 0, '2027-01-01T07:00:00Z')")
+                writer.execute("INSERT INTO journals VALUES ('local_char_01', 0, 0)")
+                writer.execute("PRAGMA user_version = 4")
+                writer.execute("UPDATE items SET rarity=3, roll='7;1:12,3:40' WHERE equipped_slot=1")
+                self.assertTrue(pb.verify_database(src).schema_ok)
+                pb.backup_database(src, root / "rolled.bak.sqlite")
+                self.assertTrue(pb.restore_database(root / "rolled.bak.sqlite", root / "rolled.new.sqlite").parity_verified)
+                with closing(sqlite3.connect(str(root / "rolled.new.sqlite"))) as restored:
+                    self.assertEqual(restored.execute("SELECT rarity, roll FROM items WHERE equipped_slot=1").fetchone(),
+                                     (3, "7;1:12,3:40"))
+                for good in ("", "1;", "30;1:1000", "10;8:1,1:1000,4:77"):
+                    with self.subTest(roll=good):
+                        writer.execute("UPDATE items SET roll=? WHERE equipped_slot=1", (good,))
+                        self.assertTrue(pb.verify_database(src).contents_ok)
+                for bad in ("31;1:12", "0;", "07;", "7", "7;9:12", "7;1:0", "7;1:01", "7;1:1,2:1,3:1,4:1",
+                            "7;1:5,1:6", "7;1:1001", "7;1:9999", "7;1:5,", "7;1:5\n", "\u0667;1:5", "7;1:\u0665", " "):
+                    with self.subTest(roll=bad):
+                        writer.execute("UPDATE items SET roll=? WHERE equipped_slot=1", (bad,))
+                        with self.assertRaisesRegex(pb.DatabaseValidationError, "Invalid roll"):
+                            pb.verify_database(src)
+                writer.execute("UPDATE items SET roll='' WHERE equipped_slot=1")
+                for template in (*sorted(pb.COIL_TEMPLATE_IDS), 17, pb.SUNLEAF_TEMPLATE_ID):
+                    with self.subTest(rolled_template=template):
+                        writer.execute("DELETE FROM items WHERE uid='not-gear'")
+                        writer.execute(
+                            "INSERT INTO items (uid, owner_type, owner_id, template_id, rarity, quantity, coils_json, "
+                            "equipped_slot, slot_index, roll) "
+                            "VALUES ('not-gear', 'inventory', 'local_char_01', ?, 0, 1, '[]', 0, 50, '7;1:5')", (template,))
+                        with self.assertRaisesRegex(pb.DatabaseValidationError, "Invalid roll"):
+                            pb.verify_database(src)
+
     def test_reject_calyx_domain_content_violations(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

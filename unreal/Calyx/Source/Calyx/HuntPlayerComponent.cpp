@@ -443,9 +443,12 @@ bool UHuntPlayerComponent::ServerGrant(AActor& Wreck, FCalyxHuntCredit& Credit, 
 		const FString AcceptedWho = PlayerTag(Player);
 		const double AcceptedWall = FPlatformTime::Seconds();
 
+		constexpr double FullBagHoldSec = 120.0; // Longer than any wreck normally lasts.
+		const auto Hold = Credit.DeferredHold(Id, Player->Weapon, GetWorld()->GetTimeSeconds() + FullBagHoldSec);
+
 		// No UObject, reference into an actor, or mutable character state crosses the worker boundary.
 		auto Publish = [Owner = TWeakObjectPtr<ACalyxCharacter>(Player), WreckRef = TWeakObjectPtr<AActor>(&Wreck),
-			Take = Credit.DeferredClaim(Id), Id, Drop, AwardId, AcceptedWho, AcceptedWall](bool bCommitted)
+			Take = Credit.DeferredClaim(Id), Hold, Id, Drop, AwardId, AcceptedWho, AcceptedWall](bool bCommitted)
 		{
 			const double CallbackWall = FPlatformTime::Seconds();
 			ACalyxCharacter* Seeker = Owner.Get();
@@ -453,6 +456,7 @@ bool UHuntPlayerComponent::ServerGrant(AActor& Wreck, FCalyxHuntCredit& Credit, 
 			{
 				if (Seeker)
 				{
+					if (Seeker->HuntGuestId() == Id && Seeker->Profile->AwardNeedsSpace()) Hold();
 					FCalyxTelemetry::Event(Seeker->GetWorld(), TEXT("award_committed"), FString::Printf(
 						TEXT("\"who\":\"%s\",\"kind\":\"%s\",\"parts\":%u,\"broken\":%u,\"epoch\":%u,\"awardId\":%llu,\"seq\":2,\"committed\":0,\"sameLife\":0,\"acceptWall\":%.6f,\"callbackWall\":%.6f,\"acceptToCallbackMs\":%.3f"),
 						*AcceptedWho, *Drop.Kind, uint32(Drop.Parts), uint32(Drop.Broken), Drop.Epoch,
@@ -478,6 +482,10 @@ bool UHuntPlayerComponent::ServerGrant(AActor& Wreck, FCalyxHuntCredit& Credit, 
 				TEXT("\"who\":\"%s\",\"kind\":\"%s\",\"parts\":%u,\"broken\":%u,\"epoch\":%u,\"awardId\":%llu,\"seq\":1,\"acceptWall\":%.6f"),
 				*AcceptedWho, *Drop.Kind, uint32(Drop.Parts), uint32(Drop.Broken), Drop.Epoch,
 				static_cast<unsigned long long>(AwardId), AcceptedWall));
+		}
+		else if (Player->Profile->AwardNeedsSpace())
+		{
+			Hold();
 		}
 		return bAccepted;
 	}

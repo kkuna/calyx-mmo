@@ -16,7 +16,7 @@ user profile DB or external service):
   remote peer reacquisition on re-entry, settle at distinct grounded Reach checkpoints with distinct
   active weapon slots (1 vs 0), and leave for clean server shutdown.
 - Between phases & Phase 2: Reads committed SQLite rows on an isolated read-only snapshot copy for
-  BOTH Slot 1 and Slot 2 (strict schema v3 user_version=3, all 5 weapon_mastery tracks, exact shards,
+  BOTH Slot 1 and Slot 2 (strict schema v4 user_version=4, all 5 weapon_mastery tracks, exact shards,
   XP, mastery, salvage, revision, checkpoint positions, vitals accounting for natural out-of-combat
   stamina regeneration, active_weapon slot index 0/1, distinct equipped gear, zero unselected Part 8
   weapons, and exact stable item UUIDs/slots/coils), restarts a fresh dedicated server on the SAME
@@ -84,7 +84,7 @@ SLOT_HEAD = 3
 SLOT_GLOVES = 5
 SLOT_BACK = 7
 
-EXPECTED_SCHEMA_VERSION = 3
+EXPECTED_SCHEMA_VERSION = 4
 V2_WEAPON_TRACKS = ("spear", "bow", "maul", "pulse", "mender")
 
 
@@ -460,6 +460,7 @@ def run_phase1(out, test_id, lag, grouped=False):
             [
                 "/Game/Calyx/Clearing",
                 "-server",
+                "-CalyxPlainLoot",
                 f"-port={PORT}",
                 "-CalyxProfileCheck=1",
                 *headless,
@@ -577,6 +578,7 @@ def run_phase2(out, test_id, lag, render, grouped=False):
             [
                 "/Game/Calyx/Clearing",
                 "-server",
+                "-CalyxPlainLoot",
                 f"-port={PORT}",
                 "-CalyxProfileCheck=2",
                 *headless,

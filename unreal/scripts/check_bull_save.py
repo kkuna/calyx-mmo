@@ -72,6 +72,7 @@ SLOT_LEGS = 6
 # Schema v2 / five-track mastery constants (CalyxProfileStore.cpp)
 SCHEMA_VERSION_V2 = 2
 SCHEMA_VERSION_V3 = 3
+SCHEMA_VERSION_V4 = 4
 V1_WEAPON_TRACKS = ("spear", "bow")
 V2_WEAPON_TRACKS = ("spear", "bow", "maul", "pulse", "mender")
 REQUIRED_INDEXES = (
@@ -92,8 +93,8 @@ EXPECTED_BAG_ITEMS = {
     (ITEM_COPPER_GUARDS, 0, 1),    # Common
     (ITEM_REED_CHARM, 0, 1),       # Common
     (ITEM_HEALING_SALVE, 0, 3),    # Common x3
-    (ITEM_BULL_GAUNTLETS, 1, 1),   # Rare Bull armor reward
-    (ITEM_FOCUS_COIL, 1, 1),       # Rare Bull coil reward
+    (ITEM_BULL_GAUNTLETS, 2, 1),   # Rare Bull armor reward
+    (ITEM_FOCUS_COIL, 2, 1),       # Rare Bull coil reward
 }
 
 SEAT_HERO_NAMES = (
@@ -755,7 +756,7 @@ def verify_saved_bull_run(
             integ_errors.append(f"integrity_check={integrity_rows[:3]}")
         if fk_rows:
             integ_errors.append(f"fk_violations={len(fk_rows)}")
-        if user_version < 0 or user_version > SCHEMA_VERSION_V3:
+        if user_version < 0 or user_version > SCHEMA_VERSION_V4:
             integ_errors.append(f"unsupported_user_version={user_version}")
         elif user_version >= SCHEMA_VERSION_V2 and not has_five_track_ddl:
             integ_errors.append("schema_v2_ddl_mismatch")
@@ -772,7 +773,7 @@ def verify_saved_bull_run(
         if session_active != 0:
             integ_errors.append(f"unrevoked_sessions={session_active}")
 
-        if user_version == SCHEMA_VERSION_V3:
+        if user_version >= SCHEMA_VERSION_V3:
             # The twenty-player fight can be checked against historical v2 reports as well.
             tables = {row[0] for row in cur.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             required = {"journals", "journal_jobs", "world_state"}
@@ -927,6 +928,8 @@ def verify_saved_bull_run(
         seen_uids: set[str] = set()
         items_by_char: dict[str, list[tuple]] = {f"local_char_{s:02d}": [] for s in range(1, players + 1)}
         for uid, owner_type, owner_id, tmpl, rarity, qty, eq_slot in item_rows:
+            if user_version < SCHEMA_VERSION_V4 and rarity > 0:
+                rarity += 1  # Uncommon was added between Common and Rare.
             if not uid or uid in seen_uids:
                 item_errors.append(f"dup_or_empty_uid={uid}")
             seen_uids.add(uid)
@@ -948,9 +951,9 @@ def verify_saved_bull_run(
                 item_errors.append(f"{cid}(rows={len(rows)},eq={len(eq_set)},bag={len(bag_set)})")
             if eq_uid_by_slot.get(SLOT_PRIMARY) != want_primary_uid or eq_uid_by_slot.get(SLOT_SECONDARY) != want_secondary_uid:
                 item_errors.append(f"{cid}:weapon_uid_snapshot_mismatch")
-            if (ITEM_BULL_GAUNTLETS, 1, 1) in bag_set:
+            if (ITEM_BULL_GAUNTLETS, 2, 1) in bag_set:
                 gauntlets_count += 1
-            if (ITEM_FOCUS_COIL, 1, 1) in bag_set:
+            if (ITEM_FOCUS_COIL, 2, 1) in bag_set:
                 focus_coil_count += 1
 
         record(
@@ -967,7 +970,13 @@ def verify_saved_bull_run(
 
         # 5d. Grant receipts (1 per participant, shared encounter LifeKey) + revisions + audit_log
         receipt_rows = cur.execute(
-            f"SELECT character_id, grant_key, action, revision FROM grant_receipts LIMIT {MAX_QUERY_ROWS};"
+            f"SELECT character_id, grant_key, action, revision FROM grant_receipts "
+            f"WHERE action != 'signature' LIMIT {MAX_QUERY_ROWS};"
+        ).fetchall()
+        # Saves from schema 4 on may also note that the Bull's signature piece was given. Nothing else belongs there.
+        signature_rows = cur.execute(
+            f"SELECT character_id, grant_key, revision FROM grant_receipts "
+            f"WHERE action = 'signature' LIMIT {MAX_QUERY_ROWS};"
         ).fetchall()
         audit_rows = cur.execute(
             f"SELECT id, account_id, character_id, action, grant_key, revision, xp, shards, salvage, item_count "
@@ -977,6 +986,12 @@ def verify_saved_bull_run(
         receipt_errors: list[str] = []
         if len(receipt_rows) != players:
             receipt_errors.append(f"grant_receipts={len(receipt_rows)}!={players}")
+        want_signatures = {
+            (f"local_char_{s:02d}", f"signature:{ITEM_BULL_GAUNTLETS}", rewards["revision"]) for s in range(1, players + 1)
+        }
+        if signature_rows and (user_version < SCHEMA_VERSION_V4 or len(signature_rows) != players
+                               or set(signature_rows) != want_signatures):
+            receipt_errors.append(f"signature_receipts={len(signature_rows)}!={players}")
         receipts_by_char: dict[str, list[tuple]] = {f"local_char_{s:02d}": [] for s in range(1, players + 1)}
         shared_keys: set[str] = set()
         for cid, gkey, action, rev in receipt_rows:

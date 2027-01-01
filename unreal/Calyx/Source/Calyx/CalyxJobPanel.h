@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "CalyxGear.h"
 #include "CalyxJournalTypes.h"
 #include "CalyxPreferences.h"
 #include "InputCoreTypes.h"
@@ -107,6 +108,9 @@ public:
 	/** The open recipe in the Workshop. Kept apart from the chosen job. */
 	int32 RecipeId() const { return Recipe; }
 	const FCalRecipeState* StateOf(int32 Id) const { return Recipes.FindByPredicate([Id](const FCalRecipeState& It) { return It.Id == Id; }); }
+	/** Nell's shelf shares the Workshop list. Its rows come after the recipes and use these ids. */
+	static constexpr int32 FirstShelfId = 101;
+	const CalyxGear::FShelfItem* ShelfAt(int32 Id) const { return Shelf.IsValidIndex(Id - FirstShelfId) ? &Shelf[Id - FirstShelfId] : nullptr; }
 	/** Seconds since this recipe was made and saved, or a large number. */
 	double MadeAge(const ACalyxController& PC, int32 Id) const;
 	void BeginHits() { Hits.Reset(); CmPerPixel = 0.0; WaypointGrip = FBox2D(ForceInit); }
@@ -154,7 +158,8 @@ private:
 	FRequest Last;
 	double OpenedAt = -100, UsedAt = -100;
 
-	TArray<FCalRecipeState> Recipes;
+	TArray<FCalRecipeState> Recipes; // then what is on the shelf
+	TArray<CalyxGear::FShelfItem> Shelf;
 	int32 RecipesRevision = INDEX_NONE;
 	int32 Recipe = 0, Made = 0;
 	double MadeAt = -100;

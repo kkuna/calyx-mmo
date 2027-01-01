@@ -34,6 +34,8 @@
 		FString Out;
 		if (Job.RewardXP > 0) Out = FString::Printf(TEXT("%d XP"), Job.RewardXP);
 		if (Job.RewardShards > 0) Out += FString::Printf(TEXT("%s%d shards"), Out.IsEmpty() ? TEXT("") : TEXT("  \u00B7  "), Job.RewardShards);
+		if (Job.RewardGear != ECalRarity::Common)
+			Out += FString::Printf(TEXT("%s%s gear"), Out.IsEmpty() ? TEXT("") : TEXT("  \u00B7  "), CalyxGear::QualityName(Job.RewardGear));
 		return Out;
 	}
 

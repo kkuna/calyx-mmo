@@ -1,6 +1,7 @@
 #include "CalyxGear.h"
 
 #include "Math/NumericLimits.h"
+#include "Misc/Crc.h"
 #include "Misc/Guid.h"
 
 namespace CalyxGearInternal
@@ -294,18 +295,6 @@ namespace CalyxGearInternal
 		}
 	}
 
-	bool HasItem(const FCalProgress& State, ECalItem Kind)
-	{
-		for (const FCalItemRow& Row : State.Items)
-		{
-			if (Row.Kind == Kind)
-			{
-				return true;
-			}
-		}
-		return false;
-	}
-
 	bool HasCoilAnywhere(const FCalProgress& State, ECalItem CoilKind)
 	{
 		for (const FCalItemRow& Row : State.Items)
@@ -342,7 +331,7 @@ namespace CalyxGearInternal
 	{
 		if (CalyxGear::BagCount(State) >= CalyxGear::BagSize)
 		{
-			Error = TEXT("Inventory is full. Make space before claiming loot.");
+			Error = CalyxGear::LootNeedsSpace;
 			return false;
 		}
 		FCalItemRow Row;
@@ -351,6 +340,23 @@ namespace CalyxGearInternal
 		Row.Equipped = ECalSlot::None;
 		Row.Quantity = 1;
 		State.Items.Add(MoveTemp(Row));
+		return true;
+	}
+
+	// Waits for a level at which the piece can be worn.
+	bool NeedsSignature(const FCalProgress& State, ECalItem Kind)
+	{
+		return (State.Signatures & CalyxGear::SignatureBit(Kind)) == 0u
+			&& CalyxGear::Info(Kind).Level <= CalyxGear::Level(State.XP);
+	}
+
+	bool AddSignature(FCalProgress& State, ECalItem Kind, FString& Error)
+	{
+		if (!AddUniqueItem(State, Kind, Error))
+		{
+			return false;
+		}
+		State.Signatures |= CalyxGear::SignatureBit(Kind);
 		return true;
 	}
 
@@ -371,7 +377,7 @@ namespace CalyxGearInternal
 		}
 		if (CalyxGear::BagCount(State) >= CalyxGear::BagSize)
 		{
-			Error = TEXT("Inventory is full. Make space before claiming loot.");
+			Error = CalyxGear::LootNeedsSpace;
 			return false;
 		}
 		FCalItemRow Row;
@@ -381,6 +387,52 @@ namespace CalyxGearInternal
 		Row.Quantity = 1;
 		State.Items.Add(MoveTemp(Row));
 		return true;
+	}
+
+	// Plain pieces carry no roll at all, so that two equal pieces always compare equal.
+	bool IsRollValid(const FCalItemRow& Row)
+	{
+		if (Row.ItemLevel == 0)
+		{
+			return Row.Quality == ECalRarity::Common && Row.Affixes.Num() == 0;
+		}
+		if (!CalyxGear::IsGear(Row.Kind) || Row.ItemLevel > CalyxGear::MaxItemLevel
+			|| Row.Quality >= ECalRarity::Count || Row.Affixes.Num() > CalyxGear::MaxAffixes)
+		{
+			return false;
+		}
+		uint32 Seen = 0;
+		for (const FCalAffix& Affix : Row.Affixes)
+		{
+			const uint32 Bit = 1u << static_cast<uint32>(Affix.Stat);
+			if (Affix.Stat == ECalAffix::None || Affix.Stat >= ECalAffix::Count || (Seen & Bit) != 0u
+				|| Affix.Value < 1 || Affix.Value > 1000)
+			{
+				return false;
+			}
+			Seen |= Bit;
+		}
+		return true;
+	}
+
+	void ApplyAffixStats(const FCalItemRow& Row, FCalGearStats& Out)
+	{
+		for (const FCalAffix& Affix : Row.Affixes)
+		{
+			const float Part = static_cast<float>(Affix.Value) * 0.001f;
+			switch (Affix.Stat)
+			{
+			case ECalAffix::Might:   Out.Power += Affix.Value; break;
+			case ECalAffix::Guard:   Out.Armor += Affix.Value; break;
+			case ECalAffix::Focus:   Out.WeakScale += Part; break;
+			case ECalAffix::Tearing: Out.TearScale += Part; break;
+			case ECalAffix::Frost:   Out.FrostScale += Part; break;
+			case ECalAffix::Mending: Out.HealingScale += Part; break;
+			case ECalAffix::Vigor:   Out.RegenScale += Part; break;
+			case ECalAffix::Haste:   Out.CooldownScale -= Part; break;
+			default: break;
+			}
+		}
 	}
 
 	void ApplyCoilStats(ECalItem Coil, FCalGearStats& Out)
@@ -404,6 +456,35 @@ namespace CalyxGearInternal
 		default:
 			break;
 		}
+	}
+
+	// What each machine is made of decides what can be made from it. Order: Hound, Sower, Fanear, Bellow-Bull.
+	ECalItem RollDropKind(int32 Machine, ECalyxWeapon Held, FRandomStream& Dice)
+	{
+		static constexpr ECalItem Pools[4][6] =
+		{
+			{ ECalItem::HoundMantle, ECalItem::HoundMantle, ECalItem::CopperGuards, ECalItem::BullGauntlets, ECalItem::ReedGaiters, ECalItem::WeaverCoat },
+			{ ECalItem::FurnaceGreaves, ECalItem::ReedGaiters, ECalItem::FoundryCuirass, ECalItem::WeaverCoat, ECalItem::ReedCharm, ECalItem::CopperGuards },
+			{ ECalItem::ForgeVisor, ECalItem::ReedCrown, ECalItem::ReedCharm, ECalItem::WeaverCoat, ECalItem::ReedCrown, ECalItem::ReedGaiters },
+			{ ECalItem::BullGauntlets, ECalItem::FoundryCuirass, ECalItem::FurnaceGreaves, ECalItem::ForgeVisor, ECalItem::HoundMantle, ECalItem::BullGauntlets },
+		};
+		if (Dice.FRand() < 0.28f)
+		{
+			// Usually the kind of weapon that earned it.
+			return CalyxGear::WeaponKind(Dice.FRand() < 0.6f ? Held
+				: static_cast<ECalyxWeapon>(Dice.RandRange(0, CalyxRoster::WeaponCount - 1)));
+		}
+		return Pools[FMath::Clamp(Machine, 0, 3)][Dice.RandRange(0, 5)];
+	}
+
+	ECalRarity RollDropQuality(bool bBoss, int32 BrokenParts, FRandomStream& Dice)
+	{
+		// Ordinary machines: 2% epic, 10% rare, 30% uncommon. A boss never drops common gear.
+		const float Epic = (bBoss ? 0.10f : 0.02f) + 0.01f * BrokenParts;
+		const float Rare = Epic + (bBoss ? 0.35f : 0.10f) + 0.05f * BrokenParts;
+		const float Uncommon = Rare + (bBoss ? 1.f : 0.30f) + 0.05f * BrokenParts;
+		const float Luck = Dice.FRand();
+		return Luck < Epic ? ECalRarity::Epic : Luck < Rare ? ECalRarity::Rare : Luck < Uncommon ? ECalRarity::Uncommon : ECalRarity::Common;
 	}
 
 	void ApplyWeightStats(ECalWeight Weight, FCalGearStats& Out)
@@ -758,6 +839,13 @@ namespace CalyxGear
 		return bSecondary ? ECalyxWeapon::Bow : ECalyxWeapon::Spear;
 	}
 
+	bool Wields(const FCalProgress& State, ECalItem Kind)
+	{
+		const FCalItemRow* Primary = Worn(State, ECalSlot::Primary);
+		const FCalItemRow* Secondary = Worn(State, ECalSlot::Secondary);
+		return IsWeapon(Kind) && ((Primary && Primary->Kind == Kind) || (Secondary && Secondary->Kind == Kind));
+	}
+
 	bool IsValid(const FCalProgress& State)
 	{
 		using namespace CalyxGearInternal;
@@ -775,6 +863,8 @@ namespace CalyxGear
 			|| State.ForagingXP < 0
 			|| State.ForgingXP < 0
 			|| State.BrewingXP < 0
+			|| (State.Signatures & ~AllSignatures) != 0u
+			|| State.Bought.Num() > ShelfSize
 			|| !IsLookValid(State.Look))
 		{
 			return false;
@@ -809,6 +899,10 @@ namespace CalyxGear
 			}
 
 			const FCalItemInfo& Meta = Info(Row.Kind);
+			if (!IsRollValid(Row))
+			{
+				return false;
+			}
 			if (Row.Quantity < 1 || Row.Quantity > StackLimit(Row.Kind))
 			{
 				return false;
@@ -831,7 +925,7 @@ namespace CalyxGear
 			{
 				if (IsWeapon(Row.Kind))
 				{
-					if (!IsWeaponSlot(Row.Equipped) || PlayerLevel < Meta.Level)
+					if (!IsWeaponSlot(Row.Equipped) || PlayerLevel < RequiredLevel(Row))
 					{
 						return false;
 					}
@@ -846,7 +940,7 @@ namespace CalyxGear
 				}
 				else
 				{
-					if (Meta.Slot == ECalSlot::None || IsWeaponSlot(Meta.Slot) || Row.Equipped != Meta.Slot || PlayerLevel < Meta.Level)
+					if (Meta.Slot == ECalSlot::None || IsWeaponSlot(Meta.Slot) || Row.Equipped != Meta.Slot || PlayerLevel < RequiredLevel(Row))
 					{
 						return false;
 					}
@@ -913,9 +1007,9 @@ namespace CalyxGear
 		}
 		if (ActiveWeapon)
 		{
-			const FCalItemInfo& Meta = Info(ActiveWeapon->Kind);
-			Out.Armor += Meta.Armor;
-			Out.Power += Meta.Power;
+			Out.Armor += Armor(*ActiveWeapon);
+			Out.Power += Power(*ActiveWeapon);
+			ApplyAffixStats(*ActiveWeapon, Out);
 			for (const ECalItem Coil : ActiveWeapon->Coils)
 			{
 				ApplyCoilStats(Coil, Out);
@@ -931,10 +1025,10 @@ namespace CalyxGear
 		{
 			if (const FCalItemRow* Piece = Worn(State, Slot))
 			{
-				const FCalItemInfo& Meta = Info(Piece->Kind);
-				Out.Armor += Meta.Armor;
-				Out.Power += Meta.Power;
-				ApplyWeightStats(Meta.Weight, Out);
+				Out.Armor += Armor(*Piece);
+				Out.Power += Power(*Piece);
+				ApplyWeightStats(Info(Piece->Kind).Weight, Out);
+				ApplyAffixStats(*Piece, Out);
 				for (const ECalItem Coil : Piece->Coils)
 				{
 					ApplyCoilStats(Coil, Out);
@@ -1063,16 +1157,23 @@ namespace CalyxGear
 				Error = FString::Printf(TEXT("%s is already equipped."), Meta.Name);
 				return false;
 			}
+			// A better spear can replace a spear anywhere. Changing to another weapon type still happens at the armory.
+			ECalSlot WearSlot = Meta.Slot;
 			if (IsWeapon(Target.Kind))
 			{
-				Error = TEXT("Change weapons at the Sunreach armory.");
-				return false;
+				if (!Wields(Next, Target.Kind))
+				{
+					Error = TEXT("Change weapon types at the Sunreach armory.");
+					return false;
+				}
+				const FCalItemRow* Primary = Worn(Next, ECalSlot::Primary);
+				WearSlot = Primary && Primary->Kind == Target.Kind ? ECalSlot::Primary : ECalSlot::Secondary;
 			}
 
 			const int32 PlayerLevel = Level(Next.XP);
-			if (PlayerLevel < Meta.Level)
+			if (PlayerLevel < RequiredLevel(Target))
 			{
-				Error = FString::Printf(TEXT("%s requires level %d."), Meta.Name, Meta.Level);
+				Error = FString::Printf(TEXT("%s requires level %d."), Meta.Name, RequiredLevel(Target));
 				return false;
 			}
 			for (const ECalItem Coil : Target.Coils)
@@ -1088,13 +1189,13 @@ namespace CalyxGear
 			// Swapping with a currently worn item keeps net bag count unchanged (works even at full bag).
 			for (int32 i = 0; i < Next.Items.Num(); ++i)
 			{
-				if (i != TargetIndex && Next.Items[i].Equipped == Meta.Slot)
+				if (i != TargetIndex && Next.Items[i].Equipped == WearSlot)
 				{
 					Next.Items[i].Equipped = ECalSlot::None;
 					break;
 				}
 			}
-			Next.Items[TargetIndex].Equipped = Meta.Slot;
+			Next.Items[TargetIndex].Equipped = WearSlot;
 		}
 		else
 		{
@@ -1162,9 +1263,11 @@ namespace CalyxGear
 			{
 				OtherSlotIdx = i;
 			}
-			else if (Row.Equipped == ECalSlot::None && Row.Kind == WantedKind && OwnedBagIdx == INDEX_NONE)
+			else if (Row.Equipped == ECalSlot::None && Row.Kind == WantedKind && RequiredLevel(Row) <= Level(Next.XP)
+				&& (OwnedBagIdx == INDEX_NONE || WeaponPower(Row) > WeaponPower(Next.Items[OwnedBagIdx])
+					|| (WeaponPower(Row) == WeaponPower(Next.Items[OwnedBagIdx]) && Row.Coils.Num() > Next.Items[OwnedBagIdx].Coils.Num())))
 			{
-				OwnedBagIdx = i;
+				OwnedBagIdx = i; // The strongest one this Seeker can use, coils and bonuses included.
 			}
 		}
 
@@ -1475,6 +1578,17 @@ namespace CalyxGear
 
 	bool Award(FCalProgress& State, const FString& Kind, uint8 Parts, ECalyxWeapon Weapon, FString& Error)
 	{
+		return Award(State, Kind, Parts, Weapon, 0, Error);
+	}
+
+	int32 LootSeed(const FString& WreckKey, const FString& Name)
+	{
+		return FMath::Max(1, static_cast<int32>(HashCombineFast(FCrc::StrCrc32(*WreckKey), FCrc::StrCrc32(*Name)) & static_cast<uint32>(MAX_int32)));
+	}
+
+	// Seed 0 rolls nothing: fixed amounts and plain signature pieces, for fixtures and arithmetic that must repeat exactly.
+	bool Award(FCalProgress& State, const FString& Kind, uint8 Parts, ECalyxWeapon Weapon, int32 Seed, FString& Error)
+	{
 		using namespace CalyxGearInternal;
 
 		Error.Reset();
@@ -1548,7 +1662,14 @@ namespace CalyxGear
 			return false;
 		}
 
+		FRandomStream Dice(Seed);
+		const bool bDice = Seed != 0;
+		if (bDice)
+		{
+			ShardGain += Dice.RandRange(0, FMath::Max(1, ShardGain / 3));
+		}
 		FCalProgress Next = State;
+		const int32 RowsBefore = Next.Items.Num();
 		Next.XP = AddClamped(Next.XP, XpGain, LevelXP(MaxLevel));
 		int32* XpField = WeaponXPPtr(Next, Weapon);
 		if (!XpField)
@@ -1569,9 +1690,9 @@ namespace CalyxGear
 		switch (Hunt)
 		{
 		case EHuntKind::Hound:
-			if (!HasItem(Next, ECalItem::HoundMantle))
+			if (NeedsSignature(Next, ECalItem::HoundMantle))
 			{
-				if (!AddUniqueItem(Next, ECalItem::HoundMantle, Error))
+				if (!AddSignature(Next, ECalItem::HoundMantle, Error))
 				{
 					return false;
 				}
@@ -1587,9 +1708,9 @@ namespace CalyxGear
 			break;
 
 		case EHuntKind::Fanear:
-			if (!HasItem(Next, ECalItem::ForgeVisor))
+			if (NeedsSignature(Next, ECalItem::ForgeVisor))
 			{
-				if (!AddUniqueItem(Next, ECalItem::ForgeVisor, Error))
+				if (!AddSignature(Next, ECalItem::ForgeVisor, Error))
 				{
 					return false;
 				}
@@ -1612,16 +1733,16 @@ namespace CalyxGear
 			break;
 
 		case EHuntKind::Sower:
-			if (!HasItem(Next, ECalItem::FurnaceGreaves))
+			if (NeedsSignature(Next, ECalItem::FurnaceGreaves))
 			{
-				if (!AddUniqueItem(Next, ECalItem::FurnaceGreaves, Error))
+				if (!AddSignature(Next, ECalItem::FurnaceGreaves, Error))
 				{
 					return false;
 				}
 			}
-			else if (!HasItem(Next, ECalItem::FoundryCuirass))
+			else if (NeedsSignature(Next, ECalItem::FoundryCuirass))
 			{
-				if (!AddUniqueItem(Next, ECalItem::FoundryCuirass, Error))
+				if (!AddSignature(Next, ECalItem::FoundryCuirass, Error))
 				{
 					return false;
 				}
@@ -1645,16 +1766,16 @@ namespace CalyxGear
 
 		case EHuntKind::BellowBull:
 			// Armor reward: Bull Gauntlets on first kill (Lv 1, wearable immediately), then Foundry Cuirass.
-			if (!HasItem(Next, ECalItem::BullGauntlets))
+			if (NeedsSignature(Next, ECalItem::BullGauntlets))
 			{
-				if (!AddUniqueItem(Next, ECalItem::BullGauntlets, Error))
+				if (!AddSignature(Next, ECalItem::BullGauntlets, Error))
 				{
 					return false;
 				}
 			}
-			else if (!HasItem(Next, ECalItem::FoundryCuirass))
+			else if (NeedsSignature(Next, ECalItem::FoundryCuirass))
 			{
-				if (!AddUniqueItem(Next, ECalItem::FoundryCuirass, Error))
+				if (!AddSignature(Next, ECalItem::FoundryCuirass, Error))
 				{
 					return false;
 				}
@@ -1705,6 +1826,57 @@ namespace CalyxGear
 
 		default:
 			return false;
+		}
+
+		if (bDice)
+		{
+			const bool bBoss = Hunt == EHuntKind::BellowBull;
+			const int32 Tier = bBoss ? 3 : (Hunt == EHuntKind::Sower ? 0 : 1);
+			// An item level asks for two levels less, and never for more than the top level. Everything fits right away.
+			const int32 HighestDrop = NewLevel >= MaxLevel ? MaxItemLevel : NewLevel + 2;
+			auto DropLevel = [&]() { return FMath::Clamp(NewLevel + Tier + Dice.RandRange(-1, 1), 1, HighestDrop); };
+
+			// A signature piece keeps its catalogue quality and gets a real roll.
+			bool bFoundRare = false;
+			for (int32 i = RowsBefore; i < Next.Items.Num(); ++i)
+			{
+				FCalItemRow& Row = Next.Items[i];
+				if (IsGear(Row.Kind))
+				{
+					const FGuid Id = Row.Id;
+					Row = Roll(Row.Kind, FMath::Min(DropLevel(), NewLevel + 2), Info(Row.Kind).Rarity, Dice);
+					Row.Id = Id;
+					bFoundRare |= Row.Quality >= ECalRarity::Rare;
+				}
+			}
+
+			// Random gear comes on top. Broken parts raise both the chance and the quality.
+			const float Chance = (Hunt == EHuntKind::Sower ? 0.45f : Hunt == EHuntKind::Fanear ? 0.50f : 0.55f) + 0.15f * BrokenParts;
+			const int32 Drops = bBoss ? 2 : (Dice.FRand() < Chance ? 1 : 0);
+			for (int32 i = 0; i < Drops; ++i)
+			{
+				if (BagCount(Next) >= BagSize)
+				{
+					Error = LootNeedsSpace;
+					return false;
+				}
+				// One throw per statement: the order of function arguments is up to the compiler.
+				ECalItem Found = ECalItem::None;
+				do
+				{
+					Found = RollDropKind(static_cast<int32>(Hunt) - 1, Weapon, Dice);
+				} while (Info(Found).Level > NewLevel);
+				const int32 FoundLevel = DropLevel();
+				ECalRarity FoundQuality = RollDropQuality(bBoss, BrokenParts, Dice);
+				if (bBoss && i == Drops - 1 && !bFoundRare && FoundQuality < ECalRarity::Rare)
+				{
+					FoundQuality = ECalRarity::Rare; // The Bull always leaves something rare.
+				}
+				bFoundRare |= FoundQuality >= ECalRarity::Rare;
+				FCalItemRow Row = Roll(Found, FoundLevel, FoundQuality, Dice);
+				Row.Id = MakeUniqueGuid(Next);
+				Next.Items.Add(MoveTemp(Row));
+			}
 		}
 
 		if (!IsValid(Next))

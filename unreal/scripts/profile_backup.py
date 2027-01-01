@@ -30,6 +30,7 @@ from contextlib import closing
 from dataclasses import asdict, dataclass
 import hashlib
 import json
+import re
 import math
 import os
 from pathlib import Path
@@ -46,7 +47,8 @@ SIDECAR_SUFFIXES: tuple[str, ...] = ("-wal", "-shm", "-journal")
 DEFAULT_BACKUP_PAGES = 100
 DEFAULT_BACKUP_SLEEP_MS = 25.0
 DEFAULT_BUSY_TIMEOUT_MS = 5000
-MAX_SUPPORTED_SCHEMA_VERSION = 3
+MAX_SUPPORTED_SCHEMA_VERSION = 4
+ROLL_SCHEMA_VERSION = 4
 JOURNAL_SCHEMA_VERSION = 3
 MAX_JOURNAL_JOBS = 64
 MAX_JOB_GOALS = 8
@@ -203,6 +205,14 @@ ARMOR_TEMPLATE_SLOTS: dict[int, int] = {
 }
 COIL_TEMPLATE_IDS: frozenset[int] = frozenset({13, 14, 15, 16})
 
+# A rolled item, "item level;stat:value,...". Limits match IsRollValid in CalyxGear.cpp.
+GEAR_TEMPLATE_IDS: frozenset[int] = WEAPON_TEMPLATE_IDS | frozenset(ARMOR_TEMPLATE_SLOTS)
+MAX_ITEM_LEVEL = 30
+MAX_AFFIXES = 3
+MAX_AFFIX_STAT = 8
+MAX_AFFIX_VALUE = 1000
+ROLL_RE = re.compile(r"([1-9][0-9]?);((?:[1-9]:[1-9][0-9]{0,3}(?:,[1-9]:[1-9][0-9]{0,3})*)?)")
+
 
 class ProfileBackupError(Exception):
     """Base error for Calyx profile backup, verification, and restore failures."""
@@ -299,6 +309,21 @@ def _normalize_raw_path(raw_path: str | os.PathLike[str], label: str) -> Path:
     if stripped == ":memory:" or lower.startswith("file:") or "\x00" in stripped:
         raise PathGuardError(f"{label} path must be a local filesystem path, not a SQLite URI or :memory:")
     return Path(stripped)
+
+
+def _is_valid_roll(roll: object, template_id: int) -> bool:
+    """Empty for a plain piece. Otherwise exactly what CalyxProfileStore.cpp writes and CalyxGear.cpp accepts."""
+    if roll == "":
+        return True
+    match = ROLL_RE.fullmatch(roll) if isinstance(roll, str) else None
+    if not match or template_id not in GEAR_TEMPLATE_IDS or int(match[1]) > MAX_ITEM_LEVEL:
+        return False
+    pairs = [tuple(map(int, pair.split(":"))) for pair in match[2].split(",")] if match[2] else []
+    return (
+        len(pairs) <= MAX_AFFIXES
+        and len({stat for stat, _ in pairs}) == len(pairs)
+        and all(stat <= MAX_AFFIX_STAT and value <= MAX_AFFIX_VALUE for stat, value in pairs)
+    )
 
 
 def _sidecar_paths(db_path: Path) -> tuple[Path, ...]:
@@ -522,6 +547,8 @@ def _validate_schema(conn: sqlite3.Connection) -> tuple[str, ...]:
     schema = dict(REQUIRED_SCHEMA)
     if _schema_version(conn) >= JOURNAL_SCHEMA_VERSION:
         schema.update(JOURNAL_SCHEMA)
+    if _schema_version(conn) >= ROLL_SCHEMA_VERSION:
+        schema["items"] = (*schema["items"], "roll")
     table_order = tuple(schema)
 
     missing_tables = [t for t in table_order if t not in existing_tables]
@@ -845,9 +872,10 @@ def _validate_contents_and_summarize(
         _update_digest(hasher, "professions", row)
 
     # 6. Items + equipment snapshot & weapon identity cross-check
+    has_rolls = _schema_version(conn) >= ROLL_SCHEMA_VERSION
     item_rows = conn.execute(
         "SELECT uid, owner_type, owner_id, template_id, rarity, quantity, "
-        "coils_json, equipped_slot, slot_index "
+        "coils_json, equipped_slot, slot_index " + (", roll " if has_rolls else "") +
         "FROM items ORDER BY uid ASC;"
     ).fetchall()
 
@@ -861,7 +889,7 @@ def _validate_contents_and_summarize(
     for idx, row in enumerate(item_rows, start=1):
         (
             uid, owner_type, owner_id, template_id, rarity, quantity,
-            coils_json, equipped_slot, slot_index,
+            coils_json, equipped_slot, slot_index, *roll,
         ) = row
         if not isinstance(uid, str) or not uid:
             raise DatabaseValidationError(f"Empty item uid on items row #{idx}")
@@ -869,8 +897,10 @@ def _validate_contents_and_summarize(
             raise DatabaseValidationError(f"Invalid owner_type on items row #{idx}")
         if not isinstance(template_id, int) or isinstance(template_id, bool) or not (1 <= template_id <= MAX_ITEM_TEMPLATE_ID):
             raise DatabaseValidationError(f"Invalid template_id on items row #{idx}")
-        if not isinstance(rarity, int) or not (0 <= rarity <= 2):
+        if not isinstance(rarity, int) or not (0 <= rarity <= (3 if has_rolls else 2)):
             raise DatabaseValidationError(f"Invalid rarity on items row #{idx}")
+        if roll and not _is_valid_roll(roll[0], template_id):
+            raise DatabaseValidationError(f"Invalid roll on items row #{idx}")
         if not isinstance(quantity, int) or quantity < 1:
             raise DatabaseValidationError(f"Invalid quantity on items row #{idx}")
         if template_id == SUNLEAF_TEMPLATE_ID and owner_id in sunleaf_by_char:

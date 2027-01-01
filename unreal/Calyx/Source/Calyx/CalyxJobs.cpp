@@ -3,6 +3,7 @@
 #include "Calyx.h"
 #include "CalyxGear.h"
 #include "Dom/JsonObject.h"
+#include "Misc/Crc.h"
 #include "Dom/JsonValue.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -124,6 +125,16 @@ namespace CalyxJobsPrivate
 			|| !ReadWhole(From, TEXT("shards"), 0, MaxRewardShards, Out.RewardShards, Error))
 		{
 			return false;
+		}
+		FString Gear;
+		if (From.TryGetStringField(TEXT("gear"), Gear))
+		{
+			Out.RewardGear = Gear == TEXT("uncommon") ? ECalRarity::Uncommon : Gear == TEXT("rare") ? ECalRarity::Rare : ECalRarity::Common;
+			if (Out.RewardGear == ECalRarity::Common)
+			{
+				Error = TEXT("\"gear\" can be \"uncommon\" or \"rare\"");
+				return false;
+			}
 		}
 		if (!From.TryGetBoolField(TEXT("repeatable"), Out.bRepeatable))
 		{
@@ -568,6 +579,7 @@ namespace CalyxJobs
 
 		int32 XP = Player.XP;
 		int32 Shards = Player.Shards;
+		TOptional<FCalItemRow> Gear;
 		switch (Verb)
 		{
 		case ECalJobVerb::TurnIn:
@@ -576,6 +588,20 @@ namespace CalyxJobs
 			{
 				Error = TEXT("This job is not finished yet.");
 				return false;
+			}
+			if (Def->RewardGear != ECalRarity::Common)
+			{
+				if (CalyxGear::BagCount(Player) >= CalyxGear::BagSize)
+				{
+					Error = TEXT("Your bag is full. Make space for the reward first.");
+					return false;
+				}
+				// The same Seeker always gets the same roll for the same job, so trying again can't fish for a better one.
+				// Only a repeatable job counts its runs. Any other could be abandoned and accepted again for new dice.
+				const uint32 Run = Def->bRepeatable ? uint32(Entry->Run) : 0u;
+				FRandomStream Dice(static_cast<int32>(HashCombineFast(FCrc::StrCrc32(*Player.Name), HashCombineFast(uint32(Id), Run))));
+				Gear = CalyxGear::RollReward(Player, Def->RewardGear, Dice);
+				do { Gear->Id = FGuid::NewGuid(); } while (CalyxGear::Find(Player, Gear->Id));
 			}
 			Entry->State = ECalJobState::Completed;
 			++Entry->Completions;
@@ -600,6 +626,10 @@ namespace CalyxJobs
 		Player.Journal = MoveTemp(Next);
 		Player.XP = XP;
 		Player.Shards = Shards;
+		if (Gear)
+		{
+			Player.Items.Add(MoveTemp(*Gear));
+		}
 		return true;
 	}
 

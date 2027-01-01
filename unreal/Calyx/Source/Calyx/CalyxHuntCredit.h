@@ -13,6 +13,7 @@ class FCalyxHuntCredit
 		{
 			bool bClaimed = false;
 			TOptional<ECalyxWeapon> EarnedWith;
+			double HeldUntil = 0.0;
 		};
 		TMap<FString, FShare> Shares;
 		FString Key;
@@ -58,6 +59,29 @@ public:
 			const TSharedPtr<FLife> Current = Pending.Pin();
 			return Current && Current->MarkTaken(Id);
 		};
+	}
+
+	// A full bag refused this claim. The wreck stays for that Seeker until then, once per life, so pressing again
+	// cannot keep everyone else waiting. It also settles the weapon, so a retry rolls the same loot.
+	TFunction<void()> DeferredHold(const FString& Id, ECalyxWeapon Weapon, double Until) const
+	{
+		return [Pending = TWeakPtr<FLife>(Life), Id, Weapon, Until]()
+		{
+			const TSharedPtr<FLife> Current = Pending.Pin();
+			FLife::FShare* Share = Current ? Current->Shares.Find(Id) : nullptr;
+			if (!Share || Share->bClaimed || Share->HeldUntil > 0.0) return;
+			Share->HeldUntil = Until;
+			if (!Share->EarnedWith.IsSet() && CalyxRoster::Valid(Weapon)) Share->EarnedWith = Weapon;
+		};
+	}
+
+	bool IsHeld(double Now) const
+	{
+		for (const auto& Entry : Life->Shares)
+		{
+			if (!Entry.Value.bClaimed && Entry.Value.HeldUntil > Now) return true;
+		}
+		return false;
 	}
 
 	int32 Num() const { return Life->Shares.Num(); }

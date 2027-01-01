@@ -2117,7 +2117,7 @@ void ABellowBull::ServerTickAI(float Dt)
 	if (CurrentPhase == EBellowBullPhase::Dead)
 	{
 		CurrentVelocity = FVector::ZeroVector;
-		if (Elapsed >= BellowBullRules::ResetDelaySec)
+		if (Elapsed >= BellowBullRules::ResetDelaySec && !Participants.IsHeld(GetWorld()->GetTimeSeconds()))
 		{
 			ServerResetEncounter();
 		}

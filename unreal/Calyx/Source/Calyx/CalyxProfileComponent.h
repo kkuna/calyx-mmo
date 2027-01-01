@@ -71,6 +71,11 @@ public:
 	void EndPreview();
 	bool ServerAward(const FString& Key, const FString& Kind, uint8 Parts, TFunction<void(bool)> Finished,
 		TOptional<ECalyxWeapon> EarnedWith = {});
+	// Authority only. The last ServerAward was refused because the loot did not fit. The same press will pay out once it does.
+	bool AwardNeedsSpace() const { return bAwardNeedsSpace; }
+	// Server-side names for one paid action each, so a second press or a lost answer can neither charge nor pay twice.
+	static FString SmithReceipt(const TCHAR* Action, const FGuid& Item, int32 Revision);
+	static bool AcceptsPress(int32 SeenRevision, int32 Settled, int32 Current) { return SeenRevision >= Settled && SeenRevision <= Current; }
 	// Authority only. Credit for something this Seeker really did, or a party member did nearby. Safe to call during a save.
 	void ServerJobEvent(ECalJobEvent Event, FName Target, int32 Count = 1);
 	// The ford Relay works again, for everyone. Each Seeker's own discovery stays private in Progress().Journal.
@@ -100,6 +105,11 @@ public:
 	// SeenRevision is Progress().Revision when the player pressed. An outdated press is ignored, so a double press acts once.
 	UFUNCTION(Server, Reliable) void ServerGather(int32 NodeId, int32 SeenRevision);
 	UFUNCTION(Server, Reliable) void ServerCraft(int32 RecipeId, int32 SeenRevision);
+	// Scrapping works anywhere out of combat. Tempering, retuning and buying need Nell's forge (AtForge).
+	UFUNCTION(Server, Reliable) void ServerScrap(FGuid Item, int32 SeenRevision);
+	UFUNCTION(Server, Reliable) void ServerTemper(FGuid Item, int32 SeenRevision);
+	UFUNCTION(Server, Reliable) void ServerRetune(FGuid Item, int32 SeenRevision);
+	UFUNCTION(Server, Reliable) void ServerBuy(int32 ShelfIndex, FGuid Expected, int32 SeenRevision);
 
 private:
 	friend class UCalyxProfileWorldSubsystem;
@@ -144,6 +154,8 @@ private:
 	void Refuse(const FString& Why);
 	bool SawCurrentProgress(int32 SeenRevision) const;
 	void ShowGathered();
+	void SmithWork(const TCHAR* Action, const FGuid& Item, int32 SeenRevision, bool bNeedsForge,
+		TFunctionRef<bool(FCalProgress&, FString& Error, FString& Done)> Work);
 	void FinishFieldWork(const FCalProgress& Before, const FString& Made);
 	void Travel(ECalJobSite Site);
 	bool IsHunted() const;
@@ -184,6 +196,7 @@ private:
 	bool bHoldingLobbyInvuln = false;
 	bool bHasAppliedProfileOutfit = false;
 	bool bPendingWeaponChange = false;
+	bool bAwardNeedsSpace = false;
 	bool bSigningOut = false;
 	bool bSignOutCheckpointConfirmed = false;
 	FTimerHandle CheckpointTimer;

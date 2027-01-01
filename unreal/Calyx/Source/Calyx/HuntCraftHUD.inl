@@ -178,6 +178,105 @@
 		}
 	}
 
+	static constexpr float ShelfHeadH = 34.f;
+
+	static void DrawShelfRows(FTriBatch& B, const FTextDrawer& Text, FCalyxJobPanel& Panel, const FCalProgress& Player, float X, float Y, float W, float RowH, float S)
+	{
+		const FJournalInk& J = JournalInks();
+		DrawJournalHeading(B, Text, TEXT("Nell's shelf"), X, Y, W, S);
+		Y += ShelfHeadH * S;
+		const float Body = RowH - 4.f * S;
+		for (const int32 Id : Panel.Rows())
+		{
+			const CalyxGear::FShelfItem* Piece = Panel.ShelfAt(Id);
+			if (!Piece) continue;
+			const bool bChosen = Id == Panel.RecipeId(), bAfford = Player.Shards >= Piece->Price.Shards;
+			const FLinearColor Ink = CalyxGear::QualityColor(CalyxGear::Quality(Piece->Row));
+			DrawJournalRow(B, X, Y, W, Body, S, bChosen, Panel.IsHovered(ECalJobAct::Select, Id));
+			const FVector2D Icon(X + 40.f * S, Y + Body * 0.5f);
+			DrawLootItemGlyph(B, Piece->Row.Kind, Icon, 13.f * S, WithAlpha(J.Ivory, Piece->bSold ? 0.4f : 1.f), WithAlpha(Ink, Piece->bSold ? 0.4f : 1.f));
+			if (!Piece->bSold) DrawSupplyGlyph(B, ESupply::Shards, FVector2D(X + W - 14.f * S, Y + Body * 0.5f), 7.f * S, bAfford ? 1.f : 0.5f);
+			B.Flush(Text.Canvas);
+			float Edge = X + W - 26.f * S;
+			Edge -= float(Text.Draw(Piece->bSold ? FString(TEXT("Sold")) : FString::FromInt(Piece->Price.Shards), Edge, Y + Body * 0.5f, 12.f * S,
+				Piece->bSold ? J.Muted : bAfford ? J.Ivory : J.Gold, EWeight::Bold, 1.f, 0.5f).X) + 10.f * S;
+			const float TextX = X + 66.f * S;
+			Text.Draw(FitTextToWidth(Text, CalyxGear::Title(Piece->Row), 13.6f * S, EWeight::Title, 0.f, Edge - TextX), TextX, Y + Body * 0.34f, 13.6f * S,
+				WithAlpha(Ink, Piece->bSold ? 0.5f : 1.f), EWeight::Title, 0.f, 0.5f);
+			Text.Draw(FString::Printf(TEXT("Item level %d"), CalyxGear::ItemLevel(Piece->Row)), TextX, Y + Body * 0.75f, 9.8f * S, J.Muted, EWeight::Regular, 0.f, 0.5f);
+			Panel.AddHit(FBox2D(FVector2D(X, Y), FVector2D(X + W, Y + Body)), ECalJobAct::Select, Id);
+			Y += RowH;
+		}
+	}
+
+	/** One piece for sale next to what is worn in its place. */
+	static void DrawShelfPiece(FTriBatch& B, const FTextDrawer& Text, FCalyxJobPanel& Panel, const ACalyxController& PC, const ACalyxCharacter& Me,
+		const FHudState& State, const CalyxGear::FShelfItem& Piece, const FString& Reply, float X, float Y, float W, float H, float S)
+	{
+		const FJournalInk& J = JournalInks();
+		const FCalProgress& Player = Me.Profile->Progress();
+		const FCalItemRow& Row = Piece.Row;
+		const FCalItemInfo& Info = CalyxGear::Info(Row.Kind);
+		const FLinearColor Ink = CalyxGear::QualityColor(CalyxGear::Quality(Row));
+		const FCalItemRow* Worn = CalyxGear::IsWeapon(Row.Kind)
+			? Player.Items.FindByPredicate([&Row](const FCalItemRow& It) { return It.Kind == Row.Kind && It.Equipped != ECalSlot::None; })
+			: CalyxGear::Worn(Player, Info.Slot);
+
+		const float Box = 74.f * S, Line = FMath::Max(1.f, 2.f * S);
+		B.AddRect(X, Y, Box, Box, SRGB(24, 15, 11, 0.95f));
+		AddJournalSmoke(B, FVector2D(X + Box * 0.5f, Y + Box * 0.5f), Box * 0.5f, Box * 0.5f, 2.f, WithAlpha(Ink, 0.28f));
+		for (const float Side : { 0.f, 1.f })
+		{
+			B.AddRect(X, Y + Side * (Box - Line), Box, Line, Ink);
+			B.AddRect(X + Side * (Box - Line), Y, Line, Box, Ink);
+		}
+		DrawLootItemGlyph(B, Row.Kind, FVector2D(X + Box * 0.5f, Y + Box * 0.5f), 24.f * S, J.Ivory, Ink);
+		B.Flush(Text.Canvas);
+		const float TX = X + Box + 20.f * S;
+		Text.Draw(FitTextToWidth(Text, CalyxGear::Title(Row), 28.f * S, EWeight::Title, 0.f, X + W - TX), TX, Y + 18.f * S, 28.f * S, Ink, EWeight::Title, 0.f, 0.5f);
+		const TCHAR* Weight = GearWeightLabel(Info.Weight);
+		Text.Draw(FString::Printf(TEXT("%s  \u00B7  Item level %d"), CalyxGear::QualityName(CalyxGear::Quality(Row)), CalyxGear::ItemLevel(Row)),
+			TX, Y + 46.f * S, 12.6f * S, J.Gold, EWeight::Bold, 0.f, 0.5f);
+		Text.Draw(FString::Printf(TEXT("%s%s%s"), Weight, Weight[0] ? TEXT(" ") : TEXT(""), CalyxGear::IsWeapon(Row.Kind) ? TEXT("Weapon") : GearSlotLabel(Info.Slot)),
+			TX, Y + 66.f * S, 11.6f * S, J.Soft, EWeight::Regular, 0.f, 0.5f);
+
+		auto Column = [&](const FCalItemRow* It, const FString& Head, float At, float Wide)
+		{
+			float LineY = Y + 112.f * S;
+			DrawJournalHeading(B, Text, Head, At, LineY - 12.f * S, Wide, S);
+			LineY += 30.f * S;
+			auto Say = [&](const FString& Value, const FLinearColor& Color, EWeight Face)
+			{
+				Text.Draw(FitTextToWidth(Text, Value, 13.f * S, Face, 0.f, Wide), At, LineY, 13.f * S, Color, Face, 0.f, 0.5f);
+				LineY += 23.f * S;
+			};
+			if (!It) { Say(TEXT("Nothing"), J.Muted, EWeight::Regular); return; }
+			if (It != &Row) Say(CalyxGear::Title(*It), CalyxGear::QualityColor(CalyxGear::Quality(*It)), EWeight::Bold);
+			if (CalyxGear::Armor(*It) > 0) Say(FString::Printf(TEXT("%d armor"), CalyxGear::Armor(*It)), J.Ivory, EWeight::Bold);
+			if (CalyxGear::Power(*It) > 0) Say(FString::Printf(TEXT("%d power"), CalyxGear::Power(*It)), J.Ivory, EWeight::Bold);
+			for (const FCalAffix& Affix : It->Affixes) Say(CalyxGear::AffixText(Affix), CalyxGear::QualityColor(ECalRarity::Uncommon), EWeight::Regular);
+			if (const int32 Sockets = CalyxGear::Info(It->Kind).Sockets) Say(FString::Printf(TEXT("%d coil socket%s"), Sockets, Sockets == 1 ? TEXT("") : TEXT("s")), J.Soft, EWeight::Regular);
+		};
+		const float Half = (W - 36.f * S) * 0.5f;
+		Column(&Row, TEXT("This piece"), X, Half);
+		Column(Worn, TEXT("You are wearing"), X + Half + 36.f * S, Half);
+
+		const bool bForge = Me.Profile->AtForge(), bMade = Panel.MadeAge(PC, Panel.RecipeId()) < 6.0;
+		const float ButtonH = JobButtonH * S, ButtonY = FMath::Min(Y + H - ButtonH, Y + 360.f * S);
+		const FStringView Bag = State.Keys.Get(ECalBind::Inventory);
+		const FCalRecipeState* Is = Panel.StateOf(Panel.RecipeId());
+		const FString Say = bMade ? FString::Printf(TEXT("It's yours. Press %.*s to wear it."), Bag.Len(), Bag.GetData())
+			: !Reply.IsEmpty() ? Reply
+			: Is && !Is->bCanMake ? Is->Why
+			: bForge ? FString::Printf(TEXT("You have %d shards."), Player.Shards) : FString(TEXT("Visit Nell's forge to buy this."));
+		Text.Draw(FitTextToWidth(Text, Say, 11.4f * S, EWeight::Regular, 0.f, W), X, ButtonY - 42.f * S, 11.4f * S, bMade ? J.Sage : J.Soft, EWeight::Regular, 0.f, 0.5f);
+		Text.Draw(TEXT("Nell puts out new work when you level up, and as you bring in salvage."), X, ButtonY - 20.f * S, 10.4f * S, J.Muted, EWeight::Regular, 0.f, 0.5f);
+		if (!Panel.Buttons().Num()) return;
+		const float ButtonW = FMath::Max(226.f * S, float(Text.Measure(Panel.Buttons()[0].Label, 12.f * S, EWeight::Bold).X) + 46.f * S);
+		DrawJobButton(B, Text, Panel, 0, X, ButtonY, ButtonW, ButtonH, S);
+		if (Panel.Buttons()[0].bEnabled) DrawKeycap(B, Text, State.Keys.Get(ECalBind::Interact), X + ButtonW + 16.f * S, ButtonY + ButtonH * 0.5f, S, J.Gold, J.Ivory);
+	}
+
 	/** Takes 32 units for the heading and 35 for each skill. */
 	static void DrawCraftSkills(FTriBatch& B, const FTextDrawer& Text, const FCalProgress& Player, int32 Used, float X, float Y, float W, float S)
 	{
@@ -220,10 +319,18 @@
 		// The recipes close up a little if there would be no room for the skills below them.
 		const float ListW = 288.f * S, SkillsH = (32.f + 35.f * CraftSkillCount) * S, SkillsGap = 22.f * S;
 		const int32 Rows = FMath::Max(1, Panel.Rows().Num());
-		const float RowH = FMath::Clamp((H - SkillsH - SkillsGap) / Rows, 40.f * S, 54.f * S);
+		const float ShelfTop = 14.f * S, ShelfHead = ShelfTop + ShelfHeadH * S;
+		const float RowH = FMath::Clamp((H - SkillsH - SkillsGap - ShelfHead) / Rows, 38.f * S, 54.f * S);
 		DrawRecipeRows(B, Text, Panel, Player, X, Y, ListW, RowH, S);
+		DrawShelfRows(B, Text, Panel, Player, X, Y + RowH * CalyxCraft::Recipes().Num() + ShelfTop, ListW, RowH, S);
 		// Same order as CraftSkillName.
-		DrawCraftSkills(B, Text, Player, Recipe ? (CalyxCraft::IsBrew(*Recipe) ? 2 : 3) : INDEX_NONE, X, Y + RowH * Rows + SkillsGap, ListW, S);
+		DrawCraftSkills(B, Text, Player, Recipe ? (CalyxCraft::IsBrew(*Recipe) ? 2 : 3) : INDEX_NONE, X, Y + RowH * Rows + ShelfHead + SkillsGap, ListW, S);
+		if (const CalyxGear::FShelfItem* Piece = Panel.ShelfAt(Panel.RecipeId()))
+		{
+			const float PieceX = X + ListW + 44.f * S;
+			DrawShelfPiece(B, Text, Panel, PC, Me, State, *Piece, Reply, PieceX, Y, X + W - PieceX, H, S);
+			return;
+		}
 		if (!Recipe || !Is) return;
 
 		const float BX = X + ListW + 44.f * S, BW = X + W - BX, Right = BX + BW;

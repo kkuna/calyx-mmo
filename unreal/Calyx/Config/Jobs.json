@@ -11,6 +11,7 @@
       "minLevel": 1,
       "xp": 60,
       "shards": 20,
+      "gear": "uncommon",
       "goals": [
         { "event": "interact", "target": "cart", "need": 1, "label": "Check the salvage cart's amber lamp", "hint": "cart" },
         { "event": "activate_relay", "target": "ford", "need": 1, "label": "Tune the relay by the ford", "hint": "relay" }
@@ -27,6 +28,7 @@
       "minLevel": 1,
       "xp": 50,
       "shards": 15,
+      "gear": "uncommon",
       "goals": [
         { "event": "break_part", "target": "fanear_fan", "need": 1, "label": "Break a Fanear's fan past the training court", "hint": "none" }
       ]
@@ -57,6 +59,7 @@
       "minLevel": 1,
       "xp": 70,
       "shards": 20,
+      "gear": "rare",
       "goals": [
         { "event": "collect", "target": "sower", "need": 1, "label": "Salvage a Sower in the west meadow", "hint": "none" }
       ]
@@ -72,6 +75,7 @@
       "minLevel": 1,
       "xp": 140,
       "shards": 45,
+      "gear": "rare",
       "goals": [
         { "event": "reach_zone", "target": "foundry", "need": 1, "label": "Enter the Foundry through the broken ring", "hint": "none" },
         { "event": "kill", "target": "bull", "need": 1, "label": "Defeat the Bellow-Bull", "hint": "none" }
@@ -88,6 +92,7 @@
       "minLevel": 1,
       "xp": 70,
       "shards": 20,
+      "gear": "uncommon",
       "goals": [
         { "event": "interact", "target": "lost_cart", "need": 1, "label": "Check the harness on the overturned cart", "hint": "lost_cart",
           "found": "Someone cut the harness free. The buckle bears a pine with two notches beside it." },

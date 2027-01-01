@@ -1517,6 +1517,7 @@ void UCalyxProfileComponent::HandleControllerChanged(APawn* /*Pawn*/, AControlle
 bool UCalyxProfileComponent::ServerAward(const FString& Key, const FString& Kind, uint8 Parts, TFunction<void(bool)> Finished,
 	TOptional<ECalyxWeapon> EarnedWith)
 {
+	bAwardNeedsSpace = false;
 	if (!HasOwnerAuthority() || !Playing())
 	{
 		return false;
@@ -1575,8 +1576,14 @@ bool UCalyxProfileComponent::ServerAward(const FString& Key, const FString& Kind
 	AddWaitingCredit(Candidate);
 	const ECalyxWeapon ActiveWeapon = EarnedWith.Get(ResolveActiveWeapon(OwnerChar->Weapon, State));
 	FString AwardError;
-	if (!CalyxGear::Award(Candidate, Kind, Parts, ActiveWeapon, AwardError))
+	// A full bag refuses the claim and leaves the wreck, so the dice come from the wreck itself. Pressing again rolls the same.
+	int32 Seed = CalyxGear::LootSeed(Key, State.Name);
+#if WITH_EDITOR
+	if (FParse::Param(FCommandLine::Get(), TEXT("CalyxPlainLoot"))) Seed = 0; // Save checks compare exact totals.
+#endif
+	if (!CalyxGear::Award(Candidate, Kind, Parts, ActiveWeapon, Seed, AwardError))
 	{
+		bAwardNeedsSpace = AwardError == CalyxGear::LootNeedsSpace;
 		Feedback = AwardError.IsEmpty() ? TEXT("Could not claim reward.") : AwardError;
 		ForceOwnerNetUpdate();
 		return false;
@@ -2157,7 +2164,8 @@ void UCalyxProfileComponent::ServerEquip_Implementation(FGuid Item, bool bWear)
 			ForceOwnerNetUpdate();
 			return;
 		}
-		if (!AtCamp())
+		// A better spear can replace a spear anywhere.
+		if (!AtCamp() && !CalyxGear::Wields(State, TargetRow->Kind))
 		{
 			Feedback = TEXT("Visit the Sunreach camp armory to change weapons.");
 			ForceOwnerNetUpdate();
@@ -2992,7 +3000,7 @@ void UCalyxProfileComponent::Refuse(const FString& Why)
 
 bool UCalyxProfileComponent::SawCurrentProgress(int32 SeenRevision) const
 {
-	return SeenRevision >= SettledRevision && SeenRevision <= State.Revision;
+	return AcceptsPress(SeenRevision, SettledRevision, State.Revision);
 }
 
 // Copies what is still regrowing for this slot to its owner.
@@ -3209,6 +3217,140 @@ void UCalyxProfileComponent::ServerCraft_Implementation(int32 RecipeId, int32 Se
 				Self->FinishFieldWork(Before, Made);
 			}
 		}, Credits);
+}
+
+// ---- Scrapping, tempering, retuning and Nell's shelf ----
+
+// The store looks for "buy" receipts under this name to know what Nell has already sold.
+FString UCalyxProfileComponent::SmithReceipt(const TCHAR* Action, const FGuid& Item, int32 Revision)
+{
+	return FString::Printf(TEXT("%s:%s:%d"), Action, *Item.ToString(EGuidFormats::DigitsWithHyphensLower), Revision);
+}
+
+void UCalyxProfileComponent::SmithWork(const TCHAR* Action, const FGuid& Item, int32 SeenRevision, bool bNeedsForge,
+	TFunctionRef<bool(FCalProgress&, FString&, FString&)> Work)
+{
+	if (Busy() || !SawCurrentProgress(SeenRevision))
+	{
+		return;
+	}
+	const ACalyxCharacter* OwnerChar = GetOwnerCharacter();
+	if (!OwnerChar->CanAct())
+	{
+		Refuse(TEXT("You can't do that while defeated."));
+		return;
+	}
+	if (bNeedsForge && !AtForge())
+	{
+		Refuse(TEXT("Go to Nell's forge to do that."));
+		return;
+	}
+	if (IsInCombat())
+	{
+		Refuse(TEXT("Finish the fight first."));
+		return;
+	}
+
+	FCalProgress Candidate = State;
+	const int32 Credits = JobCredit.Num();
+	AddWaitingCredit(Candidate);
+	FString Error, Done;
+	if (!Work(Candidate, Error, Done) || !CalyxGear::IsValid(Candidate))
+	{
+		Refuse(Error.IsEmpty() ? TEXT("You can't do that right now.") : Error);
+		return;
+	}
+	const FString Receipt = SmithReceipt(Action, Item, State.Revision);
+	TWeakObjectPtr<UCalyxProfileComponent> WeakSelf(this);
+	CommitCandidate(Candidate, Action, Receipt,
+		[WeakSelf, Done, Before = State, RequestSession = Session](bool bCommitted)
+		{
+			UCalyxProfileComponent* Self = WeakSelf.Get();
+			if (bCommitted && Self && Self->Session == RequestSession)
+			{
+				Self->FinishFieldWork(Before, Done);
+			}
+		}, Credits);
+}
+
+void UCalyxProfileComponent::ServerScrap_Implementation(FGuid Item, int32 SeenRevision)
+{
+	FString Error;
+	if (!ValidateServerRpc(Error) || !Playing()
+		|| HoldForCredit([this, Item, SeenRevision]() { ServerScrap_Implementation(Item, SeenRevision); }))
+	{
+		return;
+	}
+	SmithWork(TEXT("scrap"), Item, SeenRevision, false, [&Item](FCalProgress& Next, FString& Why, FString& Done)
+	{
+		const FCalItemRow* Row = CalyxGear::Find(Next, Item);
+		if (Row)
+		{
+			const CalyxGear::FPrice Value = CalyxGear::ScrapValue(*Row);
+			Done = Value.Shards + Value.Salvage > 0
+				? FString::Printf(TEXT("Scrapped %s, +%d shards, +%d salvage"), *CalyxGear::Title(*Row), Value.Shards, Value.Salvage)
+				: FString::Printf(TEXT("Scrapped %s. Plain pieces give nothing back."), *CalyxGear::Title(*Row));
+		}
+		return CalyxGear::Scrap(Next, Item, Why);
+	});
+}
+
+void UCalyxProfileComponent::ServerTemper_Implementation(FGuid Item, int32 SeenRevision)
+{
+	FString Error;
+	if (!ValidateServerRpc(Error) || !Playing()
+		|| HoldForCredit([this, Item, SeenRevision]() { ServerTemper_Implementation(Item, SeenRevision); }))
+	{
+		return;
+	}
+	SmithWork(TEXT("temper"), Item, SeenRevision, true, [&Item](FCalProgress& Next, FString& Why, FString& Done)
+	{
+		if (!CalyxGear::Temper(Next, Item, Why))
+		{
+			return false;
+		}
+		const FCalItemRow& Row = *CalyxGear::Find(Next, Item);
+		Done = FString::Printf(TEXT("%s is now item level %d"), *CalyxGear::Title(Row), CalyxGear::ItemLevel(Row));
+		return true;
+	});
+}
+
+void UCalyxProfileComponent::ServerRetune_Implementation(FGuid Item, int32 SeenRevision)
+{
+	FString Error;
+	if (!ValidateServerRpc(Error) || !Playing()
+		|| HoldForCredit([this, Item, SeenRevision]() { ServerRetune_Implementation(Item, SeenRevision); }))
+	{
+		return;
+	}
+	SmithWork(TEXT("retune"), Item, SeenRevision, true, [&Item](FCalProgress& Next, FString& Why, FString& Done)
+	{
+		if (!CalyxGear::Retune(Next, Item, FMath::Rand32(), Why))
+		{
+			return false;
+		}
+		Done = FString::Printf(TEXT("Retuned into %s"), *CalyxGear::Title(*CalyxGear::Find(Next, Item)));
+		return true;
+	});
+}
+
+void UCalyxProfileComponent::ServerBuy_Implementation(int32 ShelfIndex, FGuid Expected, int32 SeenRevision)
+{
+	FString Error;
+	if (!ValidateServerRpc(Error) || !Playing()
+		|| HoldForCredit([this, ShelfIndex, Expected, SeenRevision]() { ServerBuy_Implementation(ShelfIndex, Expected, SeenRevision); }))
+	{
+		return;
+	}
+	SmithWork(TEXT("buy"), Expected, SeenRevision, true, [&Expected, ShelfIndex](FCalProgress& Next, FString& Why, FString& Done)
+	{
+		if (!CalyxGear::Buy(Next, ShelfIndex, Expected, Why))
+		{
+			return false;
+		}
+		Done = FString::Printf(TEXT("Bought %s"), *CalyxGear::Title(*CalyxGear::Find(Next, Expected)));
+		return true;
+	});
 }
 
 // ---- Travel ----

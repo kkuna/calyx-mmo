@@ -21,7 +21,24 @@ enum class ECalItem : uint8
 UENUM()
 enum class ECalSlot : uint8 { None, Primary, Secondary, Head, Chest, Gloves, Legs, Back };
 enum class ECalWeight : uint8 { None, Light, Medium, Heavy };
-enum class ECalRarity : uint8 { Common, Rare, Epic };
+
+// Item quality, also saved on disk (schema 4 and later). Shown as white, green, blue and purple.
+UENUM()
+enum class ECalRarity : uint8 { Common, Uncommon, Rare, Epic, Count };
+
+// Bonus stats a drop can roll. Saved on disk: append only.
+UENUM()
+enum class ECalAffix : uint8 { None, Might, Guard, Focus, Tearing, Frost, Mending, Vigor, Haste, Count };
+
+// Might and Guard are whole points of power and armor. Every other value is in tenths of a percent.
+USTRUCT()
+struct FCalAffix
+{
+	GENERATED_BODY()
+	UPROPERTY() ECalAffix Stat = ECalAffix::None;
+	UPROPERTY() int32 Value = 0;
+	bool operator==(const FCalAffix&) const = default;
+};
 
 USTRUCT()
 struct FCalLook
@@ -70,6 +87,11 @@ struct FCalItemRow
 	UPROPERTY() ECalSlot Equipped = ECalSlot::None;
 	UPROPERTY() int32 Quantity = 1;
 	UPROPERTY() TArray<ECalItem> Coils;
+	// A rolled drop has ItemLevel 1 or more. 0 is a plain catalogue piece, whose quality and stats come from CalyxGear::Info.
+	// Read these through the row helpers in CalyxGear.h rather than directly.
+	UPROPERTY() uint8 ItemLevel = 0;
+	UPROPERTY() ECalRarity Quality = ECalRarity::Common;
+	UPROPERTY() TArray<FCalAffix> Affixes;
 	bool operator==(const FCalItemRow&) const = default;
 };
 
@@ -94,6 +116,10 @@ struct FCalProgress
 	UPROPERTY() int32 BrewingXP = 0;
 	UPROPERTY() int32 Revision = 0;
 	UPROPERTY() TArray<FCalItemRow> Items;
+	// One bit per ECalItem signature piece this Seeker has ever been given. Saved as grant receipts, and never cleared.
+	UPROPERTY() uint32 Signatures = 0;
+	// What they have already bought from Nell's current shelf, kept or not. Rebuilt from the purchase receipts.
+	UPROPERTY() TArray<FGuid> Bought;
 	UPROPERTY() FCalJournal Journal; // Private. Travels only inside this owner-only struct.
 	bool operator==(const FCalProgress&) const = default;
 };

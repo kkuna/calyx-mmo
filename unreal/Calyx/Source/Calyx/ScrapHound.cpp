@@ -1738,7 +1738,7 @@ void AScrapHound::ServerTickAI(float Dt)
 	if (Phase == EScrapHoundPhase::Dead)
 	{
 		CurrentVelocity = FVector::ZeroVector;
-		if (Elapsed >= Rules.ResetDelaySec)
+		if (Elapsed >= Rules.ResetDelaySec && !Participants.IsHeld(GetWorld()->GetTimeSeconds()))
 		{
 			ServerResetEncounter();
 		}

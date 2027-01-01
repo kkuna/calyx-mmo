@@ -64,12 +64,49 @@ namespace CalyxGear
 	const FCalItemRow* Find(const FCalProgress& State, const FGuid& Id);
 	const FCalItemRow* Worn(const FCalProgress& State, ECalSlot Slot);
 	ECalyxWeapon WeaponAt(const FCalProgress& State, bool bSecondary);
+
+	// ---- One item as its owner sees it: catalogue values for a plain piece, rolled values for a drop ----
+	inline constexpr int32 MaxItemLevel = 30;
+	inline constexpr int32 MaxAffixes = 3;
+	bool IsGear(ECalItem Kind);              // Anything worn or wielded. Coils, salves and leaves are not.
+	ECalRarity Quality(const FCalItemRow& Row);
+	int32 ItemLevel(const FCalItemRow& Row); // at least 1
+	int32 Armor(const FCalItemRow& Row);     // Base armor, before affixes.
+	int32 Power(const FCalItemRow& Row);     // Base power, before affixes.
+	int32 RequiredLevel(const FCalItemRow& Row);
+	int32 WeaponPower(const FCalItemRow& Row); // Base power, Might and coils. What decides which of two weapons is stronger.
+	FString Title(const FCalItemRow& Row);   // "Keen Reed Crown"
+	const TCHAR* QualityName(ECalRarity Quality);
+	FLinearColor QualityColor(ECalRarity Quality); // Linear. The one quality palette for every screen.
+	FString AffixText(const FCalAffix& Affix);     // "+4.5% weakpoint damage"
+	FCalItemRow Roll(ECalItem Kind, int32 InItemLevel, ECalRarity InQuality, FRandomStream& Dice); // no Id yet
+	// Armor for a slot this Seeker is weakest in, one level above them. For quest rewards.
+	FCalItemRow RollReward(const FCalProgress& State, ECalRarity InQuality, FRandomStream& Dice);
+	int32 AverageItemLevel(const FCalProgress& State); // Over all seven slots. An empty slot counts as 0.
+
+	// ---- What shards and salvage are for ----
+	struct FPrice { int32 Shards = 0; int32 Salvage = 0; };
+	FPrice ScrapValue(const FCalItemRow& Row);   // What breaking it down returns.
+	FPrice TemperPrice(const FCalItemRow& Row);  // Raise the item level by one.
+	FPrice RetunePrice(const FCalItemRow& Row);  // Roll new bonus stats, same quality and level.
+	bool Scrap(FCalProgress& State, const FGuid& Id, FString& Error);   // Bagged gear only. Coils come out first.
+	bool Temper(FCalProgress& State, const FGuid& Id, FString& Error);
+	bool Retune(FCalProgress& State, const FGuid& Id, int32 Seed, FString& Error);
+	// Nell's shelf. Worked out from the Seeker alone, so the owner and the server always agree on what is for sale.
+	// It changes on a new level and after every 1,000 Salvaging XP, about forty wrecks or twenty scrap piles.
+	inline constexpr int32 ShelfSize = 4;
+	inline constexpr int32 RestockXP = 1000;
+	struct FShelfItem { FCalItemRow Row; FPrice Price; bool bSold = false; };
+	TArray<FShelfItem> Shelf(const FCalProgress& State);
+	bool Buy(FCalProgress& State, int32 ShelfIndex, const FGuid& Expected, FString& Error);
+
 	FCalGearStats Stats(const FCalProgress& State, ECalyxWeapon Weapon);
 	FCalGearStats Stats(const FCalProgress& State, bool bBow);
 	FCalOutfit Outfit(const FCalProgress& State);
 	FCalProgress Starter(const FString& CleanName, const FCalLook& Look); // revision 1
 	// All mutations have value semantics. On failure the state is unchanged. Caller advances revision on commit.
 	bool Equip(FCalProgress& State, const FGuid& Id, bool bWear, FString& Error);
+	bool Wields(const FCalProgress& State, ECalItem Kind); // In either hand. Another of the same kind can replace it anywhere.
 	bool SetWeapon(FCalProgress& State, ECalyxWeapon Weapon, bool bSecondary, FString& Error);
 	bool Socket(FCalProgress& State, const FGuid& Host, const FGuid& Coil, FString& Error);
 	// Socket indices are zero-based. Removing a coil returns one item to the bag.
@@ -79,4 +116,12 @@ namespace CalyxGear
 	bool AddItem(FCalProgress& State, ECalItem Kind, int32 Quantity, FString& Error);
 	bool Award(FCalProgress& State, const FString& Kind, uint8 Parts, ECalyxWeapon Weapon, FString& Error);
 	bool Award(FCalProgress& State, const FString& Kind, uint8 Parts, bool bBow, FString& Error);
+	// Each machine's signature piece is given once per Seeker, whatever happens to it later.
+	inline constexpr uint32 SignatureBit(ECalItem Kind) { return 1u << static_cast<uint32>(Kind); }
+	inline constexpr uint32 AllSignatures = SignatureBit(ECalItem::HoundMantle) | SignatureBit(ECalItem::ForgeVisor)
+		| SignatureBit(ECalItem::FurnaceGreaves) | SignatureBit(ECalItem::FoundryCuirass) | SignatureBit(ECalItem::BullGauntlets);
+	inline constexpr const TCHAR* LootNeedsSpace = TEXT("Your bag is full. Scrap something first."); // Award's full-bag refusal.
+	int32 LootSeed(const FString& WreckKey, const FString& Name); // Never 0. One wreck always rolls the same for one Seeker.
+	// As above, with the dice. The first kills still hand out each machine's signature piece. After that, gear is random.
+	bool Award(FCalProgress& State, const FString& Kind, uint8 Parts, ECalyxWeapon Weapon, int32 Seed, FString& Error);
 }

@@ -2439,7 +2439,7 @@ void AReachMachine::ServerTickAI(float Dt)
 	if (CurrentPhase == EReachMachinePhase::Dead)
 	{
 		CurrentVelocity = FVector::ZeroVector;
-		if (Elapsed >= Rules.ResetDelaySec)
+		if (Elapsed >= Rules.ResetDelaySec && !Participants.IsHeld(GetWorld()->GetTimeSeconds()))
 		{
 			ServerResetEncounter();
 		}

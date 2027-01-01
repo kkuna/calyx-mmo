@@ -157,6 +157,34 @@ Each Seeker can gather from five stands of Sunleaf and five scrap piles. A stand
 
 Foraging and Salvaging each award 50 XP per field pickup. Salvaging a machine other than the Bellow-Bull grants 25 Salvaging XP. The Workshop points out nearby supplies and shows the four skills. You can carry up to 30 Sunleaf and 10 salves. A coil already fitted into equipment still counts as owned.
 
+### Gear drops and shards in the Windows build
+
+Every machine rolls loot separately for each contributor. Rolled gear has a quality, an item level and up to three bonus stats.
+
+| Quality | Ordinary machine odds | Base stats | Bonus stats |
+| --- | --- | --- | --- |
+| Common | 58% | 100% | 0 |
+| Uncommon | 30% | 112% | 1 |
+| Rare | 10% | 126% | 2 |
+| Epic | 2% | 145% | 3 |
+
+- The first kill of each machine type gives its signature piece. After that a Sower drops gear 45% of the time, a Fanear 50% and a Scrap-Hound 55%. Each broken part adds 15 points and improves the quality odds.
+- A Bellow-Bull drops two pieces, never common.
+- Each item level adds 7% to base stats. A piece needs a character level two below its item level.
+- Jobs 1, 2 and 6 pay an uncommon piece, and jobs 4 and 5 a rare one. The reward favors the weakest armor slot. The repeatable hunt pays shards and XP only.
+- A full bag blocks the claim or hand-in, so nothing is lost.
+
+Shards and salvage come from machines, jobs, scrap piles and unwanted gear. Nell takes them for:
+
+| Service | Effect |
+| --- | --- |
+| Temper | Raises a piece by one item level |
+| Retune | Rerolls the bonus stats of an uncommon or better piece |
+| Nell's shelf | Four rolled pieces, one of them for a weapon you carry. The stock changes as you level up and salvage machines |
+| Recipes | The table above |
+
+Scrapping returns less than a piece costs to buy or temper. The plain weapons given out by the armory scrap for nothing. Travel, housing, dyes and town upgrades are candidates for later shard costs. They are not built.
+
 The longer-term plan centers on cooperative specialization and direct trading among the 20 friends.
 
 ### 4 Tight Professions (Lv 1–20)
