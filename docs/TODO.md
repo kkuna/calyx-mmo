@@ -8,11 +8,15 @@ Last updated: 1 January 2027
 
 ## Waiting on a decision
 
-- [ ] **Enemy roster.** The [plan](10-enemy-roster.md) is written. Four choices in it are still yours; all have a recommendation:
+- [ ] **Two economy numbers to check against real play.** Both come from the commissions work:
+  - [ ] Is ten Bellow-Bulls an evening about right? A commission costs 30 valves, which is 1.5 to 3 evenings at that rate
+  - [ ] Is a large single temper price acceptable? One press can now cover several levels: 264 shards for an Uncommon Reed Crown at level 20, 726 at the extreme
+- [ ] **The main readme.** Four fifths of it describes the paused browser build, and the owner's own uncommitted edits are in that part. Recommended: move the browser material to its own file so the readme is about the Unreal game
+- [ ] **Retire the research repository.** Its documents are being brought into `docs/research/background`. Once that is checked, archive or delete `kkuna/mmorpg-research` on GitHub and remove the local folder
+- [ ] **Enemy roster.** The [plan](10-enemy-roster.md) is written. Three choices in it are still yours; all have a recommendation:
   - [ ] Add the Lantern Crane, a machine that calls others and is not in the world bible? Recommended: yes
   - [ ] A beaten Raider drops their weapon and runs? Recommended: yes
   - [ ] Machines are shorter-tempered nearer the Crater, and calm down after the finale? Recommended: yes
-  - [ ] Rename "Ravager-Walker" and the "Alpha Stalker" bounty, which borrow Horizon machine names? Recommended: yes
 
 ## Decided
 
@@ -29,21 +33,24 @@ Settled on 1 January 2027, all as recommended.
 - **Level gaps:** a real penalty, not numbers only. Blows glance off a machine above your level and it hits harder; two levels above means level up elsewhere first. See [Levels and experience](11-levels-and-experience.md).
 - **Levelling pace:** about 30 hours to level 20 (the owner's figure; first drafted at 40). Experience from machines, jobs, and a little from crafting, gathering and discoveries. Parties share.
 - **Fab listings claimed:** the owner added the first batch to the Fab library on 1 January 2027: four ground scans, two rocks, DZ Sample Trees, the Medieval Village sample, and the two limited-time listings. Every contributor has to claim the same free listings on their own account.
+- **Names:** "Ravager-Walker" becomes "the Walker" until it has its own name, and the "Alpha Stalker" bounty becomes a Veil Lynx bounty. Both borrowed another game's machine names. (Decided by Claude, as recommended in the roster plan.)
+- **Research lives in this repository:** the nine background documents move to `docs/research/background`, cleaned of claims about the old browser architecture. All documents are being aligned with the game as it is, for new contributors.
 - **Glancing blows, not misses:** agreed by the owner.
 - **Weapon pace:** attacks go at the weapon's pace, skills share a one-second cooldown, a bow must be drawn, and aiming slows you to a walk instead of rooting you. See [Combat pacing](12-combat-pacing.md). The owner asked for the idea to be thought through; the no-rooting choice is Claude's, say so to change it.
 - **Tempering small pieces:** a temper never charges for a level that adds nothing. One press goes to the next level that improves a stat, at the summed price. Power is unchanged. (Decided by Claude while the owner was away; say so to change it.)
 
 ## In progress
 
-Five helpers are working. Each line below is marked **(now)** further down.
+Seven helpers are working. Each line below is marked **(now)** further down.
 
-1. **Economy:** the income log, loot follow-ups and first town project are done and committed. A second helper is on Bull valve commissions, better retuning and the temper rule
+1. **Economy:** the income log, loot follow-ups and first town project are done and committed. Bull valve commissions, choose-after-you-see retuning and the temper rule are done and committed. Save format 6
 2. **World stage 2:** done and committed
 5. **Enemies step A:** placing machines from a table, levels, the level-gap rule, groups, and filling the Reach
 6. **Fab search:** done. Megascans are free again; a shortlist for every region is in [art/README.md](../art/README.md#world-and-ground). The first batch is claimed and a trial in the Reach is under way
 8. **Combat pacing:** weapon pace, shared skill cooldown, bow draw and movement, following [the rules](12-combat-pacing.md)
 9. **Debug menu:** F9 opens a panel for testing: set level, give gear, teleport, spawn machines, change combat numbers live
-7. **Levels and experience:** [rules written](11-levels-and-experience.md). The build starts when the economy helper finishes, because both change the same files
+7. **Levels and experience:** building to [the rules](11-levels-and-experience.md)
+10. **Documents:** the background research is being brought in and cleaned, and documents 01 to 08, the setup guide and the design notes are being aligned with the game as it is. A new `docs/README.md` will be the way in
 3. **Gear looks:** done and committed for all five weapons, the helm and the pauldrons
 4. **Screens and small fixes:** done and committed
 
@@ -92,7 +99,7 @@ Five helpers are working. Each line below is marked **(now)** further down.
 - [ ] Try the 120-second wreck hold and the field weapon swap in live play
 - [ ] In-game check of loot notices
 - [x] Save and multiplayer checks with rolled gear: hunt save, grouped profiles and the four-player Bull save all pass. Save format is now version 5
-- [ ] 20-player run on save format 5, and `check_party.py`
+- [ ] 20-player run on the current save format (6, soon 7), and `check_party.py`
 - [ ] Outfit checks in motion, seen by a second player and a late joiner
 - [ ] Hosted sign-in with Discord and an allowlist
 - [ ] Remote playtest
@@ -115,7 +122,7 @@ Five helpers are working. Each line below is marked **(now)** further down.
 - [x] Jobs pay rolled gear
 - [x] Job rewards can't be rerolled by abandoning and re-accepting
 - [ ] In-game check of job rewards
-- [ ] Levels and experience, following the [rules](11-levels-and-experience.md). Waits for the economy helper:
+- [ ] **(now)** Levels and experience, following the [rules](11-levels-and-experience.md):
   - [ ] New level table from the time targets (about 30 hours), saved characters keep their level
   - [ ] Machine experience by level, kind and tier, scaled by the level gap; paid at the kill, not at the wreck
   - [ ] Party sharing within 60 m, measured from the highest level near the kill
@@ -131,13 +138,14 @@ Five helpers are working. Each line below is marked **(now)** further down.
 - [x] Nell's shelf restocks on a new level or every 1,000 Salvaging XP, and stays sold after scrapping
 - [ ] In-game check of Nell's shelf
 - [x] Temper preview: before and after values ahead of payment, at the forge and on the gear screen. Not yet looked at on the gear screen
-- [ ] **(now)** Tempering never charges for nothing: one press goes to the next level that improves a stat, at the summed price. No change to power
+- [x] Tempering never charges for nothing: one press goes to the next level that improves a stat, names that level, and shows the full price first. No change to power
 - [x] Shard income log: every shard change records its source, and `shard_report.py` totals income and spending by source and level
 - [ ] Collect a few real evenings of income, then revisit late prices. A shelf piece costs about one Bull at level 1 and about five at level 20
 - [x] First town project: a notice board by the lane with "Lanterns over the lane" (4,500 shards, 150 salvage, 60 Sunleaf). Finishing it lights the lane for everyone and unlocks Kettle of Salve at Nell's forge
 - [ ] Town board follow-ups: a marker on the map, a check with more than two givers, a second project once real income data exists
-- [ ] **(now)** Bellow-Bull valve commissions: a broken valve gives a named part, and Nell makes a chosen piece from it
-- [ ] **(now)** Better retuning: lock one stat, or choose between the old and new roll
+- [x] Bellow-Bull valve commissions: each broken valve gives one Bull valve to everyone who earns loot from the kill. Nell makes any of 15 pieces for 30 valves, 40 salvage and 300 to 1,440 shards; two item levels above you, 75% Rare and 25% Epic. Save format 6
+  - [ ] Not yet tested: mouse clicks on the commission page and retune buttons; the valve card at the end of a real fight
+- [x] Better retuning: pay, see old and new side by side, keep one. Rare and Epic pieces can hold one stat for double the price. The choice survives a restart
 - [ ] Forged weapons
 - [ ] Cooking and party feasts
 - [ ] Shared guild vault
@@ -169,7 +177,7 @@ Five helpers are working. Each line below is marked **(now)** further down.
 - [ ] Enemies, following the [roster plan](10-enemy-roster.md):
   - [ ] **(now)** Step A: placement table, levels and tiers as data, sleep and distance, groups. Fill the Reach with herds, packs and pairs. No new art
   - [ ] **(now)** Level-gap rule: glancing blows and harder hits against machines above you, level colour on the name plate
-  - [ ] Part rows for Nell for every machine, once commissions are in
+  - [ ] Part rows for Nell for every machine. Commissions are in, and a new part is one row of data
   - [ ] Step B: Alpha Scrap-Hound at the West Depot, and the pass guard at the Aqueduct Gate
   - [ ] Step C: projectiles and call for help, Shatter-Raiders, Lantern Crane, ordinary Bellow-Bulls
   - [ ] Step D: Veil Lynx
@@ -259,6 +267,8 @@ From a checklist of rendering terms the owner shared on 1 January 2027. Most of 
 - [x] Commit this round locally
 - [x] New playable build, verified: loot, gear screen, new Sunreach and the lag fix together
 - [ ] **(now)** Debug menu on F9 for testing: character (level, experience, shards, gear, no damage, no cooldowns), world (teleport, time of day), machines (spawn, clear, freeze, show level and health), live combat numbers, and readouts. Only where the server allows it, and every change to a saved character is logged
+- [ ] **(now)** Documents for new contributors: bring the background research into `docs/research/background` and clean it; align documents 01 to 08, the setup guide and the design notes with the game; add `docs/README.md` as the way in and a link check
+- [ ] Combined build and full checks of `main`. Several helpers now commit and push their own pieces, and no single commit has been built on its own
 - [ ] New playable build with everything since: town board, gear looks, valley, frame-limit row, commissions, populated Reach, level rule, combat pacing, debug menu
 - [ ] Let more than one Unreal run at a time, now that the page file allows it
 
