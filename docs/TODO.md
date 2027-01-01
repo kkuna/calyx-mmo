@@ -181,6 +181,7 @@ Five helpers are working. Each line below is marked **(now)** further down.
 - [ ] Enemies, following the [roster plan](10-enemy-roster.md):
   - [ ] **(now)** Step A: placement table, levels and tiers as data, sleep and distance, groups. Fill the Reach with herds, packs and pairs. No new art
   - [ ] **(now)** Level-gap rule: glancing blows and harder hits against machines above you, level colour on the name plate
+  - [ ] **(now)** Clean name plates, at the owner's request: a machine's plate shows its level, its name and its health bar. The status words beside the name (DODGE, LUNGE, BROKEN, DOWN and the like) go. The wind-up bar and the small status chips stay, without words
   - [ ] Part rows for Nell for every machine. Commissions are in, and a new part is one row of data
   - [ ] Step B: Alpha Scrap-Hound at the West Depot, and the pass guard at the Aqueduct Gate
   - [ ] Step C: projectiles and call for help, Shatter-Raiders, Lantern Crane, ordinary Bellow-Bulls
