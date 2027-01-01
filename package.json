@@ -7,11 +7,14 @@
   "engines": { "node": ">=22.13.0" },
   "scripts": {
     "dev": "npm run dev -w @calyx/client",
+    "dev:server": "npm run dev -w @calyx/server",
     "typecheck": "tsc -b --pretty false",
     "build": "npm run typecheck && npm run build -w @calyx/client",
     "preview": "npm run preview -w @calyx/client",
     "test": "tsx --test --test-reporter=spec packages/shared/test/*.test.ts apps/client/test/*.test.ts",
+    "test:server": "tsx --test --test-reporter=spec apps/server/test/*.test.ts",
     "test:browser": "playwright test",
+    "test:multiplayer": "playwright test --config=playwright.multiplayer.config.ts",
     "benchmark": "npm run build && node --experimental-strip-types apps/client/test/benchmark.ts",
     "check:world": "npm run check:world -w @calyx/server"
   },

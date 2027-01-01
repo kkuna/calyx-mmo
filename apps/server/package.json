@@ -4,9 +4,17 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "dev": "tsx src/index.ts",
+    "test": "tsx --test --test-reporter=spec test/*.test.ts",
     "check:world": "tsx src/check-world.ts"
   },
   "dependencies": {
-    "@calyx/shared": "0.1.0"
+    "@calyx/shared": "0.1.0",
+    "@colyseus/core": "0.16.26",
+    "@colyseus/schema": "3.0.76",
+    "@colyseus/ws-transport": "0.16.5"
+  },
+  "devDependencies": {
+    "colyseus.js": "0.16.22"
   }
 }
