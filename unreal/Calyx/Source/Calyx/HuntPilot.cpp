@@ -109,6 +109,7 @@ struct FHuntPilotState
 	// Action pacing & retries
 	float NextSwapRetryAt = 0.f;
 	float LastShotAt = -10.f;
+	float DrawStartedAt = -10.f; // below zero while the string is at rest
 	float AimStartedAt = -10.f;
 	bool bWasAiming = false;
 	int32 BowShotsWithoutJawDelta = 0;
@@ -190,11 +191,17 @@ FString EscapeJson(const FString& In)
 AScrapHound* FindScrapHound(const UWorld* World)
 {
 	if (!World) return nullptr;
+	// The one at the hunting ground. With -CalyxPopulation there are others, and everybody has to hunt the same one.
+	AScrapHound* Found = nullptr;
+	double Nearest = FMath::Square(6000.0);
 	for (TActorIterator<AScrapHound> It(World); It; ++It)
 	{
-		if (IsValid(*It)) return *It;
+		const double Away = IsValid(*It) ? FVector::DistSquared2D(It->GetActorLocation(), FVector(300, 0, 0)) : Nearest;
+		if (Away >= Nearest) continue;
+		Nearest = Away;
+		Found = *It;
 	}
-	return nullptr;
+	return Found;
 }
 
 int32 CountPlayersInWorld(const UWorld* World)
@@ -242,6 +249,34 @@ void TapKey(ACalyxController* Controller, FHuntPilotState& State, const FKey& Ke
 {
 	HoldKey(Controller, State, Key, true);
 	State.PendingRelease.AddUnique(Key);
+}
+
+/** This hunter's own place around the machine for the spear. Everybody arrives from the west, so two hunters go north and south and never cross. */
+FVector MeleeSlotAround(const FHuntPilotState& State, const FVector& HoundPos, float Radius)
+{
+	const float First = State.FinisherCount == 2 ? 90.f : 15.f;
+	const float Deg = State.FinisherCount > 1 ? State.FinisherIndex * (360.f / State.FinisherCount) + First : State.BaseSlotAngleDeg;
+	const float Rad = FMath::DegreesToRadians(Deg);
+	return HoundPos + FVector(FMath::Cos(Rad), FMath::Sin(Rad), 0.f) * Radius;
+}
+
+/** One fully drawn arrow, as a person looses it: hold until the string is back and the aim is true. True on the frame it is let go. */
+bool DrawBow(ACalyxController* Controller, FHuntPilotState& State, const ACalyxCharacter* Me, bool bReady, bool bOnTarget, float Elapsed)
+{
+	if (State.DrawStartedAt < 0.f)
+	{
+		if (!bReady || !bOnTarget) return false;
+		HoldKey(Controller, State, EKeys::LeftMouseButton, true);
+		State.DrawStartedAt = Elapsed;
+		return false;
+	}
+	const float Held = Elapsed - State.DrawStartedAt;
+	const bool bFull = Me->Combat && Me->Combat->Draw01() >= 0.95f && bOnTarget;
+	const bool bLowered = Held > 0.5f && Me->Combat && !Me->Combat->IsDrawing(); // by a dodge or a heavy hit
+	if (!bFull && !bLowered && Held < 2.5f) return false;
+	HoldKey(Controller, State, EKeys::LeftMouseButton, false);
+	State.DrawStartedAt = -10.f;
+	return !bLowered;
 }
 
 void ReleasePendingTaps(ACalyxController* Controller, FHuntPilotState& State)
@@ -1035,6 +1070,9 @@ void InitializeSeatAssignment(const UWorld* World, const ACalyxCharacter* Me, co
 		State.BaseSlotAngleDeg = Seat * (360.f / FMath::Max(State.TotalPlayers, 1));
 	}
 
+	// Two hunters arrive 18 degrees apart. They fan out, so backing away from a charge does not press them together.
+	if (State.TotalPlayers == 2) State.BaseSlotAngleDeg += Seat == 0 ? -14.f : 14.f;
+
 	// Up to 6 symmetrically distributed seats close in for the spear finish;
 	// for 1..6 players every seat participates in the spear finish.
 	const int32 MaxFinishers = 6;
@@ -1158,7 +1196,7 @@ void RunHuntPilot(ACalyxController* Controller, float Elapsed, float Dt)
 	const float Dist2D = FVector::Dist2D(MyPos, HoundPos);
 	const bool bHoundDead = Hound->IsDead() || Hound->Hp <= 0;
 	const bool bJawBroken = (Hound->MaxJawHp > 0 && Hound->JawHp <= 0);
-	const float TapArrowSpeed = FMath::Max(1000.f, CalyxWeapons::EvalDrawSpeedCmPerSec(CalyxWeapons::Draw().MinTapDraw));
+	const float ArrowSpeed = FMath::Max(1000.f, CalyxWeapons::EvalDrawSpeedCmPerSec(1.f));
 
 	// Track bow/spear effectiveness for graceful retry adjustments
 	if (State.LastJawHpSeen >= 0 && Hound->JawHp < State.LastJawHpSeen)
@@ -1185,6 +1223,12 @@ void RunHuntPilot(ACalyxController* Controller, float Elapsed, float Dt)
 		HoldKey(Controller, State, EKeys::LeftShift, false);
 		ResetClaimDetour(State, Seat, Elapsed);
 		EnterPhase(World, Me, State, EHuntPhase::ClaimDrop, Elapsed);
+	}
+
+	if (State.DrawStartedAt >= 0.f && State.Phase != EHuntPhase::BowJaw && State.Phase != EHuntPhase::BowFinish)
+	{
+		HoldKey(Controller, State, EKeys::LeftMouseButton, false);
+		State.DrawStartedAt = -10.f;
 	}
 
 	// Default held key intents for this frame
@@ -1240,8 +1284,9 @@ void RunHuntPilot(ACalyxController* Controller, float Elapsed, float Dt)
 			break;
 		}
 
-		// Transition once jaw breaks, hound drops below 50% HP, or bow window elapses
-		const bool bLowHp = Hound->MaxHp > 0 && Hound->Hp <= (Hound->MaxHp / 2);
+		// Transition once jaw breaks, hound drops below a quarter of its HP, or bow window elapses.
+		// Opening arrows at the torso take a third of it, so half would put the bow away one arrow short of the break.
+		const bool bLowHp = Hound->MaxHp > 0 && Hound->Hp <= (Hound->MaxHp / 4);
 		const bool bBowTimeout = (Elapsed - State.PhaseEnteredAt) > 18.f;
 		if (bJawBroken || bLowHp || bBowTimeout)
 		{
@@ -1308,8 +1353,8 @@ void RunHuntPilot(ACalyxController* Controller, float Elapsed, float Dt)
 		bWantSprint = (SlotErr > 360.f && Dist2D > 420.f && (!bNeedFirstHit || Dist2D > 1350.f));
 		bWantAim = !bWantSprint && Dist2D < 1850.f;
 
-		// Lead the target using the real tap-bow projectile speed
-		const float FlightSec = FMath::Clamp(Dist2D / TapArrowSpeed, 0.f, 0.35f);
+		// Lead the target using the speed of a fully drawn arrow
+		const float FlightSec = FMath::Clamp(Dist2D / ArrowSpeed, 0.f, 0.35f);
 		const float VerticalRetryOffset = (State.BowShotsWithoutJawDelta >= 3) ? ((State.BowShotsWithoutJawDelta % 2 == 0) ? 6.f : -6.f) : 0.f;
 		const bool bFirstShotFromRear = bNeedFirstHit && FrontDot < -0.15f;
 		AimTarget = (bFirstShotFromRear ? TorsoWorld : JawWorld) + HoundVel * FlightSec + FVector(0.f, 0.f, VerticalRetryOffset);
@@ -1320,9 +1365,8 @@ void RunHuntPilot(ACalyxController* Controller, float Elapsed, float Dt)
 		const bool bCombatReady = !Me->IsDodging()
 			&& (!Me->Combat || (!Me->Combat->IsSwapping() && Me->Combat->Action() == ECalAction::None && !Me->Combat->IsDrawing()));
 		const bool bAimSettled = Me->bAiming && (Elapsed - State.AimStartedAt >= 0.18f);
-		if (bWantAim && bAimSettled && bCombatReady && YawErr < 5.5f && PitchErr < 5.5f && (Elapsed - State.LastShotAt) >= 0.96f)
+		if (DrawBow(Controller, State, Me, bWantAim && bAimSettled && bCombatReady, YawErr < 5.5f && PitchErr < 5.5f, Elapsed))
 		{
-			TapKey(Controller, State, EKeys::LeftMouseButton);
 			State.LastShotAt = Elapsed;
 			++State.BowShotsWithoutJawDelta;
 			EmitAction(World, Me, State.Phase, TEXT("bow_shot"), bFirstShotFromRear ? TEXT("torso") : TEXT("jaw"));
@@ -1360,7 +1404,10 @@ void RunHuntPilot(ACalyxController* Controller, float Elapsed, float Dt)
 		// Keep closing while swapping so we don't stall
 		FVector ToHound = HoundPos - MyPos;
 		ToHound.Z = 0.f;
-		if (ToHound.Size() > 220.f) WishMoveDir = ToHound.GetSafeNormal2D();
+		if (ToHound.Size() > 220.f)
+		{
+			WishMoveDir = State.FinisherCount == 2 ? (MeleeSlotAround(State, HoundPos, 165.f) - MyPos).GetSafeNormal2D() : ToHound.GetSafeNormal2D();
+		}
 		break;
 	}
 
@@ -1377,12 +1424,8 @@ void RunHuntPilot(ACalyxController* Controller, float Elapsed, float Dt)
 		}
 
 		// Symmetrically spaced melee slots around the hound (60 deg apart for 6 finishers)
-		const float MeleeAngleDeg = (State.FinisherCount > 1)
-			? (State.FinisherIndex * (360.f / State.FinisherCount) + 15.f)
-			: State.BaseSlotAngleDeg;
-		const float Rad = FMath::DegreesToRadians(MeleeAngleDeg);
 		const float DesiredMeleeRadius = (State.SpearSwingsWithoutHpDelta >= 3) ? 135.f : 165.f;
-		const FVector MeleeSlot = HoundPos + FVector(FMath::Cos(Rad), FMath::Sin(Rad), 0.f) * DesiredMeleeRadius;
+		const FVector MeleeSlot = MeleeSlotAround(State, HoundPos, DesiredMeleeRadius);
 
 		FVector ToSlot = MeleeSlot - MyPos;
 		ToSlot.Z = 0.f;
@@ -1457,7 +1500,7 @@ void RunHuntPilot(ACalyxController* Controller, float Elapsed, float Dt)
 		bWantSprint = SlotErr > 380.f && (!bNeedFirstHit || Dist2D > 1350.f);
 		bWantAim = !bWantSprint && Dist2D < 1900.f;
 
-		const float FlightSec = FMath::Clamp(Dist2D / TapArrowSpeed, 0.f, 0.35f);
+		const float FlightSec = FMath::Clamp(Dist2D / ArrowSpeed, 0.f, 0.35f);
 		AimTarget = (bJawBroken ? TorsoWorld : JawWorld) + HoundVel * FlightSec;
 
 		float YawErr = 999.f, PitchErr = 999.f;
@@ -1466,9 +1509,8 @@ void RunHuntPilot(ACalyxController* Controller, float Elapsed, float Dt)
 		const bool bCombatReady = !Me->IsDodging()
 			&& (!Me->Combat || (!Me->Combat->IsSwapping() && Me->Combat->Action() == ECalAction::None && !Me->Combat->IsDrawing()));
 		const bool bAimSettled = Me->bAiming && (Elapsed - State.AimStartedAt >= 0.18f);
-		if (Me->Weapon == ECalyxWeapon::Bow && bWantAim && bAimSettled && bCombatReady && YawErr < 6.5f && PitchErr < 6.5f && (Elapsed - State.LastShotAt) >= 0.96f)
+		if (DrawBow(Controller, State, Me, Me->Weapon == ECalyxWeapon::Bow && bWantAim && bAimSettled && bCombatReady, YawErr < 6.5f && PitchErr < 6.5f, Elapsed))
 		{
-			TapKey(Controller, State, EKeys::LeftMouseButton);
 			State.LastShotAt = Elapsed;
 			EmitAction(World, Me, State.Phase, TEXT("bow_shot"), bJawBroken ? TEXT("torso") : TEXT("jaw"));
 		}
