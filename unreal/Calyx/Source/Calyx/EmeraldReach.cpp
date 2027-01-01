@@ -1107,8 +1107,8 @@ void ACalyxClearing::BeginPlay()
 			if (!bShadow) H->SetAffectDistanceFieldLighting(false); // meadow, water and far ridges stay out of Lumen's scene
 			if (L.Cull > 0) H->SetCullDistances((int32)(L.Cull * 0.7f), (int32)L.Cull);
 			if (L.WindWithin > 0) H->SetWorldPositionOffsetDisableDistance(L.WindWithin);
-			// Cache the hillside shade even as the pine tips sway. Oaks still cast moving shadows.
-			if (K == Reach::PineA || K == Reach::PineB || K == Reach::Bush)
+			// Keep the cached shade while the leaves sway. Redrawing it for the oaks' wind took half of every frame on the western road.
+			if (K == Reach::OakA || K == Reach::OakB || K == Reach::PineA || K == Reach::PineB || K == Reach::Bush)
 				H->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Rigid;
 			H->RegisterComponent();
 			H->AddInstances(Group, false);

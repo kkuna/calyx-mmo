@@ -1,0 +1,71 @@
+# Frame rate
+
+Target: the player's own screen, 2560x1440 at 165 Hz on an RX 7900 XTX and a 5800X3D. All numbers below were measured there on 1 January 2027, in a Shipping build, with the HUD and the whole valley loaded.
+
+## Result
+
+Median milliseconds, with the 99th percentile after the slash. Still views, 8 seconds each.
+
+| View | Setting | Frame | GPU | Frames per second |
+| --- | --- | --- | --- | --- |
+| Town | Epic before | 10.9 / 11.7 | 9.8 / 10.6 | 92 |
+| | Epic now | 9.1 / 10.0 | 8.1 / 9.0 | 110 |
+| | New default | 5.5 / 6.7 | 4.6 / 5.3 | 181 |
+| Hunting ground | Epic before | 12.2 / 13.1 | 11.1 / 12.1 | 82 |
+| | Epic now | 9.8 / 10.6 | 8.8 / 9.6 | 102 |
+| | New default | 6.0 / 7.0 | 5.0 / 5.8 | 168 |
+| Western road | Epic before | 20.8 / 22.1 | 19.8 / 20.9 | 48 |
+| | Epic now | 9.2 / 10.4 | 8.2 / 9.1 | 108 |
+| | New default | 5.5 / 6.6 | 4.5 / 5.3 | 183 |
+
+Turning and walking gives the same picture: 22.0 ms before, 9.7 on Epic now and 5.4 on the new default along the western road. The profiler lifts the frame limit, so the game itself stops at the limit described below.
+
+The GPU is the limit everywhere. The game thread takes about 1.5 ms and the render thread under 3.
+
+## What was decided
+
+| Change | Where | GPU time saved on Epic |
+| --- | --- | --- |
+| Oak shadows keep their cache while the leaves sway | `EmeraldReach.cpp` | 0.6 to 1.0 ms, and 10.2 on the western road |
+| Sun shadow detail bias -0.5 instead of -1.5 | `DefaultScalability.ini`, Epic | 0.5 ms, and 10.2 on the western road while the camera moves |
+| Coarser fog grid | Epic | 0.4 to 0.6 ms |
+| TSR history at 100 percent instead of 200 | Epic | 0.4 to 0.6 ms |
+| High gets Epic's close-range occlusion and foliage reflections back | High | costs 0.3 ms |
+| New players start on High at 67 percent, with a frame limit | `CalyxScreen.cpp` | a further 3.5 to 3.8 ms |
+
+- **The two shadow changes need each other.** With only the cache, the western road drops back to 20 ms as soon as the player walks. With only the bias, the swaying oaks still cost 2 to 3 ms.
+- **What it costs to look at:** the dappled shade under the oaks holds still while the leaves above it move. Epic otherwise looks the same as before. High is slightly softer in the grass and pines, and the shaded tussocks beside the western road are a little paler at the base.
+- **High needed a repair.** The engine's own High turns shaded grass and pine flat grey in this lighting. Medium and Low were not looked at.
+- **Tried and left alone:** coarser Lumen probes on Epic (0.3 to 0.7 ms, a visible risk for little), and distance field shadows, contact shadows, backface tracing and translucency volumes (nothing).
+
+## The starting settings
+
+`CalyxScreen.cpp` tunes saved settings once and then writes `Tuning=1` under `[Calyx.Graphics]` in `GameUserSettings.ini`.
+
+- Quality changes only if it is still plain Epic at full resolution, or a fresh install. It becomes High at 67 percent.
+- A frame limit is set only if there is none and VSync is off. It sits three under the refresh rate the desktop is running at, which keeps a FreeSync or G-Sync screen inside its range: 162 on the player's 165 Hz monitor.
+- Resolution, window mode and anything the player picks later are left alone.
+- Raise `TuningVersion` to tune everyone again. Do that only for a change players would thank us for.
+
+## Measuring
+
+```
+python scripts/check_perf.py --build --cook                    # private copy in cache/perfstage, then the three views
+python scripts/check_perf.py --quiet --views "west:move"       # turn and walk, once other programs are calm
+python scripts/check_perf.py --sets "base@;fog@r.VolumetricFog=0" --views "town;west"
+python scripts/check_perf.py --start player                    # what the first launch does to saved settings
+```
+
+- Comparisons run inside one session, and the first set is the reference. Two identical sets differ by 1 to 2 percent in median GPU time. Repeat anything closer than 10 percent.
+- `--read` prints the values a set really had. A misspelt console variable does nothing and looks like "no effect".
+- To redo the old Epic, use the set in `OLD_EPIC` below.
+- **Spikes come from other programs first.** With Blender, a compiler or the virus scanner busy, the same view shows hitches of 25 to 40 ms. The script warns when that happened. Ignore p99 and hitches from such a run.
+- The profiler is compiled into Shipping only for the private copy. `CALYX_PERF_IN_SHIPPING` stays 0 in the source.
+
+```
+OLD_EPIC: r.Shadow.Virtual.ResolutionLodBiasDirectional=-1.5,r.Shadow.Virtual.ResolutionLodBiasDirectionalMoving=-1.5,r.VolumetricFog.GridPixelSize=8,r.VolumetricFog.GridSizeZ=128,r.TSR.History.ScreenPercentage=200,calyx.ShadowLive=Oak
+```
+
+## Not measured
+
+First launch after an update, when shaders compile. Sessions longer than a few minutes. Fights, and more than one player. Any other graphics card.

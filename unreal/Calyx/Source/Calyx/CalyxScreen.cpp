@@ -11,11 +11,19 @@
 #include "GenericPlatform/GenericWindow.h"
 #include "Misc/App.h"
 #include "Misc/CommandLine.h"
+#include "Misc/ConfigCacheIni.h"
+#include "Misc/CoreDelegates.h"
 #include "Misc/Parse.h"
 #include "RHI.h"
 #include "Scalability.h"
 #include "UnrealClient.h"
 #include "UnrealEngine.h"
+
+#if PLATFORM_WINDOWS
+#include "Windows/AllowWindowsPlatformTypes.h"
+#include <windows.h>
+#include "Windows/HideWindowsPlatformTypes.h"
+#endif
 
 namespace
 {
@@ -23,6 +31,8 @@ constexpr int32 MinMode = 0; // Windowed
 constexpr int32 MaxMode = 2; // Exclusive
 constexpr int32 MinQuality = 0; // Low
 constexpr int32 MaxQuality = 3; // Epic
+constexpr int32 StartQuality = 2; // High
+constexpr int32 TuningVersion = 1;
 constexpr int32 MinResWidth = 800;
 constexpr int32 MinResHeight = 600;
 constexpr int32 MinChoiceWidth = 1280;
@@ -187,6 +197,89 @@ int32 InferQualityLevel(const UGameUserSettings& Settings)
 		+ Settings.GetPostProcessingQuality();
 	return FMath::Clamp((Sum + 2) / 4, MinQuality, MaxQuality);
 }
+
+/** Each preset also picks how much of the screen is drawn before temporal upscaling fills in the rest. */
+void SetPreset(Scalability::FQualityLevels& Levels, int32 Quality)
+{
+	static constexpr float DrawnPercent[] = { 50.f, 58.f, 67.f, 100.f };
+	Quality = FMath::Clamp(Quality, MinQuality, MaxQuality);
+	Levels.SetFromSingleQualityLevel(Quality);
+	Levels.ResolutionQuality = DrawnPercent[Quality];
+}
+
+/** What the engine gives a new player: every group on Epic, all of the screen drawn. A new installation stores that as 0. */
+bool IsUntouched(const Scalability::FQualityLevels& Levels)
+{
+	Scalability::FQualityLevels Epic;
+	Epic.SetFromSingleQualityLevel(MaxQuality);
+	Epic.ResolutionQuality = Levels.ResolutionQuality;
+	return Levels == Epic && (Levels.ResolutionQuality <= 0.f || Levels.ResolutionQuality >= 99.5f);
+}
+
+/** The starting settings for an installation that still has the engine's. Anything a player picked stays. */
+void Tune(Scalability::FQualityLevels& Levels, float& FrameLimit, bool bVSync, float DisplayRate)
+{
+	if (IsUntouched(Levels)) SetPreset(Levels, StartQuality);
+	if (FrameLimit <= 0.f && !bVSync) FrameLimit = DisplayRate; // VSync already holds the rate, and a second limit beside it judders
+}
+
+/** The refresh rate the desktop is running at now, or 0 when the platform cannot say. */
+uint32 DesktopRefreshRate()
+{
+#if PLATFORM_WINDOWS
+	DEVMODEW Mode = {};
+	Mode.dmSize = sizeof(Mode);
+	if (EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &Mode) && Mode.dmDisplayFrequency > 1) return Mode.dmDisplayFrequency;
+#endif
+	return 0;
+}
+
+/**
+ * Frames beyond the display's refresh are never seen. They only keep the graphics card at full load.
+ * Three under the rate keeps a variable-refresh display inside its range, where it shows each frame whole.
+ */
+float DisplayFrameLimit(const FIntPoint& DesktopRes)
+{
+	uint32 Rate = DesktopRefreshRate();
+	FScreenResolutionArray Supported;
+	if (Rate == 0 && GDynamicRHI && RHIGetAvailableResolutions(Supported, /*bIgnoreRefreshRate=*/false))
+	{
+		for (const FScreenResolutionRHI& Entry : Supported)
+		{
+			if (int32(Entry.Width) == DesktopRes.X && int32(Entry.Height) == DesktopRes.Y)
+			{
+				Rate = FMath::Max(Rate, Entry.RefreshRate);
+			}
+		}
+	}
+	return Rate >= 50 ? float(Rate - 3) : 0.f;
+}
+
+/** Runs once per installation. The engine starts every player on Epic at full resolution without a frame limit. */
+void TuneOnce()
+{
+	const TCHAR* Section = TEXT("Calyx.Graphics");
+	int32 Done = 0;
+	UGameUserSettings* Settings = GEngine ? GEngine->GetGameUserSettings() : nullptr;
+	if (!Settings || !GConfig || FCalScreen::Simulated()) return;
+	GConfig->GetInt(Section, TEXT("Tuning"), Done, GGameUserSettingsIni);
+	if (Done >= TuningVersion) return;
+
+	float FrameLimit = Settings->GetFrameRateLimit();
+	Tune(Settings->ScalabilityQuality, FrameLimit, Settings->IsVSyncEnabled(), DisplayFrameLimit(QueryDesktopResolution(Settings)));
+	Settings->SetFrameRateLimit(FrameLimit);
+	{
+		FGlobalComponentRecreateRenderStateContext RecreateContext;
+		Settings->ApplyNonResolutionSettings(); // never the window or its resolution
+	}
+	GConfig->SetInt(Section, TEXT("Tuning"), TuningVersion, GGameUserSettingsIni);
+	Settings->SaveSettings();
+}
+
+const struct FTuneAtStart
+{
+	FTuneAtStart() { FCoreDelegates::OnFEngineLoopInitComplete.AddStatic(&TuneOnce); }
+} TuneAtStart;
 
 EWindowMode::Type QueryLiveWindowMode(const UGameUserSettings& Settings)
 {
@@ -426,11 +519,13 @@ bool FCalScreen::TryApply(FString& Error) const
 		TargetRes = DesktopRes;
 	}
 
-	// Set video mode/resolution before overall scalability so UpdateResolutionQuality() does not
-	// overwrite the preset's scalability resolution scale.
+	// Changing the window makes the engine clamp the drawn resolution, so put the quality back afterwards.
+	// Only a different preset replaces it: F11 must not undo settings a player tuned by hand.
+	Scalability::FQualityLevels Levels = Settings->ScalabilityQuality;
+	if (Quality != InferQualityLevel(*Settings)) SetPreset(Levels, Quality);
 	Settings->SetFullscreenMode(TargetWindowMode);
 	Settings->SetScreenResolution(TargetRes);
-	Settings->SetOverallScalabilityLevel(Quality);
+	Settings->ScalabilityQuality = Levels;
 	State.PendingQuality = Quality;
 
 	// Apply temporarily without SaveSettings(); Confirm() persists and Revert() restores.
@@ -545,6 +640,16 @@ EWindowMode::Type ModeToWindowModeForTest(int32 Mode)
 int32 WindowModeToModeForTest(EWindowMode::Type WindowMode)
 {
 	return WindowModeToMode(WindowMode);
+}
+
+void TuneForTest(Scalability::FQualityLevels& Levels, float& FrameLimit, bool bVSync, float DisplayRate)
+{
+	Tune(Levels, FrameLimit, bVSync, DisplayRate);
+}
+
+void SetPresetForTest(Scalability::FQualityLevels& Levels, int32 Quality)
+{
+	SetPreset(Levels, Quality);
 }
 } // namespace CalyxScreenInternal
 #endif

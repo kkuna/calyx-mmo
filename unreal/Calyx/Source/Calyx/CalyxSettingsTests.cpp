@@ -10,6 +10,7 @@
 #include "Misc/Guid.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
+#include "Scalability.h"
 
 #include <limits>
 
@@ -42,6 +43,8 @@ namespace CalyxScreenInternal
 		bool bHasLiveViewport);
 	EWindowMode::Type ModeToWindowModeForTest(int32 Mode);
 	int32 WindowModeToModeForTest(EWindowMode::Type WindowMode);
+	void TuneForTest(Scalability::FQualityLevels& Levels, float& FrameLimit, bool bVSync, float DisplayRate);
+	void SetPresetForTest(Scalability::FQualityLevels& Levels, int32 Quality);
 }
 
 namespace
@@ -577,6 +580,64 @@ bool FCalyxSettingsScreenSimulationTest::RunTest(const FString& Parameters)
 
 	// Restore clean default state before exiting test.
 	CalyxScreenInternal::ResetSimulationForTest(Baseline);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCalyxSettingsStartingGraphicsTest,
+	"Calyx.Settings.StartingGraphics",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxSettingsStartingGraphicsTest::RunTest(const FString& Parameters)
+{
+	using Scalability::FQualityLevels;
+	auto Levels = [](int32 Quality, float Drawn) { FQualityLevels Out; Out.SetFromSingleQualityLevel(Quality); Out.ResolutionQuality = Drawn; return Out; };
+	FQualityLevels Start;
+	CalyxScreenInternal::SetPresetForTest(Start, 2);
+
+	// The presets cover every group, draw less the lower they go, and survive a level that does not exist.
+	float Before = 0.f;
+	for (int32 Quality = 0; Quality < 4; ++Quality)
+	{
+		FQualityLevels Preset;
+		CalyxScreenInternal::SetPresetForTest(Preset, Quality);
+		TestTrue(TEXT("Every group takes the preset"), Preset == Levels(Quality, Preset.ResolutionQuality));
+		TestTrue(TEXT("A higher preset draws more"), Preset.ResolutionQuality > Before);
+		Before = Preset.ResolutionQuality;
+	}
+	TestEqual(TEXT("Epic draws everything"), Before, 100.f);
+	FQualityLevels Odd;
+	CalyxScreenInternal::SetPresetForTest(Odd, 9);
+	TestTrue(TEXT("Too high means Epic"), Odd == Levels(3, 100.f));
+
+	// The engine's own start moves, whether saved as 100 or still unset on a new installation.
+	for (const float Drawn : { 100.f, 0.f })
+	{
+		FQualityLevels Now = Levels(3, Drawn);
+		float Limit = 0.f;
+		CalyxScreenInternal::TuneForTest(Now, Limit, false, 165.f);
+		TestTrue(TEXT("The engine's start becomes ours"), Now == Start);
+		TestEqual(TEXT("Frames stop at the display's rate"), Limit, 165.f);
+	}
+
+	// Anything a player picked stays: a preset, a drawn resolution, or a single group.
+	FQualityLevels OneGroup = Levels(3, 100.f);
+	OneGroup.SetPostProcessQuality(2);
+	for (const FQualityLevels& Picked : { Levels(0, 50.f), Levels(1, 100.f), Levels(2, 100.f), Levels(3, 80.f), OneGroup })
+	{
+		FQualityLevels Now = Picked;
+		float Limit = 90.f;
+		CalyxScreenInternal::TuneForTest(Now, Limit, false, 165.f);
+		TestTrue(TEXT("A player's quality stays"), Now == Picked);
+		TestEqual(TEXT("A player's frame limit stays"), Limit, 90.f);
+	}
+
+	FQualityLevels Now = Levels(3, 100.f);
+	float Limit = 0.f;
+	CalyxScreenInternal::TuneForTest(Now, Limit, true, 165.f);
+	TestEqual(TEXT("VSync needs no second limit"), Limit, 0.f);
+	CalyxScreenInternal::TuneForTest(Now, Limit, false, 0.f);
+	TestEqual(TEXT("An unknown display sets no limit"), Limit, 0.f);
 	return true;
 }
 

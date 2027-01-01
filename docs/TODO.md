@@ -143,26 +143,32 @@ The game lagged at 2560×1440 on Epic. Measured cause: the graphics card is the 
 
 - [x] Profiler that runs on a private copy of the game
 - [x] First measurements and [research into what costs GPU time](research/performance.md)
-- [ ] **(now)** First-run default: High quality, 67% upscaling, frame rate capped at the display's refresh rate. Compiles; being tested
-- [ ] **(now)** Profiler records the slowest frames, over a longer window
-- [ ] **(now)** Test fog detail, shadow resolution, upscaler history and cached oak shadows at 1440p
-- [ ] **(now)** Keep what measures well as the game's own quality presets
-- [ ] **(now)** Compare screenshots so High still looks right
-- [ ] **(now)** Measure the western road, where the shadow overflow warning still fires
+- [x] First-run default: High quality, 67% upscaling, frame rate capped three under the display's refresh rate. A player's own choices are kept
+- [x] Oak shadows cached, and Epic's shadow detail, fog grid and upscaler history trimmed ([DefaultScalability.ini](../unreal/Calyx/Config/DefaultScalability.ini))
+- [x] Measured at 2560×1440 ([results and method](../unreal/design/performance.md)): the western road went from 48 fps to 108 on Epic and 183 on the new default; the town from 92 to 110 and 181. No hitches over 25 ms
+- [x] Screenshots compared: new Epic looks the same; High is slightly softer in grass and pines
+- [ ] Frame-limit choice in the settings screen
+- [ ] Check how Medium and Low look and run (they now draw 58% and 50% of the screen)
+- [ ] Check shimmer and ghosting while moving on High, not only stills
+- [ ] Measure during a fight, with several players and over a long session
+- [ ] Find the cause of the occasional spikes. So far they only showed up while other programs were busy
 - [ ] Shader warm-up: a loading wait so first-time hitches don't happen during play
 
 ### Gear art and asset packs
 
 - [x] Tripo test: Arc-Spear in common, rare and epic looks. About 230 credits. Quality reads well on the back, weakly in hand from behind. Not wired into loot
 - [ ] Decide whether to roll spear looks out: wire quality to the look, and move the quality cues to the upper shaft, collar and butt, where the camera sees them
-- [ ] **(now)** Tripo test: one helm and pauldrons from a single design
+- [x] Tripo test: helm and pauldrons from a single design ([notes](../art/armor-looks.md)). About 115 credits. Fits the Seeker's look and reads at play distance. The helm doesn't clip. Not wired into gear
+- [ ] Shoulder rules before pauldrons ship: they hide the cape, and come off under the mantle. The cape cuts through the left pauldron, worst with the bow drawn
+- [ ] Next plate shoulders: split each between collarbone and upper arm, so the shoulder isn't bared on a backswing
+- [ ] Decide whether to roll Tripo looks out: hard pieces (weapons, helms, plate) from Tripo, soft pieces (cloth, leather, capes) on the existing wardrobe route
 - [ ] Gear models per quality for the full set, if the tests hold up
 - [ ] Looks: dyes, appearance over gear, trophies
 - [ ] Look on Fab for Nanite pines and oaks (trees are most of the remaining shadow cost), a timber village kit, sandstone cliffs for Redrock, and snow and ice rocks for Frostveil
 
 ### Housekeeping
 
-- [ ] Commit this round locally
+- [x] Commit this round locally
 - [ ] New playable build, verified
 
 ## Reference
