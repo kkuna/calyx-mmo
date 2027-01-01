@@ -100,3 +100,148 @@ test('a Seeker can start and stop on every flight of stairs, even between treads
     player.dispose()
   }
 })
+
+test('stair colliders track visible tread tops, exposed toe support and flying clearance', () => {
+  const player = new Movement(arena, spawn)
+  const surfaceAt = (x: number, z: number) => 15 - player.cast(x, 15, z, 0, -1, 0, 25, 0)
+  try {
+    // Relay steps: all 13 visible stone blocks should be matched at their centers and side offsets.
+    const relaySteps = arena.layout.stones.slice(-13)
+    assert.equal(relaySteps.length, 13)
+    const low = relaySteps[0], high = relaySteps[relaySteps.length - 1]
+    const len = Math.hypot(high.x - low.x, high.z - low.z)
+    const dx = (high.x - low.x) / len, dz = (high.z - low.z) / len
+
+    for (let i = 0; i < relaySteps.length; i++) {
+      const step = relaySteps[i]
+      const visTop = step.y + step.hy
+      for (const side of [-0.9, 0, 0.9]) {
+        const sx = step.x - side * dz, sz = step.z + side * dx
+        const surface = surfaceAt(sx, sz)
+        assert.ok(
+          Math.abs(surface - visTop) < 0.01,
+          `Relay step ${i} side ${side}: surface ${surface.toFixed(3)} != visual top ${visTop.toFixed(3)}`,
+        )
+        if (side === 0 || (i >= 2 && i <= 11)) {
+          assert.ok(
+            surface - groundHeight(sx, sz) > 0.09,
+            `Relay step ${i} side ${side}: surface too close to terrain (${(surface - groundHeight(sx, sz)).toFixed(3)}m)`,
+          )
+        }
+      }
+    }
+
+    // Exposed east toe on Relay step 0 stays supported above the creek bank down to soil.
+    for (const u of [-low.hx, -low.hx - 0.35]) {
+      const tx = low.x + u * dx - 0.9 * dz, tz = low.z + u * dz + 0.9 * dx
+      const surface = surfaceAt(tx, tz)
+      assert.ok(surface > groundHeight(tx, tz) + 0.15, `Missing exposed toe support at u=${u.toFixed(2)}`)
+    }
+
+    // Relay top step meets the terrace landing cleanly.
+    const topBackX = high.x + high.hx * dx, topBackZ = high.z + high.hx * dz
+    assert.ok(Math.abs(surfaceAt(topBackX, topBackZ) - (high.y + high.hy)) < 0.01)
+
+    // Aqueduct flying stair tracks every tread top, meets the deck landing and keeps ground clearance underneath.
+    const aqSteps = arena.layout.stones.filter(
+      s => s.style === 'masonry' && Math.abs(s.hx - 0.22) < 1e-6 && Math.abs(s.hz - 0.7) < 1e-6,
+    )
+    assert.ok(aqSteps.length > 10)
+    for (let i = 0; i < aqSteps.length; i++) {
+      const step = aqSteps[i]
+      assert.ok(Math.abs(surfaceAt(step.x, step.z) - (step.y + step.hy)) < 0.01, `Aqueduct step ${i} mismatch`)
+    }
+    const aqTop = aqSteps[aqSteps.length - 1]
+    const aqGround = groundHeight(aqTop.x, aqTop.z)
+    const soffit = aqGround + 0.1 + player.cast(aqTop.x, aqGround + 0.1, aqTop.z, 0, 1, 0, 10, 0)
+    assert.ok(soffit - aqGround > 4.0, `Expected open clearance under aqueduct stair, got ${(soffit - aqGround).toFixed(2)}m`)
+
+    // Waystation stair matches exposed treads and meets the terrace floor.
+    const wsSteps = arena.layout.stones.filter(
+      s => s.style === 'block' && Math.abs(s.hx - 0.22) < 1e-6 && Math.abs(s.hz - 1.15) < 1e-6,
+    )
+    assert.equal(wsSteps.length, 4)
+    for (const step of wsSteps) {
+      const visTop = step.y + step.hy
+      if (visTop > groundHeight(step.x, step.z) + 0.01) {
+        assert.ok(Math.abs(surfaceAt(step.x, step.z) - visTop) < 0.01)
+      }
+    }
+    const wsFlight = arena.obstacles.filter(o => o.kind === 'stairs')[1]
+    const wsTopX = (wsFlight.points[12] + wsFlight.points[18]) / 2
+    const wsTopZ = (wsFlight.points[14] + wsFlight.points[20]) / 2
+    assert.ok(Math.abs(surfaceAt(wsTopX, wsTopZ) - arena.layout.waystation.y) < 0.01)
+  } finally {
+    player.dispose()
+  }
+})
+
+test('a Seeker climbs and descends every flight cleanly from soil across side offsets', () => {
+  const player = new Movement(arena, spawn)
+  const flights = arena.obstacles.filter(o => o.kind === 'stairs')
+  assert.equal(flights.length, 3)
+  try {
+    for (let flightIndex = 0; flightIndex < flights.length; flightIndex++) {
+      const { points } = flights[flightIndex]
+      const x0 = (points[0] + points[6]) / 2, z0 = (points[2] + points[8]) / 2
+      const dx = (points[12] + points[18]) / 2 - x0, dz = (points[14] + points[20]) / 2 - z0
+      const length = Math.hypot(dx, dz)
+      const ux = dx / length, uz = dz / length
+      const topY = (points[13] + points[19]) / 2
+      const sides = flightIndex === 0 ? [-0.3, 0, 0.3] : flightIndex === 1 ? [-0.75, 0, 0.75] : [-0.9, 0, 0.9]
+
+      for (const side of sides) {
+        for (const gait of ['walk', 'jog'] as const) {
+          const pace = gait === 'walk' ? WALK_SPEED / JOG_SPEED : 1
+          const ticks = Math.ceil(((length + 2.4) / (JOG_SPEED * pace * 0.45) + 1.5) * 60)
+
+          // Uninterrupted ascent from bare soil before the first riser onto the top landing.
+          const startX = x0 - 1.1 * ux - side * uz, startZ = z0 - 1.1 * uz + side * ux
+          const startY = 15 - player.cast(startX, 15, startZ, 0, -1, 0, 25, 0)
+          player.reset({ x: startX, y: startY + 0.15, z: startZ })
+          for (let tick = 0; tick < 35; tick++) player.step(idle)
+          const uphill: MoveInput = { ...idle, x: ux * pace, z: uz * pace }
+          let reachedTop = false
+          for (let tick = 0; tick < ticks; tick++) {
+            player.step(uphill)
+            const u = (player.state.x - x0) * ux + (player.state.z - z0) * uz
+            if (flightIndex === 2 && u > 1.2 && u < length - 1.2) {
+              assert.ok(
+                player.state.y - groundHeight(player.state.x, player.state.z) > 0.09,
+                `Relay climb sank into step at u=${u.toFixed(2)}, side=${side}, gait=${gait}`,
+              )
+            }
+            if (u >= length + 0.5) {
+              reachedTop = true
+              break
+            }
+          }
+          assert.ok(reachedTop, `Blocked climbing flight ${flightIndex} at side=${side}, gait=${gait}`)
+          assert.ok(player.state.y >= topY - 0.1, `Missed landing elevation on flight ${flightIndex}`)
+
+          // Smooth descent from the top landing back onto bare soil.
+          const topX = x0 + (length + 0.7) * ux - side * uz, topZ = z0 + (length + 0.7) * uz + side * ux
+          const topSurf = 15 - player.cast(topX, 15, topZ, 0, -1, 0, 25, 0)
+          player.reset({ x: topX, y: topSurf + 0.15, z: topZ })
+          for (let tick = 0; tick < 35; tick++) player.step(idle)
+          const downhill: MoveInput = { ...idle, x: -ux * pace, z: -uz * pace }
+          let reachedSoil = false
+          for (let tick = 0; tick < ticks; tick++) {
+            player.step(downhill)
+            const u = (player.state.x - x0) * ux + (player.state.z - z0) * uz
+            if (u > 0.4 && u < length - 0.4) {
+              assert.ok(player.state.grounded, `Lost footing descending flight ${flightIndex} at u=${u.toFixed(2)}, side=${side}`)
+            }
+            if (u <= -0.7) {
+              reachedSoil = true
+              break
+            }
+          }
+          assert.ok(reachedSoil, `Blocked descending flight ${flightIndex} at side=${side}, gait=${gait}`)
+        }
+      }
+    }
+  } finally {
+    player.dispose()
+  }
+})

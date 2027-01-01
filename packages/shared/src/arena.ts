@@ -296,11 +296,18 @@ function joinTreads(count: number, landingY?: number): void {
   const low = steps[0], high = steps[count - 1]
   const length = Math.hypot(high.x - low.x, high.z - low.z)
   const dx = (high.x - low.x) / length, dz = (high.z - low.z) / length
-  const rise = (high.y + high.hy - low.y - low.hy) / (count - 1)
+  let firstSlope = 0
+  let halfWidth = low.hz
+  for (let i = 1; i < count; i++) {
+    const step = steps[i]
+    const span = Math.hypot(step.x - low.x, step.z - low.z)
+    if (span > 0) firstSlope = Math.max(firstSlope, (step.y + step.hy - low.y - low.hy) / span)
+    halfWidth = Math.max(halfWidth, step.hz)
+  }
   const points: number[] = []
   for (const step of [low, high]) {
     const offset = step === low ? -step.hx : step.hx
-    const top = step === low ? low.y + low.hy - rise * 0.5 : landingY ?? high.y + high.hy
+    const top = step === low ? low.y + low.hy - firstSlope * low.hx : landingY ?? high.y + high.hy
     // Each end keeps its own underside, so a flying stair stays open beneath.
     const bottom = step.y - step.hy
     for (const side of [-step.hz, step.hz]) {
@@ -322,9 +329,17 @@ function joinTreads(count: number, landingY?: number): void {
       approach = Math.max(approach, run)
     }
   }
+  // Follow the upper profile across every tread center so terrain-bedded flights
+  // track their visible stone tops instead of dipping below the middle steps.
+  for (const step of steps) {
+    const top = step.y + step.hy
+    for (const side of [-step.hz, step.hz]) {
+      points.push(step.x - side * dz, top, step.z + side * dx)
+    }
+  }
   obstacles.splice(-count, count, {
     kind: 'stairs', x: (low.x + high.x) / 2, z: (low.z + high.z) / 2,
-    radius: Math.hypot(length / 2 + low.hx + approach, low.hz), points: new Float32Array(points),
+    radius: Math.hypot(length / 2 + low.hx + approach, halfWidth), points: new Float32Array(points),
   })
 }
 
