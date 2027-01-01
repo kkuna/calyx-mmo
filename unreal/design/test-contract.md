@@ -55,7 +55,7 @@ Every client runs the same deterministic state machine parameterized by its repl
 
 ## 3. Running the test on this PC
 
-Run the launcher from `game/unreal`. It uses the private engine runtime and UDP port 17857 on 127.0.0.1. A scripted test yields if the player opens the interactive launcher. Opening a second copy of the same single-player session is unnecessary.
+Run the launcher from `game/unreal`. It uses the private engine runtime and a UDP port on 127.0.0.1, 17857 in the first slot and 17877 in the second. See [parallel runs](parallel-runs.md). A scripted test yields if the player opens the interactive launcher. Opening a second copy of the same single-player session is unnecessary.
 
 | Scenario | Command |
 | --- | --- |

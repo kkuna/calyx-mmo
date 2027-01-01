@@ -101,21 +101,40 @@ The `Play` files pass `-CalyxDebug` to the server. It lets only players on that 
 
 Setup verifies the 128 template dependencies against a manifest before copying missing files from the local Epic installation. It preserves locally modified templates. It builds the editor target, stages a private runtime under `cache/` with TCP trace control disabled, then loads the map and key packages. It records the active Python path locally. No game service credentials are required.
 
-For a source change, close the local game and run `.\unreal\scripts\build.ps1`. Repeat setup after an engine or compiler change. Work with a single build or editor process owner at a time. The first launch can take longer while shaders compile.
+For a source change, close the local game and run `.\unreal\scripts\build.ps1`. It waits for running checks to end. Repeat setup after an engine or compiler change. The first launch can take longer while shaders compile.
 
 ## Build a standalone game
 
-On a prepared development PC, close Calyx and run `.\unreal\scripts\package.ps1` in PowerShell from the game repository. It builds Win64 Shipping, cooks the content, stages the game and checks the staged files and opening frame. The script accepts `-Phase Build`, `Cook`, `Stage` or `Verify` to repeat one step. Verify launches offscreen with audio muted. The player launcher uses normal sound.
+On a prepared development PC, close Calyx and run `.\unreal\scripts\package.ps1` in PowerShell from the game repository. It waits for running checks and then keeps others off until it is done. While the packaged game is open it stops rather than replace it. It builds Win64 Shipping, cooks the content, stages the game and checks the staged files and opening frame. The script accepts `-Phase Build`, `Cook`, `Stage` or `Verify` to repeat one step. Verify launches offscreen with audio muted. The player launcher uses normal sound.
 
 Keep the full `unreal/cache/staged/Windows` directory together. [Play Standalone](../Play-Standalone.cmd) runs the top-level `Calyx.exe` with local profiles. A fresh installation defaults to 1600 × 900 and the launcher leaves the saved display settings in effect. The loose files stay local. [Play Together](../Play-Together.cmd) runs two 960 × 540 windows with reduced graphics and a separate local development server. It uses the packaged clients when available, otherwise the development runtime. Close both windows to end the shared session.
 
 ## Local checks
 
-Run these from `game/unreal` in the Python environment used during setup. The launcher records that interpreter locally in `cache/python-path.txt`. Use one command at a time. Results and logs stay under the ignored `results/` and `cache/` folders. Each client uses a local Unreal world.
+Run these from `game/unreal` in the Python environment used during setup. The launcher records that interpreter locally in `cache/python-path.txt`. Results and logs stay under the ignored `results/` and `cache/` folders. Each client uses a local Unreal world.
+
+### Several checks at once
+
+Start checks whenever you like. Two may run side by side, and the scripts sort out the rest:
+
+- **A slot each.** A check gets one of two slots, with its own server port and its own folder under `cache/slots` for the settings, logs and screenshots Unreal writes.
+- **Alone.** Builds, cooks, packaging, imports and navigation bakes have the PC to themselves. So do runs that measure: `check_perf.py`, `check_fights.py`, `check_stride.py`, `check_population.py --cost`, `staged_pair.py`, `hunt.py movement` and `hunt.py test` with `--population` or more than four players. Set `$env:CALYX_QUIET = "1"` to run any other check alone.
+- **Waiting.** Whoever finds no room prints what it waits for and starts by itself, after 90 minutes at most. Change that with `$env:CALYX_TURN_WAIT`, in minutes. A job that must run alone goes before checks that come later.
+- **Memory.** A second check starts only when there is RAM for it. With a large game and a browser open that means small checks: one that draws beside one or two processes that do not. A server with two clients fills the PC by itself. If another program takes the memory later, the younger check stops and starts again by itself, alone.
+- **You come first.** Opening the game with one of the `Play` files stops scripted checks and holds new ones off. If a build or an import is running, the window says so and the game opens when it is done.
+
+To allow one or three at a time, put `{"slots": 3}` in `cache/run-slots.json`, or set `$env:CALYX_SLOTS` for one PowerShell window. Three is the limit.
+
+**If something waits forever,** run `python.exe scripts/run_slots.py`. It names every run that has a turn and its process, and anything from Unreal that runs outside the slots. Close that one, or end its Python process, which takes its Unreal along. There is nothing to clean up by hand: a turn ends with its process. If it says a build was stopped part way, run `build.ps1` again. [How runs share the PC](design/parallel-runs.md) has the details.
+
+### The commands
+
 
 | Command | What it checks |
 | --- | --- |
 | `python.exe scripts/check_links.py` | Every relative link and image in the repository's Markdown files leads somewhere, headings included. Takes a few seconds and needs no engine. |
+| `python.exe scripts/run_slots.py` | Who uses Unreal right now, who waits, and how much memory is free |
+| `python.exe -m unittest discover -s scripts -p "test_*.py"` | Tests of the scripts themselves, including the rules for sharing the PC. Starts no Unreal. About a minute. |
 | `python.exe scripts/check_perf.py` | Frame times from a fixed view on a private copy of the staged game, with sound off. See [how performance is measured](design/performance.md#measuring). |
 | `python.exe scripts/weapon_data.py --check` | Native combat numbers match [Weapons.json](Calyx/Config/Weapons.json) |
 | `python.exe scripts/weapon_report.py` | Print the damage a second of every weapon, with and without skills, from the same numbers. See [combat pacing](design/pacing.md#damage-a-second). |
@@ -187,5 +206,5 @@ Each run writes a summary, per-process telemetry, logs and memory samples under 
 
 - [Project](Calyx/Calyx.uproject) and [runtime](Calyx/Source/Calyx/) contain the active game. C++ uses centimetres, with Z up and +X toward the relay from spawn.
 - [Original artwork](assets/) contains prepared meshes, textures, effects and [sound credits](assets/sound/CREDITS.md). [Import tools](scripts/) accompany the Unreal packages. Reimport only the affected asset group. The checked-in game packages are sufficient for normal setup.
-- [Design notes](design/) say how each piece of the game is built and how to rebuild it. What grows in the Emerald Reach, and how to change a rule, is in [planting](design/planting.md). Plans and rules live in the [numbered documents](../docs/README.md). Most art rebuilds use Blender. A few export shapes from the paused [browser build](../apps/README.md) with Node, or need a raw export kept on one PC.
+- [Design notes](design/) say how each piece of the game is built and how to rebuild it. What grows in the Emerald Reach, and how to change a rule, is in [planting](design/planting.md). How checks and builds share one PC is in [parallel runs](design/parallel-runs.md). Plans and rules live in the [numbered documents](../docs/README.md). Most art rebuilds use Blender. A few export shapes from the paused [browser build](../apps/README.md) with Node, or need a raw export kept on one PC.
 - [Server target](Calyx/Source/CalyxServer.Target.cs) is a definition for a matching Unreal source build. Standalone server compilation, cooking, staging and external deployment are separate tasks. The launcher uses the local editor in server mode for development.

@@ -58,7 +58,14 @@ Several people and their agents work in this repository. Assume someone will pul
 - **Always prefer the Gemini Batch API** for bulk asset generation when the model supports it. Use individual requests for short trials and models without batch support. See the [audio plan](docs/05-craft-visuals-and-game-feel.md) for model capabilities and the local sound libraries.
 
 ## Engineering Rules
-- Build the Unreal project with one integration owner. Run imports, launches and gameplay checks serially through the local scripts. Use a matching source build for a packaged dedicated server. Exclude engine binaries, caches, credentials and private source downloads from Git.
+- Build the Unreal project with one integration owner. Start everything that uses Unreal through the local scripts. They take turns by themselves:
+  - **Two game checks may run at once.** Each gets its own port and its own folder for what Unreal writes. A third one waits, and so does a second one without enough free RAM.
+  - **Builds, cooks, packaging, imports and bakes run alone.** They wait for the running checks to end, and no new check starts while one waits.
+  - **Runs that measure time or frame rate also run alone,** and so does any group of more than four players. A check that prints a time nobody compares does not need to.
+  - **Do not write retry loops.** A script that finds no room says what it waits for and starts by itself. `python unreal/scripts/run_slots.py` shows who has the turn.
+  - **Start any other Unreal command,** such as the Fab inspection editor, with `python unreal/scripts/run_slots.py alone "why" -- command`.
+  - In a new check, use `rt.port`, never a fixed number. See [how runs share the PC](unreal/design/parallel-runs.md).
+- Use a matching source build for a packaged dedicated server. Exclude engine binaries, caches, credentials and private source downloads from Git.
 - **Make progress visible.** Prioritize a playable Windows build and a short route the player can try. Use a build and a focused check for the change at hand. Reuse existing evidence. Save full multiplayer reruns and long simulations for major shared-world changes, a specific regression or an explicit request.
 - Keep simulation and collision available to a headless server. Keep presentation and sound on rendered clients. Avoid per-frame allocations and per-frame network events. Check shared claims, late joins and the 20-person encounter when they are affected.
 - Always bake `docs/05-craft-visuals-and-game-feel.md` craft standards (exposure, indirect lighting, contact shadows, 180 ms input buffering, coyote time, hitstop, trauma screen shake, shader precompilation) into each part as it is built.

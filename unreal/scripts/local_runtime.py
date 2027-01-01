@@ -146,6 +146,21 @@ def writes_project(args):
     return "-run=cook" in text or "-calyxnavbake" in text or "-run=pythonscript" in text and not (script and script[1] in READ_ONLY)
 
 
+class GaveWay(RuntimeError):
+    """This run made room for the one beside it. That says nothing about the game."""
+
+
+def run_again():
+    """Do the whole command over, alone this time, so it cannot have to give way twice. Ends this process with its result."""
+    if not Path(sys.argv[0]).is_file():  # typed in or piped in, so there is nothing to start again
+        return
+    print("This check stopped to leave memory for the one beside it. It starts again from the beginning, alone.", flush=True)
+    job = Job()
+    child = subprocess.Popen([sys.executable, *sys.orig_argv[1:]], env=dict(os.environ, CALYX_QUIET="1"))
+    job.add(child)
+    raise SystemExit(child.wait())
+
+
 class LocalRuntime:
     """One run of Unreal: a server, its clients and their end. It waits for its turn first, see run_slots.py.
 
@@ -234,9 +249,11 @@ class LocalRuntime:
                         self.peak_private_mib[name] = max(self.peak_private_mib.get(name, 0), round(private / 1024**2))
                     except psutil.NoSuchProcess:
                         pass
-        if available < reserve_mib or memory_mib()[1] < ram:
-            raise RuntimeError(f"Playtest stopped to preserve system memory ({available} MiB commit free). "
-                               "Use fewer Unreal processes or reduce rendered views and captures.")
+        free_ram = memory_mib()[1]
+        if available < reserve_mib or free_ram < ram:
+            kind = GaveWay if self.turn.younger else RuntimeError
+            raise kind(f"Playtest stopped to preserve system memory ({available} MiB of commit and {free_ram} MiB of RAM free). "
+                       "Use fewer Unreal processes or reduce rendered views and captures.")
 
     def start(self, name, args, *, render=False, visible=False, sound=False, staged=False):
         self.check_memory(3400 if render else 2050)
@@ -370,6 +387,8 @@ class LocalRuntime:
                 if self.job:
                     self.job.close()
                 self.turn.release()
+        if isinstance(exc, GaveWay):
+            run_again()
 
 
 def editor_script(file):

@@ -6,9 +6,9 @@
 
 The installed 5.9 editor can start the TraceLog TCP control listener before game code runs. Disabling trace capture alone leaves that listener available. [local_editor.py](../scripts/local_editor.py) builds the trace module from the local engine sources with TCP control disabled, checks that its exports match the installed module and stages it alongside the local editor executable. Normal resources still resolve from the installed engine. Rerun setup after engine or compiler changes.
 
-## One game session at a time
+## Starting a session
 
-[local_runtime.py](../scripts/local_runtime.py) owns the development process lock, editor arguments and exit cleanup. It starts each client and the optional local server on loopback. The launcher checks their sockets and stops its own run if it observes a listener outside loopback. The checks sample process state. They cannot establish that a shorter-lived listener never existed. Close the running game before any build, cook, import or second test.
+[local_runtime.py](../scripts/local_runtime.py) owns the editor arguments and exit cleanup. [run_slots.py](../scripts/run_slots.py) decides who may start and when, see [parallel runs](parallel-runs.md). It starts each client and the optional local server on loopback. The launcher checks their sockets and stops its own run if it observes a listener outside loopback. The checks sample process state. They cannot establish that a shorter-lived listener never existed.
 
 - Use [Play Calyx](../../Play-Calyx.cmd) or [Play Together](../../Play-Together.cmd) for the local editor build.
 - For asset work, use `python.exe scripts/local_runtime.py verify_content.py` or the appropriate import script from the Unreal project directory. Review the importer before running it as it can rewrite game assets.

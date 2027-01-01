@@ -106,6 +106,24 @@ class LocalRuntimeTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "preserve system memory"):
                 two.check_memory()
 
+    def test_a_check_that_gave_way_starts_again_alone(self):
+        self.begin("results/one")
+        self.launched.return_value.wait.return_value = 3
+        with patch.object(local_runtime.sys, "argv", [__file__]), patch.object(local_runtime.sys, "orig_argv", ["python", "check_x.py", "--shots"]):
+            with self.assertRaises(SystemExit) as end, LocalRuntime(self.root / "results/two") as two:
+                with patch.object(local_runtime, "memory_mib", lambda: (60000, 3000)):
+                    two.check_memory()
+        self.assertEqual(3, end.exception.code)  # the second go decides
+        self.assertEqual(["check_x.py", "--shots"], self.line()[1:])
+        self.assertEqual("1", self.launched.call_args.kwargs["env"]["CALYX_QUIET"])
+        self.assertIsNone(two.turn.slot)  # its slot was free again before that
+
+    def test_a_check_on_its_own_does_not_start_again(self):
+        with self.assertRaisesRegex(RuntimeError, "preserve system memory"), LocalRuntime(self.root / "results/one") as one:
+            with patch.object(local_runtime, "memory_mib", lambda: (60000, 2000)):
+                one.check_memory()
+        self.launched.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
