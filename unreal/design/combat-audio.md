@@ -11,7 +11,7 @@ All runtime cues use **only** the 24 verified **CC0 1.0** `USoundWave` assets al
 - **Weapons & Foley:** `SW_WeaponSwap`, `SW_SpearAttack_0..1`, `SW_BowDraw`, `SW_BowRelease_0..1`, `SW_PlayerHurt`, `SW_MantleDrop`, `SW_MantleEquip` (Kenney RPG Audio `cloth_0..3.ogg`, BigSoundBank `#1318`, Freesound `#188821`)
 - **Machines & Practice Target:** `SW_HoundTelegraph`, `SW_HoundHit_0..1`, `SW_HoundJawHit`, `SW_HoundJawBreak`, `SW_HoundDown` (Freesound `#209017` + `#188821`, BigSoundBank `#1318` / `#3216`)
 
-`UHuntSoundComponent` also probes optionally (`LOAD_NoWarn | LOAD_Quiet`) for `SW_StepStone_0..4`, `SW_StepWater_0..3`, and `SW_LandWater_0..2` so a future `sound_prep.py` / `sound_import.py` pass can import the existing CC0 `step_stone_0..4.ogg`, `step_water_0..3.ogg`, and `land_water_0..2.ogg` recordings already in `game/apps/client/public/sfx/` with zero C++ edits. Until imported, workshop/stone and creek footsteps fall back cleanly to pitch- and gain-shaped `SW_StepTrail` and `SW_StepGrass` waves with zero log warnings.
+[HuntSoundComponent.cpp](../Calyx/Source/Calyx/HuntSoundComponent.cpp) loads two footstep banks. The creek uses the grass bank and the workshop uses the trail bank. Dedicated stone, splash and landing cues need both a new import and changes to the component.
 
 ## 2. Bow Draw, Hold, Release & Cancel (Zero Double Releases)
 
@@ -35,8 +35,8 @@ Uses `CharacterMovement->CurrentFloor` (`ImpactPoint.Z` and `GetComponent()`) pl
 
 | Surface | Detection | Active Playback |
 | --- | --- | --- |
-| **Creek** | Outside clearing (`R > 21 m`) & `FeetZ <= -92 cm` (`WaterLevel = -95 cm`; ford tops sit dry at `-68 cm`) | `SW_StepWater` / `SW_LandWater` if imported; else damped `SW_StepGrass` (`0.79–0.85` pitch, slower `0.30–0.38 s` wade cadence) |
-| **Workshop / Stone** | Standing on `WeaverSolid*`, `CalyxFooting::TreadTag()`, or `ReachSolid*` (terrace, stairs, ford, relay plinth, aqueduct steps) | `SW_StepStone` if imported; else crisp light `SW_StepTrail` (`1.12–1.19` pitch, `0.17–0.24` vol, no low-end thump) |
+| **Creek** | Outside clearing (`R > 21 m`) & `FeetZ <= -92 cm` (`WaterLevel = -95 cm`; ford tops sit dry at `-68 cm`) | Damped `SW_StepGrass` (`0.79–0.85` pitch, slower `0.30–0.38 s` wade cadence) |
+| **Workshop / Stone** | Redrock court or standing on `WeaverSolid*`, `CalyxFooting::TreadTag()`, or `ReachSolid*` (terrace, stairs, ford, relay plinth, aqueduct steps) | Light `SW_StepTrail` (`1.12–1.19` pitch, `0.17–0.24` vol, no low-end thump) |
 | **Trail / Bank** | Creek bank (`FeetZ < -45 cm`) or `ReachTrailWeight > 0.48` (approach trail, clearing scuff, ford/gate/aqueduct paths) | `SW_StepTrail_0..2` (`0.95–1.03` pitch, `0.19–0.26` vol) |
 | **Grass** | All other meadow ground | `SW_StepGrass_0..4` (`0.96–1.03` pitch, `0.19–0.27` vol) |
 
@@ -50,5 +50,5 @@ Dodges suppress footsteps for `0.43 s` and play a single quiet cloth burst (`SW_
 
 ## 6. Remaining Audio Follow-Ups (Separate Asset/Script Pass)
 
-1. Import the existing CC0 `step_stone_0..4.ogg`, `step_water_0..3.ogg`, `land_water_0..2.ogg`, and `ambience_creek.ogg` from `game/apps/client/public/sfx/` via `scripts/sound_prep.py` + `scripts/sound_import.py` (step waves will activate automatically once present under `/Game/Hunt/Sound/`).
+1. Start with the local `step_stone_0..4.ogg`, `step_water_0..3.ogg` and `land_water_0..2.ogg` clips. Add the chosen cues to [sound preparation](../scripts/sound_prep.py) and run [sound import](../scripts/sound_import.py). Load the new banks in `UHuntSoundComponent` and select them in `PlayStepForSurface`. Keep the current cues as fallbacks. Compare [Fab samples](../../art/README.md#sound-effects) only where the recordings leave a gap.
 2. Audition interactively in the desktop client without `-nosound` (automated checks run `-nosound`).

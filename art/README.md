@@ -6,7 +6,7 @@ Check the closest existing design before using credits. A different hood, a crac
 | --- | --- | --- |
 | Worn pieces | [Seeker fitting](../unreal/design/fitting.md) and [wardrobe](../unreal/design/wardrobe.md) | Head, forearm and back anchors. Check hair, shoulders and the mantle in a roll. |
 | Carried weapons | [Bow and quiver](../unreal/design/armory.md) and [maul and staves](../unreal/design/implements.md) | Keep the grip, striking point and mount on the back. Check both weapon slots. |
-| Walking and running gaits | [Seeker locomotion guide](locomotion/README.md) | Measured stride curves and foot-plant timing retargeted from CMU mocap captures. |
+| Walking, running and attacks | [Foot contact](../unreal/design/footing.md), [combat poses](../unreal/design/battle-pose.md) and [motion candidates](#movement-and-weapon-animations) | Match the UE5 mannequin, preserve planted feet and time contact to the weapon data. |
 | A new machine | [Reedbinder model](../apps/client/src/entities/reedbinder/model.ts), [joints](../apps/client/src/entities/reedbinder/rig.ts) and [behaviour](../apps/client/src/entities/reedbinder/behaviour.ts) | A recognizable job and enough space for the mechanism to travel. Put pivots on real bearings. |
 | Timber, cloth, rope and metal | [Blender workshop kit](waystation/README.md) | Reuse the material sheets and building tools. Derive solid supports and camera collision from the same measurements as the visible model. |
 | Faces and surface detail | [First Seeker sculpt](seeker/README.md) | Measure eye spacing, lid travel, neck seam and hair clearance. Keep fine relief in maps. |
@@ -24,7 +24,7 @@ Neither pack is shipped with Calyx. Test a sprint, a hard turn, a blink, a roll,
 
 ## Free Fab assets
 
-Check free options before commissioning common scenery, tools or weapons. Reserve custom work for pieces that give a Seeker or machine its identity. When a stock body fits, keep the working skeleton and fit locally.
+Check the local library and Fab when a feature needs art, sound, motion, a world-building tool or an example of an Unreal system. Keep the smallest piece that solves the problem. A sample can teach us how to build a feature without adding its project or plugins to Calyx. Use Tripo for missing 3D designs such as a machine, weapon or piece of armor.
 
 The following are candidates, checked against Epic’s Fab catalogue on 1 January 2027. “Free” in a search can mean a single license tier. Verify the tier, price and format again before each acquisition.
 
@@ -38,6 +38,45 @@ The following are candidates, checked against Epic’s Fab catalogue on 1 Januar
 Use the [Fab editor tools](https://dev.epicgames.com/documentation/unreal-engine/fab-window-in-unreal-engine) in a separate content project. The game deliberately enables only the plugins it needs. Compare the listing with the player camera before importing a whole pack. Check scale, material references, draw cost, collision and how the model reads beside a Seeker.
 
 Keep source downloads, marketplace projects and account data out of Git. Record the listing, creator, license, acquisition date and modifications for any chosen assets. Review the [applicable terms](https://www.fab.com/eula) before sharing anything, including a source asset in a repository. Only the account holder can accept a license. Never charge a paid tier or substitute store credit for a free listing.
+
+### Workshop prop check
+
+On 1 January 2027 we acquired [Adman’s collection](https://www.fab.com/listings/e1ca7a68-3914-4756-aa15-b7133167b45c) under the [Fab Standard License](https://www.fab.com/eula). Five props are in the local ArtInspect project under `/Game/AdmanTest`. Calyx still uses its existing assets.
+
+| Prop | Height | Triangles in Unreal | Best use |
+| --- | ---: | ---: | --- |
+| Wooden crate | 73 cm | 1,280 | Repeated supply stacks |
+| Tied sack | 86 cm | 1,344 | Bundles by the cart |
+| Barrel | 99 cm | 3,324 | A few at the smithy |
+| Bucket | 41 cm | 5,580 | Close workbench detail |
+| Round lantern | 43 cm | 8,816 | One near the player. Simplify it for repeated use. |
+
+The FBXs imported at their supplied scale with a pivot at the base. Each has one UV channel, one material and one convex collision hull. The five materials use 16 maps at 2048 × 2048. Only the lantern has a metallic map. On reimport, replace the previous collision to avoid stacked hulls. Unreal reopened all 26 assets and the saved material connections passed the offline check.
+
+The source FBXs lack smoothing groups. Check the imported normals and compiled materials under game lighting before choosing any for the live project. Turn off blocking collision on small decorations and check the path around larger stacks. The Blender scene is a studio reference. The editable scene and full source downloads stay in the ignored local review folder.
+
+### Sound effects
+
+Listen to the [existing cues](../unreal/design/sound.md) first. Compare a new take at the same perceived volume and camera distance. Keep attack warnings audible and preserve the limits on simultaneous sounds.
+
+- [Free Realistic Sword Sound Effects](https://www.fab.com/listings/041c5773-f40e-4ae6-bb8b-8a3f36b20c27) has swings, hits and sharpening. Try one sharpening sound at the forge or a metal contact on a machine plate. Separate the swing from the impact so a miss stays a miss.
+- The [300 SFX sampler](https://www.fab.com/listings/d1b36087-7ae3-4551-a53d-2202c588c9b5) offers two takes per cue, including spear hits, shield handling and footfalls. Compare its concrete walk to our local stone recordings. The creek already has [unused local splash recordings](../apps/client/public/sfx/CREDITS.md).
+
+### Environments and Unreal tools
+
+- [Electric Dreams](https://www.fab.com/listings/d79688f5-29be-4fb2-a650-2d4a813f5306) shows how Unreal can distribute plants and rocks along a curve. Study the spline example for a single stretch of the ford. Leave paths, combat sightlines and interactable objects clear. Keep shared collision, harvesting and spawn locations under server control.
+- [Lyra Starter Game](https://www.fab.com/listings/93faede1-4434-47c0-85f1-bf27c0820ad0) is a useful reference for multiplayer gameplay systems. Check that a proposed tool works with our engine version, the Windows package and the headless server before adopting it. Keep editor-only tools out of the client and server builds.
+
+### Movement and weapon animations
+
+The [Seeker follows the UE5 mannequin](../unreal/design/seeker.md). Check for clips on that skeleton before commissioning motion capture. These are candidates for review, with no imports yet.
+
+- **Locomotion.** Epic’s [Game Animation Sample](https://www.fab.com/listings/880e319a-a59e-4ed2-b268-b32dac7fa016) demonstrates motion matching and traversal. Compare its run transitions and shoulder motion to the Seeker’s, particularly during changes of direction.
+- **Attack weight.** [Warrior Combat Mocap sample](https://www.fab.com/listings/45dd962a-16ca-404b-9aaa-06c9cea93abc) includes a two-handed overhead chop, a side swing and two bow shots. Start by comparing the side swing with the [Shock-Maul](../unreal/design/role-pose.md). Preserve both grips and check that the hammer face meets the target on the frame the server applies damage. The sample’s bow string is static, so retain our string and release controls.
+- **Starts and stops.** [Cosindra’s sampler](https://www.fab.com/listings/66b4c490-1276-40a6-b9cd-bcee21e7a098) has in-place starts, stops and a jog on Manny. Its 180° pivots suit a running turn. Repeated left-right strafes need a short plant and weight transfer with the torso still aimed forward. Check with [Calyx footing](../unreal/design/footing.md) on a slope as well as on level ground.
+- **Spear.** [Mega Spear](https://www.fab.com/listings/a6f8de4a-b0a3-4b9b-8afc-bd6f1bf20bfa) uses the older UE4 rig. Retarget one thrust first. Check the tip, hand spacing, reach and recovery against the [existing spear poses](../unreal/design/battle-pose.md) before bringing in more.
+
+Let the server keep movement, hit timing and damage. For the first comparison, play the pose in place and keep any travel from the clip out of the character’s position. Confirm that the attack reads from the front as well as over the shoulder.
 
 ## From Tripo Studio to Unreal
 

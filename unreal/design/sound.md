@@ -1,10 +1,10 @@
 # Sound in the Reach
 
-The game uses edited field recordings from the [local CC0 library](../assets/sound/CREDITS.md). Footfalls come from short grass, gravel, stone and shallow water. The [combat mix](combat-audio.md) leaves room for incoming attacks. The desktop launchers play one mix even with multiple local clients.
+The game uses edited field recordings from the [local CC0 library](../assets/sound/CREDITS.md). The current build uses five grass and three gravel recordings. It lowers the pitch of grass steps in the creek and raises the pitch of gravel on stone. The [next sound pass](combat-audio.md#6-remaining-audio-follow-ups-separate-assetscript-pass) can use the separate local recordings for those surfaces. The [combat mix](combat-audio.md) leaves room for incoming attacks. The desktop launchers play one mix even with multiple local clients.
 
 ## Listening checks
 
-Walk from the clearing over the stone steps and into shallow water. Listen for the change of surface as the foot lands. Stand still, shuffle, sprint and stop. A foot that stays planted should be silent. Other players should be audible nearby without drowning out a shot or a warning. Listen again while approaching the group from behind.
+Walk from the clearing over the stone steps and into shallow water. Listen for the change of surface as the foot lands. Stand still, shuffle, sprint and stop. A foot that stays planted should be silent. Nearby combat should leave enough room to hear a shot or a warning. Listen again while approaching the group from behind.
 
 [HuntSoundComponent.cpp](../Calyx/Source/Calyx/HuntSoundComponent.cpp) limits footfalls to two simultaneous voices, local combat to three and shared combat to four. It varies the selected sample and trims overlapping hits. These are separate limits for each group. Headless tests run silently and cannot verify the listening experience.
 
