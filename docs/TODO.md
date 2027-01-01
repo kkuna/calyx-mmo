@@ -278,8 +278,7 @@ From a checklist of rendering terms the owner shared on 1 January 2027. Most of 
 - [ ] **(now)** Debug menu on F9 for testing: character (level, experience, shards, gear, no damage, no cooldowns), world (teleport, time of day), machines (spawn, clear, freeze, show level and health), live combat numbers, and readouts. Only where the server allows it, and every change to a saved character is logged
 - [x] Documents for new contributors: the background research is in `docs/research/background`, cleaned; documents 01 to 08, the setup guide, the art notes and 18 design notes agree with the game; [docs/README.md](README.md) is the way in; `unreal/scripts/check_links.py` checks every link
 - [ ] Second document pass when the current builds land: `valley.md` still says no machines stand past the first region, and the new notes on machine placement and the debug menu are not committed yet
-- [ ] **`main` does not build from a fresh copy right now.** The committed machine and experience work refers to debug menu and combat pacing files that are not committed yet. It mends itself when those two land; check with a clean build
-- [ ] Combined build and full checks of `main`. Several helpers now commit and push their own pieces, and no single commit has been built on its own
+- [ ] Combined build and full checks of `main`. Everything the build needs is committed as of 19:25 on 1 January 2027, and the shared folder builds with 162 of 162 rules tests. No commit has been built from a fresh copy yet
 - [ ] New playable build with everything since: town board, gear looks, valley, frame-limit row, commissions, populated Reach, level rule, combat pacing, debug menu
 - [ ] Let more than one Unreal run at a time, now that the page file allows it
 
