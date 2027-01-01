@@ -11,7 +11,7 @@ Last updated: 1 January 2027
 - [ ] **Two economy numbers to check against real play.** Both come from the commissions work:
   - [ ] Is ten Bellow-Bulls an evening about right? A commission costs 30 valves, which is 1.5 to 3 evenings at that rate
   - [ ] Is a large single temper price acceptable? One press can now cover several levels: 264 shards for an Uncommon Reed Crown at level 20, 726 at the extreme
-- [ ] **Sort out the Epic accounts.** On the evening of 1 January 2027 the owner reported that something is wrong with the accounts, cause unknown, and asked to carry on without it. Until it is sorted: no new Fab downloads, and the village pieces for Sunreach wait. The art already on this PC stays in use; the owner had confirmed on Fab's website that those listings are in the library. The editor's own library search is unreliable and listed only one of them. Two limited-time listings are reported to end on 12 January 2027. The record is in [art/README.md](../art/README.md#scanned-ground-and-rocks)
+- [ ] **Sort out the Epic accounts.** On the evening of 1 January 2027 the owner reported that something is wrong with the accounts, cause unknown, and asked to carry on without it. Until it is sorted: no new Fab downloads, and the village pieces for Sunreach wait. The seven listings already downloaded stay in use; the owner had confirmed on Fab's website that those listings are in the library. The editor's own library search is unreliable and listed only one of them. Two limited-time listings are reported to end on 12 January 2027. The record is in [art/README.md](../art/README.md#scanned-ground-and-rocks)
 - [ ] **Medieval Village sample.** Waits on the accounts too. The editor cannot download a complete project. To compare it with Sunreach, create it from the Epic Games Launcher, save it outside the `kk-mmo` folder and say where it is
 - [ ] **Retire the research repository.** Safe to do now. Its nine documents are in `docs/research/background` and nothing in this repository links to the old one. Archive or delete `kkuna/mmorpg-research` on GitHub and remove the local folder
 
@@ -44,16 +44,18 @@ Settled on 1 January 2027, all as recommended.
 - **Glancing blows, not misses:** agreed by the owner.
 - **Weapon pace:** attacks go at the weapon's pace, skills share a one-second cooldown, a bow must be drawn, and aiming slows you to a walk instead of rooting you. See [Combat pacing](12-combat-pacing.md). The owner asked for the idea to be thought through; the no-rooting choice is Claude's, say so to change it.
 - **Carry on without the accounts:** on 1 January 2027 the owner said something is wrong with the Epic accounts and to proceed without it. No new Fab downloads until it is sorted; everything else goes on.
+- **Trees:** the valley keeps its present trees. Scanned trees are used only as a few accents near paths, after measuring. (Settled by Claude on 1 January 2027 from the trial's numbers.)
+- **Planting before landmarks:** the Reach is planted with the plants the game already has, by rules in code, before the level is moved to placed actors and World Partition. (Settled by Claude on 1 January 2027.)
 - **Tempering small pieces:** a temper never charges for a level that adds nothing. One press goes to the next level that improves a stat, at the summed price. Power is unchanged. (Decided by Claude while the owner was away; say so to change it.)
 
 ## In progress
 
-Two helpers are working: machine tuning and the Fab trial, which is finishing with the art already on this PC. Each line below is marked **(now)** further down.
+Two helpers are working: machine tuning and planting the Reach. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. Bull valve commissions, choose-after-you-see retuning and the temper rule are done and committed. Save format 6
 2. **World stage 2:** done and committed
 5. **Enemies step A:** done and committed. 32 machines in 17 places in the Reach, levels 1 to 7, packs, herds and pairs, the level-gap rule and clean name plates
-6. **Fab search:** done. Megascans are free again; a shortlist for every region is in [art/README.md](../art/README.md#world-and-ground). The first batch is claimed and a trial in the Reach is under way
+6. **Fab search and trial:** done and committed. Megascans are free again; a shortlist for every region is in [art/README.md](../art/README.md#world-and-ground). Scanned ground, boulders and cliffs are in the Reach on PCs that have the art, at no measurable frame cost
 8. **Combat pacing:** done and committed. Each weapon has its own pace, skills share a one-second cooldown, the bow is drawn. Damage a second at level 1: Shock-Maul 48, Hunter Bow 41, Pulse Staff 41, Arc-Spear 36, Mender's Staff 21; skills add about a third
 9. **Debug menu:** done and committed. F9 opens a panel for testing: set level, give gear, travel, spawn machines, change combat numbers live
 7. **Levels and experience:** done and committed. Save format 7
@@ -188,7 +190,7 @@ Two helpers are working: machine tuning and the Fab trial, which is finishing wi
 - [x] World stage 2: the whole 1.4 km valley is rough walkable ground, with roads, river, lake, passes and plain shapes for landmarks ([how it works](../unreal/design/valley.md)). Every road walked (16 of 16), navigation 35 of 35, 20 players on a headless server at 60 updates a second. No slowdown at Sunreach or the western road. Walking times came within four seconds of the plan, so 1.4 km stays
 - [ ] Valley follow-ups:
   - [ ] Painted map for the whole valley. Today it covers only the first region and hides players beyond it
-  - [ ] Ground texture, planting and machines still stop at the first region
+  - [ ] **(now)** Plant the whole Emerald Reach: grass, flowers, brush and trees by slope, water, shade and distance to a road, with the ground colour blended under them. Machines already stand out there on bare ground. Limits: no new view slower than Sunreach, no existing view more than 0.3 ms slower, level start at most a second longer. Also find out why the steep northern banks look almost black
   - [ ] The skyline east of town is emptier without the painted cliff, and the stones on the hill by the aqueduct look evenly scattered
   - [ ] Two long, empty stretches to shorten or give a stop: the High road above the overpass (1:20) and the Ash stair (1:28)
   - [ ] Spread 20 players across the regions, and test a packaged server. Server memory rose from about 1.6 GB to 2.0 GB
@@ -274,7 +276,12 @@ The game lagged at 2560×1440 on Epic. Measured cause: the graphics card is the 
 - [ ] Gear models per quality for the full set, if the tests hold up
 - [ ] Looks: dyes, appearance over gear, trophies
 - [x] Look on Fab for free ground, trees, rocks, ruins, whole environments and world-building tools. Megascans are free again. Shortlist for all four regions in [art/README.md](../art/README.md#world-and-ground). Fit was judged from listing text, not pictures
-- [ ] **(now)** First Fab trial in the Reach: scanned ground on today's ground meshes, mossy boulders and a cliff, DZ trees against the present trees for shadow cost, and village pieces for Sunreach. Import at 2K, check with the game camera
+- [x] First Fab trial in the Reach: scanned ground on the road, town lane and bare earth, the scanned boulder on all 145 boulders and 21 kerb blocks, and 17 scanned cliffs along the northern ridge. No measurable frame cost (town 8.3 ms at Epic and 4.8 ms at default, before and after). See [the scanned ground](../unreal/design/scanned-ground.md). The meadow barely changes because planted grass covers it
+  - [x] Tree trial: 11 scanned trees beside the western road cost about 0.6 ms, nearly half of it shadows. The valley has 906 trees, so it is not replanted. The trial trees are not in the game
+  - [ ] A few scanned pines and cork oaks near paths, with warmer leaves; no aspen. Measure 40 or more together first
+  - [ ] Six cliffs in the centre and north-east were hidden in the last pictures, and the creek bed was never seen. No frame time was measured facing the cliffs
+  - [ ] `check_package.py` now expects the scanned art in a package but has not been run
+  - [ ] Village pieces for Sunreach and the Medieval Village comparison: not done, waiting on the accounts
 - [ ] Later Fab batches: red sandstone cliffs and canyon ground for Redrock, snow and ice for Frostveil, volcanic rock for the Crater, concrete frames and pipes for the ruins and Foundry
 
 ### Look polish
