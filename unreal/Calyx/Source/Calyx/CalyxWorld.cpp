@@ -26,6 +26,7 @@
 #include "Misc/App.h"
 #include "Misc/Paths.h"
 #include "ScrapHound.h"
+#include "SunreachCamp.h"
 #include "ReachMachine.h"
 #include "ReachMachineCheck.h"
 #include "WestReach.h"
@@ -387,11 +388,18 @@ void ACalyxGameMode::RestartPlayer(AController* C)
 	int32 Seat = 0;
 	while (Seat < 20 && (Occupied & (1u << Seat))) ++Seat;
 	if (Seat >= 20) return;
+	// A hunt without saved Seekers, and every check that walks a fixed route, begins at the trailhead in front of the Hound.
 	// Every player starts with a clear line of sight. Alternate sides for the first pair.
 	const int32 Slot = Seat % 2 ? (Seat + 1) / 2 : -Seat / 2;
 	const FRotator Bearing(0, Slot * 18.f, 0);
 	const FVector Pos = FVector(300, 0, 95) - Bearing.Vector() * 1250.f;
 	FTransform At(FRotator(0, Bearing.Yaw, 0), Pos);
+	// The world with saved Seekers begins in Sunreach. The armory check measures its walk from the trailhead.
+	bool bTown = FParse::Param(FCommandLine::Get(), TEXT("CalyxProfiles")) && !bAutomated;
+#if WITH_EDITOR
+	bTown &= !CalyxArmoryCheck::IsServerEnabled();
+#endif
+	if (bTown) At = SunreachCampSpawn(Seat);
 	if (FParse::Param(FCommandLine::Get(), TEXT("CalyxPilot")))
 		At = Seat == 1 ? FTransform(FRotator(0, -130, 0), FVector(-470, 400, 95))
 			: FTransform(FRotator(0, 8, 0), FVector(-900, -150, 95));

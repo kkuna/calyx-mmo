@@ -23,10 +23,10 @@ const FKind Kinds[] = {
 	// >>> kinds, in the order of KINDS in vista_build.py
 	{ TEXT("SM_VistaLedgeA"), true, 0, 0 }, { TEXT("SM_VistaLedgeB"), true, 0, 0 }, { TEXT("SM_VistaLedgeC"), true, 0, 0 },
 	{ TEXT("SM_ReachBoulderA"), true, 0, 0 }, { TEXT("SM_ReachBoulderB"), true, 0, 0 }, { TEXT("SM_ReachBlock"), true, 0, 0 },
-	{ TEXT("SM_ReachBush"), true, 15000, 3000 }, { TEXT("SM_ReachFern"), false, 9000, 3000 },
+	{ TEXT("SM_ReachBush"), false, 15000, 3000 }, { TEXT("SM_ReachFern"), false, 9000, 3000 },
 	{ TEXT("SM_ReachGrassA"), false, 14000, 3000 }, { TEXT("SM_ReachGrassSeed"), false, 14000, 3000 },
-	{ TEXT("SM_ReachPineA"), true, 0, 4500 }, { TEXT("SM_ReachPineB"), true, 0, 4500 },
-	{ TEXT("SM_ReachIvyWall"), true, 0, 2500 }, { TEXT("SM_ReachIvyHang"), true, 0, 2500 },
+	{ TEXT("SM_ReachPineA"), false, 0, 4500 }, { TEXT("SM_ReachPineB"), false, 0, 4500 },
+	{ TEXT("SM_ReachIvyWall"), false, 0, 2500 }, { TEXT("SM_ReachIvyHang"), false, 0, 2500 },
 	// <<< kinds
 };
 

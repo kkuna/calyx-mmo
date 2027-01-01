@@ -1,10 +1,13 @@
-// Sunreach Camp, around the weaver's terrace. Every shape is made here and wears materials the workshop and relay already ship.
+// Sunreach, a lane of buildings round the weaver's terrace. The forge, stash and cookfire are made here. The buildings are modelled by
+// scripts/camp_build.py from the plan in SunreachTown.h. Everything wears materials the workshop and relay already ship.
 // See design/camp.md. camp_check.py reads the block between the layout marks.
 #include "SunreachCamp.h"
 #include "Calyx.h"
 #include "CalyxWorld.h"
+#include "ReachBake.h"
 #include "ReachNavigation.h"
 #include "ReachTraversal.h"
+#include "SunreachTown.h"
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -14,6 +17,7 @@
 #include "Engine/World.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "MeshDescription.h"
+#include "HAL/IConsoleManager.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "StaticMeshAttributes.h"
@@ -59,13 +63,83 @@ const FSolid Solids[] = {
 };
 /** Where a Seeker stands to use each place, in its site's frame. */
 const FVector2D StashStand(72, -46), ForgeStand(99, -4);
-/** Arrivals stand on the level strip between the gate and the stair, nearest the view first. */
-const FVector2D Arrivals[] = {
-	{ 300, -2240 }, { 210, -2240 }, { 390, -2240 }, { 120, -2240 }, { 480, -2240 }, { 30, -2240 }, { 570, -2240 },
-	{ 300, -2150 }, { 210, -2150 }, { 390, -2150 }, { 120, -2150 }, { 480, -2150 }, { 30, -2150 }, { 570, -2150 },
-	{ 300, -2060 }, { 210, -2060 }, { 390, -2060 }, { 120, -2060 }, { 480, -2060 }, { 30, -2060 },
+/** The buildings, in the frames of SunreachTown.h and measured from the ground at their middles. Their walls are shut: nobody goes inside. */
+struct FTownSolid { SunreachTown::EBuilding Site; EShape Shape; EStops Stops; float X, Y, Base, Top, HalfX, HalfY, Yaw; };
+const FTownSolid TownSolids[] = {
+	{ SunreachTown::Hall, EShape::Box, EStops::Everything, 0.f, 0.f, -80.f, 300.f, 186.f, 338.f, 0.f },       // walls
+	{ SunreachTown::Hall, EShape::Box, EStops::Everything, 0.f, 0.f, 300.f, 480.f, 100.f, 370.f, 0.f },       // roof
+	{ SunreachTown::Hall, EShape::Box, EStops::Everything, 234.f, 0.f, -40.f, 10.f, 54.f, 330.f, 0.f },       // porch floor
+	{ SunreachTown::Hall, EShape::Box, EStops::Camera, 230.f, 0.f, 232.f, 262.f, 92.f, 378.f, 0.f },          // porch roof
+	{ SunreachTown::Hall, EShape::Round, EStops::NotCamera, 262.f, -320.f, -20.f, 214.f, 10.f, 10.f, 0.f },   // porch posts
+	{ SunreachTown::Hall, EShape::Round, EStops::NotCamera, 262.f, -112.f, -20.f, 214.f, 10.f, 10.f, 0.f },
+	{ SunreachTown::Hall, EShape::Round, EStops::NotCamera, 262.f, 112.f, -20.f, 214.f, 10.f, 10.f, 0.f },
+	{ SunreachTown::Hall, EShape::Round, EStops::NotCamera, 262.f, 320.f, -20.f, 214.f, 10.f, 10.f, 0.f },
+	{ SunreachTown::Hall, EShape::Box, EStops::Everything, 205.f, -222.f, 0.f, 55.f, 17.f, 62.f, 0.f },       // benches
+	{ SunreachTown::Hall, EShape::Box, EStops::Everything, 205.f, 205.f, 0.f, 55.f, 17.f, 62.f, 0.f },
+	{ SunreachTown::Hall, EShape::Round, EStops::Everything, 319.f, 302.f, -30.f, 60.f, 23.f, 23.f, 0.f },    // barrel by the steps
+	{ SunreachTown::Hall, EShape::Box, EStops::Everything, 320.f, -307.f, -30.f, 62.f, 27.f, 23.f, 8.f },     // crates
+	{ SunreachTown::House, EShape::Box, EStops::Everything, 0.f, 0.f, -110.f, 190.f, 162.f, 182.f, 0.f },     // stone storey
+	{ SunreachTown::House, EShape::Box, EStops::Everything, 12.f, 0.f, 176.f, 620.f, 166.f, 176.f, 0.f },     // timber storey and roof
+	{ SunreachTown::House, EShape::Box, EStops::Everything, -24.f, -214.f, -110.f, 330.f, 62.f, 52.f, 0.f },  // chimney
+	{ SunreachTown::House, EShape::Box, EStops::Everything, 178.f, -72.f, -110.f, -24.f, 22.f, 66.f, 0.f },   // door step
+	{ SunreachTown::House, EShape::Box, EStops::Everything, 210.f, -72.f, -110.f, -48.f, 20.f, 62.f, 0.f },
+	{ SunreachTown::House, EShape::Round, EStops::Everything, 190.f, 152.f, -110.f, 10.f, 25.f, 25.f, 0.f },  // water barrel
+	{ SunreachTown::House, EShape::Box, EStops::Everything, 196.f, 30.f, -110.f, -18.f, 22.f, 28.f, 0.f },    // coal
+	{ SunreachTown::House, EShape::Box, EStops::Everything, 20.f, 212.f, -110.f, 30.f, 62.f, 36.f, 0.f },     // firewood
+	{ SunreachTown::Bunks, EShape::Box, EStops::Everything, 0.f, 0.f, -40.f, 215.f, 186.f, 77.f, 0.f },       // eight sides
+	{ SunreachTown::Bunks, EShape::Box, EStops::Everything, 0.f, 0.f, -40.f, 215.f, 186.f, 77.f, 45.f },
+	{ SunreachTown::Bunks, EShape::Box, EStops::Everything, 0.f, 0.f, -40.f, 215.f, 186.f, 77.f, 90.f },
+	{ SunreachTown::Bunks, EShape::Box, EStops::Everything, 0.f, 0.f, -40.f, 215.f, 186.f, 77.f, 135.f },
+	{ SunreachTown::Bunks, EShape::Round, EStops::Camera, 0.f, 0.f, 200.f, 440.f, 110.f, 110.f, 0.f },        // canvas roof
+	{ SunreachTown::Trader, EShape::Box, EStops::Everything, -88.f, 0.f, -40.f, 228.f, 8.f, 164.f, 0.f },     // back and sides
+	{ SunreachTown::Trader, EShape::Box, EStops::Everything, -46.f, -160.f, -40.f, 236.f, 44.f, 7.f, 0.f },
+	{ SunreachTown::Trader, EShape::Box, EStops::Everything, -46.f, 160.f, -40.f, 236.f, 44.f, 7.f, 0.f },
+	{ SunreachTown::Trader, EShape::Box, EStops::Everything, -62.f, 0.f, -40.f, 206.f, 22.f, 152.f, 0.f },    // shelves
+	{ SunreachTown::Trader, EShape::Box, EStops::Everything, 74.f, -38.f, -40.f, 96.f, 21.f, 110.f, 0.f },    // counter
+	{ SunreachTown::Trader, EShape::Box, EStops::Camera, 0.f, 0.f, 262.f, 282.f, 132.f, 192.f, 0.f },         // roof
+	{ SunreachTown::Trader, EShape::Round, EStops::NotCamera, 92.f, -160.f, -20.f, 282.f, 8.f, 8.f, 0.f },    // posts
+	{ SunreachTown::Trader, EShape::Round, EStops::NotCamera, 92.f, 160.f, -20.f, 282.f, 8.f, 8.f, 0.f },
+	{ SunreachTown::Trader, EShape::Box, EStops::Everything, 88.f, 128.f, -30.f, 62.f, 48.f, 23.f, 0.f },     // barrels
+	{ SunreachTown::Trader, EShape::Box, EStops::Everything, 118.f, -160.f, -30.f, 44.f, 26.f, 36.f, 0.f },   // crate and the spare wheel
+	{ SunreachTown::Tower, EShape::Box, EStops::Everything, 0.f, 0.f, -60.f, 152.f, 124.f, 124.f, 0.f },      // stone foot
+	{ SunreachTown::Tower, EShape::Round, EStops::NotCamera, 96.f, 96.f, 100.f, 436.f, 11.f, 11.f, 0.f },     // legs
+	{ SunreachTown::Tower, EShape::Round, EStops::NotCamera, 96.f, -96.f, 100.f, 436.f, 11.f, 11.f, 0.f },
+	{ SunreachTown::Tower, EShape::Round, EStops::NotCamera, -96.f, 96.f, 100.f, 436.f, 11.f, 11.f, 0.f },
+	{ SunreachTown::Tower, EShape::Round, EStops::NotCamera, -96.f, -96.f, 100.f, 436.f, 11.f, 11.f, 0.f },
+	{ SunreachTown::Tower, EShape::Box, EStops::Everything, 0.f, 0.f, 424.f, 446.f, 144.f, 146.f, 0.f },      // platform
+	{ SunreachTown::Tower, EShape::Box, EStops::NotCamera, 160.f, 74.f, -20.f, 430.f, 16.f, 24.f, 0.f },      // ladder
+	{ SunreachTown::Well, EShape::Round, EStops::Everything, 0.f, 0.f, -30.f, 80.f, 68.f, 68.f, 0.f },        // kerb
+	{ SunreachTown::Well, EShape::Round, EStops::NotCamera, 0.f, -66.f, -20.f, 214.f, 7.f, 7.f, 0.f },        // posts
+	{ SunreachTown::Well, EShape::Round, EStops::NotCamera, 0.f, 66.f, -20.f, 214.f, 7.f, 7.f, 0.f },
+	{ SunreachTown::WestGate, EShape::Box, EStops::Everything, 0.f, -250.f, -50.f, 68.f, 40.f, 40.f, 0.f },   // stone feet and trunks
+	{ SunreachTown::WestGate, EShape::Box, EStops::Everything, 0.f, 250.f, -50.f, 68.f, 40.f, 40.f, 0.f },
+	{ SunreachTown::WestGate, EShape::Round, EStops::NotCamera, 0.f, -250.f, 40.f, 460.f, 19.f, 19.f, 0.f },
+	{ SunreachTown::WestGate, EShape::Round, EStops::NotCamera, 0.f, 250.f, 40.f, 460.f, 19.f, 19.f, 0.f },
+	{ SunreachTown::EastGate, EShape::Box, EStops::Everything, 0.f, -310.f, -50.f, 68.f, 40.f, 40.f, 0.f },
+	{ SunreachTown::EastGate, EShape::Box, EStops::Everything, 0.f, 310.f, -50.f, 68.f, 40.f, 40.f, 0.f },
+	{ SunreachTown::EastGate, EShape::Round, EStops::NotCamera, 0.f, -310.f, 40.f, 490.f, 19.f, 19.f, 0.f },
+	{ SunreachTown::EastGate, EShape::Round, EStops::NotCamera, 0.f, 310.f, 40.f, 490.f, 19.f, 19.f, 0.f },
+	{ SunreachTown::Garden, EShape::Box, EStops::NotCamera, 128.f, -100.f, -50.f, 94.f, 5.f, 60.f, 0.f },     // pickets, open in the middle of the front
+	{ SunreachTown::Garden, EShape::Box, EStops::NotCamera, 128.f, 100.f, -50.f, 94.f, 5.f, 60.f, 0.f },
+	{ SunreachTown::Garden, EShape::Box, EStops::NotCamera, -128.f, 0.f, -50.f, 94.f, 5.f, 160.f, 0.f },
+	{ SunreachTown::Garden, EShape::Box, EStops::NotCamera, 0.f, -158.f, -50.f, 94.f, 128.f, 5.f, 0.f },
+	{ SunreachTown::Garden, EShape::Box, EStops::NotCamera, 0.f, 158.f, -50.f, 94.f, 128.f, 5.f, 0.f },
+	{ SunreachTown::Dyer, EShape::Round, EStops::NotCamera, -36.f, -88.f, -20.f, 232.f, 6.f, 6.f, 0.f },     // racks
+	{ SunreachTown::Dyer, EShape::Round, EStops::NotCamera, -36.f, 0.f, -20.f, 232.f, 6.f, 6.f, 0.f },
+	{ SunreachTown::Dyer, EShape::Round, EStops::NotCamera, -36.f, 88.f, -20.f, 232.f, 6.f, 6.f, 0.f },
+	{ SunreachTown::Dyer, EShape::Round, EStops::NotCamera, 34.f, -88.f, -20.f, 208.f, 6.f, 6.f, 0.f },
+	{ SunreachTown::Dyer, EShape::Round, EStops::NotCamera, 34.f, 0.f, -20.f, 208.f, 6.f, 6.f, 0.f },
+	{ SunreachTown::Dyer, EShape::Round, EStops::NotCamera, 34.f, 88.f, -20.f, 208.f, 6.f, 6.f, 0.f },
+	{ SunreachTown::Dyer, EShape::Round, EStops::Everything, 74.f, -72.f, -20.f, 54.f, 31.f, 31.f, 0.f },    // vats
+	{ SunreachTown::Dyer, EShape::Round, EStops::Everything, 80.f, -2.f, -20.f, 54.f, 31.f, 31.f, 0.f },
 };
-const FVector2D ArrivalView(230, -2740); // what everybody faces
+/** A Seeker arrives inside the west gate with the whole lane ahead, nearest the middle first. */
+const FVector2D Arrivals[] = {
+	{ -1300, -2250 }, { -1300, -2340 }, { -1300, -2160 }, { -1390, -2250 }, { -1390, -2340 }, { -1390, -2160 }, { -1210, -2250 },
+	{ -1210, -2340 }, { -1210, -2160 }, { -1480, -2250 }, { -1480, -2340 }, { -1480, -2160 }, { -1300, -2430 }, { -1390, -2430 },
+	{ -1480, -2430 }, { -1570, -2250 }, { -1570, -2340 }, { -1570, -2160 }, { -1390, -2070 }, { -1480, -2070 },
+};
+const FVector2D ArrivalView(3400, -2360); // what everybody faces: the east gate, and the valley through it
 constexpr float HalfHeight = 92.f, Clear = 3.f;
 // <<< layout
 static_assert(UE_ARRAY_COUNT(Arrivals) == SunreachArrivals);
@@ -90,41 +164,62 @@ void BuildSolids(ACalyxClearing* Clearing, USceneComponent* Root)
 {
 	const bool bAffectNav = ReachNavigation::IsAuthorityNavWorld(Clearing->GetWorld());
 	int32 Count = 0;
-	for (const FSolid& S : Solids)
+	const auto Add = [&](const EShape Shape, const EStops Stops, const float Base, const float Top, const FVector2D& Half, const FVector& Foot, const FRotator& Turn)
 	{
-		const FTransform Site = SiteAt(S.Site);
-		FVector Foot = Site.TransformPosition(FVector(S.X, S.Y, 0));
-		if (S.bOwn) Foot.Z = Ground(Foot);
 		const FName Name(*FString::Printf(TEXT("CampSolid%d"), Count++));
 		UShapeComponent* C = nullptr;
-		double Middle = (S.Base + S.Top) * 0.5;
-		if (S.Shape == EShape::Box)
+		double Middle = (Base + Top) * 0.5;
+		if (Shape == EShape::Box)
 		{
 			UBoxComponent* Box = NewObject<UBoxComponent>(Clearing, Name);
-			Box->InitBoxExtent(FVector(S.HalfX, S.HalfY, (S.Top - S.Base) * 0.5f));
+			Box->InitBoxExtent(FVector(Half, (Top - Base) * 0.5));
 			C = Box;
 		}
 		else
 		{
 			// As in the workshop: the lower cap is buried, so only the top is domed.
-			const float Low = S.Base - S.HalfX;
+			const float Low = Base - Half.X;
 			UCapsuleComponent* Round = NewObject<UCapsuleComponent>(Clearing, Name);
-			Round->InitCapsuleSize(S.HalfX, (S.Top - Low) * 0.5f);
+			Round->InitCapsuleSize(Half.X, (Top - Low) * 0.5f);
 			Round->CanCharacterStepUpOn = ECB_No;
-			Middle = (Low + S.Top) * 0.5;
+			Middle = (Low + Top) * 0.5;
 			C = Round;
 		}
 		C->SetNetAddressable();
 		C->SetMobility(EComponentMobility::Static);
 		C->SetCollisionProfileName(TEXT("BlockAll"));
-		if (S.Stops == EStops::Camera) C->SetCollisionResponseToAllChannels(ECR_Ignore);
-		if (S.Stops != EStops::Everything) C->SetCollisionResponseToChannel(ECC_Camera, S.Stops == EStops::Camera ? ECR_Block : ECR_Ignore);
+		if (Stops == EStops::Camera) C->SetCollisionResponseToAllChannels(ECR_Ignore);
+		if (Stops != EStops::Everything) C->SetCollisionResponseToChannel(ECC_Camera, Stops == EStops::Camera ? ECR_Block : ECR_Ignore);
 		C->SetGenerateOverlapEvents(false);
-		C->SetCanEverAffectNavigation(bAffectNav && S.Stops != EStops::Camera);
+		C->SetCanEverAffectNavigation(bAffectNav && Stops != EStops::Camera);
 		C->SetupAttachment(Root);
-		C->SetRelativeLocationAndRotation(Foot + FVector(0, 0, Middle), FRotator(S.Pitch, Sites[S.Site].Yaw + S.Yaw, 0));
+		C->SetRelativeLocationAndRotation(Foot + FVector(0, 0, Middle), Turn);
 		C->RegisterComponent();
+	};
+	for (const FSolid& S : Solids)
+	{
+		FVector Foot = SiteAt(S.Site).TransformPosition(FVector(S.X, S.Y, 0));
+		if (S.bOwn) Foot.Z = Ground(Foot);
+		Add(S.Shape, S.Stops, S.Base, S.Top, FVector2D(S.HalfX, S.HalfY), Foot, FRotator(S.Pitch, Sites[S.Site].Yaw + S.Yaw, 0));
 	}
+	for (const FTownSolid& S : TownSolids)
+	{
+		const SunreachTown::FBuilding& B = SunreachTown::Buildings[S.Site];
+		const FTransform Site(FRotator(0, B.Yaw, 0), FVector(B.X, B.Y, ReachTraversal::SurfaceZ(FVector2D(B.X, B.Y))));
+		Add(S.Shape, S.Stops, S.Base, S.Top, FVector2D(S.HalfX, S.HalfY), Site.TransformPosition(FVector(S.X, S.Y, 0)), FRotator(0, B.Yaw + S.Yaw, 0));
+	}
+	for (const SunreachTown::FFence& F : SunreachTown::Fences) // in short lengths, so the top follows the ground
+	{
+		const FVector2D A(F.AX, F.AY), Along = FVector2D(F.BX, F.BY) - A;
+		const int32 Parts = FMath::Max(1, FMath::RoundToInt32(Along.Size() / 120));
+		for (int32 K = 0; K < Parts; ++K)
+		{
+			const FVector2D P = A + Along * ((K + .5) / Parts);
+			Add(EShape::Box, F.bStone ? EStops::Everything : EStops::NotCamera, -50.f, F.bStone ? 66.f : 100.f, FVector2D(Along.Size() / Parts * .5 + 2, F.bStone ? 16. : 6.),
+				FVector(P, ReachTraversal::SurfaceZ(P)), FRotator(0, FMath::RadiansToDegrees(FMath::Atan2(Along.Y, Along.X)), 0));
+		}
+	}
+	for (const FVector2D& P : SunreachTown::Lamps) Add(EShape::Round, EStops::NotCamera, -20.f, 270.f, FVector2D(7), FVector(P, ReachTraversal::SurfaceZ(P)), FRotator::ZeroRotator);
 	UE_LOG(LogCalyx, Display, TEXT("Sunreach Camp: %d solids, stash at %s, forge at %s"), Count, *SunreachStashPosition().ToCompactString(), *SunreachForgePosition().ToCompactString());
 }
 
@@ -1080,7 +1175,46 @@ void BuildView(ACalyxClearing* Clearing, USceneComponent* Root)
 		C->RegisterComponent();
 	};
 	const EStuff Still[] = { Frame, Cloth, Stone }, Moving[] = { Sway, Ember };
-	Show(TEXT("CampStill"), Still, true);    // never moves, so its shadows stay cached
+	// The still parts never move, so their shadows stay cached. The imported copies are Nanite, which a mesh made while the game runs
+	// cannot be, and ordinary meshes are what fills the shadow maps' queue.
+	const auto Place = [&](const TCHAR* Name, const FVector& Where, const bool bStill) -> UStaticMeshComponent*
+	{
+		UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Game/Hunt/Camp/%s.%s"), Name, Name), nullptr, LOAD_NoWarn | LOAD_Quiet);
+		if (!Mesh) return nullptr;
+		UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(Clearing);
+		C->SetMobility(EComponentMobility::Static);
+		C->SetStaticMesh(Mesh);
+		Dress(C, bStill);
+		C->SetupAttachment(Root);
+		C->SetRelativeLocation(Where);
+		return C;
+	};
+	if (UStaticMeshComponent* C = Place(TEXT("SM_SunreachCamp"), FCraft::Origin(), true)) C->RegisterComponent();
+	else Show(TEXT("CampStill"), Still, true);
+	static const TCHAR* const Buildings[] = { TEXT("SM_SunreachHall"), TEXT("SM_SunreachHouse"), TEXT("SM_SunreachBunks"), TEXT("SM_SunreachTrader"), TEXT("SM_SunreachTower"),
+		TEXT("SM_SunreachWell"), TEXT("SM_SunreachWestGate"), TEXT("SM_SunreachEastGate"), TEXT("SM_SunreachGarden"), TEXT("SM_SunreachDyer") };
+	static_assert(UE_ARRAY_COUNT(Buildings) == SunreachTown::BuildingCount);
+	int32 Unbuilt = 0;
+	for (int32 K = 0; K < SunreachTown::BuildingCount; ++K)
+	{
+		const FVector2D P(SunreachTown::Buildings[K].X, SunreachTown::Buildings[K].Y);
+		if (UStaticMeshComponent* C = Place(Buildings[K], FVector(P, ReachTraversal::SurfaceZ(P)), true)) C->RegisterComponent();
+		else ++Unbuilt;
+	}
+	const FVector2D Lane(0, -2250); // camp_build.py MIDDLE
+	for (const TCHAR* Name : { TEXT("SM_SunreachFences"), TEXT("SM_SunreachLamps"), TEXT("SM_SunreachStir") })
+	{
+		const bool bStirs = FCString::Strcmp(Name, TEXT("SM_SunreachStir")) == 0;
+		UStaticMeshComponent* C = Place(Name, FVector(Lane, ReachTraversal::SurfaceZ(Lane)), !bStirs);
+		if (!C) { ++Unbuilt; continue; }
+		if (bStirs) // cloth that moves, and every lamp and window
+		{
+			C->SetWorldPositionOffsetDisableDistance(4500);
+			if (Skins[Ember] && C->GetNumMaterials() > 1) C->SetMaterial(1, Skins[Ember]);
+		}
+		C->RegisterComponent();
+	}
+	if (Unbuilt) UE_LOG(LogCalyx, Warning, TEXT("Sunreach Camp: %d buildings missing. Run scripts/camp_build.py, then camp_import.py in the editor."), Unbuilt);
 	Show(TEXT("CampMoving"), Moving, false); // stirs or glows, and casts nothing
 
 	// ---- borrowed: meadow flowers for the pots, and a hunter's spear and bow beside the stash
@@ -1156,6 +1290,18 @@ void BuildView(ACalyxClearing* Clearing, USceneComponent* Root)
 	UE_LOG(LogCalyx, Display, TEXT("Sunreach Camp: %d triangles made in %.0f ms"), Triangles, (FPlatformTime::Seconds() - Began) * 1000);
 	if (Missing) UE_LOG(LogCalyx, Warning, TEXT("Sunreach Camp: %d borrowed assets missing. Run workshop_import.py, relay_import.py and meadow_import.py in the editor."), Missing);
 }
+
+#if WITH_EDITOR
+/** Writes the camp's still parts where camp_import.py reads them, in the same file format as every other built mesh. */
+FAutoConsoleCommand BakeCommand(TEXT("Calyx.BakeCamp"), TEXT("Write the forge, stash and cookfire to assets/camp/mesh for camp_import.py"), FConsoleCommandDelegate::CreateLambda([]
+{
+	FCraft Craft;
+	MakeForge(Craft);
+	MakeStash(Craft);
+	MakeRest(Craft);
+	ReachBake::Write<FCraft, EStuff>(TEXT("camp"), TEXT("SM_SunreachCamp"), Craft, { { Frame, "frame" }, { Cloth, "cloth" }, { Stone, "stone" } });
+}));
+#endif
 }
 
 FVector SunreachStashPosition() { return SunreachCamp::Standing(SunreachCamp::Stash, SunreachCamp::StashStand); }

@@ -4,7 +4,7 @@ A late-summer valley crossed by a broken aqueduct. Everything is original and ge
 
 ## The view
 
-The hunter starts at X -1000 facing +X. The machine at X +300 stands against a gap of open valley.
+New Seekers arrive in [Sunreach](camp.md). Guests and automated checks start here, at X -1000 facing +X. The machine at X +300 stands against a gap of open valley.
 
 - **Foreground:** flagstones in the trail, ankle-high meadow, and daisies and violet spires in drifts.
 - **Edge of the fight, 15 to 21 m out:** a broken gate, low walls, boulders and brush. The far side stays low.
@@ -31,7 +31,7 @@ The layout block in the C++ file is the only source of terrain height and placem
 - Ground is flat at Z 0 inside 21 m, matching the collision floor.
 - Nothing solid stands within 14 m of the centre. The nearest is at 15.2 m.
 - Solid stones are created before the dedicated-server exit, with fixed names, so server and clients agree on them.
-- Masonry, rock and land use Nanite. Plants and trees use authored LODs. Meadow plants cast contact shadows only.
+- Masonry, rock and land use Nanite. Plants and trees use authored LODs. Meadow plants cast contact shadows only. Bushes, ivy and trees well outside the walkable edge cast none.
 - Vertex colours carry data. Stone: R shade, G moss, B tone. Ground: R bare earth, G rock, B wet. Plants: RGB colour, A wind.
 
 ## Still to judge in Unreal

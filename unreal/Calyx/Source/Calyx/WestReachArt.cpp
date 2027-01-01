@@ -2,6 +2,7 @@
 // the cart the lost crew left behind, and the rangers' lookout. WestReach.h says where they are. What is solid is decided here from the
 // same numbers that are drawn, so a server needs no assets. Everything is made from materials the workshop, relay and meadow already ship.
 #include "WestReachArt.h"
+#include "ReachBake.h"
 #include "WestReach.h"
 #include "Calyx.h"
 #include "CalyxWorld.h"
@@ -13,6 +14,7 @@
 #include "Engine/World.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "MeshDescription.h"
+#include "HAL/IConsoleManager.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "StaticMeshAttributes.h"
@@ -303,6 +305,7 @@ void Wildflowers(FPlanting& Plants, const ESite Site, const int32 Count, const d
 		const FVector2D Flat(P);
 		if (Taken(X, Y) || WestReach::BywayDistance(Flat) < 82 || WestReach::RoadDistance(Flat) < 130 || WestReach::NearGather(Flat)) continue;
 		const double Drift = .5 + .27 * FMath::Sin(X * .0125 + Seed) + .23 * FMath::Sin(Y * .0155 + X * .005 + Seed * 2);
+		if (Drift < .58 && Stray < .8) continue; // in patches, with grass between them
 		const int32 Kind = FMath::Clamp(int32((Drift + (Stray > .86 ? .35 : 0)) * 5), 0, 4);
 		Plant(Plants, Kinds[Kind][K & 1], FTransform(FRotator(0, 238 + Turn, 0), P - FVector(0, 0, 1.5), FVector(Size, Size, Tall)), 5600, 3000, false); // turned to the sun, like the meadow's
 	}
@@ -312,7 +315,7 @@ void PlantDepot(FPlanting& Plants)
 {
 	const FTransform& Site = SiteAt(ESite::Depot);
 	FRandomStream Dice(418);
-	const auto Hang = [&](const TCHAR* Path, const FVector& P, const double Yaw, const FVector& Size) { Plant(Plants, Path, FTransform(FRotator(0, Yaw, 0), P, Size) * Site, 0, 2500, true); };
+	const auto Hang = [&](const TCHAR* Path, const FVector& P, const double Yaw, const FVector& Size) { Plant(Plants, Path, FTransform(FRotator(0, Yaw, 0), P, Size) * Site, 0, 2500, false); };
 	// The ivy meshes lie in XZ and face -Y, so a yaw of 90 turns them to whoever arrives
 	const double Front = DeckX + DeckWide / 2;
 	for (const double Y : { 505., 665. }) Hang(WEST_REACH("SM_ReachIvyHang"), FVector(Front + 8, Y, DeckTop + 12), 90, FVector(.72, 1, Dice.FRandRange(.75f, 1.1f)));
@@ -337,10 +340,10 @@ void PlantDepot(FPlanting& Plants)
 		Plant(Plants, WEST_REACH("SM_ReachFern"), FTransform(FRotator(0, Y, 0), FVector(-688 + 9 * FMath::Sin(Y), Y, RampTop(Y) - 3), FVector(.75)) * Site, 5600, 3000, false);
 	// Brush and ferns where nobody walks: behind the piers, and along the foot of the slab
 	for (const FVector& B : { FVector(-830, -180, .95), FVector(-845, 330, 1.1), FVector(-800, 560, .8), FVector(-665, -770, .85), FVector(-520, 855, .8) })
-		Plant(Plants, WEST_REACH("SM_ReachBush"), FTransform(FRotator(0, B.Y * 3, 0), Standing(ESite::Depot, B.X, B.Y) - FVector(0, 0, 8), FVector(B.Z)), 13000, 3000, true);
+		Plant(Plants, WEST_REACH("SM_ReachBush"), FTransform(FRotator(0, B.Y * 3, 0), Standing(ESite::Depot, B.X, B.Y) - FVector(0, 0, 8), FVector(B.Z)), 11000, 3000, false);
 	for (const FVector2D& P : { FVector2D(-420, 214), FVector2D(-590, 352), FVector2D(-418, 640), FVector2D(-610, 744), FVector2D(-420, -545), FVector2D(-588, -660), FVector2D(-246, -22), FVector2D(-250, -205), FVector2D(-255, -330), FVector2D(-262, 236), FVector2D(-700, 30), FVector2D(-768, -350) })
 		Plant(Plants, WEST_REACH("SM_ReachFern"), FTransform(FRotator(0, P.X * 7, 0), Standing(ESite::Depot, P.X, P.Y) - FVector(0, 0, 2), FVector(.85)), 5600, 3000, false);
-	Wildflowers(Plants, ESite::Depot, 420, 330, 1030, 71, [](const double X, const double Y)
+	Wildflowers(Plants, ESite::Depot, 130, 330, 1030, 71, [](const double X, const double Y)
 	{
 		return (X < -240 && X > -760) || (X > -330 && X < 130 && Y > 300) || (X > -280 && X < 90 && Y < -270 && Y > -740) || (X > 0 && FMath::Abs(Y) < 210);
 	});
@@ -379,12 +382,21 @@ void PlantRoad(FPlanting& Plants)
 	}
 }
 
-void Show(ACalyxClearing* Clearing, const FCraft& Craft, UMaterialInterface* const (&Skins)[StuffCount], const float Cull, const int32 Wind)
+/** Everything that is solid at the three sites. None of it needs a world, so the editor can write it out for import. */
+struct FWorks
+{
+	FCraft Span{ SiteAt(ESite::Depot), 1101 }, Yard{ SiteAt(ESite::Depot), 1102 }, Wreck{ SiteAt(ESite::Cart), 1103 }, Watch{ SiteAt(ESite::Lookout), 1104 }, Verge{ FTransform(WestReach::Feet(FVector2D(-6600, -640))), 1105 };
+	FWorks();
+};
+
+/** Name is the imported copy of the parts that never move. It is Nanite, which a mesh made here cannot be. */
+void Show(ACalyxClearing* Clearing, const TCHAR* Name, const FCraft& Craft, UMaterialInterface* const (&Skins)[StuffCount], const float Cull, const int32 Wind)
 {
 	const EStuff Still[] = { Frame, Cloth, Stone, Hull }, Moving[] = { Sway, Ember, Earth };
 	for (const bool bStill : { true, false })
 	{
-		UStaticMesh* Mesh = Assemble(Clearing, Craft, bStill ? TConstArrayView<EStuff>(Still) : TConstArrayView<EStuff>(Moving), Skins);
+		UStaticMesh* Mesh = bStill && Name ? LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Game/Hunt/Camp/%s.%s"), Name, Name), nullptr, LOAD_NoWarn | LOAD_Quiet) : nullptr;
+		if (!Mesh) Mesh = Assemble(Clearing, Craft, bStill ? TConstArrayView<EStuff>(Still) : TConstArrayView<EStuff>(Moving), Skins);
 		if (!Mesh) continue;
 		UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(Clearing);
 		C->SetStaticMesh(Mesh);
@@ -396,6 +408,37 @@ void Show(ACalyxClearing* Clearing, const FCraft& Craft, UMaterialInterface* con
 		C->RegisterComponent();
 	}
 }
+
+// The highway and its derrick can be seen from far down the road. The small work around them only matters close by.
+FWorks::FWorks()
+{
+	MakeHighway(Span);
+	MakeDerrick(Span);
+	MakeHauler(Span);
+	MakeShelter(Yard);
+	MakeRoster(Yard);
+	MakeCart(Wreck);
+	MakeLookout(Watch);
+	for (const double Side : { -56., 56. }) WheelLine(Verge, FreightRoad(), Side, Side > 0 ? 2.1 : .4, 260);
+	{
+		// Two gouges from the path to where the cart came to rest
+		const FTransform& Site = SiteAt(ESite::Cart);
+		const auto At = [&Site](const double X, const double Y) { return FVector2D(Site.TransformPosition(FVector(X, Y, 0))); };
+		const FVector2D Slid[] = { At(38, -520), At(4, -380), At(-96, -250), At(-205, -150), At(-246, -40) };
+		for (const double Side : { -48., 48. }) WheelLine(Verge, Paced(Slid, 40), Side, Side > 0 ? 1.2 : 1.45, 110);
+	}
+	const TArray<FTransform>& Posts = Wayposts();
+	for (int32 K = 0; K < Posts.Num(); ++K) MakeWaypost(Verge, Posts[K], K);
+}
+
+#if WITH_EDITOR
+FAutoConsoleCommand BakeCommand(TEXT("Calyx.BakeWest"), TEXT("Write the depot, cart and lookout to assets/camp/mesh for camp_import.py"), FConsoleCommandDelegate::CreateLambda([]
+{
+	const FWorks Works;
+	const TPair<const TCHAR*, const FCraft*> All[] = { { TEXT("SM_WestSpan"), &Works.Span }, { TEXT("SM_WestYard"), &Works.Yard }, { TEXT("SM_WestWreck"), &Works.Wreck }, { TEXT("SM_WestWatch"), &Works.Watch }, { TEXT("SM_WestVerge"), &Works.Verge } };
+	for (const TPair<const TCHAR*, const FCraft*>& One : All) ReachBake::Write<FCraft, EStuff>(TEXT("camp"), One.Key, *One.Value, { { Frame, "frame" }, { Cloth, "cloth" }, { Stone, "stone" }, { Hull, "hull" } });
+}));
+#endif
 }
 
 void WestReachArt::AppendSolids(TArray<FReachSolid>& Out)
@@ -485,30 +528,11 @@ void WestReachArt::Build(ACalyxClearing* Clearing)
 		Skins[Ember] = Fire;
 	}
 
-	// The highway and its derrick can be seen from far down the road. The small work around them only matters close by.
-	const FTransform Midway(WestReach::Feet(FVector2D(-6600, -640)));
-	FCraft Span(SiteAt(ESite::Depot), 1101), Yard(SiteAt(ESite::Depot), 1102), Wreck(SiteAt(ESite::Cart), 1103), Watch(SiteAt(ESite::Lookout), 1104), Verge(Midway, 1105);
-	MakeHighway(Span);
-	MakeDerrick(Span);
-	MakeHauler(Span);
-	MakeShelter(Yard);
-	MakeRoster(Yard);
-	MakeCart(Wreck);
-	MakeLookout(Watch);
-	for (const double Side : { -56., 56. }) WheelLine(Verge, FreightRoad(), Side, Side > 0 ? 2.1 : .4, 260);
-	{
-		// Two gouges from the path to where the cart came to rest
-		const FTransform& Site = SiteAt(ESite::Cart);
-		const auto At = [&Site](const double X, const double Y) { return FVector2D(Site.TransformPosition(FVector(X, Y, 0))); };
-		const FVector2D Slid[] = { At(38, -520), At(4, -380), At(-96, -250), At(-205, -150), At(-246, -40) };
-		for (const double Side : { -48., 48. }) WheelLine(Verge, Paced(Slid, 40), Side, Side > 0 ? 1.2 : 1.45, 110);
-	}
-	const TArray<FTransform>& Posts = Wayposts();
-	for (int32 K = 0; K < Posts.Num(); ++K) MakeWaypost(Verge, Posts[K], K);
-
+	FWorks Works;
+	FCraft &Span = Works.Span, &Yard = Works.Yard, &Wreck = Works.Wreck, &Watch = Works.Watch, &Verge = Works.Verge;
+	FCraft Spare(SiteAt(ESite::Depot), 1106); // stands in for props that are not installed
 	// The optional props come as instances. Anything missing is made on the spot instead.
 	FPlanting Plants;
-	FCraft* const Homes[] = { &Yard, &Wreck, &Watch };
 	UStaticMesh* Props[int32(EThing::Count)];
 	TArray<FTransform> Given[int32(EThing::Count)];
 	for (int32 K = 0; K < int32(EThing::Count); ++K) Props[K] = WestReachArt::Prop(PropNames[K]);
@@ -517,9 +541,8 @@ void WestReachArt::Build(ACalyxClearing* Clearing)
 		const int32 Kind = int32(L.Thing);
 		const FTransform At = LooseAt(L);
 		if (Props[Kind]) { Given[Kind].Add(At); continue; }
-		FCraft& Home = *Homes[int32(L.Site)];
-		Home.Use(At);
-		MakeThing(Home, L.Thing);
+		Spare.Use(At);
+		MakeThing(Spare, L.Thing);
 	}
 	const auto Instances = [&](UStaticMesh* Mesh, const TArray<FTransform>& At, const float Cull, const int32 Wind, const bool bShadow)
 	{
@@ -536,16 +559,17 @@ void WestReachArt::Build(ACalyxClearing* Clearing)
 	const float Seen[] = { 9000, 9000, 9000, 4500, 4500 };
 	for (int32 K = 0; K < int32(EThing::Count); ++K) if (Props[K] && Given[K].Num()) Instances(Props[K], Given[K], Seen[K], 0, true);
 
-	Show(Clearing, Span, Skins, 0, 12000);
-	Show(Clearing, Yard, Skins, 9000, 4000);
-	Show(Clearing, Wreck, Skins, 11000, 4000);
-	Show(Clearing, Watch, Skins, 0, 12000);
-	Show(Clearing, Verge, Skins, 0, 4000);
+	Show(Clearing, TEXT("SM_WestSpan"), Span, Skins, 0, 12000);
+	Show(Clearing, TEXT("SM_WestYard"), Yard, Skins, 9000, 4000);
+	Show(Clearing, TEXT("SM_WestWreck"), Wreck, Skins, 11000, 4000);
+	Show(Clearing, TEXT("SM_WestWatch"), Watch, Skins, 0, 12000);
+	Show(Clearing, TEXT("SM_WestVerge"), Verge, Skins, 0, 4000);
+	Show(Clearing, nullptr, Spare, Skins, 9000, 4000);
 
 	PlantDepot(Plants);
 	PlantRoad(Plants);
-	Wildflowers(Plants, ESite::Cart, 900, 118, 585, 23, [](const double X, const double Y) { return X < -118 && X > -430 && FMath::Abs(Y) < 92; });
-	Wildflowers(Plants, ESite::Lookout, 260, 175, 475, 52, [](const double X, const double Y) { return X < -165 && X > -395 && Y > -215 && Y < 270; });
+	Wildflowers(Plants, ESite::Cart, 240, 118, 585, 23, [](const double X, const double Y) { return X < -118 && X > -430 && FMath::Abs(Y) < 92; });
+	Wildflowers(Plants, ESite::Lookout, 90, 175, 475, 52, [](const double X, const double Y) { return X < -165 && X > -395 && Y > -215 && Y < 270; });
 	Plant(Plants, WEST_REACH("SM_ReachPineA"), FTransform(FRotator(0, 205, 0), Standing(ESite::Lookout, PineSpot.X, PineSpot.Y) - FVector(0, 0, 15), FVector(PineSize)), 0, 4500, true);
 	for (const TPair<FString, FBorrowed>& Pair : Plants)
 	{

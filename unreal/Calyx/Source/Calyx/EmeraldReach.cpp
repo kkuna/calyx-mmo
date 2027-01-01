@@ -17,6 +17,7 @@
 #include "Reedbinder.h"
 #include "ReachVista.h"
 #include "ReachLighting.h"
+#include "SunreachTown.h"
 #include "WestReach.h"
 #include "WestReachArt.h"
 #include "Calyx.h"
@@ -41,7 +42,7 @@
 namespace
 {
 // >>> layout
-// Pure maths with no engine calls beyond FMath and WestReach.h. scripts/reach_layout.py compiles this block on its own
+// Pure maths with no engine calls beyond FMath, WestReach.h and SunreachTown.h. scripts/reach_layout.py compiles this block on its own
 // to build the terrain mesh, the previews and the clearance checks, so the three can never disagree.
 // Centimetres. X is the way the hunter faces at the start, Y is to the right.
 namespace Reach
@@ -154,6 +155,12 @@ inline FVector2D OnSpan(float S, float Back = 0) { return SpanOrigin + SpanDir *
 inline FVector2D OnRelay(float LX, float LY) { const double C = -0.9510565, S = -0.3090170; return RelaySite + FVector2D(LX * C - LY * S, LX * S + LY * C); }
 /** How far outside the weaver's workshop a point is. Zero on its footprint. */
 inline float WorkshopDistance(const FVector2D& P) { return (float)FVector2D(FMath::Max(FMath::Abs(P.X - 200.0) - 530.0, 0.0), FMath::Max(FMath::Abs(P.Y + 2785.0) - 615.0, 0.0)).Size(); }
+/** The same for the terrace, its stair and its loose stones, and for the forge beside them. */
+inline float TerraceDistance(const FVector2D& P)
+{
+	const double X = FMath::Max(FMath::Abs(P.X - 200.0) - 262.0, 0.0), Y = FMath::Max(FMath::Abs(P.Y + 2850.0) - 500.0, 0.0), Forge = (P - FVector2D(610, -2850)).Size() - 175.0, Stash = (P - FVector2D(-190, -2700)).Size() - 130.0;
+	return (float)FMath::Max(FMath::Min(FVector2D(X, Y).Size(), FMath::Min(Forge, Stash)), 0.0);
+}
 /** Trodden ways out of the hunting ground. Kept clear of stones, brush and tall grass. */
 struct FPath { FVector2D A, B; };
 inline const TArray<FPath>& Paths()
@@ -176,7 +183,9 @@ inline float Worn(const FVector2D& P)
 	const float Trail = P.X < 200 && P.X > -3400 ? 1 - Smooth(55, 150, Side) : 0.f;
 	const float Scuff = (1 - Smooth(300, 900, (float)(P - FVector2D(260, 0)).Size())) * Smooth(0.42f, 0.66f, Noise(P * 0.0052 + FVector2D(3, 9)));
 	const float Patches = (1 - Smooth(1500, 2300, R)) * Smooth(0.66f, 0.80f, Noise(P * 0.0031 + FVector2D(11, 2)));
-	return FMath::Max(Trail * 0.95f, FMath::Max(Scuff * 0.85f, Patches * 0.7f));
+	// the lane and its spurs, trodden hard in the middle and frayed at the edge
+	const float Lane = 1 - Smooth(-50, 75, SunreachTown::TreadGap(P) + 90.f * (Noise(P * 0.0085 + FVector2D(5, 31)) - 0.5f));
+	return FMath::Max(FMath::Max(Trail, Lane) * 0.95f, FMath::Max(Scuff * 0.85f, Patches * 0.7f));
 }
 
 // ---- the western valley. Its ways and sites come from WestReach.h; the woods and stones between them are set out here
@@ -245,7 +254,7 @@ inline const TArray<FSpot>& Edge()
 	static const TArray<FSpot> Spots = {
 		// left frame: the broken gate and what is left of its wall, sun behind it
 		{ Gate, {330, -1810, 0}, {0, 8, 0}, 1.f, {0, 0, 0} }, // its two piers are solid, and the way between them is open. See ReachSolids
-		{ Wall, {870, -1690, 0}, {0, 24, 0}, 1.f, {225, 32, 90} },
+		{ Wall, {870, -1640, 0}, {0, 24, 0}, 1.f, {225, 32, 90} },
 		{ Block, {-95, -1745, 8}, {6, 37, 11}, 1.1f, {58, 42, 40} },
 		{ Block, {40, -1600, -6}, {-9, 71, 4}, 0.9f, {0, 0, 0} },
 		{ BoulderA, {-560, -1890, -20}, {0, 200, 0}, 1.15f, {120, 100, 90} },
@@ -270,21 +279,20 @@ inline const TArray<FSpot>& Edge()
 /** True for the stones above, which bring their own collision or are meant to have none. */
 inline bool OnEdge(const FVector& At) { for (const FSpot& E : Edge()) if (E.At.X == At.X && E.At.Y == At.Y) return true; return false; }
 struct FTree { EKind Kind; float X, Y, Scale; };
-/** Flower and seed drifts laid by hand down both sides of the opening view. They replace grass, so they add no plants. */
+/** Flower and seed drifts laid by hand. They replace grass, so they add no plants. */
 struct FDrift { EKind Kind; float X, Y, HalfX, HalfY, Fill, Tall; };
 inline const TArray<FDrift>& Drifts()
 {
 	static const TArray<FDrift> List = {
-		// the lane from the trail to the machine stays low and plain, so its feet and jaw are easy to read
-		{ Daisy, -450, -500, 320, 150, 0.50f, 0.85f }, { Poppy, -300, -800, 460, 240, 0.58f, 0.80f }, { Bell, 560, -1130, 480, 230, 0.55f, 0.85f }, { GrassSeed, 120, -1430, 720, 210, 0.66f, 0.90f },
-		{ Daisy, -420, 560, 330, 150, 0.50f, 0.85f }, { Bell, 60, 860, 430, 210, 0.52f, 0.78f }, { Poppy, 720, 1180, 500, 240, 0.58f, 0.90f }, { GrassSeed, -120, 1330, 600, 230, 0.66f, 0.90f },
-		// beyond the low walls, leading the eye on to the relay
-		{ Poppy, 2380, -800, 480, 260, 0.55f, 0.95f }, { Daisy, 2450, 1000, 480, 260, 0.52f, 0.90f }, { GrassSeed, 2250, -1750, 620, 420, 0.70f, 1.05f },
-		// west: broad bands that cross from one way to the next, so there is always something to walk towards off the road
-		{ Daisy, -3800, -480, 560, 260, 0.60f, 0.90f }, { Bell, -4750, 860, 640, 300, 0.62f, 0.90f }, { GrassSeed, -4650, -1250, 820, 420, 0.72f, 1.05f }, { Poppy, -5950, -1020, 520, 230, 0.60f, 0.95f },
-		{ Butter, -6480, 20, 700, 300, 0.60f, 0.90f }, { Daisy, -6150, 2520, 700, 330, 0.62f, 0.95f }, { GrassSeed, -7500, 2950, 620, 300, 0.72f, 1.10f }, { Bell, -7850, -1350, 560, 340, 0.62f, 0.95f },
-		{ GrassSeed, -6350, -2450, 820, 300, 0.70f, 1.05f }, { Poppy, -8200, -3680, 620, 260, 0.58f, 0.90f }, { Poppy, -8900, 760, 560, 300, 0.60f, 0.95f }, { Daisy, -9450, -700, 420, 420, 0.60f, 0.90f },
-		{ GrassSeed, -9700, 1950, 560, 420, 0.72f, 1.05f }, { Bell, -10900, 1250, 620, 300, 0.62f, 0.95f }, { Butter, -12050, -350, 360, 620, 0.60f, 0.95f }, { Daisy, -10200, -2050, 560, 300, 0.60f, 0.90f }, { GrassSeed, -4300, 2850, 600, 420, 0.70f, 1.05f },
+		// Few, and each for a reason: the sunny foot of a wall, a wood's edge, or damp ground by the water. Between them it is grass.
+		{ Daisy, -190, -1770, 300, 75, 0.60f, 0.80f },      // the south face of the town wall
+		{ Butter, -1730, -2790, 150, 120, 0.60f, 0.80f },   // gone wild behind the garden
+		{ Bell, 1370, -3190, 200, 110, 0.50f, 0.85f },      // the bank above the cart yard
+		{ GrassSeed, 120, -1430, 720, 210, 0.66f, 0.90f }, { GrassSeed, -120, 1330, 600, 230, 0.66f, 0.90f }, // the rim of the hunting ground, never grazed
+		{ Bell, 2760, -900, 190, 620, 0.55f, 0.90f }, { Daisy, 2700, 1150, 200, 560, 0.52f, 0.90f }, { GrassSeed, 2250, -1750, 620, 420, 0.70f, 1.05f }, // the near bank of the creek
+		// west: one band to walk towards between each pair of ways
+		{ Daisy, -4750, 980, 560, 190, 0.55f, 0.90f }, { GrassSeed, -4650, -1250, 820, 420, 0.72f, 1.05f }, { Bell, -7850, -1500, 480, 210, 0.55f, 0.90f }, { GrassSeed, -7500, 2950, 620, 300, 0.72f, 1.10f },
+		{ Butter, -6150, 2560, 520, 190, 0.55f, 0.90f }, { Poppy, -8200, -3680, 520, 180, 0.52f, 0.90f }, { GrassSeed, -9700, 1950, 560, 420, 0.72f, 1.05f }, { GrassSeed, -4300, 2850, 600, 420, 0.70f, 1.05f },
 	};
 	return List;
 }
@@ -294,10 +302,19 @@ inline bool Turning(const FVector2D& P)
 	return (P - FVector2D(4300, -800)).Size() < 200 || (P - FVector2D(1950, 2250)).Size() < 200 || (P - FVector2D(-9560, -820)).Size() < 200 || Noise(P * 0.00047 + FVector2D(21, 5)) > 0.60f;
 }
 /** Trees that compose the view or throw the dappled shade. The wood behind them is scattered. */
+// Sunreach fells the slope between the town and the morning sun, for timber and for light. True for a tree whose shade
+// would reach the lane. The numbers are how far the sun in BeginPlay throws a shadow per cm of height: change them together.
+inline bool ShadesTown(const FVector2D& P, float Tall)
+{
+	const float H = Surface(P) + Tall;
+	const double X = P.X + 0.703 * H, Y = P.Y + 1.125 * H;
+	return P.Y < -2500 && Y > -2950 && X > -2150 && X < 1900;
+}
 inline const TArray<FTree>& HeroTrees()
 {
 	static const TArray<FTree> Trees = {
-		{ OakA, -1150, -2560, 1.05f }, { OakB, 1600, -2700, 1.1f }, { OakA, 2150, -2350, 0.85f }, { PineA, 1050, -3750, 1.05f },
+		// Sunreach: one oak over the stash and the Lodge board, one by the garden, one that frames the east gate. Nothing stands in the lane's view.
+		{ OakA, -640, -3400, 0.85f }, { OakB, 1650, -3480, 0.95f }, { OakA, 2620, -3080, 0.85f }, { PineA, 1050, -3750, 1.05f },
 		{ OakB, 1950, 2250, 1.0f }, { PineB, 1420, 2950, 1.1f }, { PineA, 2350, 3050, 1.0f }, { OakA, 250, 2650, 1.1f },
 		{ OakB, -2450, 900, 1.0f }, { OakA, -2350, -1500, 1.1f }, { PineB, -1700, 2500, 1.0f },
 		// a small gold oak and stepped pines left of the relay. Nothing stands behind its opening
@@ -356,13 +373,13 @@ template <class F> void Scene(F&& Put)
 	// ---- the edge of the hunting ground
 	for (const FSpot& E : Edge()) Put(E.Kind, E.At, E.Rot, One * E.Scale);
 	Put(IvyWall, FVector(150, -1778, 0), FRotator(0, 188, 0), FVector(0.55, 0.9, 0.5));
-	Put(IvyHang, FVector(905, -1638, 150), FRotator(0, 204, 0), One * 0.5f);
+	Put(IvyHang, FVector(905, -1588, 150), FRotator(0, 204, 0), One * 0.5f);
 	for (int32 I = 0; I < 34; ++I) // brush and broken stone stitched between the big pieces
 	{
 		const float A = FMath::DegreesToRadians(I * 360.f / 34 + 7 * Hash(I, 31)), R = 1880 + 230 * Hash(I, 32);
 		const FVector2D P(FMath::Cos(A) * R, FMath::Sin(A) * R);
 		if (P.X < -900 && FMath::Abs(P.Y) < 330) continue; // the trail stays open
-		if (PathDistance(P) < 190) continue;
+		if (PathDistance(P) < 190 || SunreachTown::Inside(P) > 0) continue;
 		const bool bAhead = P.X > 1200; // keep brush low behind the machine
 		if (Hash(I, 33) < 0.55f) Put(Bush, FVector(P, -8), FRotator(0, 360 * Hash(I, 34), 0), One * (bAhead ? 0.5f + 0.15f * Hash(I, 35) : 0.75f + 0.5f * Hash(I, 35)));
 		else Put(Block, FVector(P, -14), FRotator(20 * Hash(I, 36) - 10, 360 * Hash(I, 34), 16 * Hash(I, 37) - 8), One * (0.5f + 0.5f * Hash(I, 35)));
@@ -455,6 +472,7 @@ template <class F> void Scene(F&& Put)
 		const float Along = (I + 0.6f * Hash(I, 221)) * EdgeLong / 190, Mood = EdgeMood(Along), Size = 0.85f + 0.55f * Hash(I, 222);
 		if (Along < 500 || Along > EdgeLong - 500 || Hash(I, 223) < 0.9f * Smooth(0.5f, 0.75f, Mood)) continue;
 		const FVector2D P = OnRim(Along, 190 + 1000 * ((I * 89) % 144) / 144.f); // neighbours along the edge stand far apart in depth
+		if (ShadesTown(P, 1600 * Size)) continue;
 		Put(Hash(I, 224) < 0.8f ? (I % 2 ? PineA : PineB) : (I % 2 ? OakA : OakB), FVector(P, Surface(P) - 15), FRotator(0, 360 * Hash(I, 225), 0), FVector(Size, Size, Size * (0.95f + 0.25f * Hash(I, 226))));
 	}
 	// Tall pines along the crest. The far ranges were cut to what the eastern disc can see, and from the high flanks
@@ -492,7 +510,7 @@ template <class F> void Scene(F&& Put)
 				bool bNear = false;
 				for (const FTree& T : HeroTrees()) bNear |= FMath::Square(P.X - T.X) + FMath::Square(P.Y - T.Y) < 220000;
 				for (const FOutcrop& O : Outcrops) bNear |= (P - FVector2D(O.X, O.Y)).Size() < 70 + 200 * O.Size;
-				if (bNear) continue;
+				if (bNear || ShadesTown(P, 1650)) continue;
 				const float Size = (bPine ? 0.95f : 0.85f) + 0.35f * Hash(K, 245) - 0.28f * Smooth(0.55f, 1.f, E); // the young ones are outside
 				Put(bPine ? (K % 2 ? PineA : PineB) : (K % 2 ? OakA : OakB), FVector(P, Surface(P) - 15), FRotator(0, 360 * Hash(K, 246), 0), FVector(Size, Size, Size * (0.92f + 0.25f * Hash(K, 247))));
 			}
@@ -558,12 +576,12 @@ template <class F> void Scene(F&& Put)
 		const bool bView = Bearing > -33 && Bearing < 40 && (S.Y < 0 || (Bearing > -14 && Bearing < 6 && R < 15500));
 		// and nothing may shade the machine: step back along the sun from the hunting ground
 		const bool bSunLane = P.Y < 0 && FMath::Abs((float)P.X - 300 - (float)P.Y * 0.625f) < 650 && P.Y > -3700;
-		if (WorkshopDistance(P) < 650 || PathDistance(P) < 300) continue;
+		if (WorkshopDistance(P) < 650 || PathDistance(P) < 300 || SunreachTown::Inside(P) > 0 || SunreachTown::WallGap(P) < 380) continue;
 		if (Westward(P, 190) || OnWay(P, 380, 240)) continue; // the groves above stand there instead
 		if (bSpan || bView || bSunLane || C < 620 || Grove < FMath::Lerp(0.56f, 0.34f, Smooth(300, 2600, Z))) continue;
 		bool bNear = false;
 		for (const FTree& T : HeroTrees()) bNear |= FMath::Square(P.X - T.X) + FMath::Square(P.Y - T.Y) < 360000;
-		if (bNear) continue;
+		if (bNear || ShadesTown(P, 1600)) continue;
 		const float Pine = Smooth(200, 2400, Z) * 0.65f + 0.2f, K = Hash(I, 73), Size = 0.75f + 0.55f * Hash(I, 74);
 		Put(K < Pine ? (I % 2 ? PineA : PineB) : (I % 2 ? OakA : OakB), FVector(P, Surface(P) - 15), FRotator(0, 360 * Hash(I, 75), 0), FVector(Size, Size, Size * (0.9f + 0.25f * Hash(I, 76))));
 	}
@@ -575,6 +593,7 @@ template <class F> void Scene(F&& Put)
 		if (C < 430 || Noise(P * 0.0013 + FVector2D(2, 8)) < 0.52f || FMath::Abs(P.Y) < 260 && P.X < 0) continue;
 		const bool bLow = P.X > 1500 && FMath::Abs((float)P.Y) < 1500; // open view down the valley
 		if (FMath::Abs(S.Y) < 260 || (P - RelaySite).Size() < 760) continue;
+		if (SunreachTown::Inside(P) > 0 || SunreachTown::WallGap(P) < 150 || SunreachTown::TreadGap(P) < 130) continue;
 		if (WorkshopDistance(P) < 110 || PathDistance(P) < 210 || FordDistance(P) < 300 || StepsDistance(P) < 260 || (P - ReedbinderSite).Size() < 420) continue;
 		if (OnWay(P, 260, 150) || Taken(P, 70)) continue;
 		Put(Bush, FVector(P, Surface(P) - 10), FRotator(0, 360 * Hash(I, 83), 0), One * ((bLow ? 0.45f : 0.7f) + 0.55f * Hash(I, 84)));
@@ -610,8 +629,9 @@ template <class F> void Grasses(F&& Put)
 			if (Hash(Id, 3) > Thin * (1 - Bare * 1.04f)) continue;
 			const float C = CreekDistance(P);
 			if ((R > 2100 && C < 395) || (P - RelaySite).Size() < 470) continue;
-			if (WorkshopDistance(P) < 15 || PathDistance(P) < 55 + 55 * Hash(Id, 7) || StepsDistance(P) < 100) continue;
-			float Shade = 0, Trodden = 0;
+			const float Town = SunreachTown::Inside(P), Wall = Town > 0 ? SunreachTown::WallGap(P) : 1000.f, Tread = P.X > -2900 ? SunreachTown::TreadGap(P) : 1000.f;
+			if (TerraceDistance(P) < 15 || Wall < 6 || PathDistance(P) < 55 + 55 * Hash(Id, 7) || StepsDistance(P) < 100) continue;
+			float Shade = 0, Trodden = Smooth(150, 20, Tread); // people wear the verges of a path short
 			if (P.X < -2600)
 			{
 				const float Road = (float)WestReach::RoadDistance(P), Byway = (float)WestReach::BywayDistance(P), Site = SiteEdge(P);
@@ -630,6 +650,20 @@ template <class F> void Grasses(F&& Put)
 				const float Yaw = K >= Daisy ? SunYaw + 180 + 150 * (Hash(Id, 6) - 0.5f) : 360 * Hash(Id, 6); // flowers turn to the sun
 				Put(K, At, FRotator(0, Yaw, 0), FVector(Wide * Far, Wide * Far, Tall));
 			};
+			// In the settlement feet and goats keep it down. It grows out only where nobody walks: along the foot of a wall or a fence.
+			if (Town > 0.35f)
+			{
+				bool bSown = false; // the two drifts inside the walls
+				for (const FDrift& D : Drifts()) bSown |= D.Kind != GrassSeed && FMath::Square((P.X - D.X) / D.HalfX) + FMath::Square((P.Y - D.Y) / D.HalfY) < 1;
+				const float Foot = Wall < 45 ? 1 - Trodden : 0.f;
+				if (!bSown)
+				{
+					if (Foot > 0.3f && Kind < 0.5f) Plant(GrassA, 0.75f + 0.3f * Size, 0.55f + 0.35f * Size);
+					else if (Foot > 0.3f && Kind > 0.95f) Plant(Fern, 0.6f + 0.3f * Size, 0.6f + 0.3f * Size);
+					else if (Kind < 0.62f * (1 - 0.6f * Trodden)) Plant(Kind < 0.13f ? Clover : GrassShort, 0.9f + 0.4f * Size, 0.55f + 0.4f * Size);
+					continue;
+				}
+			}
 			// under the trees: fern and clover, with the meadow coming in where the light does
 			if (Kind < 0.72f * Shade) { Plant(Kind < 0.34f * Shade ? Fern : Clover, 0.9f + 0.5f * Size, 0.8f + 0.5f * Size); continue; }
 			bool bDrift = false;
@@ -645,7 +679,7 @@ template <class F> void Grasses(F&& Put)
 			if (bDrift) continue;
 			// flowers grow in drifts, one colour at a time. Warm reds stay out of the hunting ground.
 			const float Drift = Noise(P * 0.0027 + FVector2D(31, 17)), Hue = Noise(P * 0.0014 + FVector2D(13, 47));
-			const float Bloom = Smooth(0.50f, 0.74f, Drift) * (0.06f + 0.24f * Meadow); // the laid drifts carry the foreground
+			const float Bloom = Smooth(0.60f, 0.80f, Drift) * 0.22f * Meadow * FMath::Max(Wet, 0.18f); // strays by the water, hardly any elsewhere
 			if (Kind < Bloom)
 			{
 				const EKind K = Hue < 0.40f ? Daisy : Hue < 0.58f ? Bell : Hue < 0.72f || R < 1500 ? Butter : Poppy;
@@ -670,6 +704,10 @@ template <class F> void Layout(F&& Put) { Scene(Put); Grasses(Put); }
 }
 // <<< layout
 
+/** Trees further than this from where anyone can stand keep their own baked shade and cast none. So does all brush. They are ordinary meshes, and together they filled the shadow maps' queue. */
+constexpr double ShadeWithin = 750;
+bool CastsShade(const int32 Kind, const FVector2D& P) { return Kind < Reach::OakA || Kind > Reach::PineB || WestReach::DistanceToSpine(P) < Reach::Rim + ShadeWithin; }
+
 struct FLook
 {
 	const TCHAR* Mesh;
@@ -686,10 +724,10 @@ const FLook Looks[Reach::KindCount] = {
 	{ TEXT("SM_ReachRubble"), true, 0, 0, nullptr }, { TEXT("SM_ReachWall"), true, 0, 0, nullptr }, { TEXT("SM_ReachGate"), true, 0, 0, nullptr },
 	{ TEXT("SM_ReachBlock"), true, 0, 0, TEXT("SM_Rock") }, { TEXT("SM_ReachBoulderA"), true, 0, 0, TEXT("SM_Rock") }, { TEXT("SM_ReachBoulderB"), true, 0, 0, TEXT("SM_Rock") },
 	{ TEXT("SM_ReachCrag"), true, 0, 0, nullptr }, { TEXT("SM_ReachPaver"), false, 0, 0, nullptr },
-	{ TEXT("SM_ReachIvyWall"), true, 0, 2500, nullptr }, { TEXT("SM_ReachIvyHang"), true, 0, 2500, nullptr },
+	{ TEXT("SM_ReachIvyWall"), false, 0, 2500, nullptr }, { TEXT("SM_ReachIvyHang"), false, 0, 2500, nullptr },
 	{ TEXT("SM_ReachOakA"), true, 0, 4500, TEXT("SM_TreeA") }, { TEXT("SM_ReachOakB"), true, 0, 4500, TEXT("SM_TreeB") },
 	{ TEXT("SM_ReachPineA"), true, 0, 4500, TEXT("SM_TreeA") }, { TEXT("SM_ReachPineB"), true, 0, 4500, TEXT("SM_TreeB") },
-	{ TEXT("SM_ReachBush"), true, 13000, 3000, nullptr },
+	{ TEXT("SM_ReachBush"), false, 11000, 3000, nullptr },
 	{ TEXT("SM_ReachGrassA"), false, 6400, 4000, TEXT("SM_GrassA") }, { TEXT("SM_ReachGrassSeed"), false, 6400, 4000, TEXT("SM_GrassB") }, { TEXT("SM_ReachGrassShort"), false, 3600, 2500, TEXT("SM_GrassC") },
 	{ TEXT("SM_ReachClover"), false, 3200, 2000, TEXT("SM_GrassC") }, { TEXT("SM_ReachFern"), false, 5600, 3000, TEXT("SM_GrassB") },
 	{ TEXT("SM_ReachDaisy"), false, 5600, 3000, TEXT("SM_Bloom") }, { TEXT("SM_ReachBell"), false, 5600, 3000, TEXT("SM_Bloom") },
@@ -892,9 +930,7 @@ TArray<FReachSolid> ReachSolids()
 		}
 		else AddBox(Link, FVector(-105, -69, -102), FVector(105, 69, 102));
 	}
-	// Poles and guide beacons share their authored locations with the trail.
-	AddTrunk(FVector(1500, -1250, 250), 18.f, 300.f);
-	AddTrunk(FVector(1450, 1330, 250), 18.f, 300.f);
+	// Poles and guide beacons share their authored locations with the trail. The two pennants in the meadow are gone: see QuietTrail.
 	AddTrunk(Relay.TransformPosition(FVector(215, -355, 190)), 14.f, 200.f);
 	const TArray<FVector> Beacons = CalyxTrailBeacons();
 	for (int32 I = 0; I < Beacons.Num(); ++I)
@@ -904,6 +940,25 @@ TArray<FReachSolid> ReachSolids()
 	}
 	WestReachArt::AppendSolids(Out);
 	return Out;
+}
+
+/**
+ * The relay's beacons stand where quests need them. From the town they read as loose columns of light and stray flags, so each shaft now
+ * shows only to somebody close to its stone, and the two pennants that marked nothing are taken down. The one on the plinth stays.
+ */
+static void QuietTrail(const AActor* Owner)
+{
+	constexpr float Near = 1500.f;
+	TInlineComponentArray<UStaticMeshComponent*> Parts(Owner);
+	for (UStaticMeshComponent* C : Parts)
+	{
+		const UStaticMesh* Mesh = C->GetStaticMesh();
+		if (!Mesh) continue;
+		const FString Name = Mesh->GetName();
+		const bool bShaft = Name == TEXT("SM_RelayBeam") && C->Mobility == EComponentMobility::Static && C->GetRelativeScale3D().Z < 2; // not the relay's own tower of light
+		if (bShaft) C->SetCullDistance(Near);
+		else if (Name.StartsWith(TEXT("SM_RelayPennant")) && C->GetRelativeLocation().X < 2000) C->DestroyComponent();
+	}
 }
 
 void ACalyxClearing::BeginPlay()
@@ -924,6 +979,7 @@ void ACalyxClearing::BeginPlay()
 	// A headless client has no view to draw the meadow, fog, sky or birds.
 	if (IsNetMode(NM_DedicatedServer)) return;
 	BuildRelayLandmark(this);
+	QuietTrail(this);
 	if (FParse::Param(FCommandLine::Get(), TEXT("nullrhi"))) return;
 	BuildReachVista(this);
 	WestReachArt::Build(this);
@@ -998,14 +1054,14 @@ void ACalyxClearing::BeginPlay()
 	Post->RegisterComponent();
 
 	// ---- everything else
-	TArray<FTransform> Places[Reach::KindCount][PaintCount];
+	TArray<FTransform> Places[Reach::KindCount][PaintCount * 2]; // the second half stands too far off to cast a shadow
 	Reach::Layout([&Places](Reach::EKind K, const FVector& At, const FRotator& Rot, const FVector& Scale)
 	{
 		const FVector2D Ground(At.X, At.Y);
 		if (K >= Reach::GrassA && (RoadCartRoute::Covers(Ground) || LodgeBoardCovers(Ground) || SunreachGather::Covers(Ground))) return;
-		Places[K][PaintAt(K, Ground)].Add(FTransform(Rot, At, Scale));
+		Places[K][PaintAt(K, Ground) + (CastsShade(K, Ground) ? 0 : PaintCount)].Add(FTransform(Rot, At, Scale));
 	});
-	int32 Plants = 0, Trees = 0, Missing = 0, Unpainted = 0, Older = 0;
+	int32 Plants = 0, Trees = 0, Casters = 0, Missing = 0, Unpainted = 0, Older = 0;
 	for (int32 K = 0; K < Reach::KindCount; ++K)
 	{
 		const FLook& L = Looks[K];
@@ -1030,11 +1086,12 @@ void ACalyxClearing::BeginPlay()
 			Wheel->RegisterComponent();
 			continue;
 		}
-		for (int32 Slot = 0; Slot < PaintCount * Meshes.Num(); ++Slot) // every look in every colouring
+		for (int32 Slot = 0; Slot < 2 * PaintCount * Meshes.Num(); ++Slot) // every look in every colouring, near and far
 		{
-			const int32 Paint = Slot / Meshes.Num(), Look = Slot % Meshes.Num();
+			const int32 Set = Slot / Meshes.Num(), Paint = Set % PaintCount, Look = Slot % Meshes.Num();
+			const bool bShadow = L.bShadow && Set < PaintCount;
 			UStaticMesh* Mesh = Meshes[Look];
-			const TArray<FTransform> Group = Places[K][Paint].FilterByPredicate([&Meshes, Look](const FTransform& At) { return Meshes.Num() == 1 || Reach::Variant(FVector2D(At.GetLocation()), Meshes.Num()) == Look; });
+			const TArray<FTransform> Group = Places[K][Set].FilterByPredicate([&Meshes, Look](const FTransform& At) { return Meshes.Num() == 1 || Reach::Variant(FVector2D(At.GetLocation()), Meshes.Num()) == Look; });
 			if (Group.IsEmpty()) continue;
 			UHierarchicalInstancedStaticMeshComponent* H = Make((UHierarchicalInstancedStaticMeshComponent*)nullptr);
 			H->SetMobility(EComponentMobility::Static);
@@ -1046,8 +1103,8 @@ void ACalyxClearing::BeginPlay()
 				if (Paint == Pink || Paint == Ivory) if (UStaticMesh* White = ReachMesh(Looks[Reach::Daisy])) H->SetStaticMesh(White);
 			}
 			H->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-			H->SetCastShadow(L.bShadow);
-			if (!L.bShadow) H->SetAffectDistanceFieldLighting(false); // meadow, water and far ridges stay out of Lumen's scene
+			H->SetCastShadow(bShadow);
+			if (!bShadow) H->SetAffectDistanceFieldLighting(false); // meadow, water and far ridges stay out of Lumen's scene
 			if (L.Cull > 0) H->SetCullDistances((int32)(L.Cull * 0.7f), (int32)L.Cull);
 			if (L.WindWithin > 0) H->SetWorldPositionOffsetDisableDistance(L.WindWithin);
 			// Cache the hillside shade even as the pine tips sway. Oaks still cast moving shadows.
@@ -1055,11 +1112,12 @@ void ACalyxClearing::BeginPlay()
 				H->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Rigid;
 			H->RegisterComponent();
 			H->AddInstances(Group, false);
+			if (bShadow && !Mesh->HasValidNaniteData()) Casters += Group.Num();
 		}
 		if (K >= Reach::GrassA) Plants += Count;
 		else if (K >= Reach::OakA && K <= Reach::PineB) Trees += Count;
 	}
-	UE_LOG(LogCalyx, Display, TEXT("Emerald Reach: %d meadow plants, %d trees"), Plants, Trees);
+	UE_LOG(LogCalyx, Display, TEXT("Emerald Reach: %d meadow plants, %d trees, %d ordinary meshes that cast shadows"), Plants, Trees, Casters);
 	if (Unpainted) UE_LOG(LogCalyx, Warning, TEXT("Emerald Reach: %d colour variants fell back. Turn on Allow CPU Access for the poppy, grass and oak meshes."), Unpainted);
 	if (Older) UE_LOG(LogCalyx, Warning, TEXT("Emerald Reach: %d kinds of plant use their older mesh. Run scripts/meadow_import.py in the editor."), Older);
 	if (Missing) UE_LOG(LogCalyx, Warning, TEXT("Emerald Reach: %d meshes missing. Run scripts/reach_import.py in the editor."), Missing);

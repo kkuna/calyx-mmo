@@ -26,6 +26,7 @@ Nell's salvage cart still moves on its usual route. The wreck is older, and the 
 
 - Keep the first ten field IDs in order. The next eight give four patches of Sunleaf and four salvage piles. The Lodge clues have their own identifiers.
 - [WestReachArt.cpp](../Calyx/Source/Calyx/WestReachArt.cpp) places the depot, cart and lookout. Its collision data works even on a headless server. When moving major groves, rocks or bridge spans, check the matching terrain illustration in [HuntJobsHUD.inl](../Calyx/Source/Calyx/HuntJobsHUD.inl).
+- The depot, cart, lookout and verge draw from Nanite copies in `/Game/Hunt/Camp`. After changing their code, run `Calyx.BakeWest` in an editor build and then `camp_import.py`.
 - Ground combat rings use a height texture from the live terrain. If the bounds change, match the material coordinates in `battlefx_import.py` to `CalyxBattleFx.cpp` and run `python.exe scripts/local_runtime.py battlefx_ground_import.py` before cooking.
 - Run `python.exe scripts/check_wardrobe.py --west` from `unreal` after the editor build. It creates an isolated local character. It places the Seeker near the distant stops and holds **W** to cross the former western boundary and climb the broken span. It uses the game controls to accept the errand, set and clear a map pin, open the journal, read both clues, gather salvage, travel home and hand in. It then checks the closed save for one payment.
 

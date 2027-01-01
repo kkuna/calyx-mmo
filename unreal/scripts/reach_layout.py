@@ -62,6 +62,8 @@ def block():
     s = open(CPP, encoding='utf-8').read()
     with open(os.path.join(os.path.dirname(CPP), 'WestReach.h'), encoding='utf-8') as header:
         west = header.read().split('// >>> west layout')[1].split('// <<< west layout')[0]
+    with open(os.path.join(os.path.dirname(CPP), 'SunreachTown.h'), encoding='utf-8') as header:
+        west += header.read().split('// >>> town layout')[1].split('// <<< town layout')[0]
     return west + s.split('// >>> layout')[1].split('// <<< layout')[0]
 
 def kinds():

@@ -33,7 +33,7 @@ using FPlace = WestReach::FFind;
 const FPlace LocalSpots[] = {
 	{ true, 690, -2060, 232, 1.00 },   //  1 beside the arrival ground, east of the broken gate
 	{ false, 815, -2465, 156, 1.00 },  //  2 between the cookfire and the forge yard
-	{ true, -80, -2260, 250, 1.08 },   //  3 on the way to the stash and the Lodge board
+	{ true, -290, -2085, 250, 1.08 },  //  3 on the way to the stash and the Lodge board
 	{ false, 1420, -620, 151, 0.95 },  //  4 inside the low wall, east of the hunting ground
 	{ true, 1230, -1180, 226, 1.05 },  //  5 short of the red pennant
 	{ false, 1700, -1450, 140, 1.05 }, //  6 near the meadow beacon, in from the cart's road

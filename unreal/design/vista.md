@@ -41,6 +41,7 @@ Import with `scripts/vista_import.py`, after `reach_import.py`. It writes `/Game
 
 - Nothing new stands on the ground inside 49 m. What hangs on the aqueduct nearer than that stays at least 9 m up. The spray is the one exception, and it sits where the old one did.
 - The peaks are a list of bearing, distance and height at the top of `vista_build.py`. Keep bearings -4 to +12 under about 8 degrees, apart from the right-hand massif behind the aqueduct.
+- The pines, bushes and ivy placed here cast no shadows.
 - The ranges cast no shadows. Their own shade is baked into vertex colour from the sun angle in `EmeraldReach.cpp`. If the sun moves, change `SUN` and run `carve ranges forest` again.
 - Only faces that can be seen from the walkable area exist. A free camera will find holes behind the ridges.
 

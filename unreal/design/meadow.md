@@ -7,6 +7,7 @@ Finer grass and wildflowers for the walkable valley. They replace the look of si
 - **Seed heads.** One fat bulb on a straight stem became three stands: airy bent grass, slim nodding foxtail and hanging wild oat. Stems in one clump differ in height by up to two times, and the stand rises and dips every metre or so.
 - **Blades.** Narrower, with a short understorey under long arching ones, a little straw and a few wisps gone to seed. Two looks.
 - **Flowers.** Daisies have separate petals. Poppies have four lobed petals and range from goblet to wide open. Larkspur has small hooded florets on spires of uneven height. Heads tilt 24 to 62 degrees, so they show a face to the camera instead of an edge.
+- **Where flowers grow.** In sixteen drifts, at sunny edges and by the water. Plain grass covers the rest, and it is trodden short beside paths. There are about 1,700 flowers, down from 13,000.
 - **Planting.** Flowers turn to the sun, give or take 75 degrees. One plant in ten in a flower drift is a neighbour of another colour. Drift edges are looser, and the two seed drifts near the start let more green through.
 
 Plant count, paths, wind, cull distances and material are as before. Ferns, clover, short grass and the far hillside planting in `ReachVista.cpp` keep their Reach meshes.
