@@ -12,6 +12,15 @@ For a solo game on this PC, open [Play Standalone](../Play-Standalone.cmd). The 
 - **Follow the Sowers.** Look for a pair grazing behind the starting trail, toward the workshop side. Shoot the plow to interrupt a charge. As the machine backs away, aim a Fire Arrow at the exposed fuel canister. Step away from the blast. Press **F** by the wreck for your share of salvage.
 - **Meet a friend.** Press **P** to pick a display name, invite a player from the roster or mute a guest. Press **Enter** for chat. Try `/invite Maren Vale` using a friend's full name, then `/accept`, `/decline` or `/leave`. Use `/say` for the world and `/party` for the group. An invited party has a private channel. An open tag groups anyone who types the same tag.
 
+## Through the ring to Redrock Foundry
+
+1. **Take the stairs to the broken ring.** Step onto the upper terrace and press **F** when “Enter Redrock Foundry” appears. Anyone on the same server can join the fight. Wait in the sheltered arrival area for friends to arrive.
+2. **Watch the Bull's shoulders.** Aim the bow at a pressure valve and use **3** for Tearblast. Step out of a red cone, dodge across the path of a charge and move clear of the circular smash. A broken valve leaves one side safe from the vapor sweep. Breaking both puts an end to sweeps and makes the Bull charge more often.
+3. **Share the gold ring.** Check the number on the cast bar. Get that many Seekers inside the ring before the timer reaches zero to spread the impact.
+4. **Help someone up.** Get close to a downed player with a clear line of sight and press **F** once. Stay there for three seconds. Press **F** again or dodge to break away. A downed Seeker normally has 20 seconds. If everyone falls, the team returns to the shelter sooner.
+5. **Salvage the wreck.** Move close and press **F** before the next Bull appears. Damage the Bull or revive a teammate who damaged it to earn a share. Each player gets one salvage plus one per broken valve.
+6. **Go home.** Walk back to the round floor marker behind the arrival point. Use **F** after combat ends to return to the terrace. The trip keeps your outfit and the lights you woke along the trail.
+
 ## Controls
 
 | Keys | Action |
@@ -24,7 +33,7 @@ For a solo game on this PC, open [Play Standalone](../Play-Standalone.cmd). The 
 | Right mouse | Raise the kinetic shield or zoom the bow |
 | 1 · 2 · 3 · 4 with spear | Shock Lunge · Pulse Taunt · Arc Slam · Aegis Dome |
 | 1 · 2 · 3 · 4 with bow | Fire Arrow · Frost Arrow · Tearblast Shot · Volley Rain |
-| F, C | Salvage or toggle the mantle, fit gear at the loom |
+| F, C | F revives or cancels a rescue, travels, salvages or toggles the mantle, depending on context. C opens the loom nearby. |
 | P, Enter, H | Players, chat, toggle teammate names |
 | F1, Tab | Hold for help, free or recapture the pointer |
 | Home | Return to your starting spot, reset the relay trail and remove loom pieces |
@@ -63,18 +72,31 @@ Run these from `game/unreal` in the Python environment used during setup. The la
 | `python.exe scripts/view_opening.py` | A single 1080p opening frame with clean shutdown |
 | `python.exe scripts/check_route.py --connected` | Walk a networked route through both loom choices and all three beacons |
 | `python.exe scripts/check_rules.py` | Run Unreal's Calyx automation cases with no rendered window |
+| `python.exe scripts/staged_pair.py --players 1` | Connect a packaged client to the local editor server, save its first frame and close. Omit `--players 1` to check two simultaneous windows on a machine with sufficient memory. |
 | `python.exe scripts/check_guests.py` | Three guests, party chat, mute and a short absence with a return to the same world |
 | `python.exe scripts/check_party.py` | Private invitations, acceptance, decline, channel isolation, reconnect and a founder leaving |
 | `python.exe scripts/check_combat.py --render` | Two players against the shared automaton. Omit `--render` for a headless check |
 | `python.exe scripts/check_stride.py` | Rapid lateral reversals, foot movement and frame times |
 | `python.exe scripts/check_return.py` | A guest reconnects mid-hunt, keeps their outfit and gets one reward |
 | `python.exe scripts/machine_data.py --check` | Machine and part definitions match the native tables |
+| `python.exe scripts/check_route.py --connected --foundry --headless` | Walk to Redrock and back, keeping the outfit and relay lights. Omit `--headless` for captures on a PC with enough memory. |
+| `python.exe scripts/check_bull.py` | Run the solo, group and wipe scenarios in sequence. Use `--scenario group` for just the late join, soak, rescue and personal claims. |
+| `python.exe scripts/check_bull.py --capture-solo` | Render a solo fight without a second engine process. Use the connected runs above to check replication. |
 | `python.exe scripts/check_navigation.py` | Traversable navigation paths across the valley |
 | `python.exe scripts/check_machines.py --render` | Fanear break and late join, Sower retreat and fuel reaction |
-| `python.exe scripts/hunt.py test --players 20 --worlds-per-process 20 --render 0 --seconds 48 --lag 60 --loss 1` | Twenty local clients fight and claim together under simulated lag and loss |
+| `python.exe scripts/hunt.py test --players 20 --worlds-per-process 20 --render 0 --seconds 48 --lag 60 --loss 1` | Twenty local clients hunt the Scrap-Hound and claim together under simulated lag and loss |
+| `python.exe scripts/hunt.py test --target bull --players 20 --worlds-per-process 20 --render 0 --seconds 75 --lag 60 --loss 1` | Twenty clients fight the same scaled Bull. See [what this checks](#local-twenty-player-check). |
 | `python.exe scripts/hunt.py --help` | Development controls for local play and scripted hunts |
 
 The multiplayer hunt can group headless clients into separate worlds in one process. That tests distinct connections and shared outcomes. At most two views render. See [what the local tests establish](../docs/07-platform-and-hosting.md) before interpreting performance numbers.
+
+### Local twenty-player check
+
+One headless editor server runs the encounter. One other process hosts 20 separate client worlds with 20 gameplay connections. Each client uses a different player and sends its own inputs. The server and clients stay on loopback. The packet simulation adds 60 ms per direction and 1% loss in the example above.
+
+In the first Foundry run, all 20 clients saw the group. Each player landed at least 11 hits. The Bull scaled to 18,050 HP, lost both valves and died after 276 hits. The server averaged 59.79 ticks per second across 823 intervals. The 99th percentile interval was 18.1 ms. During the measured 14.8 seconds the Unreal network driver sent an average of 248 KiB/s and received 46 KiB/s across all clients. This uses changes in byte counters after joining, before any provider overhead. This short run checks replication, scaling and combat. The three-player check separately verifies salvage and rescue. To assess a hosted release, repeat with a packaged dedicated server, a weaker second PC, normal client rendering, a real network and a long session.
+
+Each run writes a summary, per-process telemetry, logs and memory samples under `results/`. Renderer cost, travel across the internet and sustained server capacity remain separate measurements.
 
 ## Source and content
 

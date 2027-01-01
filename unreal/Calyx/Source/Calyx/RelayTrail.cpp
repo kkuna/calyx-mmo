@@ -124,7 +124,7 @@ FVector URelayTrailComponent::OnRing(float Degrees, float Radius, float Front) c
 	return Relay.TransformPosition(FVector(Front, -FMath::Cos(A) * Radius, RingHeight + FMath::Sin(A) * Radius));
 }
 
-void URelayTrailComponent::Setup(const FTransform& InRelay, float RingCentre, float InGlow, TArray<FBeacon> InBeacons)
+void URelayTrailComponent::Setup(const FTransform& InRelay, float RingCentre, float InGlow, TArray<FBeacon> InBeacons, bool bRender)
 {
 	AActor* Owner = GetOwner();
 	Relay = InRelay;
@@ -133,6 +133,7 @@ void URelayTrailComponent::Setup(const FTransform& InRelay, float RingCentre, fl
 	Beacons = MoveTemp(InBeacons);
 	check(Beacons.Num() == 3);
 	for (const FBeacon& B : Beacons) Feet.Add(B.Foot);
+	if (!bRender) return;
 
 	auto Load = [](const TCHAR* Path) { return LoadObject<UStaticMesh>(nullptr, Path, nullptr, LOAD_NoWarn | LOAD_Quiet); };
 	if (UStaticMesh* Beam = Load(TEXT("/Game/Hunt/Relay/Meshes/SM_RelayBeam.SM_RelayBeam")))
@@ -232,6 +233,7 @@ void URelayTrailComponent::TickComponent(float Dt, ELevelTick Type, FActorCompon
 		for (int32 I = 0; I < Beacons.Num(); ++I)
 			if (Woken & (1 << I)) UE_LOG(LogCalyx, Display, TEXT("Relay trail: %s awake, %d of %d"), *Beacons[I].Name, Player->Run.Awakened, Beacons.Num());
 	}
+	if (!Well) return;
 	// The world is drawn once, so it answers the first local player.
 	const FPlayer* Lead = Players.FindByPredicate([First](const FPlayer& P) { return First && P.Who == First; });
 	Animate(Dt, Lead ? Lead->Run : FRelayTrailRun());

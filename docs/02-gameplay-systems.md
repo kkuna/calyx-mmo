@@ -155,5 +155,6 @@ Instead of a dead 20-person Auction House, the economy centers on **cooperative 
 
 - **PvP:** Pure PvE co-op in the open world and dungeons — **zero griefing**. In Sunreach, players can issue **opt-in 1v1 Duels** or step into the **Sparring Arena Ring** for friendly 1v1 / 2v2 / free-for-all practice (auto-heals to 100% when someone hits 1 HP).
 - **Death Penalty (Forgiving & Zero Rage-Quit):**
-  - If an ally is nearby, they have a **20-second downed window** to revive you (faster with a Mender's Revive Beacon!).
-  - Otherwise, respawn at the **nearest restored Relay Tower** (or Sunreach) with a small **Metal Shard repair fee** — you **never** lose equipped gear or inventory loot.
+  - In Redrock Foundry, standing teammates have up to **20 seconds** to help a downed Seeker. Move within 2.4 m, keep a clear line of sight and press **F**. After three uninterrupted seconds, the Seeker stands up at 45 HP with three seconds of protection. Taking damage, dodging or pressing **F** cancels the rescue. Reviving someone who damaged the Bull earns personal salvage, even if the helper landed no hits.
+  - A full wipe shortens the downed timer to four seconds. The Bull returns to full health with fresh valves, and Seekers return to the sheltered arrival point. Later, the Mender’s Revive Beacon should speed up rescues.
+  - In the wider world, the plan is to respawn at the **nearest restored Relay Tower** (or Sunreach) with a small **Metal Shard repair fee** — you **never** lose equipped gear or inventory loot.

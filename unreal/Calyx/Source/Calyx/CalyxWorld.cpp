@@ -13,12 +13,16 @@
 #include "CalyxCharacter.h"
 #include "CalyxPilot.h"
 #include "HuntPilot.h"
+#include "HuntBullPilot.h"
 #include "HuntClientGroup.h"
+#include "Misc/App.h"
 #include "Misc/Paths.h"
 #include "ScrapHound.h"
 #include "ReachMachine.h"
 #include "ReachMachineCheck.h"
 #include "CalyxPartyCheck.h"
+#include "BellowBull.h"
+#include "BullCheck.h"
 #include "HuntPlayerComponent.h"
 #include "AssetCompilingManager.h"
 #include "UnrealClient.h"
@@ -277,10 +281,14 @@ void ACalyxGameMode::StartPlay()
 	FParse::Value(FCommandLine::Get(), TEXT("HuntPlayers="), RequiredPlayers);
 	RequiredPlayers = FMath::Clamp(RequiredPlayers, 1, 20);
 	Super::StartPlay();
-	if (ReachMachineCheck::IsServerEnabled()) ReachMachineCheck::SpawnTestMachines(GetWorld());
+	if (BullCheck::IsServerEnabled()) BullCheck::SpawnTestBoss(GetWorld());
+	else if (ReachMachineCheck::IsServerEnabled()) ReachMachineCheck::SpawnTestMachines(GetWorld());
+	else if (HuntBullPilot::IsEnabled()) HuntBullPilot::SpawnBoss(GetWorld());
 	else if (!bAutomated)
 	{
 		SpawnMachine();
+		const FVector Home = BellowBullRules::DefaultArenaCenter() + BellowBullRules::HomeOffset();
+		GetWorld()->SpawnActor<ABellowBull>(Home, FRotator(0.f, BellowBullRules::HomeYawDeg, 0.f));
 		// Across the path to the right of the starting party. The automaton faces the trailhead.
 		const FVector2D Court(-1110, 930);
 		const FVector Base(Court.X, Court.Y, ReachTraversal::SurfaceZ(Court));
@@ -318,6 +326,8 @@ void ACalyxGameMode::RestartPlayer(AController* C)
 	if (FParse::Param(FCommandLine::Get(), TEXT("CalyxPilot")))
 		At = Seat == 1 ? FTransform(FRotator(0, -130, 0), FVector(-470, 400, 95))
 			: FTransform(FRotator(0, 8, 0), FVector(-900, -150, 95));
+	if (BullCheck::IsServerEnabled()) At = BullCheck::SafeAlcoveSpawnTransform(static_cast<uint8>(Seat));
+	else if (HuntBullPilot::IsEnabled()) At = HuntBullPilot::FoundryRingSpawnTransform(static_cast<uint8>(Seat));
 	RestartPlayerAtTransform(C, At);
 	if (ACalyxCharacter* P = Cast<ACalyxCharacter>(C->GetPawn()))
 	{
@@ -337,14 +347,17 @@ void ACalyxGameMode::Tick(float Dt)
 #if WITH_EDITOR
 	ReachNavigation::TickDiagnostic(GetWorld(), Dt);
 	ReachMachineCheck::TickServer(GetWorld(), Dt);
+	BullCheck::TickServer(GetWorld(), Dt);
 #endif
 	if (!bAutomated) return;
 	ACalyxGameState* G = GetGameState<ACalyxGameState>();
 	if (!G) return;
 	const float Now = GetWorld()->GetTimeSeconds();
+	const bool bBullHunt = HuntBullPilot::IsEnabled();
 	if (G->GoTime == 0 && Ready >= RequiredPlayers)
 	{
-		if (bHuntTest) SpawnMachine();
+		if (bHuntTest && !bBullHunt) SpawnMachine();
+		if (bBullHunt) HuntBullPilot::EmitServerNetConfig(GetWorld());
 		G->GoTime = Now + 1.5;
 		G->ForceNetUpdate();
 		QuitAt = G->GoTime + (bPostTest ? 30.0 : HuntDuration() + 4.0);
@@ -353,6 +366,11 @@ void ACalyxGameMode::Tick(float Dt)
 	const float T = float(Now - G->GoTime);
 	if (Now > QuitAt || (T > 4 && GetNumPlayers() == 0))
 	{
+		if (bBullHunt)
+		{
+			HuntBullPilot::EmitServerTally(GetWorld(), true);
+			HuntBullPilot::EmitServerNetStats(GetWorld(), true);
+		}
 		FCalyxTelemetry::Close();
 		FPlatformMisc::RequestExit(false);
 		return;
@@ -360,12 +378,17 @@ void ACalyxGameMode::Tick(float Dt)
 	if (T < 0) return;
 	// User input and rendering run in other processes. Measure actual server cadence
 	// every tick during a test, independently of the 10 Hz encounter snapshots.
-	if (bHuntTest) FCalyxTelemetry::Event(GetWorld(), TEXT("server_tick"), FString::Printf(TEXT("\"dt\":%.6f"), Dt));
+	if (bHuntTest)
+	{
+		const double WorkMs = FMath::Max(0.0, FApp::GetDeltaTime() - FApp::GetIdleTime()) * 1000.0;
+		FCalyxTelemetry::Event(GetWorld(), TEXT("server_tick"), FString::Printf(TEXT("\"dt\":%.6f,\"workMs\":%.3f"), Dt, WorkMs));
+	}
 	if (Now < NextSample) return;
 	NextSample = Now + (bHuntTest ? .095f : 1.f / 31.f);
 	if (bHuntTest)
 	{
-		SampleHuntServer(GetWorld(), T);
+		if (bBullHunt) HuntBullPilot::SampleServer(GetWorld(), T);
+		else SampleHuntServer(GetWorld(), T);
 		return;
 	}
 	for (TActorIterator<ACalyxCharacter> It(GetWorld()); It; ++It)
@@ -400,10 +423,13 @@ void ACalyxController::BeginPlay()
 		SocialPanel->Initialize(*this);
 	}
 #if WITH_EDITOR
+	const bool bHeadlessRoute = FParse::Param(FCommandLine::Get(), TEXT("nullrhi"))
+		&& FParse::Param(FCommandLine::Get(), TEXT("CalyxWalkRoute"));
 	FString RouteDirectory;
-	if (FParse::Param(FCommandLine::Get(), TEXT("RenderOffscreen"))
+	if (bHeadlessRoute) RouteCheck = MakeShared<FCalyxRouteCheck>(FString(), FParse::Param(FCommandLine::Get(), TEXT("CalyxRouteFoundry")));
+	else if (FParse::Param(FCommandLine::Get(), TEXT("RenderOffscreen"))
 		&& FParse::Value(FCommandLine::Get(), TEXT("CalyxRouteShots="), RouteDirectory) && !RouteDirectory.IsEmpty())
-		RouteCheck = MakeShared<FCalyxRouteCheck>(RouteDirectory);
+		RouteCheck = MakeShared<FCalyxRouteCheck>(RouteDirectory, FParse::Param(FCommandLine::Get(), TEXT("CalyxRouteFoundry")));
 	FString StrideDirectory;
 	if (FParse::Param(FCommandLine::Get(), TEXT("RenderOffscreen"))
 		&& FParse::Value(FCommandLine::Get(), TEXT("CalyxStrideCheck="), StrideDirectory) && !StrideDirectory.IsEmpty())
@@ -423,6 +449,11 @@ void ACalyxController::PreProcessInput(const float Dt, const bool bPaused)
 {
 	Super::PreProcessInput(Dt, bPaused);
 	if (!IsLocalController() || bPaused) return;
+	if (BullCheck::IsClientEnabled())
+	{
+		BullCheck::TickClient(*this, Dt);
+		return;
+	}
 	if (CalyxPartyCheck::IsClientEnabled())
 	{
 		CalyxPartyCheck::TickClient(*this, Dt);
@@ -474,14 +505,16 @@ void ACalyxController::PreProcessInput(const float Dt, const bool bPaused)
 	}
 	const float Time = float(G->GetServerWorldTimeSeconds() - G->GoTime);
 	if (Time < 0) return;
-	if (Time > HuntDuration())
+	const bool bBullHunt = HuntBullPilot::IsEnabled();
+	if (Time > HuntDuration() || (bBullHunt && HuntBullPilot::ShouldMainClientExit(this, Time)))
 	{
 		if (IsHuntGuestWorld(GetWorld())) return;
 		FCalyxTelemetry::Close();
 		FPlatformMisc::RequestExit(false);
 		return;
 	}
-	RunHuntPilot(this, Time, Dt);
+	if (bBullHunt) HuntBullPilot::RunClient(this, Time, Dt);
+	else RunHuntPilot(this, Time, Dt);
 	if (FCalyxTelemetry::On())
 		FCalyxTelemetry::Event(GetWorld(), TEXT("frame"), FString::Printf(TEXT("\"dt\":%.5f,\"corrections\":%d,\"error\":%.2f"), Dt, C->Move()->Corrections, C->Move()->LargestCorrection));
 	if (!CaptureDir.IsEmpty() && Time >= CaptureAt && !IsHuntGuestWorld(GetWorld()))
@@ -525,7 +558,7 @@ void ACalyxController::PostProcessInput(const float Dt, const bool bPaused)
 #if WITH_EDITOR
 	// A scripted client supplied its input in PreProcessInput. A physical mouse
 	// button release from an empty viewport would undo its bow zoom here.
-	if (ReachMachineCheck::IsClientEnabled() || CalyxPartyCheck::IsClientEnabled()) return;
+	if (BullCheck::IsClientEnabled() || ReachMachineCheck::IsClientEnabled() || CalyxPartyCheck::IsClientEnabled()) return;
 	if (C && StrideCheck)
 	{
 		StrideCheck->Step(*this, *C, Dt);
@@ -568,6 +601,14 @@ void ACalyxController::PostProcessInput(const float Dt, const bool bPaused)
 	const float F = (IsInputKeyDown(EKeys::W) ? 1 : 0) - (IsInputKeyDown(EKeys::S) ? 1 : 0);
 	const float R = (IsInputKeyDown(EKeys::D) ? 1 : 0) - (IsInputKeyDown(EKeys::A) ? 1 : 0);
 	const FVector Move = Flat.RotateVector(FVector(F, R, 0)).GetSafeNormal();
+	// A rescue channels in place. Keep camera control and an explicit way to
+	// abandon it, including a dodge out of a warning. The server validates both.
+	if (C->Hunt->IsRescuing())
+	{
+		if (WasInputKeyJustPressed(EKeys::F)) C->Hunt->ServerInteract();
+		else if (WasInputKeyJustPressed(EKeys::SpaceBar)) C->Dodge(Move);
+		return;
+	}
 	// Scale analog movement intent so Unreal predicts the same walk on the client and server.
 	const bool bWalk = IsInputKeyDown(EKeys::X);
 	if (!Move.IsNearlyZero()) C->AddMovementInput(Move, bWalk ? 185.f / 550.f : 1.f);

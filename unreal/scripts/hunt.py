@@ -1,4 +1,4 @@
-"""Desktop play or measured multiplayer runs for the isolated Emerald Reach hunt."""
+"""Desktop play or measured multiplayer runs for the isolated Emerald Reach / Foundry hunts."""
 import argparse
 import json
 import os
@@ -11,12 +11,16 @@ import sys
 import time
 
 from local_runtime import ROOT, PORT, CACHE, LocalRuntime
+from net_traffic import summarize_net_stats
 
 
 def arguments():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("mode", choices=["play", "test", "movement"])
     p.add_argument("--name")
+    p.add_argument("--staged", action="store_true", help="Use two packaged Windows player windows on the local editor server")
+    p.add_argument("--target", choices=["hound", "bull"], default="hound",
+                   help="Encounter target for scripted test runs (default: hound)")
     p.add_argument("--players", type=int, choices=range(1, 21), default=1)
     p.add_argument("--worlds-per-process", type=int, choices=range(1, 21), default=1,
                    help="Maximum independent headless clients per process, for local test runs only")
@@ -35,6 +39,10 @@ def arguments():
         if args.players > 2:
             p.error("The interactive launcher supports one or two desktop windows.")
         args.render = args.players
+    if args.staged and (args.mode != "play" or args.players != 2):
+        p.error("--staged requires play --players 2")
+    if args.target != "hound" and args.mode != "test":
+        p.error("--target bull is only supported for scripted test runs.")
     if args.worlds_per_process > 1 and args.mode != "test":
         p.error("Only scripted local hunts can share headless client processes.")
     if args.render > 2 or args.render < 0 or args.render > args.players:
@@ -44,7 +52,8 @@ def arguments():
     if not (640 <= args.width <= 3840 and 480 <= args.height <= 2160 and 15 <= args.fps <= 180):
         p.error("Check display size or FPS.")
     if not args.name:
-        args.name = time.strftime(args.mode + "-%Y%m%d-%H%M%S")
+        prefix = f"{args.mode}-{args.target}" if args.target != "hound" else args.mode
+        args.name = time.strftime(prefix + "-%Y%m%d-%H%M%S")
     if not re.fullmatch("[A-Za-z0-9][A-Za-z0-9_-]{0,48}", args.name):
         p.error("Use a short alphanumeric run name.")
     return args
@@ -56,8 +65,10 @@ def measure(out, args, peak, min_commit):
     # Recording all ticks during play avoids sampling just one out of each six frames.
     server_log = out / "server.jsonl"
     if server_log.is_file():
-        ticks = [json.loads(line) for line in server_log.read_text().splitlines() if '"ev":"server_tick"' in line]
-        stamps = [tick["wall"] for tick in ticks if 1 <= tick["t"] < args.seconds]
+        server_lines = server_log.read_text(encoding="utf-8", errors="replace").splitlines()
+        ticks = [json.loads(line) for line in server_lines if '"ev":"server_tick"' in line]
+        active_ticks = [tick for tick in ticks if 1 <= tick["t"] < args.seconds]
+        stamps = [tick["wall"] for tick in active_ticks]
         spans = sorted((b - a) * 1000 for a, b in zip(stamps, stamps[1:]) if b > a)
         if spans:
             cadence = {
@@ -68,11 +79,33 @@ def measure(out, args, peak, min_commit):
             }
             data["serverCadence"] = cadence
             print("Server tick cadence:", cadence)
+        work_vals = sorted(tick["workMs"] for tick in active_ticks if isinstance(tick.get("workMs"), (int, float)))
+        if work_vals:
+            work = {
+                "samples": len(work_vals),
+                "meanMs": round(statistics.mean(work_vals), 3),
+                "p50Ms": round(statistics.median(work_vals), 3),
+                "p95Ms": round(work_vals[int(.95 * len(work_vals))], 3),
+                "p99Ms": round(work_vals[int(.99 * len(work_vals))], 3),
+                "maxMs": round(work_vals[-1], 3),
+                "over16ms": sum(v > 1000 / 60 for v in work_vals),
+                "over33ms": sum(v > 1000 / 30 for v in work_vals),
+            }
+            data["serverWorkMs"] = work
+            print("Server work time:", work)
+        net_configs = [json.loads(line) for line in server_lines if '"ev":"net_config"' in line]
+        if net_configs:
+            data["serverNetConfig"] = net_configs[-1]
+        net_stats = [json.loads(line) for line in server_lines if '"ev":"net_stats"' in line]
+        traffic = summarize_net_stats(net_stats, players=args.players)
+        if traffic:
+            data["serverTraffic"] = traffic
+            print("Server traffic:", traffic)
     for i in range(1, args.players+1):
         log = out / f"client{i}.jsonl"
         if not log.exists():
             continue
-        frames = [json.loads(s) for s in log.read_text().splitlines() if '"ev":"frame"' in s]
+        frames = [json.loads(s) for s in log.read_text(encoding="utf-8", errors="replace").splitlines() if '"ev":"frame"' in s]
         ms = sorted(row["dt"]*1000 for row in frames if row["dt"]>0 and row["t"]>=1)
         if not ms:
             continue
@@ -103,7 +136,8 @@ def measure(out, args, peak, min_commit):
 def run(args):
     play = args.mode == "play"
     movement = args.mode == "movement"
-    if not play and shutil.which("node.exe") is None:
+    bull = args.mode == "test" and args.target == "bull"
+    if not play and not bull and shutil.which("node.exe") is None:
         raise SystemExit("Automated results need Node.js. Put node.exe on PATH before this run.")
     solo = play and args.players == 1
     out = (CACHE / "play" if play else ROOT / "results") / args.name
@@ -115,6 +149,8 @@ def run(args):
         common.append("-CalyxLocalGuests")
     if not play:
         common.append("-CalyxPilot" if movement else "-HuntTest")
+    if bull:
+        common.append("-HuntBull")
     if args.lag:
         common.append(f"-PktLag={args.lag}")
     if args.loss:
@@ -161,7 +197,7 @@ def run(args):
                     params += [f"-HuntExtraClients={size-1}", f"-HuntFirstExtra={i+1}", f"-HuntPort={PORT}"]
             cap = args.fps if rendered else 30
             params.append(f"-ExecCmds=t.MaxFPS {cap},t.IdleWhenNotForeground 0")
-            child = rt.start(f"client{i}", params+common, render=rendered, visible=play, sound=(play and i==1))
+            child = rt.start(f"client{i}", params+common, render=rendered, visible=play, sound=(play and i==1), staged=args.staged)
             clients.append(child)
             i += size
             if i <= args.players:
@@ -192,6 +228,20 @@ def run(args):
         measure(out, args, peak, min_commit)
         print("Minimum free Windows commit budget, MiB:", min_commit)
         print("Peak memory per process, MiB:", peak)
+        if bull:
+            return subprocess.call(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts" / "check_twenty_bull.py"),
+                    str(out),
+                    f"--players={args.players}",
+                    f"--lag={args.lag}",
+                    f"--loss={args.loss}",
+                    "--strict-sockets",
+                    "--strict-logs",
+                ],
+                cwd=ROOT / "scripts",
+            )
         checker = (["analyze.mjs", str(out)] if movement else
                    ["check-hunt.mjs", str(out), f"--players={args.players}", "--strict-sockets", "--all-claim"])
         return subprocess.call(["node.exe", *checker], cwd=ROOT/"scripts")

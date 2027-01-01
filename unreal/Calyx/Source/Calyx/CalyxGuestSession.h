@@ -14,6 +14,7 @@ class UCalyxGuestSession : public UGameInstance
 	GENERATED_BODY()
 public:
 	virtual void Init() override;
+	virtual void StartGameInstance() override;
 	virtual void Shutdown() override;
 	void Accepted(FGuid NewHandle, bool bResumed, ACalyxPlayerState* State);
 	void Remember(const ACalyxPlayerState* State);

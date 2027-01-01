@@ -34,7 +34,7 @@ public:
 
 	struct FBeacon { FVector Foot, Eye; FString Name; float Scale = 1; };
 	/** Adds the moving lights and sparks. Relay is the plinth's top, RingCentre the height of the ring's centre above it. */
-	void Setup(const FTransform& Relay, float RingCentre, float Glow, TArray<FBeacon> Beacons);
+	void Setup(const FTransform& Relay, float RingCentre, float Glow, TArray<FBeacon> Beacons, bool bRender);
 	/** Hands over a mesh's light. Missing pieces are fine: the trail still counts. */
 	void Take(ERelayPiece Piece, int32 Offset, UStaticMeshComponent* Mesh);
 

@@ -31,7 +31,8 @@ for name in ("CalyxClearing", "CalyxPost"):
         if any(c.get_name() in ("Ground", "Edge0") for c in components):
             raise RuntimeError("The clearing still contains the old arena floor or walls")
 for name in ("CalyxGameMode", "CalyxPlayerState", "CalyxGuestSession", "CalyxTrainingDummy", "CalyxCombatComponent",
-             "ScrapHound", "ReachMachine", "ReachMachineRig"):
+             "ScrapHound", "ReachMachine", "ReachMachineRig", "BellowBull", "BullRig", "BullVisualComponent",
+             "HuntTelegraph"):
     if not unreal.load_class(None, "/Script/Calyx." + name):
         raise RuntimeError(f"Native game class {name} did not load")
 unreal.log("Calyx map and gameplay packages verified")

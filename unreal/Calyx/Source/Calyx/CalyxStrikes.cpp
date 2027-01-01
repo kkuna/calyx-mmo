@@ -5,6 +5,7 @@
 #include "CalyxTrainingDummy.h"
 #include "ScrapHound.h"
 #include "ReachMachine.h"
+#include "BellowBull.h"
 #include "ReachMachineRig.h"
 #include "TrainingVisualComponent.h"
 #include "Engine/World.h"
@@ -58,6 +59,12 @@ struct FContact
 			Part = Animal->HitPart(Hit);
 			bWeak = Part != INDEX_NONE;
 		}
+		else if (const ABellowBull* Boss = Cast<ABellowBull>(Actor.Get()))
+		{
+			Epoch = Boss->Epoch();
+			Part = Boss->HitPart(Hit);
+			bWeak = Part != INDEX_NONE;
+		}
 		else Actor.Reset();
 	}
 
@@ -92,17 +99,23 @@ struct FContact
 			Applied = Hound->ServerHit(&Hunter, Damage, bWeakHit && Part == 0, Effect, Critical, bEmpowered, bWeakHit && Part == 1);
 			Where = Hound->LastHitLocation;
 		}
-		else if (AReachMachine* Animal = Cast<AReachMachine>(Target))
+		else
 		{
-			if (Epoch != Animal->Epoch() || Animal->IsDead()) return 0;
-			Fire = &Animal->BurnSerial;
-			if (BurnId && BurnId != *Fire) return 0;
-			// A delayed sonic burst remembers the original weakpoint even if the arrow just
-			// detached it. The target revalidates it without redirecting it to its twin.
-			const bool bPart = bWeak && (bSecondary ? Skill == ECalAction::Tear : Animal->IsPartExposed(Part));
-			Applied = Animal->ServerHit(&Hunter, Damage, bPart ? Part : INDEX_NONE, Effect, Critical, bEmpowered);
-			Where = Animal->LastHitLocation();
-			bWeakHit = !bSecondary && Animal->WasLastHitWeak();
+			// Small machines and the Bull share part, epoch and burn semantics.
+			auto HitMachine = [&](auto* Animal)
+			{
+				if (Epoch != Animal->Epoch() || Animal->IsDead()) return;
+				Fire = &Animal->BurnSerial;
+				if (BurnId && BurnId != *Fire) return;
+				// Preserve the original weakpoint on both stages of a Tear shot.
+				// A detached part must never redirect the sonic burst to its twin.
+				const bool bPart = bWeak && (bSecondary ? Skill == ECalAction::Tear : Animal->IsPartExposed(Part));
+				Applied = Animal->ServerHit(&Hunter, Damage, bPart ? Part : INDEX_NONE, Effect, Critical, bEmpowered);
+				Where = Animal->LastHitLocation();
+				bWeakHit = !bSecondary && Animal->WasLastHitWeak();
+			};
+			if (AReachMachine* Animal = Cast<AReachMachine>(Target)) HitMachine(Animal);
+			else if (ABellowBull* Boss = Cast<ABellowBull>(Target)) HitMachine(Boss);
 		}
 		if (Applied <= 0) return 0;
 		Hunter.ClientStrike(Target, Where, Normal, Applied, bWeakHit, Skill, bSecondary);
@@ -214,6 +227,8 @@ void ACalyxCharacter::ServerResolveMove(ECalAction Action, float DrawAlpha, bool
 	for (TActorIterator<AScrapHound> It(GetWorld()); It; ++It)
 		if (!It->IsDead()) Strike(*It, It->GetActorLocation() + FVector(0, 0, 95), 85.f);
 	for (TActorIterator<AReachMachine> It(GetWorld()); It; ++It)
+		if (!It->IsDead()) Strike(*It, It->TargetCenter(), It->BodyRadiusCm());
+	for (TActorIterator<ABellowBull> It(GetWorld()); It; ++It)
 		if (!It->IsDead()) Strike(*It, It->TargetCenter(), It->BodyRadiusCm());
 	if (bLanded && !bPulse && !bEmpowered) Combat->GainCharge(Move.ChargeGain);
 	// An empowered slam only spends kinetic charge on contact.

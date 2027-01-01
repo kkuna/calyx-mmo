@@ -3,6 +3,8 @@
 #include "CalyxWorld.h"
 #include "ReachTraversal.h"
 #include "ReachNavigation.h"
+#include "CalyxRescue.h"
+#include "FoundryYard.h"
 #include "RelayLandmark.h"
 #include "WeaverWorkshop.h"
 #include "Reedbinder.h"
@@ -685,11 +687,14 @@ void ACalyxClearing::BeginPlay()
 
 	BuildWeaverWorkshop(this);
 	BuildReedbinder(this);
+	static_assert(CalyxRescue::FoundryRadiusCm == FoundryYard::CourtRadius);
+	BuildFoundryYard(*this, CalyxRescue::FoundryCenter);
 	ReachNavigation::NotifyLateSolidsAndBuild(GetWorld());
 	// The ground and outdoor collision came from UReachTraversalComponent on every machine.
 	// A headless client has no view to draw the meadow, fog, sky or birds.
-	if (IsNetMode(NM_DedicatedServer) || FParse::Param(FCommandLine::Get(), TEXT("nullrhi"))) return;
+	if (IsNetMode(NM_DedicatedServer)) return;
 	BuildRelayLandmark(this);
+	if (FParse::Param(FCommandLine::Get(), TEXT("nullrhi"))) return;
 	BuildReachVista(this);
 	BuildReachLighting(this);
 

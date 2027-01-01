@@ -111,19 +111,30 @@ class LocalRuntime:
             raise RuntimeError(f"Playtest stopped to preserve system memory ({available} MiB commit free). "
                                "Use fewer Unreal processes or reduce rendered views and captures.")
 
-    def start(self, name, args, *, render=False, visible=False, sound=False):
+    def start(self, name, args, *, render=False, visible=False, sound=False, staged=False):
         self.check_memory(3400 if render else 2050)
         if name in self.children:
             raise ValueError(f"Repeated child name {name}")
-        exe = SHADOW / ("UnrealEditor.exe" if render else "UnrealEditor-Cmd.exe")
-        cmd = [str(exe), str(PROJECT), *args, *QUIET, "-abslog=" + str(self.out / (name + ".log"))]
+        if staged:
+            from check_package import CLIENT
+            # Use the shipping executable directly so the process we supervise owns the socket.
+            if not CLIENT.is_file() or not render or "-CalyxLocalGuests" not in args:
+                raise RuntimeError("A staged local player requires the packaged Windows client.")
+            cwd = CLIENT.parent
+            cmd = [str(CLIENT), *args, "-multihome=127.0.0.1", "-NoSplash", "-NoSendAnalytics", "-NoCrashDialog"]
+            if not visible:
+                cmd.append("-unattended")
+        else:
+            exe = SHADOW / ("UnrealEditor.exe" if render else "UnrealEditor-Cmd.exe")
+            cwd = BASE
+            cmd = [str(exe), str(PROJECT), *args, *QUIET, "-abslog=" + str(self.out / (name + ".log"))]
         if not sound:
             cmd.append("-nosound")
         si = subprocess.STARTUPINFO()
         si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         si.wShowWindow = 1 if visible else subprocess.SW_HIDE
         env = dict(os.environ, **{"UE-LocalDataCachePath":str(CACHE / "ddc")})
-        child = subprocess.Popen(cmd, env=env, cwd=BASE, startupinfo=si, stdin=subprocess.DEVNULL,
+        child = subprocess.Popen(cmd, env=env, cwd=cwd, startupinfo=si, stdin=subprocess.DEVNULL,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                  creationflags=0 if visible else subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS)
         self.children[name] = child

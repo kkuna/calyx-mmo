@@ -1,5 +1,8 @@
 #include "CalyxWorld.h"
+#include "BellowBull.h"
 #include "CalyxGuestSession.h"
+#include "CalyxParty.h"
+#include "CalyxRescue.h"
 #include "CalyxSocial.h"
 #include "CalyxCharacter.h"
 #include "CalyxCombatComponent.h"
@@ -101,6 +104,7 @@ namespace CalyxHuntHUD
 		bool bDot = false;
 		bool bExposed = false;
 		bool bEmpowered = false;
+		bool bSecondary = false;
 		bool bEventBanner = false;
 		FString EventLabel;
 		FLinearColor EventColor = FLinearColor::White;
@@ -156,6 +160,29 @@ namespace CalyxHuntHUD
 		float GhostHold = 0.f;
 	};
 
+	struct FBullTrack
+	{
+		bool bInit = false;
+		uint32 LastEpoch = 0;
+		uint32 LastHitSerial = 0;
+		uint8 PrevBrokenMask = 0;
+		float ShownHp = -1.f;
+		float GhostHp = -1.f;
+		float GhostHold = 0.f;
+		float LastSeenHitTime = -1000.f;
+		float DeathTime = -1000.f;
+		bool bWasDead = false;
+		uint32 SharedPopSeq = 0;
+		TArray<FDamagePop, TInlineAllocator<8>> EventPops;
+	};
+
+	struct FRecentLocalBullHit
+	{
+		TWeakObjectPtr<const ABellowBull> Bull;
+		int32 Amount = 0;
+		float When = -1000.f;
+	};
+
 	struct FHudState
 	{
 		TWeakObjectPtr<UWorld> World;
@@ -206,6 +233,8 @@ namespace CalyxHuntHUD
 		TMap<TWeakObjectPtr<const AReachMachine>, FMachineTrack> Machines;
 		TMap<TWeakObjectPtr<const ACalyxTrainingDummy>, FDummyTrack> Dummies;
 		TMap<TWeakObjectPtr<const ACalyxPost>, FPostTrack> Posts;
+		TMap<TWeakObjectPtr<const ABellowBull>, FBullTrack> Bulls;
+		TArray<FRecentLocalBullHit, TInlineAllocator<6>> RecentLocalBullHits;
 
 		void Reset(UWorld* InWorld, float Now)
 		{
@@ -271,6 +300,13 @@ namespace CalyxHuntHUD
 			}
 		}
 		for (auto It = State.Posts.CreateIterator(); It; ++It)
+		{
+			if (!It.Key().IsValid())
+			{
+				It.RemoveCurrent();
+			}
+		}
+		for (auto It = State.Bulls.CreateIterator(); It; ++It)
 		{
 			if (!It.Key().IsValid())
 			{
@@ -939,11 +975,13 @@ namespace CalyxHuntHUD
 			const AScrapHound* TargetHound = Cast<AScrapHound>(Target);
 			const AReachMachine* TargetMachine = Cast<AReachMachine>(Target);
 			const ACalyxTrainingDummy* TargetDummy = Cast<ACalyxTrainingDummy>(Target);
+			const ABellowBull* TargetBull = Cast<ABellowBull>(Target);
 
 			const bool bFireBurn = (Imp.Action == ECalAction::Fire && !Imp.bWeak && Imp.Amount < FireBaseDmg)
 				|| (Imp.Action == ECalAction::None && !Imp.bWeak);
 			const bool bExposed = (TargetHound && (TargetHound->IsExposed() || TargetHound->Status().IsBrittle(ServerNow)))
 				|| (TargetMachine && (TargetMachine->IsExposed() || TargetMachine->IsBrittle()))
+				|| (TargetBull && (TargetBull->IsExposed() || TargetBull->IsBrittle()))
 				|| (TargetDummy && TargetDummy->IsExposed());
 			const bool bEmpowered = (Imp.Action == ECalAction::Slam && Imp.Amount >= CalyxWeapons::Get(ECalAction::Slam).Damage + CalyxWeapons::Get(ECalAction::Slam).EmpoweredBonusDamage);
 
@@ -953,6 +991,10 @@ namespace CalyxHuntHUD
 				if (TargetDummy)
 				{
 					Anchor = Imp.bWeak ? TargetDummy->GetCrownWorldLocation() : TargetDummy->GetBodyWorldLocation();
+				}
+				else if (TargetBull)
+				{
+					Anchor = TargetBull->TargetCenter();
 				}
 				else if (TargetMachine)
 				{
@@ -966,6 +1008,15 @@ namespace CalyxHuntHUD
 				{
 					Anchor = Target->GetActorLocation() + FVector(0.f, 0.f, 110.f);
 				}
+			}
+
+			if (TargetBull)
+			{
+				if (State.RecentLocalBullHits.Num() >= 6)
+				{
+					State.RecentLocalBullHits.RemoveAt(0);
+				}
+				State.RecentLocalBullHits.Add(FRecentLocalBullHit{ TargetBull, Imp.Amount, Now });
 			}
 
 			++State.LocalPopSerial;
@@ -1484,7 +1535,8 @@ namespace CalyxHuntHUD
 	static void DrawPlayerVitals(FTriBatch& B, const FTextDrawer& Text, const FHudState& State,
 		float PadX, float BottomAnchorY, float S, float Now,
 		int32 Hp, bool bHasMantle, bool bEquipped, bool bDodging, bool bInvulnerable,
-		float Stamina01, bool bExhausted, float StaminaAlpha, bool bGuarding, float ShieldLeft, bool bInDome)
+		float Stamina01, bool bExhausted, float StaminaAlpha, bool bGuarding, float ShieldLeft, bool bInDome,
+		bool bDowned = false, bool bBeingRevived = false, bool bRescuing = false, float RescueTimeLeft = 0.f)
 	{
 		const FPalette& P = Colors();
 		const bool bShowStamina = (StaminaAlpha > 0.03f);
@@ -1610,10 +1662,25 @@ namespace CalyxHuntHUD
 		const float TopRowY = Y + 13.f * S;
 		FString StatusText;
 		FLinearColor StatusCol = P.IvorySoft;
-		if (bDead)
+		if (bBeingRevived)
+		{
+			StatusText = FString::Printf(TEXT("REVIVING %.1fs"), RescueTimeLeft);
+			StatusCol = P.TealBright;
+		}
+		else if (bDowned)
+		{
+			StatusText = FString::Printf(TEXT("DOWNED %.0fs"), FMath::CeilToFloat(RescueTimeLeft));
+			StatusCol = P.EmberBright;
+		}
+		else if (bDead)
 		{
 			StatusText = TEXT("FALLEN");
 			StatusCol = P.EmberBright;
+		}
+		else if (bRescuing)
+		{
+			StatusText = FString::Printf(TEXT("REVIVING %.1fs"), RescueTimeLeft);
+			StatusCol = P.TealBright;
 		}
 		else if (bInvulnerable)
 		{
@@ -1656,11 +1723,11 @@ namespace CalyxHuntHUD
 		Text.Draw(HpNum, BarX + BarW, TopRowY - 0.5f * S, 13.2f * S, NumCol, EWeight::Bold, 1.f, 0.5f, 0.4f * S);
 	}
 
-	/** Directional incoming damage arc + offscreen threat arc (Hound lunge / Automaton pulse) around the reticle. */
+	/** Directional incoming damage arc + offscreen threat arc (Hound lunge / Automaton pulse / Bull cast) around the reticle. */
 	static void DrawBattleSafetyArcs(FTriBatch& B, const UHuntPlayerComponent* HuntComp,
 		const FVector& CamFwd, const FVector& PlayerLoc,
 		float CenterX, float CenterY, float S, float Now,
-		bool bHasOffscreenWindup, const FVector& OffscreenThreatLoc, float OffscreenWindup)
+		bool bHasOffscreenWindup, const FVector& OffscreenThreatLoc, float OffscreenWindup, bool bOffscreenGold = false)
 	{
 		const FPalette& P = Colors();
 		const FVector2D C(CenterX, CenterY);
@@ -1679,7 +1746,7 @@ namespace CalyxHuntHUD
 			}
 		}
 
-		// 2) Offscreen Scrap-Hound lunge telegraph warning
+		// 2) Offscreen telegraph warning (ember for danger, gold for Foundry stack/soak ring)
 		if (bHasOffscreenWindup && OffscreenWindup > 0.12f)
 		{
 			const FVector2D Dir = HorizontalBearing2D(PlayerLoc, OffscreenThreatLoc, CamFwd);
@@ -1687,8 +1754,9 @@ namespace CalyxHuntHUD
 			const float Pulse = 0.65f + 0.35f * FMath::Sin(Now * 14.f);
 			const float Alpha = FMath::Clamp(OffscreenWindup * 1.15f, 0.35f, 0.95f) * Pulse;
 			const float R = (40.f + (1.f - OffscreenWindup) * 8.f) * S;
-			B.AddArc(C, R, Deg - 20.f, Deg + 20.f, 12, FMath::Max(2.0f, 2.6f * S), WithAlpha(P.EmberBright, Alpha));
-			B.AddBearingDart(C + Dir * (R + 8.f * S), Dir, 5.4f * S, WithAlpha(P.EmberBright, Alpha), WithAlpha(P.Shadow, Alpha * 0.8f));
+			const FLinearColor ArcCol = bOffscreenGold ? P.AmberBright : P.EmberBright;
+			B.AddArc(C, R, Deg - 20.f, Deg + 20.f, 12, FMath::Max(2.0f, 2.6f * S), WithAlpha(ArcCol, Alpha));
+			B.AddBearingDart(C + Dir * (R + 8.f * S), Dir, 5.4f * S, WithAlpha(ArcCol, Alpha), WithAlpha(P.Shadow, Alpha * 0.8f));
 		}
 	}
 
@@ -1837,8 +1905,10 @@ namespace CalyxHuntHUD
 
 			const float T = Age / Life;
 			const float EaseUp = 1.f - FMath::Pow(1.f - FMath::Clamp(T * 1.15f, 0.f, 1.f), 2.5f);
-			const float Fade = (T < 0.58f) ? 1.f : FMath::Clamp(1.f - (T - 0.58f) / 0.42f, 0.f, 1.f);
-			const float PopPunch = (Age < 0.11f) ? FMath::Lerp(Pop.bDot ? 1.14f : 1.28f, 1.0f, Age / 0.11f) : 1.0f;
+			const float BaseFade = (T < 0.58f) ? 1.f : FMath::Clamp(1.f - (T - 0.58f) / 0.42f, 0.f, 1.f);
+			const float Fade = Pop.bSecondary ? (BaseFade * 0.84f) : BaseFade;
+			const float SecScale = Pop.bSecondary ? 0.86f : 1.0f;
+			const float PopPunch = ((Age < 0.11f) ? FMath::Lerp(Pop.bDot ? 1.14f : 1.28f, 1.0f, Age / 0.11f) : 1.0f) * SecScale;
 
 			const float PX = static_cast<float>(Pr.Pos.X) + Pop.DriftX * S;
 			const float PY = static_cast<float>(Pr.Pos.Y) - (14.f + EaseUp * (Pop.bWeak ? 44.f : (Pop.bDot ? 26.f : 34.f))) * S;
@@ -1895,6 +1965,7 @@ namespace CalyxHuntHUD
 	}
 
 #include "HuntCombatHUD.inl"
+#include "HuntFoundryHUD.inl"
 
 	static void DrawScrapHoundOverlay(FTriBatch& B, const FTextDrawer& Text, const ACalyxHUD* Hud,
 		UWorld* World, const APlayerController* PC, const ACalyxCharacter* Me,
@@ -2232,6 +2303,11 @@ namespace CalyxHuntHUD
 			}
 
 			const UHuntPlayerComponent* AllyHunt = Ally->FindComponentByClass<UHuntPlayerComponent>();
+			if (AllyHunt && AllyHunt->IsDowned() && AllyHunt->IsInFoundry())
+			{
+				// Rendered by DrawFoundryDownedAllies with dedicated revive/bleedout ring.
+				continue;
+			}
 			const int32 AllyHp = AllyHunt ? FMath::Clamp(AllyHunt->Hp, 0, 100) : 100;
 			const FString Name = TeammateDisplayName(Ally);
 			if (Name.IsEmpty())
@@ -2765,7 +2841,7 @@ namespace CalyxHuntHUD
 			{ TEXT("RMB"), TEXT("Guard / Bow zoom")  },
 			{ TEXT("Q"),   TEXT("Swap weapon")       },
 			{ TEXT("1-4"), TEXT("Weapon skills")     },
-			{ TEXT("F"),   TEXT("Loot / Mantle")     },
+			{ TEXT("F"),   TEXT("Interact / Revive")  },
 			{ TEXT("C"),   TEXT("Loom (at workshop)") }
 		};
 		const FRow WorldRows[] = {
@@ -2918,9 +2994,11 @@ void ACalyxHUD::DrawHUD()
 	const bool bRetry = Session && Session->CanRetry();
 	const bool bWaiting = Session && Session->IsWaiting();
 	const bool bSocialOpen = Guest && Guest->IsSocialOpen();
-	const UCalyxFittingComponent* Fitting = Me ? Me->FindComponentByClass<UCalyxFittingComponent>() : nullptr;
-	const bool bInLoomRange = Fitting ? Fitting->InRange() : false;
-	const bool bFittingPreview = Fitting ? Fitting->IsPreviewing() : false;
+	const UHuntPlayerComponent* HuntComp = Me ? Me->FindComponentByClass<UHuntPlayerComponent>() : nullptr;
+	const bool bInFoundry = Me && (HuntComp ? HuntComp->IsInFoundry() : BellowBullRules::IsInFoundryYard(Me->GetActorLocation()));
+	const UCalyxFittingComponent* Fitting = (!bInFoundry && Me) ? Me->FindComponentByClass<UCalyxFittingComponent>() : nullptr;
+	const bool bInLoomRange = !bInFoundry && Fitting ? Fitting->InRange() : false;
+	const bool bFittingPreview = !bInFoundry && Fitting ? Fitting->IsPreviewing() : false;
 	// Avoid cursor prompt collision with open social panel or workshop fitting view
 	const bool bCursor = Guest && Guest->IsCursorFree() && !bSocialOpen && !bFittingPreview;
 	if (bWaiting || bRetry || !Me || bCursor)
@@ -2976,13 +3054,23 @@ void ACalyxHUD::DrawHUD()
 	const bool bHoldF1 = !bSocialOpen && PC->IsInputKeyDown(EKeys::F1);
 	State.HelpOverlayAlpha = FMath::FInterpTo(State.HelpOverlayAlpha, bHoldF1 ? 1.f : 0.f, Dt, bHoldF1 ? 18.f : 14.f);
 
-	const UHuntPlayerComponent* HuntComp = Me->FindComponentByClass<UHuntPlayerComponent>();
 	const int32 PlayerHp = HuntComp ? FMath::Clamp(HuntComp->Hp, 0, 100) : 100;
 	const bool bHasMantle = HuntComp ? HuntComp->bHasMantle : false;
 	const bool bEquipped = HuntComp ? HuntComp->bEquipped : false;
 	const bool bInvulnerable = HuntComp ? HuntComp->IsInvulnerable() : false;
 	const bool bDodging = Me->IsDodging();
 	const bool bPlayerDead = (PlayerHp <= 0);
+	const bool bPlayerDowned = HuntComp && HuntComp->IsDowned();
+	const bool bPlayerBeingRevived = bPlayerDowned && HuntComp->IsBeingRevived();
+	const bool bPlayerRescuing = !bPlayerDead && HuntComp && HuntComp->IsRescuing();
+	const float PlayerRescueTimeLeft = (bPlayerBeingRevived || bPlayerRescuing)
+		? HuntComp->ReviveSecondsLeft()
+		: (bPlayerDowned ? HuntComp->DownSecondsLeft() : 0.f);
+	const ACalyxCharacter* RevivePromptTarget = (bInFoundry && !bPlayerDead && !bPlayerRescuing && HuntComp)
+		? HuntComp->FindRevivePromptTarget()
+		: nullptr;
+	const bool bCanLeaveFoundry = (!bPlayerDead && !bPlayerRescuing && HuntComp && HuntComp->CanLeaveFoundry());
+	const bool bCanEnterFoundry = (!bInFoundry && !bPlayerDead && !bPlayerRescuing && HuntComp && HuntComp->CanEnterFoundry());
 
 	const float Stamina01 = Combat ? Combat->Stamina01() : 1.f;
 	const bool bExhausted = Combat ? Combat->IsExhausted() : false;
@@ -3034,9 +3122,9 @@ void ACalyxHUD::DrawHUD()
 		: static_cast<double>(Now);
 	ConsumeLocalImpacts(Me, State, Now, SyncedServerNow);
 
-	// Query relay trail state
+	// Query relay trail state (suppressed inside Redrock Foundry yard)
 	FCalyxTrailView TrailView;
-	const bool bHasTrail = GetCalyxTrailView(PC, TrailView);
+	const bool bHasTrail = !bInFoundry && GetCalyxTrailView(PC, TrailView);
 	if (bHasTrail)
 	{
 		if (!State.bTrailInit)
@@ -3064,8 +3152,8 @@ void ACalyxHUD::DrawHUD()
 	const FVector PlayerLoc = Me->GetActorLocation();
 
 	const FVector LoomTargetWorld = WeaverLoomPosition() + FVector(0.f, 0.f, 115.f);
-	const float DistToLoom = static_cast<float>(FVector::Dist2D(PlayerLoc, LoomTargetWorld));
-	const bool bNearLoom = bInLoomRange || (DistToLoom <= WorkshopGuideNearDistCm);
+	const float DistToLoom = bInFoundry ? BIG_NUMBER : static_cast<float>(FVector::Dist2D(PlayerLoc, LoomTargetWorld));
+	const bool bNearLoom = !bInFoundry && (bInLoomRange || (DistToLoom <= WorkshopGuideNearDistCm));
 
 	const float CenterX = W * 0.5f;
 	const float CenterY = H * 0.5f;
@@ -3119,6 +3207,7 @@ void ACalyxHUD::DrawHUD()
 	TArray<const AScrapHound*, TInlineAllocator<4>> Hounds;
 	TArray<const AReachMachine*, TInlineAllocator<12>> Machines;
 	TArray<const ACalyxTrainingDummy*, TInlineAllocator<4>> Dummies;
+	TArray<const ACalyxPost*, TInlineAllocator<2>> Posts;
 	bool bAnyAliveHound = false;
 	bool bAnyJawIntact = false;
 	bool bAnyWindup = false;
@@ -3133,6 +3222,7 @@ void ACalyxHUD::DrawHUD()
 	float BestSalvageDistSq = BIG_NUMBER;
 
 	bool bHasOffscreenWindup = false;
+	bool bOffscreenWindupGold = false;
 	FVector OffscreenThreatLoc = FVector::ZeroVector;
 	float BestOffscreenWindup = 0.f;
 
@@ -3142,9 +3232,232 @@ void ACalyxHUD::DrawHUD()
 	const AReachMachine* ReticleMachine = nullptr;
 	int32 ReticleMachinePart = INDEX_NONE;
 	const ACalyxTrainingDummy* ReticleDummy = nullptr;
+	const ABellowBull* PrimaryBull = nullptr;
+	const ABellowBull* ReticleBull = nullptr;
+	int32 ReticleBullPart = INDEX_NONE;
+	bool bNearOrEngagedBull = false;
+	bool bBullSalvageWaiting = false;
+	bool bCanSalvageBull = false;
+	int32 GoldRingSoakers = 0;
+	bool bMeInGoldRing = false;
 	bool bReticleOnEnemy = false;
 	bool bReticleOnWeak = false;
 
+	// Prune stale local bull hit deduplication records
+	for (int32 I = State.RecentLocalBullHits.Num() - 1; I >= 0; --I)
+	{
+		if (!State.RecentLocalBullHits[I].Bull.IsValid() || (Now - State.RecentLocalBullHits[I].When) > 0.35f)
+		{
+			State.RecentLocalBullHits.RemoveAtSwap(I);
+		}
+	}
+
+	if (bInFoundry)
+	{
+		// Scan Redrock Foundry Alpha Bellow-Bull (suppressing distant Emerald Reach scans)
+		float BestBullDistSq = BIG_NUMBER;
+		for (TActorIterator<ABellowBull> It(World); It; ++It)
+		{
+			const ABellowBull* Bull = *It;
+			if (!IsValid(Bull) || Bull->IsActorBeingDestroyed() || Bull->IsHidden())
+			{
+				continue;
+			}
+			const float DistSq = static_cast<float>(FVector::DistSquared2D(PlayerLoc, Bull->GetActorLocation()));
+			if (DistSq < BestBullDistSq)
+			{
+				BestBullDistSq = DistSq;
+				PrimaryBull = Bull;
+			}
+		}
+
+		if (PrimaryBull)
+		{
+			FBullTrack& Track = State.Bulls.FindOrAdd(TWeakObjectPtr<const ABellowBull>(PrimaryBull));
+			const int32 CurHp = FMath::Max(0, PrimaryBull->Hp());
+			const uint32 CurEpoch = PrimaryBull->Epoch();
+			const uint32 CurHitSerial = PrimaryBull->LastHitSerial();
+			const uint8 CurBrokenMask = PrimaryBull->BrokenMask();
+			const bool bDead = PrimaryBull->IsDead();
+
+			if (!Track.bInit || Track.LastEpoch != CurEpoch)
+			{
+				Track.bInit = true;
+				Track.LastEpoch = CurEpoch;
+				Track.LastHitSerial = CurHitSerial;
+				Track.PrevBrokenMask = CurBrokenMask;
+				Track.ShownHp = static_cast<float>(CurHp);
+				Track.GhostHp = static_cast<float>(CurHp);
+				Track.GhostHold = 0.f;
+				Track.bWasDead = bDead;
+				Track.EventPops.Reset();
+				if (bDead)
+				{
+					Track.DeathTime = Now - 2.f;
+				}
+			}
+			else
+			{
+				if (CurHitSerial != Track.LastHitSerial)
+				{
+					Track.LastHitSerial = CurHitSerial;
+					const float HitAge = PrimaryBull->LastHitAge();
+					const int32 HitDmg = PrimaryBull->LastHitDamage();
+					if (HitAge >= 0.f && HitAge < 1.0f && HitDmg > 0)
+					{
+						Track.LastSeenHitTime = Now;
+						Track.GhostHold = 0.24f;
+
+						// Deduplicate against exact owner local impact popups so local hits never double-draw
+						bool bMatchedLocal = false;
+						for (int32 I = 0; I < State.RecentLocalBullHits.Num(); ++I)
+						{
+							const FRecentLocalBullHit& LocHit = State.RecentLocalBullHits[I];
+							if (LocHit.Bull.Get() == PrimaryBull && LocHit.Amount == HitDmg && (Now - LocHit.When) <= 0.25f)
+							{
+								State.RecentLocalBullHits.RemoveAt(I);
+								bMatchedLocal = true;
+								break;
+							}
+						}
+
+						if (!bMatchedLocal)
+						{
+							static const float SharedScatter[6] = { -22.f, 24.f, -34.f, 32.f, -12.f, 16.f };
+							++Track.SharedPopSeq;
+							const FBellowBullHitRep& Rep = PrimaryBull->LastHitInfo();
+							FVector HitAnchor = PrimaryBull->LastHitLocation();
+							if (HitAnchor.IsNearlyZero())
+							{
+								HitAnchor = PrimaryBull->TargetCenter();
+							}
+
+							FDamagePop Pop;
+							Pop.Amount = HitDmg;
+							Pop.bWeak = Rep.IsWeak();
+							Pop.bExposed = Rep.WasExposed();
+							Pop.bEmpowered = Rep.WasEmpowered();
+							Pop.bSecondary = true;
+							Pop.SpawnTime = Now;
+							Pop.WorldAnchor = HitAnchor + FVector(0.f, 0.f, Pop.bWeak ? 18.f : 26.f);
+							Pop.DriftX = SharedScatter[Track.SharedPopSeq % UE_ARRAY_COUNT(SharedScatter)];
+
+							if (Track.EventPops.Num() >= 8)
+							{
+								Track.EventPops.RemoveAt(0);
+							}
+							Track.EventPops.Add(Pop);
+						}
+					}
+				}
+
+				const uint8 NewlyBroken = static_cast<uint8>(CurBrokenMask & ~Track.PrevBrokenMask);
+				if ((NewlyBroken & BellowBullRules::BothValvesMask) != 0)
+				{
+					const bool bLeftNew = (NewlyBroken & BellowBullRules::LeftValveBit) != 0;
+					const bool bRightNew = (NewlyBroken & BellowBullRules::RightValveBit) != 0;
+					const int32 PartForAnchor = bLeftNew ? BellowBullRules::LeftValvePart : BellowBullRules::RightValvePart;
+
+					FDamagePop BreakPop;
+					BreakPop.bEventBanner = true;
+					BreakPop.bWeak = true;
+					BreakPop.EventColor = Colors().TealBright;
+					BreakPop.SpawnTime = Now;
+					BreakPop.WorldAnchor = PrimaryBull->PartCenter(PartForAnchor) + FVector(0.f, 0.f, 42.f);
+					if (PrimaryBull->AreBothValvesBroken())
+					{
+						BreakPop.EventLabel = TEXT("BOTH VALVES BROKEN \u00B7 SWEEP OFF");
+					}
+					else if (bLeftNew && !bRightNew)
+					{
+						BreakPop.EventLabel = TEXT("LEFT VALVE BROKEN \u00B7 SAFE LEFT");
+					}
+					else
+					{
+						BreakPop.EventLabel = TEXT("RIGHT VALVE BROKEN \u00B7 SAFE RIGHT");
+					}
+
+					if (Track.EventPops.Num() >= 8)
+					{
+						Track.EventPops.RemoveAt(0);
+					}
+					Track.EventPops.Add(BreakPop);
+				}
+				Track.PrevBrokenMask = CurBrokenMask;
+			}
+
+			if (bDead && !Track.bWasDead)
+			{
+				Track.DeathTime = Now;
+			}
+			Track.bWasDead = bDead;
+
+			Track.ShownHp = FMath::FInterpTo(Track.ShownHp, static_cast<float>(CurHp), Dt, 13.f);
+			if (Track.GhostHp < Track.ShownHp)
+			{
+				Track.GhostHp = Track.ShownHp;
+			}
+			else if (Track.GhostHold > 0.f)
+			{
+				Track.GhostHold -= Dt;
+			}
+			else
+			{
+				Track.GhostHp = FMath::FInterpTo(Track.GhostHp, Track.ShownHp, Dt, 4.2f);
+			}
+
+			if (!bDead)
+			{
+				const bool bBullUnderReticle = (bHitWorld && HitActor == PrimaryBull);
+				if (bBullUnderReticle)
+				{
+					bReticleOnEnemy = true;
+					ReticleBull = PrimaryBull;
+					ReticleBullPart = PrimaryBull->HitPart(CenterHit);
+					if (ReticleBullPart != INDEX_NONE && PrimaryBull->IsPartExposed(ReticleBullPart))
+					{
+						bReticleOnWeak = true;
+					}
+				}
+
+				const float DistToBull = static_cast<float>(FVector::Dist2D(PlayerLoc, PrimaryBull->GetActorLocation()));
+				if (PrimaryBull->IsEngaged() || DistToBull < 2200.f || (bBullUnderReticle && bCombatAiming))
+				{
+					bNearOrEngagedBull = true;
+				}
+
+				const EBellowBullTelegraph BullTell = PrimaryBull->ActiveTelegraph();
+				if (BullTell != EBellowBullTelegraph::None)
+				{
+					bAnyWindup = true;
+					if (BullTell == EBellowBullTelegraph::GoldRing)
+					{
+						GoldRingSoakers = CountGoldRingSoakers(World, PrimaryBull, Me, bMeInGoldRing);
+					}
+
+					const FVector TellLoc = (BullTell == EBellowBullTelegraph::GoldRing || BullTell == EBellowBullTelegraph::Circle)
+						? PrimaryBull->CastOrigin()
+						: PrimaryBull->TargetCenter();
+					FVector2D TellScr = FVector2D::ZeroVector;
+					if (!IsWorldPointOnScreen(this, CamLoc, CamFwd, TellLoc, W, H, 28.f * S, TellScr))
+					{
+						const float W01 = FMath::Clamp(PrimaryBull->CastProgress01(), 0.25f, 1.f);
+						bHasOffscreenWindup = true;
+						bOffscreenWindupGold = (BullTell == EBellowBullTelegraph::GoldRing);
+						OffscreenThreatLoc = TellLoc;
+						BestOffscreenWindup = W01;
+					}
+				}
+			}
+			else
+			{
+				bBullSalvageWaiting = HuntComp && HuntComp->HasUnclaimedSalvage(PrimaryBull);
+				bCanSalvageBull = HuntComp && HuntComp->CanSalvage(PrimaryBull);
+			}
+		}
+	}
+	else
+	{
 	for (TActorIterator<AScrapHound> It(World); It; ++It)
 	{
 		const AScrapHound* Hound = *It;
@@ -3654,8 +3967,7 @@ void ACalyxHUD::DrawHUD()
 	}
 
 	// Legacy practice post ONLY during -CalyxPilot when visible, collidable, and no Hound, Machine, or Automaton exists
-	TArray<const ACalyxPost*, TInlineAllocator<2>> Posts;
-	if (Me->IsPracticePilot() && Hounds.Num() == 0 && Machines.Num() == 0 && Dummies.Num() == 0)
+	if (!bInFoundry && Me->IsPracticePilot() && Hounds.Num() == 0 && Machines.Num() == 0 && Dummies.Num() == 0)
 	{
 		for (TActorIterator<ACalyxPost> It(World); It; ++It)
 		{
@@ -3689,20 +4001,24 @@ void ACalyxHUD::DrawHUD()
 			}
 		}
 	}
+	} // end !bInFoundry Reach scans
 
-	// Separate hunt prompt appears only for Scrap-Hound when close/engaged/claimable or mantle awaits equipping
+	// Separate hunt prompt appears only outside Foundry for Scrap-Hound when close/engaged/claimable or mantle awaits equipping
 	int32 HuntPromptStage = -1;
-	if (bHasMantle && !bEquipped)
+	if (!bInFoundry)
 	{
-		HuntPromptStage = 3;
-	}
-	else if (bDeadHoundNearby && !bHasMantle)
-	{
-		HuntPromptStage = 2;
-	}
-	else if (bAnyAliveHound && bNearOrEngagedHound)
-	{
-		HuntPromptStage = bAnyJawIntact ? 0 : 1;
+		if (bHasMantle && !bEquipped)
+		{
+			HuntPromptStage = 3;
+		}
+		else if (bDeadHoundNearby && !bHasMantle)
+		{
+			HuntPromptStage = 2;
+		}
+		else if (bAnyAliveHound && bNearOrEngagedHound)
+		{
+			HuntPromptStage = bAnyJawIntact ? 0 : 1;
+		}
 	}
 
 	if (HuntPromptStage != State.LastHuntStage)
@@ -3712,8 +4028,8 @@ void ACalyxHUD::DrawHUD()
 	}
 
 	// Economize stamina & combat dock softly when peacefully exploring; brighten cleanly during combat/action
-	const bool bCombatActive = bNearOrEngagedHound || bNearOrEngagedMachine || bNearOrEngagedDummy || bCombatKitBusy
-		|| bCombatAiming || bAnyWindup || (Now - State.HitConfirmTime < 3.5f);
+	const bool bCombatActive = bNearOrEngagedHound || bNearOrEngagedMachine || bNearOrEngagedDummy || bNearOrEngagedBull
+		|| bCombatKitBusy || bCombatAiming || bAnyWindup || (Now - State.HitConfirmTime < 3.5f);
 	const bool bWantStamina = Combat && (Stamina01 < 0.995f || bExhausted || bDodging || Me->bSprinting || bCombatActive);
 	State.StaminaAlpha = FMath::FInterpTo(State.StaminaAlpha, bWantStamina ? 1.f : 0.f, Dt, bWantStamina ? 12.f : 3.5f);
 	State.CombatDockAlpha = FMath::FInterpTo(State.CombatDockAlpha, bCombatActive ? 1.f : 0.f, Dt, bCombatActive ? 10.f : 3.0f);
@@ -3732,8 +4048,28 @@ void ACalyxHUD::DrawHUD()
 	// 1. World-space co-op teammate nameplates (toggled by [H] ACalyxController::bShowNames)
 	DrawTeammateMarkers(Batch, Text, this, World, PC, Me, State, CamLoc, CamFwd, W, H, S, Dt, bShowNames);
 
-	// 2. Trail beacon world marker / offscreen edge directional indicator (hidden automatically at 3/3)
-	if (bHasTrail && !bPlayerDead)
+	// 2. Redrock Foundry world-space cues (Bull weakpoints/hit pops, Gold Stack Ring, Downed Allies) OR Reach trail waypoint
+	if (bInFoundry)
+	{
+		if (PrimaryBull)
+		{
+			if (FBullTrack* BullTrack = State.Bulls.Find(TWeakObjectPtr<const ABellowBull>(PrimaryBull)))
+			{
+				DrawFoundryBullWorldOverlay(Batch, Text, this, World, PC, Me, PrimaryBull, *BullTrack,
+					CamLoc, CamFwd, PlayerLoc, W, H, S, Now,
+					ReticleBull == PrimaryBull, ReticleBull == PrimaryBull ? ReticleBullPart : INDEX_NONE, bCombatAiming,
+					bBullSalvageWaiting && !bCanSalvageBull);
+			}
+			if (PrimaryBull->ActiveTelegraph() == EBellowBullTelegraph::GoldRing)
+			{
+				DrawFoundryGoldRingIndicator(Batch, Text, this, PrimaryBull, CamLoc, CamFwd, PlayerLoc,
+					W, H, PadX, PadY, S, Now, GoldRingSoakers, bMeInGoldRing);
+			}
+		}
+		DrawFoundryDownedAllies(Batch, Text, this, World, Me, RevivePromptTarget,
+			CamLoc, CamFwd, PlayerLoc, W, H, PadX, PadY, S, Now);
+	}
+	else if (bHasTrail && !bPlayerDead)
 	{
 		DrawTrailWaypoint(Batch, Text, this, TrailView, CamLoc, CamFwd, PlayerLoc, W, H, PadX, PadY, S, Now);
 	}
@@ -3820,58 +4156,131 @@ void ACalyxHUD::DrawHUD()
 	if (!bPlayerDead)
 	{
 		DrawBattleSafetyArcs(Batch, HuntComp, CamFwd, PlayerLoc, CenterX, CenterY, S, Now,
-			bHasOffscreenWindup, OffscreenThreatLoc, BestOffscreenWindup);
+			bHasOffscreenWindup, OffscreenThreatLoc, BestOffscreenWindup, bOffscreenWindupGold);
 	}
 	DrawReticle(Batch, Me, Combat, State, CenterX, CenterY, S, Now, bReticleOnEnemy, bReticleOnWeak, bPlayerDead);
-	if (!bPlayerDead && ReticleMachine && !ReticleMachine->IsDead())
+	if (!bPlayerDead && ReticleBull && !ReticleBull->IsDead())
+	{
+		DrawBullReticlePartScan(Batch, Text, ReticleBull, ReticleBullPart, CenterX, CenterY, W, H, S, bCombatAiming);
+	}
+	else if (!bPlayerDead && ReticleMachine && !ReticleMachine->IsDead())
 	{
 		DrawReticlePartScan(Batch, Text, ReticleMachine, ReticleMachinePart, CenterX, CenterY, W, H, S, Now, bCombatAiming);
 	}
 	Batch.Flush(Canvas);
 
-	// 5. Contextual interaction prompts ([C] Fit woven gear / [F] Claim Scrap-Hound mantle or Salvage valley machine)
-	if (!bPlayerDead && !bSocialOpen && State.HelpOverlayAlpha < 0.35f)
+	// 5. Lower-third rescue progress OR strictly prioritized contextual [F] / [C] prompts
+	if (!bSocialOpen && State.HelpOverlayAlpha < 0.35f)
 	{
 		const float PromptBaseY = H * 0.76f;
-		// Never duplicate [F]: pick the nearer [F] target when both a hound mantle and a machine salvage are in range
-		const bool bShowMachineSalvage = (SalvagePromptMachine != nullptr)
-			&& (!bNearClaimableHound || BestSalvageDistSq <= ClosestClaimableHoundDistSq);
-		const bool bShowHoundClaim = bNearClaimableHound && !bShowMachineSalvage;
-
-		const FString FPromptLabel = bShowMachineSalvage
-			? FString::Printf(TEXT("Salvage %s"), SalvagePromptMachine->DisplayName())
-			: FString(TEXT("Claim Scrap-Hound mantle"));
-		const bool bHasFPrompt = bShowMachineSalvage || bShowHoundClaim;
-
-		if (bInLoomRange && bHasFPrompt)
+		if (bPlayerDowned || bPlayerRescuing)
 		{
-			DrawInteractPrompt(Batch, Text, TEXT("C"), TEXT("Fit woven gear"), CenterX, PromptBaseY - 38.f * S, S, Now, Colors().AmberBright);
-			DrawInteractPrompt(Batch, Text, TEXT("F"), FPromptLabel, CenterX, PromptBaseY, S, Now, Colors().AmberBright);
+			DrawLocalRescuePanel(Batch, Text, HuntComp, CenterX, PromptBaseY, W, S, Now);
 		}
-		else if (bInLoomRange)
+		else if (!bPlayerDead)
 		{
-			DrawInteractPrompt(Batch, Text, TEXT("C"), TEXT("Fit woven gear"), CenterX, PromptBaseY, S, Now, Colors().AmberBright);
-		}
-		else if (bHasFPrompt)
-		{
-			DrawInteractPrompt(Batch, Text, TEXT("F"), FPromptLabel, CenterX, PromptBaseY, S, Now, Colors().AmberBright);
+			// Strict single-[F] priority: Revive downed ally -> Return to Reach -> Enter Foundry -> Salvage/Mantle
+			bool bDrewTallFPrompt = false;
+			bool bHasAnyFPrompt = false;
+
+			if (RevivePromptTarget)
+			{
+				bHasAnyFPrompt = true;
+				bDrewTallFPrompt = true;
+				const UHuntPlayerComponent* TargetHunt = RevivePromptTarget->Hunt.Get();
+				const float TargetDownLeft = TargetHunt ? TargetHunt->DownSecondsLeft() : 0.f;
+				const FString TargetName = TeammateDisplayName(RevivePromptTarget);
+				const FString ActionText = FString::Printf(TEXT("Revive %s"), TargetName.IsEmpty() ? TEXT("ally") : *TargetName);
+				const FString SubText = FString::Printf(TEXT("Downed \u00B7 %.0fs left \u00B7 3s channel"), FMath::CeilToFloat(TargetDownLeft));
+				const FLinearColor RevAccent = (TargetDownLeft <= 6.f) ? Colors().EmberBright : Colors().TealBright;
+				DrawFoundryContextPrompt(Batch, Text, TEXT("F"), ActionText, SubText,
+					CenterX, PromptBaseY, S, Now, RevAccent, false, true);
+			}
+			else if (bCanLeaveFoundry)
+			{
+				bHasAnyFPrompt = true;
+				bDrewTallFPrompt = true;
+				DrawFoundryContextPrompt(Batch, Text, TEXT("F"), TEXT("Return to Emerald Reach"),
+					TEXT("Redrock Foundry arrival alcove"), CenterX, PromptBaseY, S, Now, Colors().AmberBright, true, false);
+			}
+			else if (bCanEnterFoundry)
+			{
+				bHasAnyFPrompt = true;
+				bDrewTallFPrompt = true;
+				DrawFoundryContextPrompt(Batch, Text, TEXT("F"), TEXT("Enter Redrock Foundry"),
+					TEXT("Alpha Bellow-Bull \u00B7 1\u201320 players"), CenterX, PromptBaseY, S, Now, Colors().AmberBright, true, false);
+			}
+			else if (bInFoundry)
+			{
+				if (bCanSalvageBull && PrimaryBull)
+				{
+					bHasAnyFPrompt = true;
+					DrawInteractPrompt(Batch, Text, TEXT("F"),
+						FString::Printf(TEXT("Salvage %s"), PrimaryBull->DisplayName()),
+						CenterX, PromptBaseY, S, Now, Colors().AmberBright);
+				}
+			}
+			else
+			{
+				// Never duplicate [F]: pick the nearer [F] target when both a hound mantle and a machine salvage are in range
+				const bool bShowMachineSalvage = (SalvagePromptMachine != nullptr)
+					&& (!bNearClaimableHound || BestSalvageDistSq <= ClosestClaimableHoundDistSq);
+				const bool bShowHoundClaim = bNearClaimableHound && !bShowMachineSalvage;
+
+				if (bShowMachineSalvage || bShowHoundClaim)
+				{
+					bHasAnyFPrompt = true;
+					const FString FPromptLabel = bShowMachineSalvage
+						? FString::Printf(TEXT("Salvage %s"), SalvagePromptMachine->DisplayName())
+						: FString(TEXT("Claim Scrap-Hound mantle"));
+					DrawInteractPrompt(Batch, Text, TEXT("F"), FPromptLabel, CenterX, PromptBaseY, S, Now, Colors().AmberBright);
+				}
+			}
+
+			if (!bInFoundry && bInLoomRange)
+			{
+				const float LoomPromptY = bHasAnyFPrompt ? (PromptBaseY - (bDrewTallFPrompt ? 44.f : 38.f) * S) : PromptBaseY;
+				DrawInteractPrompt(Batch, Text, TEXT("C"), TEXT("Fit woven gear"), CenterX, LoomPromptY, S, Now, Colors().AmberBright);
+			}
 		}
 	}
 
 	// 6. Outer peripheral desktop instruments (stay visible even while social panel is passive)
-	const float TrailBottomY = DrawExplorationHeader(Batch, Text, this, State,
-		CamLoc, CamFwd, PlayerLoc, PadX, PadY, W, H, S, Now,
-		bHasTrail, TrailView, bNearLoom, bInLoomRange, LoomTargetWorld, Posts.Num() > 0);
-
-	if (HuntPromptStage >= 0)
+	if (bInFoundry && PrimaryBull)
 	{
-		DrawSeparateHuntPrompt(Batch, Text, State, PadX, TrailBottomY + 8.f * S, W, S, Now,
-			HuntPromptStage, bCloseDangerWindup);
+		if (const FBullTrack* BullTrack = State.Bulls.Find(TWeakObjectPtr<const ABellowBull>(PrimaryBull)))
+		{
+			const float BossTopY = bCursor ? (82.f * S) : PadY;
+			const bool bBullSalvageFPromptActive = bCanSalvageBull && !bPlayerDead && !bPlayerRescuing && !RevivePromptTarget && !bCanLeaveFoundry;
+			DrawFoundryBossBar(Batch, Text, PrimaryBull, *BullTrack, W, BossTopY, S, Now, GoldRingSoakers, bMeInGoldRing, CamFwd,
+				bBullSalvageWaiting, bBullSalvageFPromptActive);
+		}
 	}
 
+	float TopLeftNextY = PadY;
+	if (!bInFoundry)
+	{
+		const float TrailBottomY = DrawExplorationHeader(Batch, Text, this, State,
+			CamLoc, CamFwd, PlayerLoc, PadX, PadY, W, H, S, Now,
+			bHasTrail, TrailView, bNearLoom, bInLoomRange, LoomTargetWorld, Posts.Num() > 0);
+		TopLeftNextY = TrailBottomY + 8.f * S;
+
+		if (HuntPromptStage >= 0)
+		{
+			DrawSeparateHuntPrompt(Batch, Text, State, PadX, TopLeftNextY, W, S, Now,
+				HuntPromptStage, bCloseDangerWindup);
+			TopLeftNextY += 52.f * S;
+		}
+	}
+
+	// Compact Party Health Frames shown across all areas (Emerald Reach & Redrock Foundry, up to 20 members)
+	DrawPartyHealthFrames(Batch, Text, World, Me,
+		PadX, TopLeftNextY, W, H, S, Now, bInFoundry, bInFoundry && PrimaryBull != nullptr);
+
 	DrawPlayerVitals(Batch, Text, State, PadX, BottomBaselineY, S, Now,
-		PlayerHp, bHasMantle, bEquipped, bDodging, bInvulnerable,
-		Stamina01, bExhausted, State.StaminaAlpha, bGuarding, ShieldLeft, bInDome);
+		PlayerHp, bHasMantle && !bInFoundry, bEquipped, bDodging, bInvulnerable,
+		Stamina01, bExhausted, State.StaminaAlpha, bGuarding, ShieldLeft, bInDome,
+		bPlayerDowned, bPlayerBeingRevived, bPlayerRescuing, PlayerRescueTimeLeft);
 
 	DrawCombatDock(Batch, Text, Me, Combat, W - PadX, BottomBaselineY, S, Now, State.CombatDockAlpha);
 

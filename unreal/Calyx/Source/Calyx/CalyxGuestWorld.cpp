@@ -143,6 +143,8 @@ void ACalyxController::ServerResetTrail_Implementation()
 	ACalyxCharacter* C = Cast<ACalyxCharacter>(GetPawn());
 	const double Now = GetWorld()->GetTimeSeconds();
 	if (!C || !C->CanAct() || C->IsDodging() || Now < PreviousReset + 5.0) return;
+	// Leave Redrock via the return dial. Home must not bypass rescue or disengage rules.
+	if (C->Hunt->IsInFoundry()) return;
 	const int32 Slot = C->Seat % 2 ? (C->Seat + 1) / 2 : -C->Seat / 2;
 	const FRotator Facing(0, Slot * 18.0, 0);
 	const FVector At = FVector(300, 0, 95) - Facing.Vector() * 1250;

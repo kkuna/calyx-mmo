@@ -3,6 +3,7 @@
 #include "CalyxTrainingDummy.h"
 #include "ScrapHound.h"
 #include "ReachMachine.h"
+#include "BellowBull.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -2061,6 +2062,9 @@ float UCalyxCombatComponent::ResolveServerLungeDuration(const ACalyxCharacter& O
 			}
 		}
 		for (TActorIterator<AReachMachine> It(World); It; ++It)
+			if (!It->IsDead())
+				Blockers.Add(FCalyxLungeBlocker{ It->GetActorLocation(), It->BodyRadiusCm() + 38.f });
+		for (TActorIterator<ABellowBull> It(World); It; ++It)
 			if (!It->IsDead())
 				Blockers.Add(FCalyxLungeBlocker{ It->GetActorLocation(), It->BodyRadiusCm() + 38.f });
 	}

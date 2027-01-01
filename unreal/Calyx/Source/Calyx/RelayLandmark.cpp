@@ -10,6 +10,8 @@
 #include "GameFramework/Actor.h"
 #include "GameFramework/PlayerController.h"
 #include "RelayTrail.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 
 namespace RelayLandmark
 {
@@ -75,35 +77,45 @@ void BuildRelayLandmark(AActor* Owner)
 		return;
 	}
 
-	int32 Missing = 0;
-	auto Load = [&Missing](const TCHAR* Name)
-	{
-		UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Game/Hunt/Relay/Meshes/SM_Relay%s.SM_Relay%s"), Name, Name), nullptr, LOAD_NoWarn | LOAD_Quiet);
-		if (!Mesh) ++Missing;
-		return Mesh;
-	};
+	// Keep the travel objectives available on headless clients. They use the
+	// same beacon positions and visit rules without allocating any visuals.
 	URelayTrailComponent* Trail = NewObject<URelayTrailComponent>(Owner);
 	const FTransform Relay(FRotator(0, SiteYaw, 0), Site);
-	Trail->Take(ERelayPiece::Plinth, 0, URelayTrailComponent::AddMesh(Owner, Load(TEXT("Plinth")), Relay, true, false));
-	Trail->Take(ERelayPiece::Ring, 0, URelayTrailComponent::AddMesh(Owner, Load(TEXT("Ring")), Relay, true, false));
-	URelayTrailComponent::AddMesh(Owner, Load(TEXT("Vines")), Relay, false, false);
-	// The slender inner armature still turns. It casts no shadow, so the ring's shadow maps stay cached.
-	Trail->Take(ERelayPiece::Armature, 0, URelayTrailComponent::AddMesh(Owner, Load(TEXT("Armature")), FTransform(FVector(0, 0, RingCentre)) * Relay, false, true));
-	for (const FPlace& P : Pennants) URelayTrailComponent::AddMesh(Owner, Load(P.Mesh), Stand(World, P), true, false);
-
 	TArray<URelayTrailComponent::FBeacon> Trailside;
-	UStaticMesh* Beam = Load(TEXT("Beam"));
 	for (int32 I = 0; I < UE_ARRAY_COUNT(Beacons); ++I)
 	{
 		const FTransform Where = Stand(World, Beacons[I]);
-		UStaticMesh* Mesh = Load(Beacons[I].Mesh);
-		Trail->Take(ERelayPiece::Beacon, I, URelayTrailComponent::AddMesh(Owner, Mesh, Where, true, false));
-		Trail->Take(ERelayPiece::Amber, I, URelayTrailComponent::AddMesh(Owner, Mesh, Where, true, false, true));
-		Trail->Take(ERelayPiece::Shaft, I, URelayTrailComponent::AddMesh(Owner, Beam, Where, false, false));
 		Trailside.Add({ Where.GetLocation(), Where.TransformPosition(FVector(0, 0, 152)), BeaconNames[I], Beacons[I].Scale });
 	}
+	const bool bRender = !FParse::Param(FCommandLine::Get(), TEXT("nullrhi"));
+	int32 Missing = 0;
+	if (bRender)
+	{
+		auto Load = [&Missing](const TCHAR* Name)
+		{
+			UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Game/Hunt/Relay/Meshes/SM_Relay%s.SM_Relay%s"), Name, Name), nullptr, LOAD_NoWarn | LOAD_Quiet);
+			if (!Mesh) ++Missing;
+			return Mesh;
+		};
+		Trail->Take(ERelayPiece::Plinth, 0, URelayTrailComponent::AddMesh(Owner, Load(TEXT("Plinth")), Relay, true, false));
+		Trail->Take(ERelayPiece::Ring, 0, URelayTrailComponent::AddMesh(Owner, Load(TEXT("Ring")), Relay, true, false));
+		URelayTrailComponent::AddMesh(Owner, Load(TEXT("Vines")), Relay, false, false);
+		// The slender inner armature still turns. It casts no shadow, so the ring's shadow maps stay cached.
+		Trail->Take(ERelayPiece::Armature, 0, URelayTrailComponent::AddMesh(Owner, Load(TEXT("Armature")), FTransform(FVector(0, 0, RingCentre)) * Relay, false, true));
+		for (const FPlace& P : Pennants) URelayTrailComponent::AddMesh(Owner, Load(P.Mesh), Stand(World, P), true, false);
+
+		UStaticMesh* Beam = Load(TEXT("Beam"));
+		for (int32 I = 0; I < UE_ARRAY_COUNT(Beacons); ++I)
+		{
+			const FTransform Where = Stand(World, Beacons[I]);
+			UStaticMesh* Mesh = Load(Beacons[I].Mesh);
+			Trail->Take(ERelayPiece::Beacon, I, URelayTrailComponent::AddMesh(Owner, Mesh, Where, true, false));
+			Trail->Take(ERelayPiece::Amber, I, URelayTrailComponent::AddMesh(Owner, Mesh, Where, true, false, true));
+			Trail->Take(ERelayPiece::Shaft, I, URelayTrailComponent::AddMesh(Owner, Beam, Where, false, false));
+		}
+	}
 	Trail->RegisterComponent();
-	Trail->Setup(Relay, RingCentre, Glow, MoveTemp(Trailside));
+	Trail->Setup(Relay, RingCentre, Glow, MoveTemp(Trailside), bRender);
 
 	if (Missing)
 	{

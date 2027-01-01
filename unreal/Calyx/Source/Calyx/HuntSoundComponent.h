@@ -9,6 +9,7 @@ class AScrapHound;
 class ACalyxPost;
 class ACalyxTrainingDummy;
 class AReachMachine;
+class ABellowBull;
 class UHuntPlayerComponent;
 class UCalyxCombatComponent;
 class UAudioComponent;
@@ -22,7 +23,7 @@ class USoundWave;
  * Added to ACalyxCharacter via CreateDefaultSubobject. Skips dedicated servers and
  * plays only on the single locally controlled character (including guests who gain
  * or regain possession after BeginPlay), observing local locomotion/combat state
- * and replicated world/machine/training/player events without 20-player layering.
+ * and replicated world/machine/boss/training/player events without 20-player layering.
  */
 UCLASS(ClassGroup = (Calyx), meta = (BlueprintSpawnableComponent))
 class UHuntSoundComponent : public UActorComponent
@@ -68,6 +69,20 @@ private:
 		uint8 PrevPhase = 0;
 		bool bDead = false;
 		bool bFuelFuseLit = false;
+		float LastWarningTime = -10.f;
+		float LastHitTime = -10.f;
+		float LastBurnTickTime = -10.f;
+	};
+
+	struct FBullAudioState
+	{
+		bool bSeeded = false;
+		uint32 LastHitSerial = 0;
+		uint32 Epoch = 0;
+		uint8 LastCastSerial = 0;
+		uint8 BrokenMask = 0;
+		uint8 PrevPhase = 0;
+		bool bDead = false;
 		float LastWarningTime = -10.f;
 		float LastHitTime = -10.f;
 		float LastBurnTickTime = -10.f;
@@ -124,6 +139,7 @@ private:
 	void TickPlayerComponent(UWorld* World, ACalyxCharacter* OwnerChar, float Now);
 	void TickScrapHounds(UWorld* World, const ACalyxCharacter* OwnerChar, const FVector& ListenerLoc, float Now);
 	void TickReachMachines(UWorld* World, const ACalyxCharacter* OwnerChar, const FVector& ListenerLoc, float Now);
+	void TickBellowBulls(UWorld* World, const ACalyxCharacter* OwnerChar, const FVector& ListenerLoc, float Now);
 	void TickTrainingDummies(UWorld* World, const ACalyxCharacter* OwnerChar, const FVector& ListenerLoc, float Now);
 	void TickPracticePosts(UWorld* World, const FVector& ListenerLoc, float Now);
 	void TickRemotePlayers(UWorld* World, ACalyxCharacter* OwnerChar, const FVector& ListenerLoc, float Now);
@@ -137,6 +153,7 @@ private:
 	USoundWave* LoadWave(const TCHAR* AssetName);
 	void Play2DCue(UWorld* World, USoundWave* Wave, float Volume, float Pitch, USoundConcurrency* Concurrency);
 	void PlaySpatialCue(UWorld* World, USoundWave* Wave, const FVector& Location, float Volume, float Pitch, USoundConcurrency* Concurrency);
+	void PlayBossCue(UWorld* World, USoundWave* Wave, const FVector& Location, float Volume, float Pitch);
 
 	// Loaded SoundWave assets from the approved library in /Game/Hunt/Sound/* (unreal/assets/sound)
 	UPROPERTY(Transient) TObjectPtr<USoundWave> AmbienceForest;
@@ -158,6 +175,7 @@ private:
 	// Runtime mix objects (no extra project asset setup required)
 	UPROPERTY(Transient) TObjectPtr<UAudioComponent> AmbienceComponent;
 	UPROPERTY(Transient) TObjectPtr<USoundAttenuation> WorldAttenuation;
+	UPROPERTY(Transient) TObjectPtr<USoundAttenuation> BossAttenuation;
 	UPROPERTY(Transient) TObjectPtr<USoundConcurrency> FootstepConcurrency;
 	UPROPERTY(Transient) TObjectPtr<USoundConcurrency> LocalCombatConcurrency;
 	UPROPERTY(Transient) TObjectPtr<USoundConcurrency> CombatConcurrency;
@@ -166,8 +184,10 @@ private:
 	// TWeakObjectPtr<T> on incomplete forward declarations.
 	TWeakObjectPtr<UActorComponent> CachedPlayerComp;
 	TWeakObjectPtr<UActorComponent> ActiveBowDrawAudio;
+	TWeakObjectPtr<ACalyxCharacter> PrevRescueTarget;
 	TMap<TWeakObjectPtr<AActor>, FHoundAudioState> TrackedHounds;
 	TMap<TWeakObjectPtr<AActor>, FReachMachineAudioState> TrackedMachines;
+	TMap<TWeakObjectPtr<AActor>, FBullAudioState> TrackedBulls;
 	TMap<TWeakObjectPtr<AActor>, FDummyAudioState> TrackedDummies;
 	TMap<TWeakObjectPtr<AActor>, FPostAudioState> TrackedPosts;
 	TMap<TWeakObjectPtr<ACalyxCharacter>, FRemoteAudioState> TrackedRemotes;
@@ -219,20 +239,27 @@ private:
 	float LastBlockCueTime = -10.f;
 	float LastLocalAttackCueTime = -10.f;
 
-	// Local HuntPlayerComponent tracking
+	// Local HuntPlayerComponent tracking (HP, salvage, mantle, Foundry rescue & passage)
 	int32 PrevPlayerHp = 0;
 	int32 PrevPlayerSalvage = 0;
 	bool bPrevHasMantle = false;
 	bool bPrevEquipped = false;
+	bool bPrevDowned = false;
+	bool bPrevRescuing = false;
+	bool bPrevInRescueChannel = false;
+	double PrevPassageTime = -1000.0;
 	float LastHurtTime = -10.f;
 	float LastSalvageCueTime = -10.f;
 	float LastMantleDropTime = -10.f;
 	float LastMantleEquipTime = -10.f;
+	float LastRescueCueTime = -10.f;
+	float LastPassageCueTime = -10.f;
 
 	// Remote, world overlap & pruning timers
 	float LastWorldCombatCueTime = -10.f;
 	float LastWorldHitCueTime = -10.f;
 	float LastFuelBlastCueTime = -10.f;
+	float LastBullWarningTime = -10.f;
 	float LastRemoteAttackTime = -10.f;
 	float NextPruneTime = 0.f;
 };

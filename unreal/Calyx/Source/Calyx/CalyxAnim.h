@@ -5,6 +5,7 @@
 #include "CalyxBattlePose.h"
 #include "CalyxCharacter.h"
 #include "CalyxFooting.h"
+#include "CalyxRescuePose.h"
 #include "CalyxAnim.generated.h"
 
 class UAnimSequence;
@@ -50,6 +51,7 @@ struct FCalyxAnimProxy : public FAnimInstanceProxy
 	virtual void PostUpdate(UAnimInstance* Instance) const override;
 
 	FCalyxPoseInput In;
+	FRescueInput Aid;             // downed, or helping somebody who is
 	FCalyxPoseReport Report;
 	TArray<const UAnimSequence*, TInlineAllocator<16>> Jog; // 8 unarmed then 8 armed
 	TArray<const UAnimSequence*, TInlineAllocator<16>> Walk; // the same order
@@ -91,6 +93,7 @@ private:
 	FSpring Hips, HillX, HillY;   // hip height, and the climb along the path in world space
 	FBattleLayer Fight[2];        // spear and shield, then bow. See design/battle-pose.md
 	float Fighting = 0;           // the stronger of the two
+	FRescueLayer Rescue;          // kneeling, over everything else. See rescue-pose.md
 	bool bMoved = false, bWasAir = false; // moved: first pose, teleport or large correction
 };
 

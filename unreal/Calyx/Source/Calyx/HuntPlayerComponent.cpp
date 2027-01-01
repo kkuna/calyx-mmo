@@ -1,18 +1,29 @@
 #include "HuntPlayerComponent.h"
 #include "CalyxCharacter.h"
 #include "CalyxCombatComponent.h"
+#include "CalyxFitting.h"
+#include "CalyxSocial.h"
 #include "CalyxTrainingDummy.h"
 #include "Calyx.h"
 #include "CalyxWorld.h"
+#include "ReachTraversal.h"
 #include "ScrapHound.h"
 #include "ReachMachine.h"
+#include "BellowBull.h"
 #include "CalyxHuntLedger.h"
 #include "SeekerAppearanceComponent.h"
+#include "Camera/PlayerCameraManager.h"
+#include "CollisionQueryParams.h"
+#include "Components/CapsuleComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Controller.h"
+#include "GameFramework/GameStateBase.h"
+#include "GameFramework/PlayerController.h"
 #include "Net/UnrealNetwork.h"
+
+static_assert(CalyxPassage::ReachRimCm == ReachTraversal::Rim, "Passage rim must match ReachTraversal::Rim");
 
 UHuntPlayerComponent::UHuntPlayerComponent()
 {
@@ -29,6 +40,8 @@ void UHuntPlayerComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>&
 	DOREPLIFETIME(UHuntPlayerComponent, bHasMantle);
 	DOREPLIFETIME(UHuntPlayerComponent, bEquipped);
 	DOREPLIFETIME(UHuntPlayerComponent, bInvulnerable);
+	DOREPLIFETIME(UHuntPlayerComponent, Rescue);
+	DOREPLIFETIME_CONDITION(UHuntPlayerComponent, Passage, COND_OwnerOnly);
 }
 
 void UHuntPlayerComponent::BeginPlay()
@@ -53,12 +66,30 @@ void UHuntPlayerComponent::BeginPlay()
 
 void UHuntPlayerComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	if (UWorld* World = GetWorld())
+	UWorld* World = GetWorld();
+	if (World)
 	{
 		World->GetTimerManager().ClearTimer(RespawnTimer);
 		World->GetTimerManager().ClearTimer(RecoveryTimer);
 		World->GetTimerManager().ClearTimer(InvulnTimer);
+		World->GetTimerManager().ClearTimer(RescueTimer);
 	}
+
+	if (HasOwnerAuthority())
+	{
+		const ACalyxCharacter* OwnerChar = Cast<ACalyxCharacter>(GetOwner());
+		const bool bWasStandingInFoundry = OwnerChar && !IsDefeated() && CalyxRescue::IsInFoundry(OwnerChar->GetActorLocation());
+		if (Rescue.RescueTarget || Rescue.Rescuer)
+		{
+			ServerCancelRescue(TEXT("destroy"));
+		}
+		Rescue = FCalRescueState();
+		if (bWasStandingInFoundry && World && !World->bIsTearingDown)
+		{
+			ServerNotifyFoundryWipeCheck(OwnerChar);
+		}
+	}
+
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -66,6 +97,20 @@ bool UHuntPlayerComponent::HasOwnerAuthority() const
 {
 	const AActor* Owner = GetOwner();
 	return Owner != nullptr && Owner->HasAuthority();
+}
+
+double UHuntPlayerComponent::GetClockTime() const
+{
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return 0.0;
+	}
+	if (const AGameStateBase* GS = World->GetGameState())
+	{
+		return GS->GetServerWorldTimeSeconds();
+	}
+	return World->GetTimeSeconds();
 }
 
 FString UHuntPlayerComponent::PlayerTag(const ACalyxCharacter* Player)
@@ -115,12 +160,169 @@ void UHuntPlayerComponent::OnRep_Mantle()
 	}
 }
 
+void UHuntPlayerComponent::OnRep_Rescue()
+{
+	// Replicated Rescue timestamps drive client HUD and pose directly with zero per-tick traffic.
+}
+
 void UHuntPlayerComponent::MulticastDamaged_Implementation(int32 AppliedDamage, FVector_NetQuantizeNormal DirToSource)
 {
 	LastDamage = AppliedDamage;
 	LastDamageDir = DirToSource;
 	LastHitTime = GetWorld() ? GetWorld()->GetTimeSeconds() : -100.f;
 }
+
+// ---------------------------------------------------------------- Foundry rescue queries
+
+bool UHuntPlayerComponent::IsBeingRevived() const
+{
+	return GetRescuer() != nullptr && Rescue.ReviveEndTime > Rescue.ReviveStartTime;
+}
+
+bool UHuntPlayerComponent::IsRescuing() const
+{
+	return GetRescueTarget() != nullptr && Rescue.ReviveEndTime > Rescue.ReviveStartTime;
+}
+
+float UHuntPlayerComponent::DownSecondsLeft() const
+{
+	return CalyxRescue::DownSecondsLeft(IsDowned(), Rescue.DownEndTime, GetClockTime());
+}
+
+float UHuntPlayerComponent::DownDurationSeconds() const
+{
+	return CalyxRescue::DownDurationSeconds(IsDowned(), Rescue.DownStartTime, Rescue.DownEndTime);
+}
+
+float UHuntPlayerComponent::DownProgress01() const
+{
+	return CalyxRescue::DownProgress01(IsDowned(), Rescue.DownStartTime, Rescue.DownEndTime, GetClockTime());
+}
+
+float UHuntPlayerComponent::Revive01() const
+{
+	const bool bActive = IsBeingRevived() || IsRescuing();
+	return CalyxRescue::ReviveProgress01(bActive, Rescue.ReviveStartTime, Rescue.ReviveEndTime, GetClockTime());
+}
+
+float UHuntPlayerComponent::ReviveSecondsLeft() const
+{
+	const bool bActive = IsBeingRevived() || IsRescuing();
+	return CalyxRescue::ReviveSecondsLeft(bActive, Rescue.ReviveEndTime, GetClockTime());
+}
+
+ACalyxCharacter* UHuntPlayerComponent::GetRescuer() const
+{
+	if (!IsDowned())
+	{
+		return nullptr;
+	}
+	ACalyxCharacter* RescuerChar = Rescue.Rescuer.Get();
+	return IsValid(RescuerChar) ? RescuerChar : nullptr;
+}
+
+ACalyxCharacter* UHuntPlayerComponent::GetRescueTarget() const
+{
+	if (IsDefeated())
+	{
+		return nullptr;
+	}
+	ACalyxCharacter* TargetChar = Rescue.RescueTarget.Get();
+	return IsValid(TargetChar) ? TargetChar : nullptr;
+}
+
+double UHuntPlayerComponent::ReviveStartTime() const
+{
+	return (IsBeingRevived() || IsRescuing()) ? Rescue.ReviveStartTime : CalyxRescue::InactiveTime;
+}
+
+double UHuntPlayerComponent::ReviveEndTime() const
+{
+	return (IsBeingRevived() || IsRescuing()) ? Rescue.ReviveEndTime : CalyxRescue::InactiveTime;
+}
+
+bool UHuntPlayerComponent::IsInFoundry() const
+{
+	const AActor* Owner = GetOwner();
+	return Owner != nullptr && CalyxRescue::IsInFoundry(Owner->GetActorLocation());
+}
+
+bool UHuntPlayerComponent::CanInteractRevive() const
+{
+	return FindRevivePromptTarget() != nullptr;
+}
+
+ACalyxCharacter* UHuntPlayerComponent::FindRevivePromptTarget() const
+{
+	return FindNearestEligibleReviveTarget(HasOwnerAuthority());
+}
+
+// ---------------------------------------------------------------- Emerald Reach <-> Foundry passage queries
+
+FCalPassageCheck UHuntPlayerComponent::BuildPassageCheck(bool bRequireServerController) const
+{
+	FCalPassageCheck Check;
+	const ACalyxCharacter* OwnerChar = Cast<ACalyxCharacter>(GetOwner());
+	if (!IsValid(OwnerChar))
+	{
+		return Check;
+	}
+
+	float CapsuleHalfHeight = CalyxRescue::DefaultCapsuleHalfHeightCm;
+	if (const UCapsuleComponent* Capsule = OwnerChar->GetCapsuleComponent())
+	{
+		CapsuleHalfHeight = FMath::Max(20.f, Capsule->GetScaledCapsuleHalfHeight());
+	}
+
+	const ACalyxPlayerState* PS = OwnerChar->GetPlayerState<ACalyxPlayerState>();
+	const UCharacterMovementComponent* Move = OwnerChar->GetCharacterMovement();
+
+	Check.Location = OwnerChar->GetActorLocation();
+	Check.FeetZ = Check.Location.Z - static_cast<double>(CapsuleHalfHeight);
+	Check.Now = GetClockTime();
+	Check.LastPassageTime = Passage.LastPassageTime;
+	Check.FoundryEngagedUntil = Passage.FoundryEngagedUntil;
+	Check.bAlive = !IsDefeated();
+	Check.bDowned = IsDowned();
+	Check.bRescuing = IsRescuing();
+	Check.bConnected = !bRequireServerController || OwnerChar->GetController() != nullptr;
+	Check.bAway = PS != nullptr && PS->IsAway();
+	Check.bGrounded = Move != nullptr && Move->IsMovingOnGround();
+	Check.bDodging = OwnerChar->IsDodging();
+	Check.bInCombat = IsPlayerInCombat(OwnerChar);
+	Check.bFittingActive = OwnerChar->Fitting != nullptr
+		&& (OwnerChar->Fitting->IsPreviewing() || OwnerChar->Fitting->IsPending());
+	return Check;
+}
+
+bool UHuntPlayerComponent::CanEnterFoundry() const
+{
+	return CalyxPassage::ValidateEnterFoundry(BuildPassageCheck(HasOwnerAuthority())) == ECalPassageBlockReason::None;
+}
+
+bool UHuntPlayerComponent::CanLeaveFoundry() const
+{
+	return CalyxPassage::ValidateLeaveFoundry(BuildPassageCheck(HasOwnerAuthority())) == ECalPassageBlockReason::None;
+}
+
+void UHuntPlayerComponent::ServerMarkFoundryEngaged(float DurationSec)
+{
+	if (!HasOwnerAuthority() || DurationSec <= 0.f || !IsInFoundry())
+	{
+		return;
+	}
+	const double Until = GetClockTime() + static_cast<double>(DurationSec);
+	if (Until > Passage.FoundryEngagedUntil + 0.05)
+	{
+		Passage.FoundryEngagedUntil = Until;
+		if (AActor* Owner = GetOwner())
+		{
+			Owner->ForceNetUpdate();
+		}
+	}
+}
+
+// ---------------------------------------------------------------- salvage & ledger
 
 FCalHuntLedger& ACalyxGameMode::Ledger()
 {
@@ -159,7 +361,17 @@ void UHuntPlayerComponent::ServerRefreshRights()
 		if (It->EarnedSalvage(Player)) SetRight(*It, It->Epoch(), true);
 	for (TActorIterator<AReachMachine> It(GetWorld()); It; ++It)
 		if (It->EarnedSalvage(Player)) SetRight(*It, It->Epoch(), true);
+	for (TActorIterator<ABellowBull> It(GetWorld()); It; ++It)
+		if (It->EarnedSalvage(Player)) SetRight(*It, It->Epoch(), true);
 	Player->ForceNetUpdate();
+}
+
+bool UHuntPlayerComponent::HasSalvageRight(const AActor* Wreck, uint32 Life) const
+{
+	return IsValid(Wreck) && Rights.ContainsByPredicate([Wreck, Life](const FCalWreckRight& Right)
+	{
+		return Right.Wreck == Wreck && Right.Life == Life;
+	});
 }
 
 bool UHuntPlayerComponent::InClaimRange(const AActor* Wreck, uint32 Life, float Radius) const
@@ -167,10 +379,7 @@ bool UHuntPlayerComponent::InClaimRange(const AActor* Wreck, uint32 Life, float 
 	if (IsDefeated() || !GetOwner()) return false;
 	const FVector Delta = GetOwner()->GetActorLocation() - Wreck->GetActorLocation();
 	return FMath::Abs(Delta.Z) <= 240.f && Delta.SizeSquared2D() <= Radius * Radius
-		&& Rights.ContainsByPredicate([Wreck, Life](const FCalWreckRight& Right)
-		{
-			return Right.Wreck == Wreck && Right.Life == Life;
-		});
+		&& HasSalvageRight(Wreck, Life);
 }
 
 bool UHuntPlayerComponent::CanSalvage(const AScrapHound* Wreck) const
@@ -181,6 +390,21 @@ bool UHuntPlayerComponent::CanSalvage(const AScrapHound* Wreck) const
 bool UHuntPlayerComponent::CanSalvage(const AReachMachine* Wreck) const
 {
 	return IsValid(Wreck) && Wreck->IsDead() && InClaimRange(Wreck, Wreck->Epoch(), Wreck->LootClaimRadiusCm());
+}
+
+bool UHuntPlayerComponent::HasUnclaimedSalvage(const ABellowBull* Wreck) const
+{
+	return IsValid(Wreck) && Wreck->IsDead() && IsInFoundry() && HasSalvageRight(Wreck, Wreck->Epoch());
+}
+
+bool UHuntPlayerComponent::CanSalvage(const ABellowBull* Wreck) const
+{
+	if (!HasUnclaimedSalvage(Wreck) || !InClaimRange(Wreck, Wreck->Epoch(), Wreck->LootClaimRadiusCm()))
+	{
+		return false;
+	}
+	const ACalyxCharacter* Player = Cast<ACalyxCharacter>(GetOwner());
+	return Player != nullptr && Wreck->HasClaimLineOfSight(Player);
 }
 
 void UHuntPlayerComponent::OnRep_Salvage(int32 Previous)
@@ -228,13 +452,54 @@ bool UHuntPlayerComponent::ServerGrant(AActor& Wreck, FCalyxHuntCredit& Credit, 
 	return true;
 }
 
+// ---------------------------------------------------------------- interact (rescue -> passage -> salvage -> mantle)
+
 void UHuntPlayerComponent::ServerInteract_Implementation()
 {
 	ACalyxCharacter* Player = Cast<ACalyxCharacter>(GetOwner());
 	UWorld* World = GetWorld();
-	if (!Player || !World || !HasOwnerAuthority() || !Player->CanAct() || !Player->GetController()) return;
+	if (!Player || !World || !HasOwnerAuthority() || !Player->CanAct() || !IsPlayerPresent(Player, true)) return;
 
-	// One press grants only the nearest eligible wreck. If its transaction fails, leave it claimable.
+	// Priority 1: Pressing F again while channeling cancels the active rescue.
+	if (Rescue.RescueTarget != nullptr)
+	{
+		const bool bWasActive = IsRescuing();
+		ServerCancelRescue(TEXT("cancel"));
+		if (bWasActive)
+		{
+			return;
+		}
+	}
+
+	// Priority 2: Inside Foundry, revive the nearest eligible downed friend within 2.4 m and LOS.
+	if (CalyxRescue::IsInFoundry(Player->GetActorLocation()))
+	{
+		if (ACalyxCharacter* DownedAlly = FindNearestEligibleReviveTarget(true))
+		{
+			if (ServerTryStartRevive(DownedAlly))
+			{
+				return;
+			}
+		}
+	}
+
+	// Priority 3: Public same-server passage between Emerald Reach relay terrace and Redrock Foundry alcove.
+	if (CanEnterFoundry())
+	{
+		if (ServerRidePassage(true))
+		{
+			return;
+		}
+	}
+	else if (CanLeaveFoundry())
+	{
+		if (ServerRidePassage(false))
+		{
+			return;
+		}
+	}
+
+	// Priority 4: One press grants only the nearest eligible wreck. If its transaction fails, leave it claimable.
 	AActor* Nearest = nullptr;
 	double Best = TNumericLimits<double>::Max();
 	auto Offer = [&](auto* Wreck)
@@ -245,9 +510,16 @@ void UHuntPlayerComponent::ServerInteract_Implementation()
 	};
 	for (TActorIterator<AScrapHound> It(World); It; ++It) Offer(*It);
 	for (TActorIterator<AReachMachine> It(World); It; ++It) Offer(*It);
+	for (TActorIterator<ABellowBull> It(World); It; ++It) Offer(*It);
 	if (AScrapHound* Hound = Cast<AScrapHound>(Nearest)) { Hound->ServerTryClaimLoot(Player); return; }
 	if (AReachMachine* Animal = Cast<AReachMachine>(Nearest)) { Animal->ServerTryClaimLoot(Player); return; }
+	if (ABellowBull* Bull = Cast<ABellowBull>(Nearest)) { Bull->ServerTryClaimLoot(Player); return; }
 
+	// Priority 5: Toggle owned mantle (suppressed briefly right after a passage ride to avoid double-F flicker).
+	if (CalyxPassage::IsInPostPassageMantleGrace(Passage.LastPassageTime, GetClockTime()))
+	{
+		return;
+	}
 	ACalyxGameMode* Mode = World->GetAuthGameMode<ACalyxGameMode>();
 	if (bHasMantle && Mode && Mode->Ledger().SetMantleEquipped(Player->HuntGuestId(), !bEquipped))
 	{
@@ -260,6 +532,617 @@ void UHuntPlayerComponent::ServerInteract_Implementation()
 	}
 }
 
+// ---------------------------------------------------------------- Foundry downed & revive authority
+
+bool UHuntPlayerComponent::IsPlayerPresent(const ACalyxCharacter* Player, bool bRequireServerController)
+{
+	if (!IsValid(Player))
+	{
+		return false;
+	}
+	if (bRequireServerController && !Player->GetController())
+	{
+		return false;
+	}
+	if (const ACalyxPlayerState* PS = Player->GetPlayerState<ACalyxPlayerState>())
+	{
+		if (PS->IsAway())
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+bool UHuntPlayerComponent::IsPlayerInCombat(const ACalyxCharacter* Player)
+{
+	if (!IsValid(Player))
+	{
+		return true;
+	}
+	if (Player->bAiming)
+	{
+		return true;
+	}
+	if (const UCalyxCombatComponent* Combat = Player->Combat)
+	{
+		if (Combat->Action() != ECalAction::None
+			|| Combat->IsSwapping()
+			|| Combat->IsDrawing()
+			|| Combat->IsGuarding()
+			|| Combat->IsAiming())
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+bool UHuntPlayerComponent::HasReviveLineOfSight(const ACalyxCharacter* RescuerChar, const ACalyxCharacter* TargetChar) const
+{
+	const UWorld* World = GetWorld();
+	if (!World || !IsValid(RescuerChar) || !IsValid(TargetChar))
+	{
+		return false;
+	}
+
+	const FVector From = RescuerChar->GetActorLocation() + FVector(0.f, 0.f, 20.f);
+	const FVector To = TargetChar->GetActorLocation();
+
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(CalyxRescueLOS), false);
+	Params.AddIgnoredActor(RescuerChar);
+	Params.AddIgnoredActor(TargetChar);
+
+	FHitResult Hit;
+	return !World->LineTraceSingleByChannel(Hit, From, To, ECC_Visibility, Params);
+}
+
+FCalRescuerEligibility UHuntPlayerComponent::BuildReviveEligibility(
+	const ACalyxCharacter* RescuerChar,
+	const ACalyxCharacter* TargetChar,
+	bool bRequireServerController) const
+{
+	FCalRescuerEligibility Check;
+	if (!IsValid(RescuerChar) || !IsValid(TargetChar))
+	{
+		return Check;
+	}
+
+	const UHuntPlayerComponent* RescuerHunt = RescuerChar->Hunt;
+	const UHuntPlayerComponent* TargetHunt = TargetChar->Hunt;
+	const ACalyxPlayerState* RescuerPS = RescuerChar->GetPlayerState<ACalyxPlayerState>();
+	const ACalyxPlayerState* TargetPS = TargetChar->GetPlayerState<ACalyxPlayerState>();
+
+	Check.bSameActor = (RescuerChar == TargetChar);
+	Check.bRescuerInFoundry = CalyxRescue::IsInFoundry(RescuerChar->GetActorLocation());
+	Check.bTargetInFoundry = CalyxRescue::IsInFoundry(TargetChar->GetActorLocation());
+	Check.bRescuerAlive = RescuerHunt != nullptr && !RescuerHunt->IsDefeated();
+	Check.bRescuerConnected = !bRequireServerController || RescuerChar->GetController() != nullptr;
+	Check.bRescuerAway = RescuerPS != nullptr && RescuerPS->IsAway();
+	Check.bRescuerAlreadyRescuing = RescuerHunt != nullptr && RescuerHunt->IsRescuing();
+	Check.bRescuerDodging = RescuerChar->IsDodging();
+	Check.bRescuerInCombat = IsPlayerInCombat(RescuerChar);
+
+	Check.bTargetDowned = TargetHunt != nullptr && TargetHunt->IsDowned();
+	Check.bTargetConnected = !bRequireServerController || TargetChar->GetController() != nullptr;
+	Check.bTargetAway = TargetPS != nullptr && TargetPS->IsAway();
+	Check.bTargetAlreadyBeingRevived = TargetHunt != nullptr && TargetHunt->GetRescuer() != nullptr;
+
+	Check.bInRange = CalyxRescue::IsInReviveRange(RescuerChar->GetActorLocation(), TargetChar->GetActorLocation());
+	Check.bHasLineOfSight = Check.bInRange && HasReviveLineOfSight(RescuerChar, TargetChar);
+	return Check;
+}
+
+ACalyxCharacter* UHuntPlayerComponent::FindNearestEligibleReviveTarget(bool bRequireServerController) const
+{
+	const ACalyxCharacter* RescuerChar = Cast<ACalyxCharacter>(GetOwner());
+	const UWorld* World = GetWorld();
+	if (!World || !IsValid(RescuerChar) || IsDefeated() || IsRescuing())
+	{
+		return nullptr;
+	}
+	if (!CalyxRescue::IsInFoundry(RescuerChar->GetActorLocation()))
+	{
+		return nullptr;
+	}
+
+	ACalyxCharacter* BestTarget = nullptr;
+	double BestDistSq = TNumericLimits<double>::Max();
+
+	for (TActorIterator<ACalyxCharacter> It(World); It; ++It)
+	{
+		ACalyxCharacter* Candidate = *It;
+		if (!IsValid(Candidate) || Candidate == RescuerChar || !Candidate->Hunt || !Candidate->Hunt->IsDowned())
+		{
+			continue;
+		}
+		const FCalRescuerEligibility Check = BuildReviveEligibility(RescuerChar, Candidate, bRequireServerController);
+		if (CalyxRescue::ValidateStartRevive(Check) != ECalRescueBlockReason::None)
+		{
+			continue;
+		}
+		const double DistSq = FVector::DistSquared2D(RescuerChar->GetActorLocation(), Candidate->GetActorLocation());
+		const bool bBetter = DistSq + 1.0 < BestDistSq
+			|| (FMath::Abs(DistSq - BestDistSq) <= 1.0 && BestTarget && Candidate->Seat < BestTarget->Seat);
+		if (bBetter)
+		{
+			BestTarget = Candidate;
+			BestDistSq = DistSq;
+		}
+	}
+
+	return BestTarget;
+}
+
+bool UHuntPlayerComponent::HasViableFoundryAlly(const ACalyxCharacter* ExcludingActor) const
+{
+	const UWorld* World = GetWorld();
+	const AActor* Owner = GetOwner();
+	if (!World || !Owner)
+	{
+		return false;
+	}
+
+	for (TActorIterator<ACalyxCharacter> It(World); It; ++It)
+	{
+		const ACalyxCharacter* Other = *It;
+		if (!IsValid(Other) || Other == ExcludingActor)
+		{
+			continue;
+		}
+		const ACalyxPlayerState* PS = Other->GetPlayerState<ACalyxPlayerState>();
+		const bool bAlive = Other->Hunt != nullptr && !Other->Hunt->IsDefeated();
+		const bool bConnected = Other->GetController() != nullptr;
+		const bool bAway = PS != nullptr && PS->IsAway();
+		if (CalyxRescue::IsViableFoundryAlly(
+			Other == Owner,
+			CalyxRescue::IsInFoundry(Other->GetActorLocation()),
+			bAlive,
+			bConnected,
+			bAway))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+void UHuntPlayerComponent::ServerApplyWipeAccelerationIfNeeded(double Now, bool bHasViableAlly)
+{
+	if (!HasOwnerAuthority() || !IsDowned())
+	{
+		return;
+	}
+	double NewEnd = Rescue.DownEndTime;
+	if (CalyxRescue::ComputeAcceleratedDownEnd(true, Rescue.DownEndTime, Now, bHasViableAlly, NewEnd))
+	{
+		Rescue.DownEndTime = NewEnd;
+		if (ACalyxCharacter* OwnerChar = Cast<ACalyxCharacter>(GetOwner()))
+		{
+			FCalyxTelemetry::Event(GetWorld(), TEXT("player_wipe_accel"), FString::Printf(
+				TEXT("\"who\":\"%s\",\"leftSec\":%.2f"),
+				*PlayerTag(OwnerChar), FMath::Max(0.0, Rescue.DownEndTime - Now)));
+			OwnerChar->ForceNetUpdate();
+		}
+	}
+}
+
+void UHuntPlayerComponent::ServerNotifyFoundryWipeCheck(const ACalyxCharacter* ExcludingActor) const
+{
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	bool bAnyStandingViableInFoundry = false;
+	for (TActorIterator<ACalyxCharacter> It(World); It; ++It)
+	{
+		const ACalyxCharacter* Player = *It;
+		if (!IsValid(Player) || Player == ExcludingActor)
+		{
+			continue;
+		}
+		const ACalyxPlayerState* PS = Player->GetPlayerState<ACalyxPlayerState>();
+		const bool bAlive = Player->Hunt != nullptr && !Player->Hunt->IsDefeated();
+		const bool bConnected = Player->GetController() != nullptr;
+		const bool bAway = PS != nullptr && PS->IsAway();
+		if (CalyxRescue::IsViableFoundryAlly(false, CalyxRescue::IsInFoundry(Player->GetActorLocation()), bAlive, bConnected, bAway))
+		{
+			bAnyStandingViableInFoundry = true;
+			break;
+		}
+	}
+
+	if (bAnyStandingViableInFoundry)
+	{
+		return;
+	}
+
+	const double Now = GetClockTime();
+	for (TActorIterator<ACalyxCharacter> It(World); It; ++It)
+	{
+		ACalyxCharacter* Player = *It;
+		if (!IsValid(Player) || Player == ExcludingActor || !Player->Hunt || !Player->Hunt->IsDowned())
+		{
+			continue;
+		}
+		if (CalyxRescue::IsInFoundry(Player->GetActorLocation()))
+		{
+			Player->Hunt->ServerApplyWipeAccelerationIfNeeded(Now, false);
+		}
+	}
+}
+
+void UHuntPlayerComponent::ServerEnterDowned()
+{
+	ACalyxCharacter* OwnerChar = Cast<ACalyxCharacter>(GetOwner());
+	UWorld* World = GetWorld();
+	if (!OwnerChar || !HasOwnerAuthority() || !World)
+	{
+		return;
+	}
+
+	const double Now = GetClockTime();
+	FTimerManager& Timers = World->GetTimerManager();
+	Timers.ClearTimer(RespawnTimer);
+	Timers.ClearTimer(RecoveryTimer);
+	Timers.ClearTimer(InvulnTimer);
+
+	bInvulnerable = true;
+	OwnerChar->SetSprinting(false);
+	OwnerChar->SetAiming(false);
+	if (OwnerChar->Combat)
+	{
+		OwnerChar->Combat->CancelInput();
+	}
+	if (UCharacterMovementComponent* Move = OwnerChar->GetCharacterMovement())
+	{
+		Move->StopMovementImmediately();
+	}
+
+	Rescue = FCalRescueState();
+	Rescue.bDowned = true;
+	Rescue.DownStartTime = Now;
+	Rescue.DownEndTime = Now + static_cast<double>(CalyxRescue::DownedDurationSec);
+
+	// Check immediate solo/group wipe acceleration across all downed Foundry players.
+	ServerNotifyFoundryWipeCheck();
+
+	const float ActualWindowSec = FMath::Max(0.0f, static_cast<float>(Rescue.DownEndTime - Now));
+	const bool bWipeAccelerated = ActualWindowSec + 0.1f < CalyxRescue::DownedDurationSec;
+	FCalyxTelemetry::Event(World, TEXT("player_downed"), FString::Printf(
+		TEXT("\"who\":\"%s\",\"downSec\":%.2f,\"wipe\":%d"),
+		*PlayerTag(OwnerChar), ActualWindowSec, bWipeAccelerated ? 1 : 0));
+
+	Timers.SetTimer(
+		RescueTimer,
+		this,
+		&UHuntPlayerComponent::ServerTickRescue,
+		CalyxRescue::ReviveTickIntervalSec,
+		true);
+
+	OwnerChar->ForceNetUpdate();
+}
+
+bool UHuntPlayerComponent::ServerTryStartRevive(ACalyxCharacter* Target)
+{
+	ACalyxCharacter* RescuerChar = Cast<ACalyxCharacter>(GetOwner());
+	UWorld* World = GetWorld();
+	if (!RescuerChar || !Target || !Target->Hunt || !HasOwnerAuthority() || !World)
+	{
+		return false;
+	}
+
+	const FCalRescuerEligibility Check = BuildReviveEligibility(RescuerChar, Target, true);
+	if (CalyxRescue::ValidateStartRevive(Check) != ECalRescueBlockReason::None)
+	{
+		return false;
+	}
+
+	const double Now = GetClockTime();
+	const double End = Now + static_cast<double>(CalyxRescue::ReviveChannelDurationSec);
+
+	// The controller keeps the camera free while channeling the revive.
+	RescuerChar->SetSprinting(false);
+	RescuerChar->SetAiming(false);
+	if (RescuerChar->Combat)
+	{
+		RescuerChar->Combat->CancelInput();
+	}
+	if (UCharacterMovementComponent* Move = RescuerChar->GetCharacterMovement())
+	{
+		Move->StopMovementImmediately();
+	}
+
+	Rescue.RescueTarget = Target;
+	Rescue.ReviveStartTime = Now;
+	Rescue.ReviveEndTime = End;
+
+	UHuntPlayerComponent* TargetHunt = Target->Hunt;
+	TargetHunt->Rescue.Rescuer = RescuerChar;
+	TargetHunt->Rescue.ReviveStartTime = Now;
+	TargetHunt->Rescue.ReviveEndTime = End;
+	TargetHunt->RescuerStartDodgeSerial = RescuerChar->DodgeSerial;
+	TargetHunt->RescuerStartAttackSerial = RescuerChar->LastAttack.Serial;
+	TargetHunt->RescuerStartWeapon = static_cast<uint8>(RescuerChar->Weapon);
+
+	FCalyxTelemetry::Event(World, TEXT("revive_start"), FString::Printf(
+		TEXT("\"who\":\"%s\",\"rescuer\":\"%s\",\"sec\":%.2f"),
+		*PlayerTag(Target), *PlayerTag(RescuerChar), CalyxRescue::ReviveChannelDurationSec));
+
+	RescuerChar->ForceNetUpdate();
+	Target->ForceNetUpdate();
+	return true;
+}
+
+void UHuntPlayerComponent::ServerCancelRescue(const TCHAR* Reason)
+{
+	if (!HasOwnerAuthority())
+	{
+		return;
+	}
+
+	ACalyxCharacter* OwnerChar = Cast<ACalyxCharacter>(GetOwner());
+	const TCHAR* SafeReason = Reason ? Reason : TEXT("cancel");
+
+	auto ClearReviveChannel = [](UHuntPlayerComponent& Comp, bool bClearRescuerSide)
+	{
+		if (bClearRescuerSide)
+		{
+			Comp.Rescue.RescueTarget = nullptr;
+		}
+		else
+		{
+			Comp.Rescue.Rescuer = nullptr;
+			Comp.RescuerStartDodgeSerial = 0;
+			Comp.RescuerStartAttackSerial = 0;
+			Comp.RescuerStartWeapon = 0;
+		}
+		Comp.Rescue.ReviveStartTime = CalyxRescue::InactiveTime;
+		Comp.Rescue.ReviveEndTime = CalyxRescue::InactiveTime;
+	};
+
+	// Case A: This component is the standing rescuer.
+	if (Rescue.RescueTarget != nullptr)
+	{
+		ACalyxCharacter* TargetChar = Rescue.RescueTarget.Get();
+		ClearReviveChannel(*this, true);
+
+		if (IsValid(TargetChar) && TargetChar->Hunt && TargetChar->Hunt->Rescue.Rescuer.Get() == OwnerChar)
+		{
+			ClearReviveChannel(*TargetChar->Hunt, false);
+			TargetChar->ForceNetUpdate();
+		}
+
+		FCalyxTelemetry::Event(GetWorld(), TEXT("revive_cancel"), FString::Printf(
+			TEXT("\"who\":\"%s\",\"rescuer\":\"%s\",\"reason\":\"%s\""),
+			*PlayerTag(IsValid(TargetChar) ? TargetChar : nullptr),
+			*PlayerTag(OwnerChar),
+			SafeReason));
+
+		if (OwnerChar)
+		{
+			OwnerChar->ForceNetUpdate();
+		}
+		return;
+	}
+
+	// Case B: This component is the downed player.
+	if (Rescue.Rescuer != nullptr)
+	{
+		ACalyxCharacter* RescuerChar = Rescue.Rescuer.Get();
+		ClearReviveChannel(*this, false);
+
+		if (IsValid(RescuerChar) && RescuerChar->Hunt && RescuerChar->Hunt->Rescue.RescueTarget.Get() == OwnerChar)
+		{
+			ClearReviveChannel(*RescuerChar->Hunt, true);
+			RescuerChar->ForceNetUpdate();
+		}
+
+		FCalyxTelemetry::Event(GetWorld(), TEXT("revive_cancel"), FString::Printf(
+			TEXT("\"who\":\"%s\",\"rescuer\":\"%s\",\"reason\":\"%s\""),
+			*PlayerTag(OwnerChar),
+			*PlayerTag(IsValid(RescuerChar) ? RescuerChar : nullptr),
+			SafeReason));
+
+		if (OwnerChar)
+		{
+			OwnerChar->ForceNetUpdate();
+		}
+	}
+}
+
+void UHuntPlayerComponent::ServerCompleteRevive()
+{
+	ACalyxCharacter* DownedChar = Cast<ACalyxCharacter>(GetOwner());
+	UWorld* World = GetWorld();
+	if (!DownedChar || !HasOwnerAuthority() || !World)
+	{
+		return;
+	}
+
+	ACalyxCharacter* RescuerChar = Rescue.Rescuer.Get();
+	if (IsValid(RescuerChar) && RescuerChar->Hunt && RescuerChar->Hunt->Rescue.RescueTarget.Get() == DownedChar)
+	{
+		RescuerChar->Hunt->Rescue.RescueTarget = nullptr;
+		RescuerChar->Hunt->Rescue.ReviveStartTime = CalyxRescue::InactiveTime;
+		RescuerChar->Hunt->Rescue.ReviveEndTime = CalyxRescue::InactiveTime;
+		RescuerChar->ForceNetUpdate();
+	}
+
+	FTimerManager& Timers = World->GetTimerManager();
+	Timers.ClearTimer(RescueTimer);
+	Timers.ClearTimer(RespawnTimer);
+	Timers.ClearTimer(RecoveryTimer);
+	Timers.ClearTimer(InvulnTimer);
+
+	Rescue = FCalRescueState();
+	RescuerStartDodgeSerial = 0;
+	RescuerStartAttackSerial = 0;
+	RescuerStartWeapon = 0;
+	bTrainingRecovery = false;
+
+	Hp = CalyxRescue::ComputeRevivedHp(MaxHp);
+	bInvulnerable = true;
+
+	if (DownedChar->Combat)
+	{
+		DownedChar->Combat->CancelInput();
+	}
+	if (UCharacterMovementComponent* Move = DownedChar->GetCharacterMovement())
+	{
+		Move->StopMovementImmediately();
+	}
+
+	Timers.SetTimer(
+		InvulnTimer,
+		this,
+		&UHuntPlayerComponent::ClearInvulnerability,
+		CalyxRescue::RevivedInvulnSec,
+		false);
+
+	const FCalFighter& Rules = CalyxWeapons::Fighter();
+	if (Hp > 0 && Hp < MaxHp)
+	{
+		Timers.SetTimer(
+			RecoveryTimer,
+			this,
+			&UHuntPlayerComponent::RecoverVitality,
+			CalyxWeapons::Timing().TickSec,
+			true,
+			Rules.RegenDelaySec);
+	}
+
+	if (IsValid(RescuerChar))
+	{
+		for (TActorIterator<ABellowBull> It(World); It; ++It) It->CreditRescue(*RescuerChar, *DownedChar);
+	}
+
+	FCalyxTelemetry::Event(World, TEXT("revive_complete"), FString::Printf(
+		TEXT("\"who\":\"%s\",\"rescuer\":\"%s\",\"hp\":%d,\"invulnSec\":%.2f"),
+		*PlayerTag(DownedChar),
+		*PlayerTag(IsValid(RescuerChar) ? RescuerChar : nullptr),
+		Hp,
+		CalyxRescue::RevivedInvulnSec));
+
+	DownedChar->ForceNetUpdate();
+}
+
+void UHuntPlayerComponent::ServerTickRescue()
+{
+	ACalyxCharacter* OwnerChar = Cast<ACalyxCharacter>(GetOwner());
+	UWorld* World = GetWorld();
+	if (!OwnerChar || !HasOwnerAuthority() || !World || !IsDowned())
+	{
+		if (World)
+		{
+			World->GetTimerManager().ClearTimer(RescueTimer);
+		}
+		if (Rescue.Rescuer != nullptr)
+		{
+			ServerCancelRescue(TEXT("inactive"));
+		}
+		return;
+	}
+
+	const double Now = GetClockTime();
+	const bool bOwnerInFoundry = CalyxRescue::IsInFoundry(OwnerChar->GetActorLocation());
+	const bool bHasRescuer = Rescue.Rescuer != nullptr;
+
+	ECalRescueBlockReason MaintainReason = ECalRescueBlockReason::None;
+	if (bHasRescuer)
+	{
+		ACalyxCharacter* RescuerChar = Rescue.Rescuer.Get();
+		if (!IsValid(RescuerChar) || !RescuerChar->Hunt || RescuerChar->Hunt->Rescue.RescueTarget.Get() != OwnerChar)
+		{
+			MaintainReason = ECalRescueBlockReason::RescuerDisconnectedOrAway;
+		}
+		else
+		{
+			FCalRescuerEligibility Check = BuildReviveEligibility(RescuerChar, OwnerChar, true);
+			if (RescuerChar->DodgeSerial != RescuerStartDodgeSerial)
+			{
+				Check.bRescuerDodging = true;
+			}
+			if (RescuerChar->LastAttack.Serial != RescuerStartAttackSerial
+				|| static_cast<uint8>(RescuerChar->Weapon) != RescuerStartWeapon)
+			{
+				Check.bRescuerInCombat = true;
+			}
+			MaintainReason = CalyxRescue::ValidateContinueRevive(Check);
+		}
+	}
+
+	FCalRescueTiming Timing;
+	Timing.bDowned = Rescue.bDowned;
+	Timing.DownStartTime = Rescue.DownStartTime;
+	Timing.DownEndTime = Rescue.DownEndTime;
+	Timing.bReviveActive = bHasRescuer && Rescue.ReviveEndTime > Rescue.ReviveStartTime;
+	Timing.ReviveStartTime = Rescue.ReviveStartTime;
+	Timing.ReviveEndTime = Rescue.ReviveEndTime;
+
+	const bool bHasViableAlly = HasViableFoundryAlly();
+	double NewDownEnd = Rescue.DownEndTime;
+	bool bDownEndChanged = false;
+	const ECalDownedStepOutcome Outcome = CalyxRescue::EvaluateDownedStep(
+		Timing,
+		Now,
+		bOwnerInFoundry,
+		bHasRescuer,
+		MaintainReason,
+		bHasViableAlly,
+		NewDownEnd,
+		bDownEndChanged);
+
+	if (bDownEndChanged)
+	{
+		Rescue.DownEndTime = NewDownEnd;
+		FCalyxTelemetry::Event(World, TEXT("player_wipe_accel"), FString::Printf(
+			TEXT("\"who\":\"%s\",\"leftSec\":%.2f"),
+			*PlayerTag(OwnerChar), FMath::Max(0.0, Rescue.DownEndTime - Now)));
+		OwnerChar->ForceNetUpdate();
+	}
+
+	switch (Outcome)
+	{
+	case ECalDownedStepOutcome::CompleteRevive:
+		ServerCompleteRevive();
+		break;
+
+	case ECalDownedStepOutcome::CancelReviveOnly:
+		ServerCancelRescue(CalyxRescue::BlockReasonName(MaintainReason));
+		break;
+
+	case ECalDownedStepOutcome::ExpireSafeRespawn:
+		if (bHasRescuer)
+		{
+			ServerCancelRescue(TEXT("expired"));
+		}
+		World->GetTimerManager().ClearTimer(RescueTimer);
+		Rescue = FCalRescueState();
+		ServerRespawn();
+		break;
+
+	case ECalDownedStepOutcome::LeftFoundryFallbackRespawn:
+		if (bHasRescuer)
+		{
+			ServerCancelRescue(TEXT("outside_foundry"));
+		}
+		World->GetTimerManager().ClearTimer(RescueTimer);
+		Rescue = FCalRescueState();
+		ServerRespawn();
+		break;
+
+	case ECalDownedStepOutcome::StayDowned:
+	case ECalDownedStepOutcome::None:
+	default:
+		break;
+	}
+}
+
+// ---------------------------------------------------------------- damage & respawn
+
 void UHuntPlayerComponent::ServerApplyDamage(int32 Damage, const FVector& SourceLocation, AActor* InstigatorActor, int32 AttackIndex)
 {
 	ACalyxCharacter* OwnerChar = Cast<ACalyxCharacter>(GetOwner());
@@ -271,6 +1154,20 @@ void UHuntPlayerComponent::ServerApplyDamage(int32 Damage, const FVector& Source
 
 	Damage = OwnerChar->Combat->Mitigate(Damage);
 	if (Damage <= 0) return;
+
+	// Taking any HP damage immediately interrupts an active rescue channel.
+	if (Rescue.RescueTarget != nullptr)
+	{
+		ServerCancelRescue(TEXT("damaged"));
+	}
+
+	// Taking damage inside Foundry marks the player engaged so they must retreat and disengage before leaving.
+	if (CalyxRescue::IsInFoundry(OwnerChar->GetActorLocation()))
+	{
+		Passage.FoundryEngagedUntil = FMath::Max(
+			Passage.FoundryEngagedUntil,
+			GetClockTime() + static_cast<double>(CalyxPassage::FoundryCombatQuietSec));
+	}
 
 	const bool bTraining = IsValid(InstigatorActor) && InstigatorActor->IsA<ACalyxTrainingDummy>();
 	Damage = FMath::Min(Damage, bTraining ? Hp - 1 : Hp);
@@ -309,6 +1206,12 @@ void UHuntPlayerComponent::ServerApplyDamage(int32 Damage, const FVector& Source
 
 	if (Hp == 0)
 	{
+		if (CalyxRescue::IsInFoundry(OwnerChar->GetActorLocation()))
+		{
+			ServerEnterDowned();
+			return;
+		}
+
 		bInvulnerable = true;
 		OwnerChar->Combat->CancelInput();
 		if (UCharacterMovementComponent* Move = OwnerChar->GetCharacterMovement())
@@ -330,6 +1233,310 @@ void UHuntPlayerComponent::ServerApplyDamage(int32 Damage, const FVector& Source
 	}
 
 	OwnerChar->ForceNetUpdate();
+}
+
+FVector UHuntPlayerComponent::ChooseFoundrySafeSpawnLocation(FRotator& OutRotation) const
+{
+	const ACalyxCharacter* OwnerChar = Cast<ACalyxCharacter>(GetOwner());
+	const UWorld* World = GetWorld();
+
+	float CapsuleRadius = CalyxRescue::DefaultCapsuleRadiusCm;
+	float CapsuleHalfHeight = CalyxRescue::DefaultCapsuleHalfHeightCm;
+	uint8 Seat = 0;
+	if (OwnerChar)
+	{
+		Seat = OwnerChar->Seat;
+		if (const UCapsuleComponent* Capsule = OwnerChar->GetCapsuleComponent())
+		{
+			CapsuleRadius = FMath::Max(10.f, Capsule->GetScaledCapsuleRadius());
+			CapsuleHalfHeight = FMath::Max(20.f, Capsule->GetScaledCapsuleHalfHeight());
+		}
+	}
+
+	TArray<FVector2D, TInlineAllocator<20>> OccupiedPawns;
+	if (World)
+	{
+		for (TActorIterator<ACalyxCharacter> It(World); It; ++It)
+		{
+			const ACalyxCharacter* Other = *It;
+			if (!IsValid(Other) || Other == OwnerChar)
+			{
+				continue;
+			}
+			const FVector Loc = Other->GetActorLocation();
+			if (CalyxRescue::IsInFoundry(Loc))
+			{
+				OccupiedPawns.Add(FVector2D(Loc.X, Loc.Y));
+			}
+		}
+	}
+
+	auto ResolveFloorZ = [World, OwnerChar](const FVector2D& XY) -> double
+	{
+		if (!World)
+		{
+			return static_cast<double>(CalyxRescue::FoundryFloorZ);
+		}
+		FCollisionQueryParams TraceParams(SCENE_QUERY_STAT(CalyxFoundrySpawnFloor), false);
+		if (OwnerChar)
+		{
+			TraceParams.AddIgnoredActor(OwnerChar);
+		}
+		FHitResult Hit;
+		const FVector Start(XY.X, XY.Y, static_cast<double>(CalyxRescue::FoundryFloorZ) + 180.0);
+		const FVector End(XY.X, XY.Y, static_cast<double>(CalyxRescue::FoundryFloorZ) - 120.0);
+		if (World->LineTraceSingleByObjectType(Hit, Start, End, FCollisionObjectQueryParams(ECC_WorldStatic), TraceParams))
+		{
+			const double HitZ = Hit.ImpactPoint.Z;
+			if (HitZ >= static_cast<double>(CalyxRescue::FoundryFloorZ) - 40.0
+				&& HitZ <= static_cast<double>(CalyxRescue::FoundryFloorZ) + 120.0)
+			{
+				return HitZ;
+			}
+		}
+		return static_cast<double>(CalyxRescue::FoundryFloorZ);
+	};
+
+	auto IsWorldClear = [World, OwnerChar, CapsuleRadius, CapsuleHalfHeight, &ResolveFloorZ](const FVector2D& XY) -> bool
+	{
+		if (!World)
+		{
+			return true;
+		}
+		const double FloorZ = ResolveFloorZ(XY);
+		const FVector TestLoc(XY.X, XY.Y, FloorZ + static_cast<double>(CapsuleHalfHeight + CalyxRescue::SpawnFloorClearanceCm));
+		FCollisionQueryParams OverlapParams(SCENE_QUERY_STAT(CalyxFoundrySpawnOverlap), false);
+		if (OwnerChar)
+		{
+			OverlapParams.AddIgnoredActor(OwnerChar);
+		}
+		const FCollisionShape Shape = FCollisionShape::MakeCapsule(
+			CapsuleRadius + 4.f,
+			FMath::Max(16.f, CapsuleHalfHeight - 4.f));
+		return !World->OverlapBlockingTestByChannel(TestLoc, FQuat::Identity, ECC_Pawn, Shape, OverlapParams);
+	};
+
+	const FVector2D ChosenXY = CalyxRescue::SelectFoundrySafeSpawn2D(Seat, CapsuleRadius, OccupiedPawns, IsWorldClear);
+	const double FloorZ = ResolveFloorZ(ChosenXY);
+	const FVector ChosenLoc(ChosenXY.X, ChosenXY.Y, FloorZ + static_cast<double>(CapsuleHalfHeight + CalyxRescue::SpawnFloorClearanceCm));
+	OutRotation = CalyxRescue::FacingFoundryCenter(ChosenLoc);
+	return ChosenLoc;
+}
+
+FVector UHuntPlayerComponent::ChooseReachReturnLocation(FRotator& OutRotation) const
+{
+	const ACalyxCharacter* OwnerChar = Cast<ACalyxCharacter>(GetOwner());
+	const UWorld* World = GetWorld();
+
+	float CapsuleRadius = CalyxRescue::DefaultCapsuleRadiusCm;
+	float CapsuleHalfHeight = CalyxRescue::DefaultCapsuleHalfHeightCm;
+	uint8 Seat = 0;
+	if (OwnerChar)
+	{
+		Seat = OwnerChar->Seat;
+		if (const UCapsuleComponent* Capsule = OwnerChar->GetCapsuleComponent())
+		{
+			CapsuleRadius = FMath::Max(10.f, Capsule->GetScaledCapsuleRadius());
+			CapsuleHalfHeight = FMath::Max(20.f, Capsule->GetScaledCapsuleHalfHeight());
+		}
+	}
+
+	TArray<FVector2D, TInlineAllocator<20>> OccupiedPawns;
+	if (World)
+	{
+		for (TActorIterator<ACalyxCharacter> It(World); It; ++It)
+		{
+			const ACalyxCharacter* Other = *It;
+			if (!IsValid(Other) || Other == OwnerChar)
+			{
+				continue;
+			}
+			const FVector Loc = Other->GetActorLocation();
+			if (!CalyxRescue::IsInFoundry(Loc))
+			{
+				OccupiedPawns.Add(FVector2D(Loc.X, Loc.Y));
+			}
+		}
+	}
+
+	auto ResolveWalkableSurfaceZ = [World, OwnerChar](const FVector2D& XY, double& OutSurfaceZ) -> bool
+	{
+		const double FallbackZ = CalyxPassage::ExpectedReachReturnSurfaceZ(XY, static_cast<double>(ReachTraversal::SurfaceZ(XY)));
+		if (!World)
+		{
+			OutSurfaceZ = FallbackZ;
+			return true;
+		}
+		FCollisionQueryParams TraceParams(SCENE_QUERY_STAT(CalyxReachReturnFloor), false);
+		if (OwnerChar)
+		{
+			TraceParams.AddIgnoredActor(OwnerChar);
+		}
+		FHitResult Hit;
+		const FVector Start(XY.X, XY.Y, 420.0);
+		const FVector End(XY.X, XY.Y, -220.0);
+		if (World->LineTraceSingleByObjectType(Hit, Start, End, FCollisionObjectQueryParams(ECC_WorldStatic), TraceParams))
+		{
+			if (Hit.ImpactNormal.Z >= 0.7f && Hit.ImpactPoint.Z >= -120.0 && Hit.ImpactPoint.Z <= 320.0)
+			{
+				OutSurfaceZ = Hit.ImpactPoint.Z;
+				return true;
+			}
+			return false;
+		}
+		OutSurfaceZ = FallbackZ;
+		return true;
+	};
+
+	auto IsWorldClear = [World, OwnerChar, CapsuleRadius, CapsuleHalfHeight, &ResolveWalkableSurfaceZ](const FVector2D& XY) -> bool
+	{
+		if (!CalyxPassage::IsInsideReachPlayableRim(XY, CapsuleRadius))
+		{
+			return false;
+		}
+		double SurfaceZ = 0.0;
+		if (!ResolveWalkableSurfaceZ(XY, SurfaceZ))
+		{
+			return false;
+		}
+		if (!World)
+		{
+			return true;
+		}
+		const FVector TestLoc(XY.X, XY.Y, SurfaceZ + static_cast<double>(CapsuleHalfHeight + CalyxRescue::SpawnFloorClearanceCm));
+		FCollisionQueryParams OverlapParams(SCENE_QUERY_STAT(CalyxReachReturnOverlap), false);
+		if (OwnerChar)
+		{
+			OverlapParams.AddIgnoredActor(OwnerChar);
+		}
+		const FCollisionShape Shape = FCollisionShape::MakeCapsule(
+			CapsuleRadius + 4.f,
+			FMath::Max(16.f, CapsuleHalfHeight - 4.f));
+		return !World->OverlapBlockingTestByChannel(TestLoc, FQuat::Identity, ECC_Pawn, Shape, OverlapParams);
+	};
+
+	const FVector2D ChosenXY = CalyxPassage::SelectReachReturnSpawn2D(Seat, CapsuleRadius, OccupiedPawns, IsWorldClear);
+	double SurfaceZ = CalyxPassage::ExpectedReachReturnSurfaceZ(ChosenXY, static_cast<double>(ReachTraversal::SurfaceZ(ChosenXY)));
+	ResolveWalkableSurfaceZ(ChosenXY, SurfaceZ);
+	const FVector ChosenLoc(ChosenXY.X, ChosenXY.Y, SurfaceZ + static_cast<double>(CapsuleHalfHeight + CalyxRescue::SpawnFloorClearanceCm));
+	OutRotation = CalyxPassage::FacingReachClearing(ChosenLoc);
+	return ChosenLoc;
+}
+
+bool UHuntPlayerComponent::ServerRidePassage(bool bToFoundry)
+{
+	ACalyxCharacter* OwnerChar = Cast<ACalyxCharacter>(GetOwner());
+	UWorld* World = GetWorld();
+	if (!OwnerChar || !HasOwnerAuthority() || !World)
+	{
+		return false;
+	}
+
+	AController* PC = OwnerChar->GetController();
+	if (!PC)
+	{
+		return false;
+	}
+
+	const bool bAllowed = bToFoundry ? CanEnterFoundry() : CanLeaveFoundry();
+	if (!bAllowed)
+	{
+		return false;
+	}
+
+	FRotator DestRot = FRotator::ZeroRotator;
+	const FVector DestLoc = bToFoundry
+		? ChooseFoundrySafeSpawnLocation(DestRot)
+		: ChooseReachReturnLocation(DestRot);
+
+	// Pause movement, aim, sprint, jump, and combat input cleanly before authoritative relocation.
+	OwnerChar->SetSprinting(false);
+	OwnerChar->SetAiming(false);
+	OwnerChar->StopJumping();
+	if (OwnerChar->Combat)
+	{
+		OwnerChar->Combat->CancelInput();
+	}
+	if (UCharacterMovementComponent* Move = OwnerChar->GetCharacterMovement())
+	{
+		Move->StopMovementImmediately();
+	}
+
+	if (!OwnerChar->TeleportTo(DestLoc, DestRot, false, true))
+	{
+		return false;
+	}
+
+	const double Now = GetClockTime();
+	Passage.LastPassageTime = Now;
+	if (!bToFoundry)
+	{
+		Passage.FoundryEngagedUntil = CalyxRescue::InactiveTime;
+	}
+
+	const FRotator ViewRot(CalyxPassage::ArrivalViewPitchDeg, DestRot.Yaw, 0.f);
+	PC->SetControlRotation(ViewRot);
+	PC->ClientSetRotation(ViewRot);
+
+	if (UCharacterMovementComponent* Move = OwnerChar->GetCharacterMovement())
+	{
+		Move->StopMovementImmediately();
+	}
+
+	ClientPassageArrived(bToFoundry, ViewRot);
+
+	// If the last standing ally left Foundry, immediately re-evaluate wipe acceleration for any downed allies left behind.
+	if (!bToFoundry)
+	{
+		ServerNotifyFoundryWipeCheck(OwnerChar);
+	}
+
+	FCalyxTelemetry::Event(World, TEXT("passage"), FString::Printf(
+		TEXT("\"who\":\"%s\",\"to\":\"%s\",\"p\":[%.1f,%.1f,%.1f],\"yaw\":%.1f"),
+		*PlayerTag(OwnerChar),
+		bToFoundry ? TEXT("foundry") : TEXT("reach"),
+		DestLoc.X, DestLoc.Y, DestLoc.Z,
+		DestRot.Yaw));
+
+	OwnerChar->ForceNetUpdate();
+	return true;
+}
+
+void UHuntPlayerComponent::ClientPassageArrived_Implementation(bool /*bToFoundry*/, FRotator ViewRotation)
+{
+	if (IsNetMode(NM_DedicatedServer))
+	{
+		return;
+	}
+	ACalyxCharacter* OwnerChar = Cast<ACalyxCharacter>(GetOwner());
+	if (!IsValid(OwnerChar))
+	{
+		return;
+	}
+
+	if (OwnerChar->Fitting)
+	{
+		OwnerChar->Fitting->Close(false);
+	}
+	OwnerChar->SetSprinting(false);
+	OwnerChar->SetAiming(false);
+	OwnerChar->StopJumping();
+	if (OwnerChar->Combat)
+	{
+		OwnerChar->Combat->CancelInput();
+	}
+	if (UCharacterMovementComponent* Move = OwnerChar->GetCharacterMovement())
+	{
+		Move->StopMovementImmediately();
+	}
+	if (APlayerController* PC = Cast<APlayerController>(OwnerChar->GetController()))
+	{
+		PC->SetControlRotation(ViewRotation);
+		if (PC->PlayerCameraManager)
+		{
+			PC->PlayerCameraManager->SetGameCameraCutThisFrame();
+		}
+	}
 }
 
 FVector UHuntPlayerComponent::ChooseSafeRespawnLocation(FRotator& OutRotation) const
@@ -399,11 +1606,27 @@ void UHuntPlayerComponent::ServerRespawn()
 		return;
 	}
 
-	FRotator RespawnRot = SafeSpawnRotation;
-	const FVector RespawnLoc = ChooseSafeRespawnLocation(RespawnRot);
-
+	if (Rescue.RescueTarget != nullptr || Rescue.Rescuer != nullptr)
+	{
+		ServerCancelRescue(TEXT("respawn"));
+	}
+	World->GetTimerManager().ClearTimer(RescueTimer);
+	World->GetTimerManager().ClearTimer(RespawnTimer);
 	World->GetTimerManager().ClearTimer(RecoveryTimer);
+	Rescue = FCalRescueState();
+
+	// Never teleport an Emerald Reach player into Foundry; only Foundry players recover at the Foundry alcove.
+	const bool bInFoundry = CalyxRescue::IsInFoundry(OwnerChar->GetActorLocation());
+	FRotator RespawnRot = SafeSpawnRotation;
+	const FVector RespawnLoc = bInFoundry
+		? ChooseFoundrySafeSpawnLocation(RespawnRot)
+		: ChooseSafeRespawnLocation(RespawnRot);
+
 	bTrainingRecovery = false;
+	if (bInFoundry)
+	{
+		Passage.FoundryEngagedUntil = CalyxRescue::InactiveTime;
+	}
 	OwnerChar->Combat->ServerResetCombat();
 	Hp = MaxHp;
 	bInvulnerable = true;

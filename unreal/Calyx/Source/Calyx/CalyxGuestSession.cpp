@@ -4,6 +4,7 @@
 #include "CalyxReturnCheck.h"
 
 #include "Engine/Engine.h"
+#include "Engine/EngineBaseTypes.h"
 #include "Engine/NetDriver.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -37,6 +38,30 @@ void UCalyxGuestSession::Init()
 		GEngine->OnNetworkFailure().AddUObject(this, &UCalyxGuestSession::OnFailure);
 		ConnectionTick = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateUObject(this, &UCalyxGuestSession::UpdateConnection), Interval);
 	}
+}
+
+void UCalyxGuestSession::StartGameInstance()
+{
+#if UE_BUILD_SHIPPING && !UE_SERVER
+	// UE Shipping strips command-line map/IP overrides in UGameInstance::StartGameInstance.
+	// Only when explicitly opted in via -CalyxLocalGuests, connect straight to the local loopback server.
+	if (FParse::Param(FCommandLine::Get(), TEXT("CalyxLocalGuests")) && !IsRunningDedicatedServer())
+	{
+		if (UEngine* const Engine = GetEngine(); Engine && WorldContext)
+		{
+			FURL DefaultURL;
+			DefaultURL.LoadURLConfig(TEXT("DefaultPlayer"), GGameIni);
+			const FURL LoopbackURL(&DefaultURL, TEXT("127.0.0.1:17857"), TRAVEL_Partial);
+			FString Error;
+			if (LoopbackURL.Valid && Engine->Browse(*WorldContext, LoopbackURL, Error) != EBrowseReturnVal::Failure)
+			{
+				BroadcastOnStart();
+				return;
+			}
+		}
+	}
+#endif
+	Super::StartGameInstance();
 }
 
 void UCalyxGuestSession::Shutdown()
