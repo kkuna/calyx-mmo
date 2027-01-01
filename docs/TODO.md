@@ -31,11 +31,11 @@ Settled on 1 January 2027, all as recommended.
 
 ## In progress
 
-Five helpers are working in parallel. Each line below is marked **(now)** further down.
+Two helpers are still working. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. A second helper is on Bull valve commissions, better retuning and the temper rule
 2. **World stage 2:** rough ground for the whole valley
-3. **Gear looks:** spear, helm and pauldrons are done and waiting for the combined build. Two helpers are now making looks for the other four weapons
+3. **Gear looks:** done and committed for all five weapons, the helm and the pauldrons
 4. **Screens and small fixes:** done and committed
 
 ## The plan, part by part
@@ -207,7 +207,8 @@ The game lagged at 2560×1440 on Epic. Measured cause: the graphics card is the 
   - [ ] Helm and pauldrons on the gear screen, and with the maul and staffs, climbing and being rescued
   - [ ] Frame time with 20 players in Epic gear (about 230,000 triangles at middle distance, calculated, not measured)
 - [x] Pulse Staff and Mender Staff show their quality: four looks each, built from the scripts that made the present staffs. No credits spent. A second player and a late joiner see them. The healer's stone and fan stay the same at every quality
-- [ ] **(now)** Looks for the Hunter Bow and the Shock-Maul. Up to 500 Tripo credits
+- [x] Hunter Bow and Shock-Maul show their quality: four looks each, built from local scripts. No credits spent. All five weapons now show quality
+- [ ] Bow and maul follow-ups: the bowstring stands 5 cm clear of the limb tips at full draw (the old bow did too); the character's body hides the maul head at the moment of the blow; check both on the gear screen
 - [ ] Staff follow-ups: the casting pose hides the heads of both staffs; check the looks on the gear screen, at night and in other regions
 - [ ] Gear models per quality for the full set, if the tests hold up
 - [ ] Looks: dyes, appearance over gear, trophies

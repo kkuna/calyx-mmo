@@ -131,11 +131,13 @@ Everything under `/Game/Hunt` ships. Import only what the table uses, and keep r
 - **Bow:** the limb tips sit 66 cm above and below the grip, 15.5 cm behind it. The game draws the string between those two points, so leave the string out of the mesh. The bow mesh does not bend.
 - **Maul and staffs:** the block, drum and fan move inside the material. A new mesh needs the same UV3 channel and a material that reads the same custom data slots as `M_Implements`, listed in [implements.md](../unreal/design/implements.md). Start from that material instead of the spear's.
 - **Both staffs have their looks.** They were built with the implements' own tools and no generation. They use one small palette with a second, green half instead of the painted sheets above. See [pulse-staff-looks.md](pulse-staff-looks.md) and [mender-staff-looks.md](mender-staff-looks.md).
+- **The bow and the maul have their looks.** Both were built locally, without a generation. The bow has painted sheets like the spear, the maul a palette like the staffs. See [bow-looks.md](bow-looks.md) and [maul-looks.md](maul-looks.md).
 - Budget: stay at or below the present mesh. The spear looks use 4,200 to 9,300 triangles near, 1,600 to 4,900 from 7 m and 700 to 1,700 from 18 m, with three 1K sheets each. A maul or staff now uses 13,000 to 20,000 near.
 
 **Put the cues where the camera looks**
 
 - The player sees their own weapon from behind and above. With a spear in hand, her body hides the shaft from the fist up to the collar: the butt and the very tip show. On the back, the head, collar and upper shaft show. Mark both ends.
+- The bow lies open to the camera on the back and while drawing. The maul points the back of its head at the camera in hand, so its colour sits on the end plate.
 - A cue needs about 7 cm of shaft in one flat colour to read at play distance. Engraving and inlay only read on the gear screen.
 - Common and Rare need different colour, and Epic also a different outline. Check all four side by side in `sheet_held_play.png` and `sheet_back_play.png`.
 - Paint a dye mask into the alpha of the Surface sheet, white where nothing changes and dark where the Uncommon finish turns green.

@@ -19,7 +19,7 @@ namespace
 	{
 		{ ECalItem::ArcSpear,    TEXT("ArcSpear"), TEXT("/Game/Calyx/Meshes/SM_Spear") },
 		{ ECalItem::HunterBow,   TEXT("HunterBow"), TEXT("/Game/Calyx/Meshes/SM_Bow") },
-		{ ECalItem::ShockMaul,   nullptr,          TEXT("/Game/Hunt/Implements/Meshes/SM_Implement_Maul") },
+		{ ECalItem::ShockMaul,   TEXT("ShockMaul"), TEXT("/Game/Hunt/Implements/Meshes/SM_Implement_Maul") },
 		{ ECalItem::PulseStaff,  TEXT("PulseStaff"), TEXT("/Game/Hunt/Implements/Meshes/SM_Implement_Sling") },
 		{ ECalItem::MenderStaff, TEXT("MenderStaff"), TEXT("/Game/Hunt/Implements/Meshes/SM_Implement_Mender") },
 	};
