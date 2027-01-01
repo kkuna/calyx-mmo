@@ -9,6 +9,7 @@ Last updated: 1 January 2027
 ## Waiting on a decision
 
 - [ ] **Page file.** Raise it to 32–64 GB so more than one Unreal run fits in memory at a time. It needs administrator rights, so it's yours to do: System > About > Advanced system settings > Performance > Advanced > Virtual memory, custom size 32768 to 65536 MB on C:, then restart.
+- [ ] **New enemies.** Start the enemy roster plan now, while the valley ground is being built? Recommended: yes. Plan first, then tougher variants of today's machines to guard the passes, then the Veil Lynx as the first new machine.
 
 ## Decided
 
