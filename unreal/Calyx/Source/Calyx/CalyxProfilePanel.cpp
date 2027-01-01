@@ -7482,12 +7482,14 @@ void FCalyxProfilePanel::FImpl::StagePreview(const ACalyxController& PC)
 
 /**
  * A soft, nearly white light for the close shots of a new Seeker. Her brow shades her eyes wherever the sun is overhead or behind her.
- * It adds the same light to every skin tone and changes no material. It ends 55 cm behind her face and never reaches the ground,
+ * Fair skin gives back nine times as much of it as the deepest, under one fixed exposure. So each tone gets what lifts it about as far,
+ * and the face keeps its own colour. No material changes. It ends 55 cm behind her face and never reaches the ground,
  * casts no shadow, and stays out of Lumen and the fog. Nobody else's machine ever has it.
  */
 void FCalyxProfilePanel::FImpl::LightPortrait(ACalyxCharacter& C, const CalyxProfileUI::FPreviewFrame& Frame)
 {
-	constexpr double Strength = 1.4; // on the sun's scale, which is 7. About 0.8 of it arrives at her face
+	constexpr double Strengths[] = { 0.35, 0.36, 0.45, 0.55, 0.85, 1.4, 2.2 }; // fairest to deepest, on the sun's scale, which is 7. About 0.6 of it arrives
+	const double Strength = Strengths[FMath::Clamp(int32(CreateDraftLook.Tone), 0, int32(UE_ARRAY_COUNT(Strengths)) - 1)];
 	constexpr double EyeHeight = 159.0, Away = 95.0, Reach = 150.0, Above = 12.0, Beside = 25.0;
 	const bool bCreate = C.Profile && C.Profile->Step() == ECalProfileStep::Create;
 	const double Close = bCreate ? FMath::Clamp(double(ZoomCurrent) * 2.0, 0.0, 1.0) : 0.0; // none in Full, all of it from Torso on

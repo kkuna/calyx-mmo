@@ -72,10 +72,10 @@ const float H0 = {TONE['hair']:.6f}, L0 = {TONE['lip']:.5f};
 '''
 TINT = 'pow(clamp(C / S0, .1, 1.7), clamp(1.12 - .5 * Skin.r, .78, 1.05))'  # her own sculpt's pores and blush, carried over onto another complexion
 
-def head_material(base, orm, normal):
+def head_material(base, orm, normal, load_texture=texture):
     """Face and scalp in one section. UV0 reads the first Seeker's own atlas, UV1 the masks of what is hair, brow, lip, eye and paint."""
     g = Graph('M_KinHead', True); at, over = g.uv(0), g.uv(1); c, o, n = g.sample(base, at, ST.SAMPLERTYPE_COLOR), g.sample(orm, at, ST.SAMPLERTYPE_MASKS), g.sample(normal, at, ST.SAMPLERTYPE_NORMAL)
-    f, w, p = [g.sample(texture(f'T_Kin_{k}'), over) for k in ('Features', 'Growth', 'Paint')]; skin, hair = g.colour('Skin', *SKIN), g.colour('Hair', *HAIR)
+    f, w, p = [g.sample(load_texture(f'T_Kin_{k}'), over) for k in ('Features', 'Growth', 'Paint')]; skin, hair = g.colour('Skin', *SKIN), g.colour('Hair', *HAIR)
     g.out(g.code(3, CONSTANTS + f'''float L = dot(C, LUM), light = L / dot(S0, LUM);
 float3 c = Skin * lerp({TINT}, float3(1, 1, 1), saturate(max(Flat, max(F.r, F.g))));
 c = lerp(c, Lip * pow(clamp(L / L0, .6, 2), .45), F.b * .85);
@@ -92,7 +92,8 @@ c = lerp(c, lerp(min(C, .55), iris, saturate((Eye - .42) / .08)), saturate(Eye /
 return saturate(c);''', C=(c, 'RGB'), F=(f, 'RGB'), Eye=(f, 'A'), G=(w, 'RGB'), Flat=(w, 'A'), P=(p, 'RGB'), Scar=(p, 'A'), Skin=skin, Hair=hair, Lip=g.colour('Lip', *LIP), Brow=g.colour('Brow', *BROW), IrisInner=g.colour('IrisInner', .05, .02, .008, 1), IrisOuter=g.colour('IrisOuter', .022, .011, .006, 1), Paint=g.colour('Paint', .644, .546, .361, 1),
         Mark=(g.colour('Mark', 0, 0, 0, 0), 'RGBA'), Freckles=g.number('Freckles', 0.), Beard=g.number('Beard', 0.), Undercut=g.number('Undercut', 0.)), MP.MP_BASE_COLOR)
     g.out(g.code(1, 'return lerp(lerp(O.g, .6, F.r), .12, saturate(Eye / .3));', O=(o, 'RGB'), F=(f, 'RGB'), Eye=(f, 'A')), MP.MP_ROUGHNESS); g.out((o, 'R'), MP.MP_AMBIENT_OCCLUSION); g.out((n, 'RGB'), MP.MP_NORMAL)
-    g.out(g.code(3, 'return Skin * float3(.845, .53, .52) * (1 - F.r);', Skin=skin, F=(f, 'RGB')), MP.MP_SUBSURFACE_COLOR); g.out(g.code(1, 'return lerp(.4, 1, F.r);', F=(f, 'RGB')), MP.MP_OPACITY); g.out(g.code(1, 'return lerp(.42, .3, F.r);', F=(f, 'RGB')), MP.MP_SPECULAR); return g.done()
+    # Only skin glows from within. Over the painted eyes that glow buried the iris, most of all on fair faces.
+    g.out(g.code(3, 'return Skin * float3(.845, .53, .52) * (1 - F.r) * (1 - saturate(Eye / .3));', Skin=skin, F=(f, 'RGB'), Eye=(f, 'A')), MP.MP_SUBSURFACE_COLOR); g.out(g.code(1, 'return lerp(.4, 1, F.r);', F=(f, 'RGB')), MP.MP_OPACITY); g.out(g.code(1, 'return lerp(.42, .3, F.r);', F=(f, 'RGB')), MP.MP_SPECULAR); return g.done()
 
 def skin_material(base, orm, normal):
     """What shows of neck and hands on the shared body, in the same complexion as the head above it."""
@@ -158,13 +159,21 @@ def far_levels(name, a, manny, slots, levels):
     n = api.get_lod_count(a)
     if n != len(levels): raise RuntimeError(f'{name}: {n} levels of detail instead of {len(levels)}')
 
-manny = unreal.load_asset(MANNY)
-if not manny: raise RuntimeError('Manny is missing: ' + MANNY)
 atlas = [need(f'{SEEKER}/T_Seeker_{k}') for k in ('BaseColor', 'ORM', 'Normal')]
-MATERIALS = dict(M_Seeker_Outfit=need(f'{SEEKER}/M_Seeker_Outfit'), M_KinSkin=skin_material(*atlas), M_KinHead=head_material(*atlas), M_KinHair=hair_material()); trouble = []
-for name, info in TABLE['meshes'].items():
-    slots = {s: MATERIALS[s] for s in info['slots']}; a = skeletal(name, name, manny, slots); bones(name, a, manny, info['levels'][0]); EAL.save_loaded_asset(a, False)
-    try: far_levels(name, a, manny, slots, info['levels'])  # the near mesh is already saved and usable if this step fails
-    except Exception as e: trouble.append(str(e)); unreal.log_error(f'KIN {name} lacks a far version: {e}')
-if trouble: raise RuntimeError('KIN: pieces imported, but without every far version')
-unreal.log('KIN IMPORT OK')
+if os.environ.get('CALYX_KIN_HEAD_ONLY') == '1':
+    # Regenerate just the graph on a prepared project. Deleting live expressions on a
+    # loaded material can assert in the UE 5.9 commandlet when a node is rooted.
+    if EAL.does_asset_exist(f'{ROOT}/M_KinHead'):
+        raise RuntimeError('Head material still loaded from disk. Close Unreal and back up M_KinHead.uasset outside Content before this rebuild.')
+    head_material(*atlas, load_texture=lambda name: need(f'{ROOT}/{name}'))
+    unreal.log('KIN HEAD MATERIAL OK')
+else:
+    manny = unreal.load_asset(MANNY)
+    if not manny: raise RuntimeError('Manny is missing: ' + MANNY)
+    MATERIALS = dict(M_Seeker_Outfit=need(f'{SEEKER}/M_Seeker_Outfit'), M_KinSkin=skin_material(*atlas), M_KinHead=head_material(*atlas), M_KinHair=hair_material()); trouble = []
+    for name, info in TABLE['meshes'].items():
+        slots = {s: MATERIALS[s] for s in info['slots']}; a = skeletal(name, name, manny, slots); bones(name, a, manny, info['levels'][0]); EAL.save_loaded_asset(a, False)
+        try: far_levels(name, a, manny, slots, info['levels'])  # the near mesh is already saved and usable if this step fails
+        except Exception as e: trouble.append(str(e)); unreal.log_error(f'KIN {name} lacks a far version: {e}')
+    if trouble: raise RuntimeError('KIN: pieces imported, but without every far version')
+    unreal.log('KIN IMPORT OK')
