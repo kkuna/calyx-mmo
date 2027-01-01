@@ -43,16 +43,16 @@ class TestShardReport(unittest.TestCase):
         self.log(
             (2, "award", 130, 40, 2, "shards:0:40 salvage:0:2 from:hound"),
             (4, "award", 260, 70, 3, ""),                                   # saved before machines were named
-            (5, "job_turnin", 360, 90, 3, "turned_in:1:1 shards:70:90"),     # level 2 from here
-            (6, "temper", 360, 80, 2, "shards:90:80 salvage:3:2"),
-            (7, "buy", 360, 20, 2, "shards:80:20"),
-            (8, "scrap", 360, 24, 3, "shards:20:24 salvage:2:3"),
-            (9, "equip", 360, 24, 3, ""),
-            (10, "town_give", 360, 4, 1, "shards:24:4 salvage:3:1"),
-            (10, "award", 360, 504, 41, "shards:4:504 salvage:1:41 part_1:0:31 from:bellow_bull"),
-            (11, "commission", 360, 204, 1, "shards:504:204 salvage:41:1 part_1:31:1"),
-            (11, "retune", 360, 184, 0, "shards:204:184 salvage:1:0"),
-            (11, "retune_choice", 360, 184, 0, "kept:new"),
+            (5, "job_turnin", 560, 90, 3, "turned_in:1:1 shards:70:90"),     # level 2 from here
+            (6, "temper", 560, 80, 2, "shards:90:80 salvage:3:2"),
+            (7, "buy", 560, 20, 2, "shards:80:20"),
+            (8, "scrap", 560, 24, 3, "shards:20:24 salvage:2:3"),
+            (9, "equip", 560, 24, 3, ""),
+            (10, "town_give", 560, 4, 1, "shards:24:4 salvage:3:1"),
+            (10, "award", 560, 504, 41, "shards:4:504 salvage:1:41 part_1:0:31 from:bellow_bull"),
+            (11, "commission", 560, 204, 1, "shards:504:204 salvage:41:1 part_1:31:1"),
+            (11, "retune", 560, 184, 0, "shards:204:184 salvage:1:0"),
+            (11, "retune_choice", 560, 184, 0, "kept:new"),
             sign_out="2027-01-01T07:12:00.000Z")
         report = self.report()
         got = {name: (flow.times, flow.shards_in, flow.shards_out, flow.salvage_in, flow.salvage_out) for name, flow in report.by_source.items()}

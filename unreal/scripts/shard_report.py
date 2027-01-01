@@ -38,6 +38,8 @@ ACTIONS = {
     "gather": "Gathering",
     "town_give": "Town project",
     "commission": "Nell's commissions",
+    "debug_menu": "Debug menu",
+    "debug_town_reset": "Debug menu: town reset",
 }
 PARTS = {"1": "Bull valve"}  # CalyxCommission.cpp
 UNLOGGED = "Not in the log"
@@ -84,6 +86,20 @@ def _seconds(text: str) -> float:
     return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
 
 
+def add_play_time(seconds: dict[int, float], changes: dict[str, list[tuple[float, int]]], sessions: list[tuple]) -> None:
+    """Share out each session over the levels its Seeker had. Changes: when something was saved, and the level from then on."""
+    for account, issued, revoked in sessions:
+        start = _seconds(issued)
+        stop = _seconds(revoked) if revoked else float("inf")
+        levels = changes.get(account, [])
+        points = [(at, level) for at, level in levels if start <= at <= stop]
+        level = next((level for at, level in reversed(levels) if at < start), 1)
+        at = start
+        for then, after in points + ([(stop, 0)] if revoked else []):
+            seconds[level] += min(QUIET_LIMIT_SEC, max(0.0, then - at))
+            at, level = then, after
+
+
 def read_database(path: str, report: Report) -> None:
     source = _validate_input_db_path(path, "database")
     with closing(_open_readonly(source, 5000)) as db:
@@ -125,16 +141,7 @@ def read_database(path: str, report: Report) -> None:
             for flow in (report.by_source[UNLOGGED], report.by_level[level_of(xp)]):
                 flow.add(shards - known[1], salvage - known[2])
 
-    for account, issued, revoked in sessions:
-        start = _seconds(issued)
-        stop = _seconds(revoked) if revoked else float("inf")
-        levels = changes.get(account, [])
-        points = [(at, level) for at, level in levels if start <= at <= stop]
-        level = next((level for at, level in reversed(levels) if at < start), 1)
-        at = start
-        for then, after in points + ([(stop, 0)] if revoked else []):
-            report.seconds[level] += min(QUIET_LIMIT_SEC, max(0.0, then - at))
-            at, level = then, after
+    add_play_time(report.seconds, changes, sessions)
 
 
 def _table(head: tuple[str, ...], rows: list[tuple]) -> str:
