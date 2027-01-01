@@ -27,7 +27,7 @@ All locations use Unreal centimeters. The arrival includes the capsule's half he
 
 Saved Seekers return here after defeat in the Reach. A Foundry wipe uses its own refuge. New Seekers start here too. Guest sessions and automated checks still start at the hunting ground. Returning players resume at their last safe checkpoint when possible.
 
-The loom supports styling. The forge and strongbox mark the future crafting and storage stations. For those interactions, allow about 130 cm around each stand and 45 cm of height. Validate distance on the server.
+The loom supports styling. Nell tempers, retunes, crafts and sells at the forge. The strongbox marks the future shared storage. For both, allow about 130 cm around each stand and 45 cm of height. Validate distance on the server.
 
 ## The plan and its models
 

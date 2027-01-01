@@ -1,6 +1,6 @@
 # The relay and its trail
 
-The Part 1 trail from the browser game: three guide beacons, woken by walking up to them, and the broken ring that answers. Local to each player. Nothing is saved, replicated or solid.
+The practice trail at the hunting ground, carried over from the paused [browser build](../../README.md#threejs-reference): three guide beacons, woken by walking up to them, and the broken ring that answers. Local to each player. Nothing is saved, replicated or solid.
 
 ## Mechanics
 
@@ -29,7 +29,7 @@ A and B settle on the ground's collision when the relay is built.
 | Third | The ring surges. A light and sixteen glints climb to the break, a shockwave crosses the creek, and a 36 m shaft rises from the seed |
 | After | The ring stays bright, with embers spiralling through it, until a reset |
 
-Differences from the browser: light rises through the plinth, armature and ring as whole pieces, because the relay material has one brightness for each mesh. Ripples stay turquoise. Sounds are not part of this.
+Differences from the browser version: light rises through the plinth, armature and ring as whole pieces, because the relay material has one brightness for each mesh. Ripples stay turquoise. Sounds are not part of this.
 
 ## Files
 

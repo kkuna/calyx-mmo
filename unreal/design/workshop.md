@@ -1,6 +1,6 @@
 # The weaver's workshop
 
-The web client's workshop, standing on its stone terrace behind the broken gate. Nothing was redesigned. The cloth, frame, loom and bench are `waystation.glb` as it ships. The terrace, stair, walls, columns, loose stones and ivy are cut from the ruins that `apps/client/src/world/masonry.ts` builds. All of it is original project work.
+The workshop of the paused [browser build](../../README.md#threejs-reference), standing on its stone terrace behind the broken gate. Nothing was redesigned. The cloth, frame, loom and bench are `waystation.glb` as it ships. The terrace, stair, walls, columns, loose stones and ivy are cut from the ruins that `apps/client/src/world/masonry.ts` builds. All of it is original project work.
 
 ## Calls
 

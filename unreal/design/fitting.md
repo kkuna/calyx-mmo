@@ -1,19 +1,19 @@
 # The weavers' fitting
 
-Two cosmetic pieces for the Seeker, carried over from the browser game: the **woven reed crown** and the **pair of copper spool guards**. Both go on over the dyed drape, with or without the jaw-spring mantle.
+Two cosmetic pieces for the Seeker, carried over from the paused [browser build](../../README.md#threejs-reference): the **woven reed crown** and the **pair of copper spool guards**. Both go on over the dyed drape, with or without the jaw-spring mantle.
 
 ## Where it lives
 
 | Path | Purpose |
 | --- | --- |
-| `assets/fitting/export.mts` | Runs the browser game's own `buildCrown` and `buildGuards` and records every part |
+| `assets/fitting/export.mts` | Runs the browser build's own `buildCrown` and `buildGuards` and records every part |
 | `assets/fitting/source/parts.json` | That recording: points, triangles, grain direction, surfaces, looseness |
 | `scripts/fitting_build.py` | Refits the parts to this Seeker, rounds them, bakes shade and wear, paints the sheets, writes the FBX files |
 | `scripts/fitting_check.py` | Clearances in ten poses, a read-back of every exported file, previews on the processor in `assets/fitting/qa/` |
 | `scripts/fitting_import.py` | Makes `/Game/Hunt/Fitting` |
 | `Calyx/Source/Calyx/WeaverKitComponent.*` | Wears the pieces |
 
-No part was generated or downloaded. The shapes are the browser game's, refitted.
+No part was generated or downloaded. The shapes are the browser build's, refitted.
 
 ## Import
 

@@ -1,6 +1,6 @@
 # Combat effects
 
-The light of the spear and bow skills. All of it is original project work made by arithmetic: four small meshes, one 256 px noise texture and four unlit materials in `/Game/Hunt/BattleFx`. The dome keeps the browser's idea of a husk of six petals, drawn here along the edges of a six-sided lattice.
+The light of the spear and bow skills. All of it is original project work made by arithmetic: four small meshes, one 256 px noise texture and four unlit materials in `/Game/Hunt/BattleFx`. The dome keeps the idea of a husk of six petals, drawn here along the edges of a six-sided lattice.
 
 ## Calls
 

@@ -1,6 +1,6 @@
 # The training automaton
 
-The browser's practice machine as rigid parts moved in code. `apps/client/src/world/training/model.ts` still sculpts it, so nothing was redesigned: a straw archery boss lashed over an old machine's hip and winch, with a husk crown round the lamp that marks its weakpoint. All of it is original project work.
+The practice machine at the hunting ground, as rigid parts moved in code. The design comes from the paused [browser build](../../README.md#threejs-reference). `apps/client/src/world/training/model.ts` still sculpts it, so nothing was redesigned: a straw archery boss lashed over an old machine's hip and winch, with a husk crown round the lamp that marks its weakpoint. All of it is original project work.
 
 ## Calls
 
@@ -60,14 +60,14 @@ One flat disc, lifted onto the terrain in its shader by a 48 x 48 height map. Th
 From `game/`, then from `game/unreal`:
 
 1. `node_modules/.bin/tsx unreal/assets/training/export_training.ts` writes the meshes, the wear texture and a recorded round. 1 second.
-2. `python scripts/training_check.py` compares sizes and motion with the browser, runs the importer against a stand-in editor and compiles the C++ for syntax. 4 seconds.
+2. `python scripts/training_check.py` compares sizes and motion with the browser version, runs the importer against a stand-in editor and compiles the C++ for syntax. 4 seconds.
 3. `python scripts/local_runtime.py training_import.py` creates `/Game/Hunt/Training`.
 4. `scripts/training_preview.py` in Blender draws nine views with the real shader text to `assets/training/preview`. 9 seconds.
 
 To tune brightness, change the two `Glow` dials in `training_import.py` and import again: 1.0 on the body, 2.4 on the telegraph.
 
-## Differences from the browser
+## Differences from the browser version
 
-- No frost, scorching, sparks, flying straw or stuck arrows. They belong to weapons that this game does not have yet.
+- No frost, scorching, sparks, flying straw or stuck arrows. Skill effects are drawn by [CalyxBattleFx](battlefx.md) instead.
 - The bolt on each crown petal sat a centimetre off the husk. The exporter seats it.
 - The crown has a small real light in place of the glow sprite.
