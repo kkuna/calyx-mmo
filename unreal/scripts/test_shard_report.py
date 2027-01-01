@@ -49,6 +49,10 @@ class TestShardReport(unittest.TestCase):
             (8, "scrap", 360, 24, 3, "shards:20:24 salvage:2:3"),
             (9, "equip", 360, 24, 3, ""),
             (10, "town_give", 360, 4, 1, "shards:24:4 salvage:3:1"),
+            (10, "award", 360, 504, 41, "shards:4:504 salvage:1:41 part_1:0:31 from:bellow_bull"),
+            (11, "commission", 360, 204, 1, "shards:504:204 salvage:41:1 part_1:31:1"),
+            (11, "retune", 360, 184, 0, "shards:204:184 salvage:1:0"),
+            (11, "retune_choice", 360, 184, 0, "kept:new"),
             sign_out="2027-01-01T07:12:00.000Z")
         report = self.report()
         got = {name: (flow.times, flow.shards_in, flow.shards_out, flow.salvage_in, flow.salvage_out) for name, flow in report.by_source.items()}
@@ -60,10 +64,15 @@ class TestShardReport(unittest.TestCase):
             "Nell's shelf": (1, 0, 60, 0, 0),
             "Scrapping gear": (1, 4, 0, 1, 0),
             "Town project": (1, 0, 20, 0, 2),
+            "Machine: Bellow-Bull": (1, 500, 0, 40, 0),
+            "Nell's commissions": (1, 0, 300, 0, 40),
+            "Retune": (1, 0, 20, 0, 1),  # The choice afterwards is free and gets no line.
         })
+        self.assertEqual(report.parts, {"Bull valve": [31, 30]})
+        self.assertIn("Bull valve: 31 from machines, 30 spent on commissions", sr.render(report))
         # The level a Seeker had while earning or paying, not the one it brought them to.
         self.assertEqual((report.by_level[1].shards_in, report.by_level[1].shards_out), (90, 0))
-        self.assertEqual((report.by_level[2].shards_in, report.by_level[2].shards_out), (4, 90))
+        self.assertEqual((report.by_level[2].shards_in, report.by_level[2].shards_out), (504, 410))
         self.assertEqual((report.seconds[1], report.seconds[2]), (5 * 60, 7 * 60))
         self.assertIn("Every shard in these saves is explained", sr.render(report))
 

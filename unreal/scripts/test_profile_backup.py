@@ -812,6 +812,43 @@ class TestProfileBackup(unittest.TestCase):
                 writer.execute("UPDATE town_gifts SET name='Bea' WHERE name='Bram'")
                 self.assertNotEqual(pb.verify_database(src).summary.content_sha256, good.summary.content_sha256)
 
+                # v6 adds machine parts and a retune that waits for its choice.
+                writer.execute("PRAGMA user_version = 6")
+                with self.assertRaisesRegex(pb.DatabaseValidationError, "machine_parts"):
+                    pb.verify_database(src)
+                writer.execute("CREATE TABLE machine_parts (character_id, part_id, quantity)")
+                with self.assertRaisesRegex(pb.DatabaseValidationError, "pending"):
+                    pb.verify_database(src)
+                writer.execute("ALTER TABLE items ADD COLUMN pending TEXT NOT NULL DEFAULT ''")
+                self.assertEqual(pb.verify_database(src).counts.machine_parts, 0)
+                writer.execute("INSERT INTO machine_parts VALUES ('local_char_01', 1, 14)")
+                writer.execute("UPDATE items SET roll='7;1:12,3:40', pending='4:31,2:9' WHERE equipped_slot=1")
+                good = pb.verify_database(src)
+                self.assertEqual(good.counts.machine_parts, 1)
+                pb.backup_database(src, root / "parts.bak.sqlite")
+                self.assertTrue(pb.restore_database(root / "parts.bak.sqlite", root / "parts.new.sqlite").parity_verified)
+                with closing(sqlite3.connect(str(root / "parts.new.sqlite"))) as restored:
+                    self.assertEqual(restored.execute("SELECT quantity FROM machine_parts").fetchall(), [(14,)])
+                    self.assertEqual(restored.execute("SELECT pending FROM items WHERE equipped_slot=1").fetchone(), ("4:31,2:9",))
+                for change in ("UPDATE machine_parts SET quantity=13", "UPDATE items SET pending='4:31,2:8' WHERE equipped_slot=1"):
+                    writer.execute(change)
+                    self.assertNotEqual(pb.verify_database(src).summary.content_sha256, good.summary.content_sha256)
+                for quantity, part in ((-1, 1), (10000, 1), ("'x'", 1), (1, 0)):
+                    with self.subTest(quantity=quantity, part=part):
+                        writer.execute(f"UPDATE machine_parts SET quantity={quantity}, part_id={part}")
+                        with self.assertRaisesRegex(pb.DatabaseValidationError, "Invalid values on machine_parts"):
+                            pb.verify_database(src)
+                writer.execute("UPDATE machine_parts SET quantity=0, part_id=1")
+                self.assertTrue(pb.verify_database(src).contents_ok)
+                for bad in ("7;4:31", "9:1", "4:0", "4:31,", "4:31,4:30", "1:1,2:1,3:1,4:1", "4:1001", " "):
+                    with self.subTest(pending=bad):
+                        writer.execute("UPDATE items SET pending=? WHERE equipped_slot=1", (bad,))
+                        with self.assertRaisesRegex(pb.DatabaseValidationError, "Invalid pending"):
+                            pb.verify_database(src)
+                writer.execute("UPDATE items SET roll='', rarity=0, pending='4:31' WHERE equipped_slot=1")
+                with self.assertRaisesRegex(pb.DatabaseValidationError, "Invalid pending"):
+                    pb.verify_database(src)
+
     def test_reject_calyx_domain_content_violations(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

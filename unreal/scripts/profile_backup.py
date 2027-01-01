@@ -47,7 +47,8 @@ SIDECAR_SUFFIXES: tuple[str, ...] = ("-wal", "-shm", "-journal")
 DEFAULT_BACKUP_PAGES = 100
 DEFAULT_BACKUP_SLEEP_MS = 25.0
 DEFAULT_BUSY_TIMEOUT_MS = 5000
-MAX_SUPPORTED_SCHEMA_VERSION = 5
+MAX_SUPPORTED_SCHEMA_VERSION = 6
+PART_SCHEMA_VERSION = 6
 TOWN_SCHEMA_VERSION = 5
 ROLL_SCHEMA_VERSION = 4
 JOURNAL_SCHEMA_VERSION = 3
@@ -218,6 +219,12 @@ MAX_ITEM_LEVEL = 30
 MAX_AFFIXES = 3
 MAX_AFFIX_STAT = 8
 MAX_AFFIX_VALUE = 1000
+# Added in version 6: parts cut from machines, carried as a count. Items also gained "pending", a paid retune that waits for its choice.
+PART_SCHEMA: dict[str, tuple[str, ...]] = {
+    "machine_parts": ("character_id", "part_id", "quantity"),
+}
+MAX_MACHINE_PARTS = 9999
+
 ROLL_RE = re.compile(r"([1-9][0-9]?);((?:[1-9]:[1-9][0-9]{0,3}(?:,[1-9]:[1-9][0-9]{0,3})*)?)")
 
 
@@ -248,6 +255,7 @@ class TableCounts:
     world_state: int = 0
     town_projects: int = 0
     town_gifts: int = 0
+    machine_parts: int = 0
 
 
 @dataclass(frozen=True)
@@ -333,6 +341,11 @@ def _is_valid_roll(roll: object, template_id: int) -> bool:
         and len({stat for stat, _ in pairs}) == len(pairs)
         and all(stat <= MAX_AFFIX_STAT and value <= MAX_AFFIX_VALUE for stat, value in pairs)
     )
+
+
+def _is_valid_pending(pending: object, roll: str, template_id: int) -> bool:
+    """The stats a retune offers, written like the ones in a roll. Only a rolled piece can have them."""
+    return pending == "" or (isinstance(pending, str) and roll != "" and _is_valid_roll(f"1;{pending}", template_id))
 
 
 def _sidecar_paths(db_path: Path) -> tuple[Path, ...]:
@@ -560,6 +573,9 @@ def _validate_schema(conn: sqlite3.Connection) -> tuple[str, ...]:
         schema["items"] = (*schema["items"], "roll")
     if _schema_version(conn) >= TOWN_SCHEMA_VERSION:
         schema.update(TOWN_SCHEMA)
+    if _schema_version(conn) >= PART_SCHEMA_VERSION:
+        schema["items"] = (*schema["items"], "pending")
+        schema.update(PART_SCHEMA)
     table_order = tuple(schema)
 
     missing_tables = [t for t in table_order if t not in existing_tables]
@@ -741,6 +757,17 @@ def _validate_town(conn: sqlite3.Connection, hasher: Any) -> tuple[int, int]:
     if given:
         raise DatabaseValidationError("A town gift has no project")
     return len(project_rows), len(gift_rows)
+
+
+def _validate_parts(conn: sqlite3.Connection, hasher: Any) -> int:
+    rows = conn.execute(
+        "SELECT character_id, part_id, quantity FROM machine_parts ORDER BY character_id ASC, part_id ASC;"
+    ).fetchall()
+    for idx, row in enumerate(rows, start=1):
+        if not _is_int_between(row[1], 1, 2**31 - 1) or not _is_int_between(row[2], 0, MAX_MACHINE_PARTS):
+            raise DatabaseValidationError(f"Invalid values on machine_parts row #{idx}")
+        _update_digest(hasher, "machine_parts", row)
+    return len(rows)
 
 
 def _validate_contents_and_summarize(
@@ -928,9 +955,10 @@ def _validate_contents_and_summarize(
 
     # 6. Items + equipment snapshot & weapon identity cross-check
     has_rolls = _schema_version(conn) >= ROLL_SCHEMA_VERSION
+    has_pending = _schema_version(conn) >= PART_SCHEMA_VERSION
     item_rows = conn.execute(
         "SELECT uid, owner_type, owner_id, template_id, rarity, quantity, "
-        "coils_json, equipped_slot, slot_index " + (", roll " if has_rolls else "") +
+        "coils_json, equipped_slot, slot_index " + (", roll " if has_rolls else "") + (", pending " if has_pending else "") +
         "FROM items ORDER BY uid ASC;"
     ).fetchall()
 
@@ -956,6 +984,8 @@ def _validate_contents_and_summarize(
             raise DatabaseValidationError(f"Invalid rarity on items row #{idx}")
         if roll and not _is_valid_roll(roll[0], template_id):
             raise DatabaseValidationError(f"Invalid roll on items row #{idx}")
+        if len(roll) > 1 and not _is_valid_pending(roll[1], roll[0], template_id):
+            raise DatabaseValidationError(f"Invalid pending on items row #{idx}")
         if not isinstance(quantity, int) or quantity < 1:
             raise DatabaseValidationError(f"Invalid quantity on items row #{idx}")
         if template_id == SUNLEAF_TEMPLATE_ID and owner_id in sunleaf_by_char:
@@ -1095,6 +1125,7 @@ def _validate_contents_and_summarize(
     town_count = gift_count = 0
     if _schema_version(conn) >= TOWN_SCHEMA_VERSION:
         town_count, gift_count = _validate_town(conn, hasher)
+    part_count = _validate_parts(conn, hasher) if has_pending else 0
 
     counts = TableCounts(
         accounts=len(acct_rows),
@@ -1110,6 +1141,7 @@ def _validate_contents_and_summarize(
         world_state=world_count,
         town_projects=town_count,
         town_gifts=gift_count,
+        machine_parts=part_count,
     )
     summary = ContentSummary(
         equipped_items=equipped_count,
@@ -1314,7 +1346,8 @@ def _format_counts_line(counts: TableCounts) -> str:
         f"items={counts.items}, grant_receipts={counts.grant_receipts}, "
         f"audit_log={counts.audit_log}, sessions={counts.sessions}, "
         f"journals={counts.journals}, journal_jobs={counts.journal_jobs}, "
-        f"town_projects={counts.town_projects}, town_gifts={counts.town_gifts}"
+        f"town_projects={counts.town_projects}, town_gifts={counts.town_gifts}, "
+        f"machine_parts={counts.machine_parts}"
     )
 
 

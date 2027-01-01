@@ -37,7 +37,9 @@ ACTIONS = {
     "craft": "Recipes",
     "gather": "Gathering",
     "town_give": "Town project",
+    "commission": "Nell's commissions",
 }
+PARTS = {"1": "Bull valve"}  # CalyxCommission.cpp
 UNLOGGED = "Not in the log"
 
 
@@ -61,6 +63,7 @@ class Flow:
 class Report:
     seekers: int = 0
     by_source: dict[str, Flow] = field(default_factory=lambda: defaultdict(Flow))
+    parts: dict[str, list[int]] = field(default_factory=lambda: defaultdict(lambda: [0, 0]))  # from machines, spent at the forge
     by_level: dict[int, Flow] = field(default_factory=lambda: defaultdict(Flow))
     seconds: dict[int, float] = field(default_factory=lambda: defaultdict(float))
 
@@ -110,6 +113,8 @@ def read_database(path: str, report: Report) -> None:
             if shard_change or salvage_change:
                 for flow in (report.by_source[source_of(action, summary)], report.by_level[level]):
                     flow.add(shard_change, salvage_change)
+        for part, had, has in re.findall(r"(?:^| )part_(\d+):(\d+):(\d+)", summary):
+            report.parts[PARTS.get(part, f"Part {part}")][int(has) < int(had)] += abs(int(has) - int(had))
         last[character] = (xp, shards, salvage)
         changes[account].append((_seconds(when), level_of(xp)))
 
@@ -169,6 +174,7 @@ def render(report: Report) -> str:
     lines = [f"{report.seekers} Seekers, {seconds / 60:.1f} minutes of play", "", by_source, "", by_level, "",
              f"Earned per hour of play, all levels: {_per_hour(earned, seconds)} shards (the starting purse is left out)"
              if seconds >= RATE_MIN_SEC else "Too little play for an hourly rate. That needs at least ten minutes."]
+    lines += [f"{name}: {gained} from machines, {spent} spent on commissions" for name, (gained, spent) in sorted(report.parts.items())]
     lost = report.by_source.get(UNLOGGED)
     lines.append(f"WARNING: {lost.times} change(s) have no audit row." if lost else "Every shard in these saves is explained by an audit row.")
     return "\n".join(lines)
@@ -190,6 +196,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({
             "seekers": report.seekers,
             "by_source": {name: asdict(flow) for name, flow in report.by_source.items()},
+            "parts": {name: {"gained": gained, "spent": spent} for name, (gained, spent) in report.parts.items()},
             "by_level": {level: {"seconds": round(report.seconds[level], 1), **asdict(report.by_level[level])}
                          for level in sorted({*report.by_level, *report.seconds})},
         }, indent=2))
