@@ -19,11 +19,11 @@ flowchart LR
 
 ## Phase 1 — Core Foundation & Movement Feel (Parts 1–3)
 
-### Part 1 — Monorepo Bootstrap, Stylized 3D Arena & Third-Person Camera
-- **Goal:** Walk, sprint, and dodge-roll smoothly around a sunlit stylized low-poly 3D test clearing with rock-solid third-person camera controls.
+### Part 1 — The Emerald Reach, Seeker and third-person camera
+- Walk, sprint and dodge through a sunlit clearing with a responsive shoulder camera. Use the [five reference views](01-vision-world-and-zones.md#5-visual-direction) to judge the result from normal play distance.
 - **Deliverables:**
   - Root workspace setup (`packages/shared`, `apps/client`, `apps/server`) + Vite + TypeScript + Tailwind.
-  - Vanilla Three.js scene with golden-hour directional sunlight, sky gradient, stylized low-poly terrain, trees/ruins (`InstancedMesh`), and subtle emissive bloom.
+  - A Three.js valley with directional sunlight, atmospheric depth, natural vegetation, weathered ruins, a shallow creek and a layered Seeker outfit. Keep the weapon harness, forearms and boots visible from behind. Use efficient geometry, instancing and distance-based detail.
   - `@dimforge/rapier3d-compat` integrated in `packages/shared` + client `KinematicCharacterController`.
   - Third-person over-the-shoulder **Pointer-Lock Camera** with smooth **wall-collision spring-arm** and `Tab`/`Esc` cursor toggle.
   - A short, replayable trail through three relay beacons for testing traversal. Trail progress lasts for the current run and has no effect on future quest saves.
@@ -44,6 +44,7 @@ flowchart LR
 - **Deliverables:**
   - Data-driven `content/weapons.json` starting with **2 contrasting weapons**: **Arc-Spear & Kinetic Shield** (melee combo + shield block + 4 skills) and **Hunter Bow** (RMB aim zoom + aimed projectile + elemental arrows + 4 skills).
   - `Q` weapon-swap system, stamina bar, `Space` dodge roll with server-tracked `iFramesUntilTick`.
+  - Show a swap on the character. Move the selected weapon from its mount into the correct grip, stow the previous weapon and show its accessories. Verify both views in a second client while walking and rolling.
   - Client visual/audio polish: glowing cyan sword/spear swing arcs, arrow trails, hitstop/screen-shake micro-juice, and a **Training Dummy** in the test clearing showing floating damage numbers.
   - Show immediate reticle hit markers, server-confirmed damage, distinct critical hits, blocks and misses. Add the player's health bar and a directional cue when damage comes from offscreen. Treat a predicted hit and its confirmation as one event.
 - **Playable Exit Gate:** Swap seamlessly between Spear+Shield and Bow, draw & shoot arrows with crisp aiming, dodge-roll through test hazards using i-frames, and see synchronized swings/arrows across 2 browser tabs.
@@ -77,14 +78,15 @@ flowchart LR
   - **User accounts** with Discord sign-in, allowlist, session expiry, logout, and a return-to-character screen. Keep development guests on localhost with separate saves. Make cancelled sign-in and denied access recoverable.
   - **Create a Seeker** on first sign-in. Reserve a valid name, preview the rotating 3D character with body, skin tone, face, hair, markings, and cloth color choices, then confirm. Save appearance independently of equipment. Returning players can inspect their character and resume. Let them revisit cosmetics in Sunreach.
   - Personal instanced loot drops (glowing rarity beams on machine wrecks), Inventory grid, Equipment paperdoll (2 weapons + 5 armor slots), **Mod Coil socketing**, XP & Level 1–20 stat curve, and Metal Shards.
-  - Compare equipped and candidate items, check slot and level requirements, and show stat changes before equipping. Replicate visible gear to other clients. Include unequip, full-bag handling, consumable stacks, and level-up feedback.
+  - Implement [piece-by-piece equipment](02-gameplay-systems.md#equipment-on-the-character) on the [shared skeleton](03-technical-architecture.md#rendering-equipment). Provide at least two visibly different designs per armor slot for mixing. Let players rotate the equipped and candidate outfits, compare stats, check requirements, cancel, equip or remove a piece. Handle full bags, consumable stacks and level-up feedback.
+  - **Outfit check** · Mix headgear, chest, gloves, legs and cloak or charm across sets. Change one at a time. A second player and a late joiner must see each change, including weapon swaps. Check hair restoration, hidden helmets, dye and covered layers while running, aiming and rolling. Repeat on different builds and on low graphics. A cancelled preview or failed equip leaves both players' views intact.
 - **Playable Exit Gate:** Create two differently styled Seekers on two accounts. Check duplicate name handling, equip a boss drop and socket a coil. Verify both players see the new appearance and combat reflects the stats. Log out, restart the server, and resume each account with its own appearance, gear, XP, shards, and last checkpoint intact.
 
 ### Part 7 — Complete Web-MMO HUD & UX Polish
 - **Goal:** Bring the interface up to the clean look of our concept mockup.
 - **Deliverables:**
   - Crisp React + Tailwind HUD: 4-slot weapon hotbar + swap indicator + cooldown sweeps, HP/Stamina/XP bars, Top-Center Boss Bar with elemental status icons, Top-Left Party Frames, Top-Right Circular Minimap with player/party/objective markers, Inventory/Equipment tooltips with stat comparisons, and keybind/sensitivity settings panel.
-  - Character sheet with derived stats and weapon mastery, recent combat log, level-up and loot notices. Save UI scale, sound, keybinds, reduced shake, and visibility options for nameplates and floating numbers. Check the full login → creation → play → settings → logout flow with keyboard and mouse.
+  - Character sheet with a rotatable preview of the equipped outfit, derived stats and weapon mastery, recent combat log, level-up and loot notices. Save UI scale, sound, keybinds, reduced shake, and visibility options for nameplates and floating numbers. Check the full login → creation → play → settings → logout flow with keyboard and mouse.
 - **Playable Exit Gate:** Play a 15-minute loop entirely comfortably with zero debug clutter, clean pointer-lock toggling for every menu, and smooth 60+ FPS with HUD open/closed.
 
 ---

@@ -1,7 +1,7 @@
 # 01 — Vision, World Bible & Zones
 
 > **Title:** *Calyx*  
-> **Genre:** Third-Person Stylized Low-Poly Browser Action MMORPG ("WoW-lite" for ≤20 Friends)  
+> **Genre** · Third-person browser action MMORPG for up to 20 friends
 > **Creative North Star:** *Horizon Zero Dawn* — **"The world kept moving, with or without us."**
 
 ---
@@ -93,7 +93,7 @@ Built around a massive tilted Old-World satellite dish overlooking the Emerald R
 
 ---
 
-## 4. Machine Bestiary Archetypes (Low-Poly Friendly)
+## 4. Machine Bestiary Archetypes
 
 Every machine is designed around **clear silhouette + 1–2 glowing weakpoints + 1 signature telegraph**:
 
@@ -110,10 +110,20 @@ Every machine is designed around **clear silhouette + 1–2 glowing weakpoints +
 
 ---
 
-## 5. Stylized Low-Poly 3D Visual & Asset Direction
+## 5. Visual direction
 
-- **Target Feel:** Crisp flat/stylized low-poly geometry (faceted rocks, pine silhouettes, clean readable machine armor plates) + **strong lighting & soft emissive bloom** (glowing cyan/amber/red machine cores and AoE telegraphs pop immediately).
-- **Strict Browser Download Budget:** Keep initial playable load under **~10–15 MB** via `gltf-transform` (Draco/Meshopt compression), shared palette textures (tiny 256×256 color atlas textures instead of 4K PBR maps!), and `InstancedMesh` for trees, grass, rocks, and ruins.
-- **Asset Sourcing Strategy:**
-  - Start fast with cohesive CC0 low-poly kits (**KayKit**, **Quaternius**, **Kenney**) for terrain props, foliage, ruins, and human rigs — retextured to our unified warm sunlit palette.
-  - Build **distinctive low-poly Machines** cleanly from modular geometric shapes / Blender `.glb` rigs with separate glowing weakpoint child meshes (robots & geometric sci-fi machines are actually *much* easier to make look sharp in low-poly than realistic organic creatures!).
+Calyx aims for a believable, lived-in world with a clear sense of place. The five *Horizon Forbidden West* screenshots the player supplied show what matters at ordinary play distance. Use the lighting, scale and craft as references. Design original people, machines, settlements, motifs and interfaces for Calyx.
+
+| Reference view | What carries the scene | How it applies to Calyx |
+| --- | --- | --- |
+| Sunlit camp | Branch shadows cross a dusty trail. Cloth and salvaged hardware mark a place someone cares for. | Let a traveler recognize a safe stop from a shade canopy, a repaired brace or a patch of trampled soil. |
+| Meadow | A dark figure and layered gear stand out against warm seed heads, an uneven canopy and a pale valley beyond. | Keep the Seeker large enough to read. Break up tree lines with gaps and different species. Reserve the brightest color for a few flowers, cloth details and active machinery. |
+| Ruined gate | Sharp foreground material detail gives way to a shaded entrance and a bright opening beyond. | Use the aqueduct to frame a route. Show age through chipped edges, rust below fasteners, plants in joints and field repairs. |
+| Snowy settlement | Overlapping roofs and people enclose a bright, walkable lane. Heavy clothing changes the whole silhouette. | In Sunreach and Frostveil, give workshops distinct tools and rooflines. Show a change in the cut, weight and coverage of cold-weather gear. |
+| Sunset close-up | Light catches hair, leather edges and metal differently as the character turns. | Check faces and hands from the front as well as the shoulders and belt from behind. Make straps carry something and keep attachments steady in motion. |
+
+**The Emerald Reach** should feel like late summer. Warm sun catches pale grasses and worn stone. Olive and pine greens cool the shade. The creek catches the sky between reflections of its banks. Repeated mountain ridges lose contrast in the distance. The broken relay remains the landmark, even with the HUD hidden.
+
+**The Seeker** carries the history of the valley. Layer woven textiles, tied cords, weathered leather and salvaged ceramic plates over a fitted base. Keep room for the bow, quiver and the [individual equipment pieces](02-gameplay-systems.md#equipment-on-the-character) to read from behind. Give machines a recognizable purpose and a plausible way to move. Separate breakable parts from the frame.
+
+**Browser budget** · Spend detail on the character and nearby surfaces first. Use shared materials, instancing, distance-based simplification and compressed meshes or textures where useful. Keep the compressed opening build below 10 MB. Stream later zones and uncommon outfits on demand. Check the result in motion using the [visual review](05-craft-visuals-and-game-feel.md#visual-review) before accepting a new asset.

@@ -5,9 +5,19 @@
 
 ---
 
-## 1. Visuals, Lighting & Atmosphere (Why It Looks Like a Studio Game, Not a Tech Demo)
+## 1. Visuals, lighting and atmosphere
 
-Most beginner Three.js scenes look flat and "plastic" because they drop one bright white light onto raw boxes. Adding these **WebGL2-friendly** fundamentals transforms stylized low-poly art into *Horizon Zero Dawn* magic:
+### Visual review
+
+Compare the same views at the same resolution before and after an art change. Use the [reference observations](01-vision-world-and-zones.md#5-visual-direction) to judge the result. Keep screenshots from the running browser with the normal game camera. A close-up can help find a defect, but players should see the improvement during movement.
+
+1. **Overlook** · With the HUD hidden, can a new player see where to walk, read the Seeker against the grass and find the broken ring through the trees? Check the separation between the path, the near woods, the valley and distant ridges.
+2. **Orbit** · Turn the camera around the stationary character. Look for believable posture, a readable face, hair and equipment that clear each other, weight on both feet and distinct responses to light from woven cloth, metal and leather.
+3. **Creek and stairs** · Sprint, roll, jump and stop beside a rock. Check contact shadows, reflection direction, ripples and foot planting. Watch for shimmering leaves, obvious repeated textures or shapes, and distant detail appearing abruptly.
+4. **Terrace** · Check the lit ring from both sides and look back along the route. The amber signal should survive a bright sky without bleaching the surrounding stone. Recheck the view with the HUD enabled at a laptop resolution.
+5. **Performance** · Run the browser suite and frame-time sample in the [run guide](../README.md#verify-the-build). Check load time, slow frames, visual stability and the transfer budget together. Compare results on the same hardware.
+
+### WebGL 2 techniques
 
 | **Term** | **Plain-English Meaning** | **How We Implement It in Calyx (Three.js)** |
 | :--- | :--- | :--- |
@@ -96,6 +106,6 @@ These terms from AAA Unreal/DX12 game-dev lists are **intentionally skipped** in
 - ❌ Hardware Ray Tracing / Path Tracing / RTGI / DDGI / ReSTIR
 - ❌ Nanite-style Virtual Geometry / Mesh Shaders
 - ❌ DLSS / FSR / Frame Generation
-- ❌ Real-time Cloth Simulation, Strand Hair / Groom, Full Facial Blend-Shape Lip-Sync
-- ❌ Motion Matching & Full-Body Active Ragdolls *(clean skeletal state machines + subtle procedural aim/lean + simple death collapse look great in stylized low-poly!)*
+- ❌ Dense garment simulation, individual hair strands and full facial lip-sync. Use small cloth meshes, grouped hair and controlled secondary motion.
+- ❌ Motion matching and full-body active ragdolls. Use a shared skeleton with blended movement, aim and reaction animations.
 - ❌ World Partition / Streaming Clusters *(our whole 1.2 km compact valley loads cleanly with simple distance culling + instanced dungeons!)*

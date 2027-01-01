@@ -55,6 +55,23 @@ Every player has **one main Seeker character** (keeps all quests, professions, a
   - **Heavy** (+Armor, +Threat, slower stamina regen) · **Medium** (balanced dodge & crit) · **Light** (+Elemental Power, +Healing, +Cooldown haste).
 - **Horizon-Style Mod Coils:** Weapons and Chest armor have **1–3 Coil Sockets** (Common → Rare → Epic). Socket crafted or dropped coils (*+15% Weakpoint Damage*, *+20% Frost Buildup*, *+12% Tear*, *+10% Healing*) to customize builds without bloated 60-node talent trees.
 
+### Equipment on the character
+
+**Planned for Part 6.** Each wearable changes the actual 3D Seeker. A player can wear a woven chest piece, salvaged metal gloves and a winter cloak from three different sets. Swapping just the gloves leaves the rest of that outfit in place. Friends see the same combination in the world.
+
+| Slot | What changes on the Seeker | When removed |
+| --- | --- | --- |
+| Head | Headband, hood or helmet. Show an appropriate hairstyle around the piece. A hide-helmet option preserves its stats. | Restore the chosen hair and head markings. |
+| Chest | Torso, upper sleeves, shoulder plates, collar and harness. Keep the belt and weapon mounts clear. | Restore the base tunic and harness. |
+| Gloves | Both hands and forearms, including wraps, cuffs or articulated bracers. Keep fingers aligned to each weapon grip. | Restore the base hand wraps. |
+| Legs | Hip panels below the belt, trousers, knee guards, gaiters and boots. Boots belong to this slot. | Restore the base trousers and footwear. |
+| Cloak or charm | A draped mantle, a split trail cloak, or a visible pendant at the shoulder clasp. A charm keeps the back open. | Remove that outer piece. |
+| Primary and secondary weapons | Show both selected models. Draw the active one and secure the other on a harness or belt. Show its matching quiver, shield or holster where applicable. | Clear that mount and its accessories. |
+
+**Example** · A player finds a pair of plated forearm guards at the first boss. The inventory preview shows how they fit against the current sleeves from the front and back. Cancelling leaves the outfit untouched. Equipping them replaces the wraps on both wrists. A friend sees the same plates when the player raises a shield. Swapping to a bow changes the grip and where the shield is carried.
+
+The character screen, inventory preview and live player use the same outfit. Rotate and zoom the preview, compare stats, and show conflicts before confirming. Keep the character's build, face, hair, markings and cloth dye independent of equipment. Dye colors apply to designated fabric panels. Keep leather, bare metal and machine lights recognizable. Show different shapes and materials for distinct designs even at the lowest graphics setting.
+
 ---
 
 ## 3. Signature Horizon Action Combat Mechanics

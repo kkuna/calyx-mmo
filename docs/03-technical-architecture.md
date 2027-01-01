@@ -111,7 +111,7 @@ game/
 - **`WorldRoom` (1 persistent singleton room):** Holds Sunreach + all 4 valley zones in one seamless coordinate space (e.g., `1,200 m × 1,200 m`), ticking at a **fixed 20 Hz (`dt = 50 ms`)** — easily upgraded to 30 Hz if profiling shows ample headroom.
 - **`DungeonRoom` (on-demand instanced rooms):** Spawned when a 3–5 player party enters *Forge-Vault Alpha* or *Cradle Bunker 09*; auto-disposes cleanly after completion/exit and transfers characters back to `WorldRoom` via a signed handoff token.
 - **State Sync (`@colyseus/schema` + `StateView`):**
-  - Public world state: players (position, yaw, active weapon, anim state, HP/maxHP, buffs/statuses), machines (position, yaw, HP, active elemental meters, intact/broken part bitmask, active telegraph), active loot orbs, town tier, active dynamic events.
+  - Public player state includes position, yaw, animation, active weapon, HP, buffs and the [visible outfit](#rendering-equipment). Other public state includes machine positions, health, elements, breakable parts, telegraphs, loot orbs, town tier and dynamic events.
   - Private per-client state (`StateView`): full inventory, equipped gear & coils, quest progress, cooldowns, shards, guild vault sync.
 - **Authoritative Physics & AI:**
   - Server loads the exact same simplified collision meshes into **`@dimforge/rapier3d-compat`** for player movement validation, line-of-sight checks, projectile raycasts, and weakpoint sphere checks.
@@ -139,9 +139,19 @@ game/
 ### Identity, equipment and combat replication
 
 - Bind character selection to the signed-in account. Create the character, starter equipment and audit records together. Validate names and cosmetic IDs on the server. Keep the internal identity stable across display and appearance changes.
-- Share the selected appearance and visible equipment template IDs on join or change. Keep the bag, preferences, and journal private. Derive effective stats from server inventory and mastery data.
+- Share only the selected appearance and visible parts of an outfit. Keep bag contents, item instance IDs, coil rolls and journal private. Derive effective stats from server inventory and mastery data.
 - Replicate authoritative health and statuses as state. Send one short-lived combat event per impact with an event ID, source, target, amount, contact point and result flags. Reconcile local marker feedback with the confirmed event so reconnecting or receiving a repeated update never doubles a number.
 - Store objective progress per character. Complete a quest run, grant its rewards, unlock the next objective, and record the grant in one immediate transaction keyed by character, quest and run.
+
+### Rendering equipment
+
+The [slot rules](02-gameplay-systems.md#equipment-on-the-character) guide the Part 6 equipment system. Part 1 has one explorer outfit. It establishes the proportions and joints for future items.
+
+1. **Define each piece.** A wearable item template references a visual ID. The client catalog maps that ID to a slot, geometry, material and dye masks, covered body regions, attachment joints and simpler distant models. Validate every wearable against its slot and supported body builds at content build time.
+2. **Dress one skeleton.** Bind fitted garments to the existing skeleton and attach hard plates, weapons and accessories to named joints. Swap only affected parts. Hide covered pieces of the base outfit, choose a hair variant compatible with the headgear, and fit the cloak behind the weapon harness. Recompute coverage on removal. Animation, colliders and movement stay unchanged.
+3. **Preview locally.** Dress a separate preview copy with the same rendering code. Cancelling a preview or rejecting a change leaves the live model and inventory untouched.
+4. **Confirm on the server.** Validate ownership, slot, level and bag capacity. Commit the inventory move, equipped item IDs and audit entry together in a SQLite `BEGIN IMMEDIATE` transaction. Derive stats and visible parts from committed equipment. A failed move changes neither.
+5. **Show the outfit to the party.** On join, reconnect or room transfer send the character's appearance, five visual armor IDs, two weapon visuals, active hand, dye choices and helmet visibility together. Send changes only on revision. Ignore late asset loads from older revisions and reuse cached meshes and materials across characters. Fall back to the clothed base for a missing piece.
 
 ---
 

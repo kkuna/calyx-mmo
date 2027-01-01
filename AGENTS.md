@@ -1,7 +1,9 @@
 # Agent & Orchestration Guidelines
 
 ## Project Overview
-**Calyx** — a third-person stylized low-poly browser Action MMORPG ("WoW-lite" for ≤20 friends) inspired by *Horizon Zero Dawn* ("the world kept moving, with or without us").
+**Calyx** is a third-person browser action MMORPG for up to 20 friends. The world kept moving, with or without us. Follow [the visual direction](docs/01-vision-world-and-zones.md#5-visual-direction) for grounded characters, layered equipment and natural landscapes. Use efficient geometry and preserve material detail, atmosphere and silhouettes at the gameplay camera distance.
+
+**Desktop only.** Design and test for desktop and laptop browsers with keyboard and mouse. Keep keyboard navigation and desktop accessibility. Skip mobile layouts, touch controls, phone emulation and mobile QA. Pass this scope to every delegate.
 
 Read the master planning docs in `docs/` before implementing any subsystem:
 - `docs/01-vision-world-and-zones.md` — World bible, biomes, hub upgrades, dungeons, machine bestiary, art direction

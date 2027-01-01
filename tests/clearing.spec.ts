@@ -137,7 +137,8 @@ test('play, sprint, jump, dodge, wake the first relay and release the mouse', as
   expect(errors).toEqual([])
 })
 
-test('quality, audio and camera preferences survive reload and narrow viewports', async ({ page }) => {
+test('quality, audio and camera preferences survive a reload on a laptop', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 })
   const errors = await load(page)
   await page.getByRole('button', { name: 'Mute audio' }).click()
   await settings(page).click()
@@ -154,7 +155,6 @@ test('quality, audio and camera preferences survive reload and narrow viewports'
   await dialog.getByRole('switch', { name: /Invert/ }).click()
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
-  await page.setViewportSize({ width: 360, height: 740 })
   await page.reload()
   await expect(page.getByRole('button', { name: 'Enable audio' })).toBeVisible()
   await settings(page).click()
