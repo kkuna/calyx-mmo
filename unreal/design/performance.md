@@ -45,6 +45,7 @@ The GPU is the limit everywhere. The game thread takes about 1.5 ms and the rend
 - Quality changes only if it is still plain Epic at full resolution, or a fresh install. It becomes High at 67 percent.
 - A frame limit is set only if there is none and VSync is off. It sits three under the refresh rate the desktop is running at, which keeps a FreeSync or G-Sync screen inside its range: 162 on the player's 165 Hz monitor.
 - Resolution, window mode and anything the player picks later are left alone.
+- The player changes the limit under Settings, Display: Off, 30, 60, 120 or Display. The choice is stored as `FrameCap` in the same section (-1 means Display), and Display is worked out again at each start, so it follows a new screen. With VSync on the row is switched off and no limit is added.
 - Raise `TuningVersion` to tune everyone again. Do that only for a change players would thank us for.
 
 ## Measuring

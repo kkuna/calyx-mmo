@@ -32,11 +32,18 @@
 #include "UnrealClient.h"
 #include "Widgets/SWidget.h"
 
+#if WITH_DEV_AUTOMATION_TESTS
+namespace CalyxScreenInternal
+{
+	void SimulateVSyncForTest(bool bOn);
+}
+#endif
+
 namespace CalyxDesktopCheck
 {
 namespace
 {
-	constexpr double GlobalTimeoutSec = 95.0;
+	constexpr double GlobalTimeoutSec = 130.0;
 	constexpr double StageTimeoutSec = 15.0;
 	constexpr double DisplayExpiryStageTimeoutSec = 22.0;
 	constexpr double DisplayExpiryMinElapsedSec = 13.5;
@@ -174,6 +181,7 @@ namespace
 		WaitNewSwapCommitted,
 		WaitGameplayQuietForShot,
 		CaptureGameplayMinimap,
+		FrameLimit,
 		Done,
 	};
 
@@ -204,6 +212,10 @@ namespace
 		int32 PendingDisplayMode = 0;
 		double PendingDisplayStartedAt = 0.0;
 		int32 InactiveProbeCount = 0;
+
+		// The frame limit row, one move at a time.
+		int32 CapStep = 0;
+		int32 ModeBeforeF11 = 0;
 
 		// Screenshot sub-state
 		bool bShotRequested = false;
@@ -428,6 +440,96 @@ namespace
 				return false;
 			}
 			return true;
+		}
+
+		static TSharedPtr<SWidget> FindTagged(const TSharedRef<SWidget>& From, FName Tag)
+		{
+			if (From->GetTag() == Tag) return From;
+			FChildren* Children = From->GetChildren();
+			for (int32 i = 0; Children && i < Children->Num(); ++i)
+			{
+				if (TSharedPtr<SWidget> Found = FindTagged(Children->GetChildAt(i), Tag)) return Found;
+			}
+			return nullptr;
+		}
+
+		// A real left click in the middle of one of the row's choices.
+		bool ClickFrameCap(const ACalyxController& PC, int32 Index)
+		{
+			const UGameViewportClient* Client = PC.GetWorld()->GetGameViewport();
+			const TSharedPtr<SWindow> Window = Client ? Client->GetWindow() : nullptr;
+			const TSharedPtr<SWidget> Button = Window ? FindTagged(Window.ToSharedRef(), FName(TEXT("FrameCap"), Index + 1)) : nullptr;
+			if (!Button) return false;
+			FSlateApplication& App = FSlateApplication::Get();
+			const FGeometry& Where = Button->GetCachedGeometry();
+			const FVector2D At = Where.LocalToAbsolute(Where.GetLocalSize() * 0.5);
+			const FVector2D From = App.GetCursorPos();
+			App.SetCursorPos(At);
+			const TSet<FKey> Held{ EKeys::LeftMouseButton };
+			App.ProcessMouseMoveEvent(FPointerEvent(FSlateApplication::CursorPointerIndex, At, From, TSet<FKey>(), EKeys::Invalid, 0.f, FModifierKeysState()));
+			App.ProcessMouseButtonDownEvent(nullptr, FPointerEvent(FSlateApplication::CursorPointerIndex, At, At, Held, EKeys::LeftMouseButton, 0.f, FModifierKeysState()));
+			App.ProcessMouseButtonUpEvent(FPointerEvent(FSlateApplication::CursorPointerIndex, At, At, TSet<FKey>(), EKeys::LeftMouseButton, 0.f, FModifierKeysState()));
+			return true;
+		}
+
+		// Reach the row by keys, change it by key and by mouse, keep it, and see that F11 and VSync leave it alone.
+		void TickFrameLimit(ACalyxController& PC, double Now)
+		{
+			if (Now - StageEnteredAt < 0.4) return;
+			const auto Next = [this, Now] { ++CapStep; StageEnteredAt = Now; };
+			const auto Tap = [this, &PC, &Next](const FKey& Key) { TapKey(PC, Key); Next(); };
+			const auto Want = [this, &PC, &Next](bool bTrue, const TCHAR* What)
+			{
+				if (!bTrue)
+				{
+					Finish(&PC, false, FString::Printf(TEXT("frame limit: %s (cap=%d mode=%d)"), What, FCalScreen::Current().FrameCap, FCalScreen::Current().Mode));
+					return;
+				}
+				Next();
+			};
+			switch (CapStep)
+			{
+			case 0: Tap(EKeys::Escape); return;
+			case 1: case 2: case 3: Tap(EKeys::Down); return;
+			case 4: Tap(EKeys::Enter); return;              // Display
+			case 5: case 6: case 7: Tap(EKeys::Down); return;
+			case 8: Tap(EKeys::Right); return;              // Off to 30
+			case 9: Tap(EKeys::Right); return;              // 30 to 60
+			case 10: Tap(EKeys::Down); return;
+			case 11: Tap(EKeys::Enter); return;             // Apply
+			case 12: Want(FCalScreen::Current().FrameCap == 60, TEXT("keys did not choose 60")); return;
+			case 13: Tap(EKeys::Enter); return;             // keep
+			case 14: Want(ClickFrameCap(PC, 3), TEXT("no 120 button")); return;
+			case 15: Tap(EKeys::Enter); return;             // Apply, still the focused row
+			case 16: Want(FCalScreen::Current().FrameCap == 120, TEXT("the mouse did not choose 120")); return;
+			case 17: Tap(EKeys::Enter); return;
+			case 18: ModeBeforeF11 = FCalScreen::Current().Mode; Tap(EKeys::F11); return;
+			case 19: Tap(EKeys::Enter); return;
+			case 20: Want(FCalScreen::Current().Mode != ModeBeforeF11 && FCalScreen::Current().FrameCap == 120, TEXT("F11 did not keep the limit")); return;
+			case 21: Tap(EKeys::Up); return;                // back on the row
+			case 22:
+				if (StepCapture(PC, TEXT("04_frame_limit.png"), TEXT("frame_limit_captured"), EStage::FrameLimit, Now)) ++CapStep;
+				return;
+#if WITH_DEV_AUTOMATION_TESTS
+			case 23: CalyxScreenInternal::SimulateVSyncForTest(true); Tap(EKeys::Up); return;
+			case 24: Tap(EKeys::Down); return;              // the row redraws
+			case 25: Tap(EKeys::Right); return;             // must do nothing
+			case 26:
+				if (StepCapture(PC, TEXT("05_frame_limit_vsync.png"), TEXT("frame_limit_vsync_captured"), EStage::FrameLimit, Now)) ++CapStep;
+				return;
+			case 27: Tap(EKeys::Down); return;
+			case 28: Tap(EKeys::Enter); return;             // Apply has nothing to apply
+			case 29: Want(FCalScreen::Current().FrameCap == 120, TEXT("VSync let the row change")); CalyxScreenInternal::SimulateVSyncForTest(false); return;
+#else
+			case 23: case 24: case 25: case 26: case 27: case 28: case 29: Next(); return;
+#endif
+			case 30: Tap(EKeys::Escape); return;
+			default:
+				if (PC.IsDesktopOpen()) return;
+				UE_LOG(LogCalyx, Display, TEXT("DESKTOPCHECK MILESTONE frame_limit_ok"));
+				Finish(&PC, true, FString::Printf(TEXT("testId=%s shots=%d"), *TestId, ShotsCaptured));
+				return;
+			}
 		}
 
 		bool RunPrefsAndSimulatedScreenChecks(ACalyxController& PC, const UWorld* World)
@@ -1414,15 +1516,11 @@ namespace
 				return;
 
 			case EStage::CaptureGameplayMinimap:
-				if (StepCapture(PC, TEXT("03_gameplay_minimap.png"), TEXT("gameplay_minimap_captured"), EStage::Done, Now))
-				{
-					Finish(&PC, true, FString::Printf(
-						TEXT("testId=%s swap=%s weapon=%d shots=%d"),
-						*TestId,
-						*PC.Desktop->Prefs.KeyLabel(ECalBind::Swap),
-						int32(Player->Weapon),
-						ShotsCaptured));
-				}
+				StepCapture(PC, TEXT("03_gameplay_minimap.png"), TEXT("gameplay_minimap_captured"), EStage::FrameLimit, Now);
+				return;
+
+			case EStage::FrameLimit:
+				TickFrameLimit(PC, Now);
 				return;
 
 			case EStage::Done:

@@ -24,6 +24,8 @@ Verifies:
   7. Simulated quality presets (all four: Low/Medium/High/Epic) and Windowed/Borderless/Exclusive
      transitions with rollback under FCalScreen::Simulated() == true
   8. Quiet lit gameplay view with minimap/HUD after resuming and rebinding (03_gameplay_minimap.png)
+  9. The frame limit row, reached by keys and changed by key and mouse; F11 keeps it (04_frame_limit.png)
+     and VSync switches it off (05_frame_limit_vsync.png)
 """
 import argparse
 import hashlib
@@ -51,6 +53,8 @@ EXPECTED_SHOTS = (
     "01_click_to_resume.png",
     "02_escape_menu.png",
     "03_gameplay_minimap.png",
+    "04_frame_limit.png",
+    "05_frame_limit_vsync.png",
 )
 
 REQUIRED_MILESTONES = (
@@ -71,6 +75,7 @@ REQUIRED_MILESTONES = (
     "DESKTOPCHECK MILESTONE old_bind_blocked_ok",
     "DESKTOPCHECK MILESTONE new_bind_active_ok",
     "DESKTOPCHECK MILESTONE gameplay_minimap_captured",
+    "DESKTOPCHECK MILESTONE frame_limit_ok",
     "DESKTOPCHECK PASS ",
 )
 

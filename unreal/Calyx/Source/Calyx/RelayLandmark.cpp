@@ -23,11 +23,8 @@ constexpr float RingCentre = 600.f; // authored; only changes with the exported 
 
 /** On the plinth, At is measured from Site before SiteYaw and moves with the relay. In the meadow, Z settles on the ground. */
 struct FPlace { const TCHAR* Mesh; bool bPlinth; FVector At; float Yaw, Scale; };
-const FPlace Pennants[] = {
-	{ TEXT("PennantA"), false, FVector(1500, -1250, 0), 180.f, 1.5f }, // red, flying towards the relay
-	{ TEXT("PennantC"), false, FVector(1450, 1330, 0), 205.f, 1.5f },  // ivory with a red sign, hung from a bough
-	{ TEXT("PennantB"), true, FVector(215, -355, 18), 0.f, 1.f },
-};
+/** The one pennant, on the plinth. More of them out in the meadow read from Sunreach as stray flags that marked nothing. */
+const FPlace Pennant = { TEXT("PennantB"), true, FVector(215, -355, 18), 0.f, 1.f };
 /** The trail, in the order most people will meet it. Any order works. */
 const FPlace Beacons[] = {
 	{ TEXT("BeaconA"), false, FVector(1790, -1050, 0), 157.f, 1.25f }, // past the low wall, on the way to the creek
@@ -38,6 +35,8 @@ const TCHAR* const BeaconNames[] = { TEXT("Meadow"), TEXT("Creek bend"), TEXT("H
 
 /** Resting brightness of every inlay, seed and shaft. The trail multiplies it. */
 constexpr float Glow = 3.5f;
+/** A beacon's shaft is drawn only this near its stone. From further off, the town included, the shafts read as loose columns of light. */
+constexpr float ShaftSeen = 1500.f;
 
 FTransform Stand(const UWorld* World, const FPlace& P)
 {
@@ -102,7 +101,7 @@ void BuildRelayLandmark(AActor* Owner)
 		URelayTrailComponent::AddMesh(Owner, Load(TEXT("Vines")), Relay, false, false);
 		// The slender inner armature still turns. It casts no shadow, so the ring's shadow maps stay cached.
 		Trail->Take(ERelayPiece::Armature, 0, URelayTrailComponent::AddMesh(Owner, Load(TEXT("Armature")), FTransform(FVector(0, 0, RingCentre)) * Relay, false, true));
-		for (const FPlace& P : Pennants) URelayTrailComponent::AddMesh(Owner, Load(P.Mesh), Stand(World, P), true, false);
+		URelayTrailComponent::AddMesh(Owner, Load(Pennant.Mesh), Stand(World, Pennant), true, false);
 
 		UStaticMesh* Beam = Load(TEXT("Beam"));
 		for (int32 I = 0; I < UE_ARRAY_COUNT(Beacons); ++I)
@@ -111,7 +110,9 @@ void BuildRelayLandmark(AActor* Owner)
 			UStaticMesh* Mesh = Load(Beacons[I].Mesh);
 			Trail->Take(ERelayPiece::Beacon, I, URelayTrailComponent::AddMesh(Owner, Mesh, Where, true, false));
 			Trail->Take(ERelayPiece::Amber, I, URelayTrailComponent::AddMesh(Owner, Mesh, Where, true, false, true));
-			Trail->Take(ERelayPiece::Shaft, I, URelayTrailComponent::AddMesh(Owner, Beam, Where, false, false));
+			UStaticMeshComponent* Shaft = URelayTrailComponent::AddMesh(Owner, Beam, Where, false, false);
+			if (Shaft) Shaft->SetCullDistance(ShaftSeen);
+			Trail->Take(ERelayPiece::Shaft, I, Shaft);
 		}
 	}
 	Trail->RegisterComponent();

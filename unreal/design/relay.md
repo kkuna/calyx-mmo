@@ -12,7 +12,7 @@ The Part 1 trail from the browser game: three guide beacons, woken by walking up
 
 | Beacon | Name | Foot | Where |
 | --- | --- | --- | --- |
-| A | Meadow | 1790, -1050 | Past the low wall, beside the red pennant |
+| A | Meadow | 1790, -1050 | Past the low wall, on the way to the creek |
 | B | Creek bend | 2700, -190 | Near bank, in front of the ring's left foot |
 | C | High terrace | 3603, 186, 138 | Front edge of the plinth, 1.4 m to the left of the way up |
 
@@ -22,7 +22,7 @@ A and B settle on the ground's collision when the relay is built.
 
 | Moment | Response |
 | --- | --- |
-| Asleep | Turquoise beacon with a soft shaft over it. The ring's inlay is lit at its resting brightness |
+| Asleep | Turquoise beacon with a soft shaft over it, drawn within 15 m of the stone. The ring's inlay is lit at its resting brightness |
 | A beacon wakes | It flashes and turns amber, its shaft swells once and thins away, a ripple crosses the grass and a few sparks lift off. The ring brightens in answer |
 | First | The plinth's circuit brightens |
 | Second | The inner armature brightens. It turns faster with every beacon |

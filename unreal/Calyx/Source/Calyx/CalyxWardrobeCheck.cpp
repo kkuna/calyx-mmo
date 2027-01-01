@@ -17,6 +17,9 @@
 #include "CalyxGear.h"
 #include "CalyxCombatComponent.h"
 #include "CalyxSupportComponent.h"
+#include "HuntPlayerComponent.h"
+#include "Misc/FileHelper.h"
+#include "Widgets/Text/STextBlock.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/SpotLightComponent.h"
@@ -215,7 +218,7 @@ namespace
 		WaitGameplayQuiet,
 		CapturePlayView,
 		KitTravel, KitOpen, KitTab, KitSlot, KitSelect, KitPreview, KitRevert, KitCommit, KitSaved,
-		KitExit, KitCarry, KitSwap, KitCast, KitAction, KitEffect, Road, Complete,
+		KitExit, KitCarry, KitSwap, KitCast, KitAction, KitEffect, Road, GearRun, Complete,
 		Done,
 	};
 
@@ -246,6 +249,14 @@ namespace
 		bool bShotRequested = false;
 		FString ActiveShotPath;
 		int32 ShotsCaptured = 0;
+
+		// -CalyxGearRun: wear, take off, temper and retune through the real sheet, all saved. -CalyxGearReload: a second
+		// launch reads that save back. GearActs holds the script.
+		bool bGearRun = false, bGearReload = false, bActed = false, bChecked = false;
+		int32 GearAt = 0;
+		double ActedAt = 0.0;
+		FCalProgress Before;
+		FGuid Crown, Guards, Spear, Tempered, Retuned;
 
 		// The gear page with rolled finds. Only with CALYX_WARDROBE_GEAR=1 in the environment.
 		int32 GearStep = 0;
@@ -286,6 +297,330 @@ namespace
 			HoldElapsed = 0.0f;
 			bShotRequested = false;
 			ActiveShotPath.Reset();
+		}
+
+		// The sheet's tiles: seven worn places in this order, then the pack in the order things are held.
+		static int32 TileOf(const FCalProgress& Saved, const FGuid& Id)
+		{
+			static constexpr ECalSlot Order[] = { ECalSlot::Primary, ECalSlot::Secondary, ECalSlot::Head, ECalSlot::Chest, ECalSlot::Gloves, ECalSlot::Legs, ECalSlot::Back };
+			int32 Cell = UE_ARRAY_COUNT(Order);
+			for (const FCalItemRow& Row : Saved.Items)
+			{
+				if (Row.Equipped != ECalSlot::None)
+				{
+					for (int32 I = 0; Row.Id == Id && I < UE_ARRAY_COUNT(Order); ++I) if (Order[I] == Row.Equipped) return I;
+				}
+				else if (Row.Kind != ECalItem::None)
+				{
+					if (Row.Id == Id) return Cell;
+					++Cell;
+				}
+			}
+			return INDEX_NONE;
+		}
+
+		static bool IsWorn(const FCalProgress& Saved, const FGuid& Id)
+		{
+			const FCalItemRow* Row = CalyxGear::Find(Saved, Id);
+			return Row && Row->Equipped != ECalSlot::None;
+		}
+
+		// Only what is really on screen counts: a hidden page keeps its widgets.
+		static bool OnScreen(const TSharedRef<SWidget>& From, TFunctionRef<bool(const TSharedRef<SWidget>&)> Is)
+		{
+			if (!From->GetVisibility().IsVisible()) return false;
+			if (Is(From)) return true;
+			FChildren* Children = From->GetChildren();
+			for (int32 I = 0; Children && I < Children->Num(); ++I)
+			{
+				if (OnScreen(Children->GetChildAt(I), Is)) return true;
+			}
+			return false;
+		}
+
+		static bool SheetSays(const ACalyxController& PC, const TCHAR* Words)
+		{
+			const UGameViewportClient* Client = PC.GetWorld()->GetGameViewport();
+			const TSharedPtr<SWindow> Window = Client ? Client->GetWindow() : nullptr;
+			return Window && OnScreen(Window.ToSharedRef(), [Words](const TSharedRef<SWidget>& Widget)
+			{
+				return Widget->GetType() == FName(TEXT("STextBlock")) && StaticCastSharedRef<STextBlock>(Widget)->GetText().ToString().Contains(Words);
+			});
+		}
+
+		static bool TileShows(const ACalyxController& PC, int32 Index)
+		{
+			const UGameViewportClient* Client = PC.GetWorld()->GetGameViewport();
+			const TSharedPtr<SWindow> Window = Client ? Client->GetWindow() : nullptr;
+			return Window && OnScreen(Window.ToSharedRef(), [Index](const TSharedRef<SWidget>& Widget) { return Widget->GetTag() == FName(TEXT("SheetTile"), Index + 1); });
+		}
+
+		// As Windows sends it: press, release, the double click, release.
+		bool DoubleClickTile(const ACalyxController& PC, int32 Index)
+		{
+			if (!PointAtTile(PC, Index, EKeys::LeftMouseButton)) return false;
+			FSlateApplication& App = FSlateApplication::Get();
+			const FVector2D At(App.GetCursorPos());
+			const TSet<FKey> Held{ EKeys::LeftMouseButton };
+			App.ProcessMouseButtonDoubleClickEvent(nullptr, FPointerEvent(FSlateApplication::CursorPointerIndex, At, At, Held, EKeys::LeftMouseButton, 0.f, FModifierKeysState()));
+			App.ProcessMouseButtonUpEvent(FPointerEvent(FSlateApplication::CursorPointerIndex, At, At, TSet<FKey>(), EKeys::LeftMouseButton, 0.f, FModifierKeysState()));
+			return true;
+		}
+
+		// Everything a temper, a retune or a change of clothes may touch, as text to compare across a restart.
+		static FString Kept(const FCalProgress& Saved)
+		{
+			TArray<FString> Lines;
+			for (const FCalItemRow& Row : Saved.Items)
+			{
+				FString Line = FString::Printf(TEXT("%s kind=%d level=%d quality=%d worn=%d count=%d"), *Row.Id.ToString(), int32(Row.Kind), int32(Row.ItemLevel), int32(Row.Quality), int32(Row.Equipped), Row.Quantity);
+				for (const FCalAffix& Bonus : Row.Affixes) Line += FString::Printf(TEXT(" %d+%d"), int32(Bonus.Stat), int32(Bonus.Value));
+				for (const ECalItem Coil : Row.Coils) Line += FString::Printf(TEXT(" coil%d"), int32(Coil));
+				Lines.Add(MoveTemp(Line));
+			}
+			Lines.Sort();
+			return FString::Printf(TEXT("shards=%d salvage=%d\n"), Saved.Shards, Saved.Salvage) + FString::Join(Lines, TEXT("\n"));
+		}
+
+		struct FGearAct
+		{
+			const TCHAR* Name;
+			TFunction<bool()> Do;
+			TFunction<FString()> Check; // empty when all is as it should be
+			const TCHAR* Shot = nullptr;
+		};
+
+		TArray<FGearAct> GearActs(ACalyxController& PC, ACalyxCharacter& Player, UCalyxProfileComponent& Profile)
+		{
+			using FWhy = FString;
+			const auto Saved = [&Profile]() -> const FCalProgress& { return Profile.Progress(); };
+			const auto Hit = [&Player](bool bNow) { Player.Hunt->LastHitTime = bNow ? Player.GetWorld()->GetTimeSeconds() : -100.f; };
+			const auto Tile = [this, Saved](const FGuid& Id) { return TileOf(Saved(), Id); };
+			const auto Right = [this, &PC, Tile](const FGuid& Id) { return PointAtTile(PC, Tile(Id), EKeys::RightMouseButton); };
+			const auto Left = [this, &PC, Tile](const FGuid& Id) { return PointAtTile(PC, Tile(Id), EKeys::LeftMouseButton); };
+			const auto Twice = [this, &PC, Tile](const FGuid& Id) { return DoubleClickTile(PC, Tile(Id)); };
+			// Every act remembers what was saved before it.
+			const auto With = [this, Saved](TFunction<bool()> Do) { return [this, Saved, Do = MoveTemp(Do)]() { Before = Saved(); return Do(); }; };
+			const auto Worn = [this, Saved](const FGuid& Id, bool bWant) -> FWhy
+			{
+				if (Saved().Revision <= Before.Revision) return TEXT("nothing was saved");
+				return IsWorn(Saved(), Id) == bWant ? FWhy() : FWhy(bWant ? TEXT("the piece is not worn") : TEXT("the piece is still worn"));
+			};
+			const auto Unchanged = [this, Saved]() -> FWhy
+			{
+				return Saved().Revision == Before.Revision && Kept(Saved()) == Kept(Before) ? FWhy() : FWhy(TEXT("the save changed when it must not"));
+			};
+			const auto Refused = [&PC, Unchanged](const TCHAR* Words) -> FWhy
+			{
+				const FWhy Why = Unchanged();
+				if (!Why.IsEmpty()) return Why;
+				return SheetSays(PC, Words) ? FWhy() : FString::Printf(TEXT("the sheet does not say \"%s\""), Words);
+			};
+
+			TArray<FGearAct> Acts;
+			if (bGearReload)
+			{
+				Acts.Add({ TEXT("open the sheet"), [this, &PC] { TapKey(PC, EKeys::I); return true; }, [&PC]() -> FWhy { return PC.IsProfileOpen() ? FWhy() : FWhy(TEXT("the sheet did not open")); } });
+				Acts.Add({ TEXT("read the save back"), [] { return true; }, [this, Saved]() -> FWhy
+				{
+					FString Wanted;
+					if (!FFileHelper::LoadFileToString(Wanted, *(ShotsDir / TEXT("gear_saved.txt")))) return TEXT("no record from the first launch");
+					Wanted.ReplaceInline(TEXT("\r"), TEXT(""));
+					if (Wanted != Kept(Saved())) return FString::Printf(TEXT("the save differs after the restart:\n%s"), *Kept(Saved()));
+					return FWhy();
+				}, TEXT("gear_reloaded.png") });
+				return Acts;
+			}
+
+			// Three Bull claims give shards, salvage and rolled finds the honest way, through the same award a fight pays.
+			for (const TCHAR* const Claim : { TEXT("wardrobecheck:bull:1"), TEXT("wardrobecheck:bull:2"), TEXT("wardrobecheck:bull:3") })
+			{
+				Acts.Add({ TEXT("claim a Bull reward"), With([&Profile, Claim] { return Profile.ServerAward(Claim, TEXT("bellow_bull"), 3, [](bool) {}); }),
+					[this, Saved]() -> FWhy { return Saved().Revision > Before.Revision && Saved().Shards > Before.Shards ? FWhy() : FWhy(TEXT("the reward was not saved")); } });
+			}
+			Acts.Add({ TEXT("open the sheet"), With([this, &PC, Saved]
+			{
+				for (const FCalItemRow& Row : Saved().Items)
+				{
+					if (Row.Kind == ECalItem::ReedCrown && Row.ItemLevel == 0) Crown = Row.Id;
+					if (Row.Kind == ECalItem::CopperGuards && Row.ItemLevel == 0) Guards = Row.Id;
+					if (Row.Kind == ECalItem::ArcSpear && Row.Equipped != ECalSlot::None) Spear = Row.Id;
+				}
+				TapKey(PC, EKeys::I);
+				return Crown.IsValid() && Guards.IsValid() && Spear.IsValid();
+			}), [&PC]() -> FWhy { return PC.IsProfileOpen() ? FWhy() : FWhy(TEXT("the sheet did not open")); } });
+
+			// ---- wearing and taking off
+			Acts.Add({ TEXT("one click only tries a piece on"), With([this, Left] { return Left(Crown); }), Unchanged });
+			Acts.Add({ TEXT("right-click wears"), With([this, Right] { return Right(Crown); }), [this, Worn] { return Worn(Crown, true); } });
+			Acts.Add({ TEXT("right-click takes off"), With([this, Right] { return Right(Crown); }), [this, Worn] { return Worn(Crown, false); } });
+			Acts.Add({ TEXT("double-click wears"), With([this, Twice] { return Twice(Crown); }), [this, Worn] { return Worn(Crown, true); } });
+			Acts.Add({ TEXT("double-click takes off"), With([this, Twice] { return Twice(Crown); }), [this, Worn] { return Worn(Crown, false); } });
+			Acts.Add({ TEXT("double-click wears gloves"), With([this, Twice] { return Twice(Guards); }), [this, Worn] { return Worn(Guards, true); } });
+			// A weapon never comes off. Its tile leads to the armory instead.
+			Acts.Add({ TEXT("a worn weapon stays"), With([this, Twice] { return Twice(Spear); }), [this, &PC, Unchanged]() -> FWhy
+			{
+				const FWhy Why = Unchanged();
+				return !Why.IsEmpty() ? Why : TileShows(PC, 0) ? FWhy(TEXT("the armory did not open")) : FWhy();
+			}, TEXT("gear_weapon_armory.png") });
+			Acts.Add({ TEXT("back to the gear page"), With([this, &PC] { TapKey(PC, EKeys::I); return true; }), [&PC]() -> FWhy { return TileShows(PC, 0) ? FWhy() : FWhy(TEXT("the gear page did not return")); } });
+
+			// ---- refusals. A hit a moment ago counts as a fight
+			Acts.Add({ TEXT("no dressing in a fight, right-click"), With([this, Right, Hit] { Hit(true); return Right(Crown); }), [Refused] { return Refused(TEXT("during combat")); }, TEXT("gear_refused_combat.png") });
+			Acts.Add({ TEXT("no dressing in a fight, double-click"), With([this, Twice, Hit] { Hit(true); return Twice(Crown); }), [Refused] { return Refused(TEXT("during combat")); } });
+			Acts.Add({ TEXT("no undressing in a fight"), With([this, Twice, Hit] { Hit(true); return Twice(Guards); }), [Refused] { return Refused(TEXT("during combat")); } });
+			// A newer answer must not hide behind the older one.
+			Acts.Add({ TEXT("the next refusal replaces the last"), With([this, &PC, Left, Hit] { Hit(false); if (!Left(Guards)) return false; TapKey(PC, EKeys::U); return true; }),
+				[Refused] { return Refused(TEXT("No socketed coils")); } });
+			Acts.Add({ TEXT("out of the fight she dresses"), With([this, Right] { return Right(Crown); }), [this, &PC, Worn]() -> FWhy
+			{
+				const FWhy Why = Worn(Crown, true);
+				return !Why.IsEmpty() ? Why : SheetSays(PC, TEXT("during combat")) ? FWhy(TEXT("the old refusal is still shown")) : FWhy();
+			} });
+			// A level the Seeker lacks and a full pack are both turned down before anything is sent. Shown, never saved.
+			Acts.Add({ TEXT("show a piece of level 14"), With([this, &Profile]
+			{
+				FCalItemRow Row;
+				Row.Id = FGuid(0xCA1, 0, 1, 1);
+				Row.Kind = ECalItem::HoundMantle;
+				Row.ItemLevel = 14;
+				Row.Quality = ECalRarity::Epic;
+				FCalProgress& Shown = ShownProgress(Profile);
+				Shown.Items.Add(Row);
+				++Shown.Revision;
+				return true;
+			}), [] { return FWhy(); } });
+			Acts.Add({ TEXT("too young for it"), [this, &PC, Tile, Saved] { const FGuid Id(0xCA1, 0, 1, 1); return PointAtTile(PC, Tile(Id), EKeys::RightMouseButton); }, [this, &PC, Saved]() -> FWhy
+			{
+				if (IsWorn(Saved(), FGuid(0xCA1, 0, 1, 1))) return TEXT("a piece of too high a level was worn");
+				return SheetSays(PC, TEXT("requires level")) ? FWhy() : FWhy(TEXT("the sheet does not say which level it takes"));
+			}, TEXT("gear_refused_level.png") });
+			Acts.Add({ TEXT("fill the pack"), [this, &Profile]
+			{
+				FCalProgress& Shown = ShownProgress(Profile);
+				Shown = Before;
+				for (int32 I = 0; CalyxGear::BagCount(Shown) < CalyxGear::BagSize; ++I)
+				{
+					FCalItemRow Row;
+					Row.Id = FGuid(0xCA1, 0, 2, I);
+					Row.Kind = ECalItem::ReedCharm;
+					Shown.Items.Add(Row);
+				}
+				Shown.Revision += 2;
+				return true;
+			}, [] { return FWhy(); } });
+			const auto Full = [this, &PC, Saved]() -> FWhy
+			{
+				if (!IsWorn(Saved(), Guards)) return TEXT("the piece came off into a full pack");
+				return SheetSays(PC, TEXT("Inventory is full")) ? FWhy() : FWhy(TEXT("the sheet does not say the pack is full"));
+			};
+			Acts.Add({ TEXT("full pack, right-click"), [this, Right] { return Right(Guards); }, Full, TEXT("gear_refused_full.png") });
+			Acts.Add({ TEXT("full pack, double-click"), [this, Twice] { return Twice(Guards); }, Full });
+			Acts.Add({ TEXT("the real pack again"), [this, &Profile] { FCalProgress& Shown = ShownProgress(Profile); Shown = Before; return true; }, [] { return FWhy(); } });
+
+			// ---- the forge
+			Acts.Add({ TEXT("walk to the forge"), [this, &PC] { TapKey(PC, EKeys::Escape); return true; }, [this, &PC, &Player, &Profile]() -> FWhy
+			{
+				if (PC.IsProfileOpen()) return TEXT("the sheet did not close");
+				const double Half = Player.GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+				for (const FVector& Aside : { FVector::ZeroVector, FVector(150, 0, 0), FVector(-150, 0, 0), FVector(0, 150, 0), FVector(0, -150, 0) })
+				{
+					if (Player.TeleportTo(SunreachForgePosition() + Aside + FVector(0, 0, Half + 4.), Player.GetActorRotation(), false, false) && Profile.AtForge()) return FWhy();
+				}
+				return TEXT("no room to stand at the forge");
+			} });
+			Acts.Add({ TEXT("open the sheet at the forge"), [this, &PC, Saved]
+			{
+				Tempered = Crown;
+				for (const FCalItemRow& Row : Saved().Items)
+				{
+					// A rolled find, so that there are bonus stats to replace.
+					if (Row.Affixes.Num() > 0 && Row.Id != Tempered) { Retuned = Row.Id; break; }
+				}
+				TapKey(PC, EKeys::I);
+				return Retuned.IsValid();
+			}, [&PC]() -> FWhy { return PC.IsProfileOpen() ? FWhy() : FWhy(TEXT("the sheet did not open")); } });
+			Acts.Add({ TEXT("temper"), With([this, &PC, Left] { if (!Left(Tempered)) return false; TapKey(PC, EKeys::T); return true; }), [this, Saved]() -> FWhy
+			{
+				const FCalItemRow* Was = CalyxGear::Find(Before, Tempered);
+				const FCalItemRow* Is = CalyxGear::Find(Saved(), Tempered);
+				if (!Was || !Is || Saved().Revision <= Before.Revision) return TEXT("the temper was not saved");
+				const CalyxGear::FPrice Price = CalyxGear::TemperPrice(*Was);
+				if (CalyxGear::ItemLevel(*Is) != CalyxGear::TemperStep(*Was).Level) return TEXT("the item level is not the one shown before paying");
+				if (CalyxGear::Armor(*Is) + CalyxGear::Power(*Is) <= CalyxGear::Armor(*Was) + CalyxGear::Power(*Was)) return TEXT("the temper improved nothing");
+				if (Saved().Shards != Before.Shards - Price.Shards || Saved().Salvage != Before.Salvage - Price.Salvage) return TEXT("the price paid differs from the price shown");
+				UE_LOG(LogCalyx, Display, TEXT("WARDROBECHECK MILESTONE gear_tempered level=%d->%d shards=%d salvage=%d"), CalyxGear::ItemLevel(*Was), CalyxGear::ItemLevel(*Is), Price.Shards, Price.Salvage);
+				return FWhy();
+			}, TEXT("gear_tempered.png") });
+			Acts.Add({ TEXT("ask to retune"), With([this, &PC, Left] { if (!Left(Retuned)) return false; TapKey(PC, EKeys::G); return true; }), [&PC, Refused] { return Refused(TEXT("Retune it")); }, TEXT("gear_retune_ask.png") });
+			Acts.Add({ TEXT("retune"), With([this, &PC] { TapKey(PC, EKeys::Enter); return true; }), [this, Saved]() -> FWhy
+			{
+				const FCalItemRow* Was = CalyxGear::Find(Before, Retuned);
+				const FCalItemRow* Is = CalyxGear::Find(Saved(), Retuned);
+				if (!Was || !Is || Saved().Revision <= Before.Revision) return TEXT("the retune was not saved");
+				const CalyxGear::FPrice Price = CalyxGear::RetunePrice(*Was);
+				if (Saved().Shards != Before.Shards - Price.Shards || Saved().Salvage != Before.Salvage - Price.Salvage) return TEXT("the price paid differs from the price shown");
+				if (Is->Affixes.Num() != Was->Affixes.Num() || Is->ItemLevel != Was->ItemLevel || Is->Quality != Was->Quality) return TEXT("the retune changed more than the bonus stats");
+				if (!FFileHelper::SaveStringToFile(Kept(Saved()), *(ShotsDir / TEXT("gear_saved.txt")))) return TEXT("could not write the record");
+				UE_LOG(LogCalyx, Display, TEXT("WARDROBECHECK MILESTONE gear_retuned shards=%d salvage=%d changed=%d"), Price.Shards, Price.Salvage, Kept(Saved()) != Kept(Before) ? 1 : 0);
+				return FWhy();
+			}, TEXT("gear_retuned.png") });
+			return Acts;
+		}
+
+		// One act, half a second to settle, its check, and a picture where one helps.
+		void TickGearRun(ACalyxController& PC, ACalyxCharacter& Player, UCalyxProfileComponent& Profile, double Now)
+		{
+			if (GearAt == 0 && !bActed)
+			{
+				// A saved Seeker waits on the "Ready to set out" screen.
+				if (Profile.Step() == ECalProfileStep::Ready && !Profile.Busy() && Now - ActedAt > 2.0)
+				{
+					TapKey(PC, EKeys::Enter);
+					ActedAt = Now;
+				}
+				if (Profile.Step() != ECalProfileStep::Playing || Profile.Busy() || PC.IsProfileOpen())
+				{
+					if (Now - StageEnteredAt > 12.0)
+					{
+						Finish(&PC, false, FString::Printf(TEXT("the saved Seeker did not return: step=%d busy=%d sheet=%d notice='%s'"),
+							int32(Profile.Step()), Profile.Busy() ? 1 : 0, PC.IsProfileOpen() ? 1 : 0, *Profile.Notice()));
+					}
+					return;
+				}
+				if (Now - StageEnteredAt < 1.5) return; // the world settles round a returning Seeker
+			}
+			const TArray<FGearAct> Acts = GearActs(PC, Player, Profile);
+			const FGearAct& Step = Acts[GearAt];
+			if (!bActed)
+			{
+				if (!Step.Do())
+				{
+					Finish(&PC, false, FString::Printf(TEXT("could not %s"), Step.Name));
+					return;
+				}
+				bActed = true;
+				ActedAt = StageEnteredAt = Now;
+				return;
+			}
+			if (Profile.Busy() || Now - ActedAt < 0.6) return;
+			if (!bChecked)
+			{
+				const FString Why = Step.Check();
+				if (!Why.IsEmpty())
+				{
+					Finish(&PC, false, FString::Printf(TEXT("%s: %s"), Step.Name, *Why));
+					return;
+				}
+				UE_LOG(LogCalyx, Display, TEXT("WARDROBECHECK gear ok: %s"), Step.Name);
+				bChecked = true;
+			}
+			if (Step.Shot && !StepCapture(PC, Step.Shot, Step.Shot, EStage::GearRun, Now)) return;
+			bActed = bChecked = false;
+			EnterStage(EStage::GearRun, Now);
+			if (++GearAt < Acts.Num()) return;
+			UE_LOG(LogCalyx, Display, TEXT("WARDROBECHECK MILESTONE %s"), bGearReload ? TEXT("gear_reload_complete") : TEXT("gear_run_complete"));
+			EnterStage(EStage::Complete, Now);
 		}
 
 		void InjectKey(ACalyxController& PC, const FKey& Key, bool bDown)
@@ -660,6 +995,8 @@ namespace
 					return;
 				}
 				bInitialized = true;
+				bGearRun = FParse::Param(FCommandLine::Get(), TEXT("CalyxGearRun"));
+				bGearReload = FParse::Param(FCommandLine::Get(), TEXT("CalyxGearReload"));
 				RunStartedAt = Now;
 				StageEnteredAt = Now;
 				UE_LOG(LogCalyx, Display, TEXT("WARDROBECHECK START testId=%s shots=%s"), *TestId, *ShotsDir);
@@ -672,7 +1009,7 @@ namespace
 				return;
 			}
 
-			if (Now - RunStartedAt > GlobalTimeoutSec)
+			if (Now - RunStartedAt > GlobalTimeoutSec * (bGearRun ? 2.0 : 1.0))
 			{
 				Finish(&PC, false, FString::Printf(TEXT("global timeout (%.1fs) at stage=%d"), GlobalTimeoutSec, static_cast<int32>(Stage)));
 				return;
@@ -740,7 +1077,11 @@ namespace
 
 			case EStage::ChooseOpenSlot2:
 				TapKey(PC, EKeys::Enter);
-				EnterStage(EStage::WaitCreateFocused, Now);
+				EnterStage(bGearReload ? EStage::GearRun : EStage::WaitCreateFocused, Now);
+				return;
+
+			case EStage::GearRun:
+				TickGearRun(PC, *Player, *Profile, Now);
 				return;
 
 			case EStage::WaitCreateFocused:
@@ -956,7 +1297,7 @@ namespace
 				BasePower = BaseStats.Power;
 				UE_LOG(LogCalyx, Display, TEXT("WARDROBECHECK MILESTONE playing_verified name='%s' slot=%d rev=%d armor=%d power=%d bag=%d"),
 					*Prog.Name, Profile->LocalSlot(), BaseRev, BaseArmor, BasePower, CalyxGear::BagCount(Prog));
-				EnterStage(FParse::Param(FCommandLine::Get(), TEXT("CalyxRoadJobs")) ? EStage::Road : EStage::SheetOpenWithC, Now);
+				EnterStage(bGearRun ? EStage::GearRun : FParse::Param(FCommandLine::Get(), TEXT("CalyxRoadJobs")) ? EStage::Road : EStage::SheetOpenWithC, Now);
 				return;
 			}
 

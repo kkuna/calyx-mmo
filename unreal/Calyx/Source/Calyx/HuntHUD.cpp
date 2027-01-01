@@ -29,6 +29,7 @@
 #include "ScrapHound.h"
 #include "SunreachCamp.h"
 #include "SunreachGather.h"
+#include "SunreachTown.h"
 #include "WeaverWorkshop.h"
 #include "WestReach.h"
 #include "CanvasItem.h"

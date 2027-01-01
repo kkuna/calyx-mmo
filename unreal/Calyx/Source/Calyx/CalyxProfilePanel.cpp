@@ -3502,19 +3502,18 @@ private:
 		};
 		FCalProgress Test = Saved;
 		FString Error;
-		const int32 Level = CalyxGear::ItemLevel(Item);
+		const CalyxGear::FTemperStep Step = CalyxGear::TemperStep(Item);
 		bool bWorks = CalyxGear::Temper(Test, Item.Id, Error);
-		Work(TemperBtn, TemperText, TemperPrice, TEXT("Tempering"), CalyxGear::TemperPrice(Item), bWorks, Error);
-		TemperText->SetText(FText::FromString(Level < CalyxGear::MaxItemLevel ? FString::Printf(TEXT("Temper to %d"), Level + 1) : FString(TEXT("Temper"))));
+		Work(TemperBtn, TemperText, TemperPrice, TEXT("Tempering"), Step.Price, bWorks, Error);
+		TemperText->SetText(FText::FromString(Step.Grows() ? FString::Printf(TEXT("Temper to %d"), Step.Level) : FString(TEXT("Temper"))));
 		Test = Saved;
 		Error.Reset();
 		bWorks = CalyxGear::Retune(Test, Item.Id, 1, Error);
 		Work(RetuneBtn, RetuneText, RetunePrice, TEXT("Retuning"), CalyxGear::RetunePrice(Item), bWorks, Error);
 		RetuneText->SetText(FText::FromString(TEXT("Retune")));
 		// What a temper gives comes first, whether or not it can be paid for. It is bought with one press.
-		const CalyxGear::FTemperStep Step = CalyxGear::TemperStep(Item);
-		const FString Gain = Step.Level > 0 ? FString::Printf(TEXT("Tempering: %s."), *CalyxGear::TemperText(Step)) : FString();
-		if (Reasons.IsEmpty()) Say(ForgeNoteText, Gain + TEXT("  Retuning rolls new bonus stats."), Step.Grows() ? P.IvorySoft : P.Gold);
+		const FString Gain = Step.Grows() ? FString::Printf(TEXT("Tempering to item level %d: %s."), Step.Level, *CalyxGear::TemperText(Step)) : FString();
+		if (Reasons.IsEmpty()) Say(ForgeNoteText, Gain + TEXT("  Retuning rolls new bonus stats."), P.IvorySoft);
 		else Say(ForgeNoteText, Gain + TEXT("  ") + FString::Join(Reasons, TEXT("  ")), P.Ember);
 	}
 

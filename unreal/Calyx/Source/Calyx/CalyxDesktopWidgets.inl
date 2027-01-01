@@ -704,7 +704,7 @@ namespace CalyxDesktopUI
 	constexpr int32 TabCount = 5;
 	constexpr int32 GameRowCount = 7;
 	constexpr int32 GameplayRowCount = 8;
-	constexpr int32 DisplayRowCount = 5;
+	constexpr int32 DisplayRowCount = 6;
 	constexpr int32 AudioRowCount = 3;
 	constexpr int32 KeybindActionCount = int32(ECalBind::Count);
 	constexpr int32 KeybindsRowCount = KeybindActionCount + 1; // every bind + the Reset Keybinds row
@@ -741,7 +741,8 @@ namespace CalyxDesktopUI
 	{
 		return A.Mode == B.Mode
 			&& A.Quality == B.Quality
-			&& A.Resolution == B.Resolution;
+			&& A.Resolution == B.Resolution
+			&& A.FrameCap == B.FrameCap;
 	}
 
 	inline const TCHAR* TabName(EDesktopTab Tab)
@@ -794,13 +795,22 @@ namespace CalyxDesktopUI
 		return FString::Printf(TEXT("%d \u00D7 %d"), FMath::Max(1, Res.X), FMath::Max(1, Res.Y));
 	}
 
+	// The frame limit row's choices, in the order shown.
+	inline constexpr int32 FrameCaps[] = { 0, 30, 60, 120, FCalScreen::FollowDisplay };
+
 	inline FString FormatScreenSummary(const FCalScreen& Screen)
 	{
-		return FString::Printf(
+		FString Summary = FString::Printf(
 			TEXT("%s  \u00B7  %s  \u00B7  %s"),
 			ScreenModeShort(Screen.Mode),
 			*FormatResolution(Screen.Resolution),
 			QualityName(Screen.Quality));
+		if (!FCalScreen::VSync())
+		{
+			const int32 Frames = Screen.FrameCap == FCalScreen::FollowDisplay ? FCalScreen::DisplayCap() : Screen.FrameCap;
+			Summary += Frames > 0 ? FString::Printf(TEXT("  \u00B7  %d fps"), Frames) : FString(TEXT("  \u00B7  no frame limit"));
+		}
+		return Summary;
 	}
 
 	inline FString FormatPercent(float Value, bool bShowMutedAtZero = false)
@@ -898,6 +908,7 @@ namespace CalyxDesktopUI
 		int32 PendingMode = 0;
 		int32 PendingQuality = 2;
 		FIntPoint PendingRes = FIntPoint(1280, 720);
+		int32 CurCap = 0, DraftCap = 0, PendingCap = 0;
 		int32 ResolutionIndex = 0;
 		int32 ResolutionCount = 0;
 		int32 DisplayConfirmWholeSeconds = 0;
@@ -941,6 +952,7 @@ namespace CalyxDesktopUI
 				|| PendingMode != Other.PendingMode
 				|| PendingQuality != Other.PendingQuality
 				|| PendingRes != Other.PendingRes
+				|| CurCap != Other.CurCap || DraftCap != Other.DraftCap || PendingCap != Other.PendingCap
 				|| ResolutionIndex != Other.ResolutionIndex
 				|| ResolutionCount != Other.ResolutionCount
 				|| DisplayConfirmWholeSeconds != Other.DisplayConfirmWholeSeconds

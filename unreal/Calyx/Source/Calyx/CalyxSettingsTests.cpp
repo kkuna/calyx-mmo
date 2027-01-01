@@ -2,6 +2,8 @@
 #include "CalyxScreen.h"
 
 #include "CoreGlobals.h"
+#include "GameFramework/GameUserSettings.h"
+#include "Misc/ConfigCacheIni.h"
 #include "GenericPlatform/GenericWindow.h"
 #include "HAL/FileManager.h"
 #include "Misc/AutomationTest.h"
@@ -45,6 +47,9 @@ namespace CalyxScreenInternal
 	int32 WindowModeToModeForTest(EWindowMode::Type WindowMode);
 	void TuneForTest(Scalability::FQualityLevels& Levels, float& FrameLimit, bool bVSync, float DisplayRate);
 	void SetPresetForTest(Scalability::FQualityLevels& Levels, int32 Quality);
+	int32 FrameChoiceForTest(const FString& Ini, float SavedLimit, float DisplayRate);
+	void StoreFrameChoiceForTest(const FString& Ini, int32 Choice);
+	void SetFrameLimitForTest(UGameUserSettings& Settings, int32 Choice, int32 Before, float DisplayRate);
 }
 
 namespace
@@ -638,6 +643,77 @@ bool FCalyxSettingsStartingGraphicsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("VSync needs no second limit"), Limit, 0.f);
 	CalyxScreenInternal::TuneForTest(Now, Limit, false, 0.f);
 	TestEqual(TEXT("An unknown display sets no limit"), Limit, 0.f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCalyxSettingsFrameLimitTest,
+	"Calyx.Settings.FrameLimit",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxSettingsFrameLimitTest::RunTest(const FString& Parameters)
+{
+	constexpr int32 Display = FCalScreen::FollowDisplay;
+
+	// The choice is tried, kept or taken back like the other display rows, and F11 carries it along.
+	FCalScreen Start;
+	Start.FrameCap = 60;
+	CalyxScreenInternal::ResetSimulationForTest(Start);
+	FString Error;
+	FCalScreen Next = Start;
+	Next.FrameCap = 30;
+	TestTrue(TEXT("30 can be tried"), Next.TryApply(Error));
+	TestEqual(TEXT("30 is what runs"), FCalScreen::Current().FrameCap, 30);
+	Next.Revert();
+	TestEqual(TEXT("Taken back"), FCalScreen::Current().FrameCap, 60);
+	Next.FrameCap = Display;
+	TestTrue(TEXT("Display can be tried"), Next.TryApply(Error));
+	Next.Confirm();
+	FCalScreen Toggled = FCalScreen::Current();
+	Toggled.Mode = 1;
+	TestTrue(TEXT("Fullscreen toggles"), Toggled.TryApply(Error));
+	Toggled.Confirm();
+	TestEqual(TEXT("F11 leaves the choice"), FCalScreen::Current().FrameCap, Display);
+	FCalScreen Bad = Toggled;
+	Bad.FrameCap = -2;
+	TestFalse(TEXT("A limit below the choices is refused"), Bad.TryApply(Error));
+	CalyxScreenInternal::ResetSimulationForTest(Start);
+
+	// What the engine is told, on a settings object of our own.
+	UGameUserSettings* Settings = NewObject<UGameUserSettings>();
+	Settings->SetVSyncEnabled(false);
+	Settings->SetFrameRateLimit(0.f);
+	CalyxScreenInternal::SetFrameLimitForTest(*Settings, 60, 0, 162.f);
+	TestEqual(TEXT("60"), Settings->GetFrameRateLimit(), 60.f);
+	CalyxScreenInternal::SetFrameLimitForTest(*Settings, Display, 60, 162.f);
+	TestEqual(TEXT("Display"), Settings->GetFrameRateLimit(), 162.f);
+	CalyxScreenInternal::SetFrameLimitForTest(*Settings, 0, Display, 162.f);
+	TestEqual(TEXT("Off"), Settings->GetFrameRateLimit(), 0.f);
+	Settings->SetFrameRateLimit(90.f);
+	CalyxScreenInternal::SetFrameLimitForTest(*Settings, 90, 90, 162.f);
+	TestEqual(TEXT("An unchanged choice leaves the number"), Settings->GetFrameRateLimit(), 90.f);
+	Settings->SetVSyncEnabled(true);
+	Settings->SetFrameRateLimit(0.f);
+	CalyxScreenInternal::SetFrameLimitForTest(*Settings, 30, 0, 162.f);
+	TestEqual(TEXT("No second limit beside VSync"), Settings->GetFrameRateLimit(), 0.f);
+
+	// The choice survives a restart: written to a private file, dropped from memory, read again.
+	const FTempSettingsFile Temp;
+	const FString Ini = FConfigCacheIni::NormalizeConfigIniPath(Temp.Dir / TEXT("GameUserSettings.ini"));
+	GConfig->Add(Ini, FConfigFile());
+	TestEqual(TEXT("Nothing stored, none set"), CalyxScreenInternal::FrameChoiceForTest(Ini, 0.f, 162.f), 0);
+	TestEqual(TEXT("The first launch's limit reads as Display"), CalyxScreenInternal::FrameChoiceForTest(Ini, 162.f, 162.f), Display);
+	TestEqual(TEXT("A limit set by hand stays a number"), CalyxScreenInternal::FrameChoiceForTest(Ini, 90.f, 162.f), 90);
+	for (const int32 Choice : { Display, 0, 120 })
+	{
+		GConfig->Add(Ini, FConfigFile()); // a file read back from disk is not written again
+		CalyxScreenInternal::StoreFrameChoiceForTest(Ini, Choice);
+		GConfig->Flush(true, Ini);
+		FString Written;
+		TestTrue(TEXT("On disk"), FFileHelper::LoadFileToString(Written, *Ini) && Written.Contains(FString::Printf(TEXT("FrameCap=%d"), Choice)));
+		TestEqual(TEXT("Read back after a restart"), CalyxScreenInternal::FrameChoiceForTest(Ini, 162.f, 162.f), Choice);
+	}
+	GConfig->Flush(true, Ini);
 	return true;
 }
 

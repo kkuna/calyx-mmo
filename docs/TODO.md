@@ -36,7 +36,7 @@ Five helpers are working in parallel. Each line below is marked **(now)** furthe
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. A second helper is on Bull valve commissions, better retuning and the temper rule
 2. **World stage 2:** rough ground for the whole valley
 3. **Gear looks:** spear, helm and pauldrons are done and waiting for the combined build. Two helpers are now making looks for the other four weapons
-4. **Screens and small fixes:** painted map, relay cleanup, gear-screen checks, frame-limit setting
+4. **Screens and small fixes:** done and committed
 
 ## The plan, part by part
 
@@ -61,11 +61,13 @@ Five helpers are working in parallel. Each line below is marked **(now)** furthe
 - [x] Randomized loot: four qualities, item levels, up to three bonus stats
 - [x] Save upgrade to the new item format, with an automatic backup
 - [x] Gear screen: World of Warcraft-style character sheet with equipped slots, a 24-cell pack, tooltips with comparison, and scrap, temper and retune controls. Wardrobe and play-loop checks pass
-- [ ] **(now)** Gear screen follow-ups:
-  - [ ] Carry a temper and a retune through to a save from the screen
-  - [ ] Check double-click and right-click equipping
-  - [ ] Check against a dedicated server, in the packaged game and at larger UI scales
-  - [ ] Move the icon scripts out of the ignored cache folder so the icons can be rebuilt
+- [x] Gear screen follow-ups:
+  - [x] A temper and a retune carried through a restart from the screen
+  - [x] Double-click and right-click equipping, both ways, with refusals for combat, level too low and a full pack. Fixed: a "not during combat" message hid later refusals
+  - [x] Checked at 1280×720, 1600×900, 2560×1440 and 960×540, and at interface size 1.5, where overlaps were fixed
+  - [x] Icon scripts moved into the tracked scripts folder; 22 of 23 icons rebuild byte for byte and the Hunter Bow icon was regenerated
+- [ ] At interface size 1.5 the character screens only grow 4% to 32%, depending on resolution. The full 50% needs the layout reworked
+- [ ] Check the gear screen against a dedicated server and in the packaged game
 - [x] Loot fixes from the code review:
   - [x] Signature pieces are granted once and can't be farmed by scrapping them
   - [x] A full bag no longer rerolls; the wreck is held for 120 seconds
@@ -128,8 +130,9 @@ Five helpers are working in parallel. Each line below is marked **(now)** furthe
 - [x] World stage 1: Sunreach as a real settlement with a lodge, bunkhouse, well, stalls, watchtower and two gates. New Seekers arrive inside the west gate. Navigation 19 of 19, walking routes, first job and save-restore all pass
 - [ ] Sunreach follow-ups:
   - [ ] **(now)** Move the Sower that grazes right beside the west gate
-  - [ ] **(now)** Show the lane and buildings on the painted map
-  - [ ] **(now)** Tidy the relay pennants and beacon shafts at their source
+  - [x] The painted map shows Sunreach: the lane, both gates, the Lodge, Nell's forge, the bunkhouse, the stalls, the watchtower and the well
+  - [x] Relay pennants and beacon shafts fixed in the relay's own code
+  - [ ] Remove the old relay workaround (`QuietTrail`) from `EmeraldReach.cpp`, and the two unused pennant models from `relay_import.py`
   - [ ] **(now)** Tall seed heads can fill the camera on the slope behind the Lodge
   - [ ] **(now)** Run the connected and Foundry routes on the new layout
   - [ ] **(now)** `reach_check.py` and `meadow_check.py` fail; both also failed before this round
@@ -179,7 +182,8 @@ The game lagged at 2560×1440 on Epic. Measured cause: the graphics card is the 
 - [x] Oak shadows cached, and Epic's shadow detail, fog grid and upscaler history trimmed ([DefaultScalability.ini](../unreal/Calyx/Config/DefaultScalability.ini))
 - [x] Measured at 2560×1440 ([results and method](../unreal/design/performance.md)): the western road went from 48 fps to 108 on Epic and 183 on the new default; the town from 92 to 110 and 181. No hitches over 25 ms
 - [x] Screenshots compared: new Epic looks the same; High is slightly softer in grass and pines
-- [ ] **(now)** Frame-limit choice in the settings screen
+- [x] Frame-limit row in Settings: Off, 30, 60, 120 and Display (three under the screen's rate). Greyed out while VSync is on
+- [ ] Try the frame limit on a real window; so far it is checked on a simulated display and a private settings file
 - [ ] Check how Medium and Low look and run (they now draw 58% and 50% of the screen)
 - [ ] Check shimmer and ghosting while moving on High, not only stills
 - [ ] Measure during a fight, with several players and over a long session

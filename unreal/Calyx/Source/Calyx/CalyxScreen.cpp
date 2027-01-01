@@ -39,12 +39,16 @@ constexpr int32 MinChoiceWidth = 1280;
 constexpr int32 MinChoiceHeight = 720;
 constexpr int32 MaxResWidth = 15360;
 constexpr int32 MaxResHeight = 8640;
+constexpr int32 MaxFrameCap = 1000;
+const TCHAR* const GraphicsSection = TEXT("Calyx.Graphics");
+const TCHAR* const FrameCapKey = TEXT("FrameCap");
 
 struct FSimulatedScreenState
 {
 	FCalScreen Active;
 	FCalScreen Confirmed;
 	bool bHasPending = false;
+	bool bVSync = false;
 };
 
 struct FRealScreenRevertState
@@ -54,6 +58,8 @@ struct FRealScreenRevertState
 	FIntPoint ConfirmedResolution = FIntPoint(1280, 720);
 	Scalability::FQualityLevels ConfirmedScalability;
 	int32 PendingQuality = 2;
+	float ConfirmedFrameLimit = 0.f;
+	int32 PendingFrameCap = 0;
 };
 
 FSimulatedScreenState& SimState()
@@ -255,30 +261,79 @@ float DisplayFrameLimit(const FIntPoint& DesktopRes)
 	return Rate >= 50 ? float(Rate - 3) : 0.f;
 }
 
+/** What the player chose. Settings from before the choice was stored hold only the engine's number. */
+int32 FrameChoice(const FString& Ini, float SavedLimit, float DisplayRate)
+{
+	int32 Stored = 0;
+	if (GConfig && GConfig->GetInt(GraphicsSection, FrameCapKey, Stored, Ini)) return Stored;
+	const int32 Limit = FMath::RoundToInt(SavedLimit);
+	if (Limit <= 0) return 0;
+	return DisplayRate > 0.f && Limit == int32(DisplayRate) ? FCalScreen::FollowDisplay : Limit;
+}
+
+void StoreFrameChoice(const FString& Ini, int32 Choice)
+{
+	if (GConfig) GConfig->SetInt(GraphicsSection, FrameCapKey, Choice, Ini);
+}
+
+/** The number the engine is given for a choice. */
+float FrameNumber(int32 Choice, float DisplayRate)
+{
+	return Choice == FCalScreen::FollowDisplay ? DisplayRate : float(FMath::Max(Choice, 0));
+}
+
+/** Only a different choice replaces the limit: F11 and a new preset must leave it be. */
+void SetFrameLimit(UGameUserSettings& Settings, int32 Choice, int32 Before, float DisplayRate)
+{
+	if (Choice != Before && !Settings.IsVSyncEnabled()) Settings.SetFrameRateLimit(FrameNumber(Choice, DisplayRate));
+}
+
 /** Runs once per installation. The engine starts every player on Epic at full resolution without a frame limit. */
 void TuneOnce()
 {
-	const TCHAR* Section = TEXT("Calyx.Graphics");
 	int32 Done = 0;
 	UGameUserSettings* Settings = GEngine ? GEngine->GetGameUserSettings() : nullptr;
 	if (!Settings || !GConfig || FCalScreen::Simulated()) return;
-	GConfig->GetInt(Section, TEXT("Tuning"), Done, GGameUserSettingsIni);
+	GConfig->GetInt(GraphicsSection, TEXT("Tuning"), Done, GGameUserSettingsIni);
 	if (Done >= TuningVersion) return;
 
-	float FrameLimit = Settings->GetFrameRateLimit();
+	const float Before = Settings->GetFrameRateLimit();
+	float FrameLimit = Before;
 	Tune(Settings->ScalabilityQuality, FrameLimit, Settings->IsVSyncEnabled(), DisplayFrameLimit(QueryDesktopResolution(Settings)));
-	Settings->SetFrameRateLimit(FrameLimit);
+	int32 Chosen = 0;
+	if (!GConfig->GetInt(GraphicsSection, FrameCapKey, Chosen, GGameUserSettingsIni)) // a choice already made stays
+	{
+		Settings->SetFrameRateLimit(FrameLimit);
+		if (FrameLimit != Before) StoreFrameChoice(GGameUserSettingsIni, FCalScreen::FollowDisplay);
+	}
 	{
 		FGlobalComponentRecreateRenderStateContext RecreateContext;
 		Settings->ApplyNonResolutionSettings(); // never the window or its resolution
 	}
-	GConfig->SetInt(Section, TEXT("Tuning"), TuningVersion, GGameUserSettingsIni);
+	GConfig->SetInt(GraphicsSection, TEXT("Tuning"), TuningVersion, GGameUserSettingsIni);
+	Settings->SaveSettings();
+}
+
+/** "Display" means this screen's rate, which may not be the one it was when chosen. */
+void FollowDisplayRate()
+{
+	UGameUserSettings* Settings = GEngine ? GEngine->GetGameUserSettings() : nullptr;
+	int32 Choice = 0;
+	if (!Settings || !GConfig || FCalScreen::Simulated() || Settings->IsVSyncEnabled()
+		|| !GConfig->GetInt(GraphicsSection, FrameCapKey, Choice, GGameUserSettingsIni) || Choice != FCalScreen::FollowDisplay) return;
+	const float Limit = DisplayFrameLimit(QueryDesktopResolution(Settings));
+	if (Limit <= 0.f || Limit == Settings->GetFrameRateLimit()) return;
+	Settings->SetFrameRateLimit(Limit);
+	{
+		FGlobalComponentRecreateRenderStateContext RecreateContext;
+		Settings->ApplyNonResolutionSettings();
+	}
 	Settings->SaveSettings();
 }
 
 const struct FTuneAtStart
 {
-	FTuneAtStart() { FCoreDelegates::OnFEngineLoopInitComplete.AddStatic(&TuneOnce); }
+	FTuneAtStart() { FCoreDelegates::OnFEngineLoopInitComplete.AddLambda([] { TuneOnce(); FollowDisplayRate(); }); }
 } TuneAtStart;
 
 EWindowMode::Type QueryLiveWindowMode(const UGameUserSettings& Settings)
@@ -330,6 +385,11 @@ bool ValidateCandidate(const FCalScreen& Candidate, FString& Error)
 		Error = TEXT("Unsupported display resolution.");
 		return false;
 	}
+	if (Candidate.FrameCap < FCalScreen::FollowDisplay || Candidate.FrameCap > MaxFrameCap)
+	{
+		Error = TEXT("Unsupported frame limit.");
+		return false;
+	}
 	return true;
 }
 
@@ -358,6 +418,22 @@ bool IsExclusiveResolutionSupported(const FIntPoint& Resolution, const FIntPoint
 	return false;
 }
 } // namespace
+
+int32 FCalScreen::DisplayCap()
+{
+	const UGameUserSettings* Settings = GEngine ? GEngine->GetGameUserSettings() : nullptr;
+	return int32(DisplayFrameLimit(QueryDesktopResolution(Settings)));
+}
+
+bool FCalScreen::VSync()
+{
+	if (Simulated())
+	{
+		return SimState().bVSync;
+	}
+	const UGameUserSettings* Settings = GEngine ? GEngine->GetGameUserSettings() : nullptr;
+	return Settings && Settings->IsVSyncEnabled();
+}
 
 bool FCalScreen::Simulated()
 {
@@ -399,12 +475,14 @@ FCalScreen FCalScreen::Current()
 			? PendingRes
 			: QueryLiveResolution(*Settings);
 		Result.Quality = FMath::Clamp(State.PendingQuality, MinQuality, MaxQuality);
+		Result.FrameCap = State.PendingFrameCap;
 		return Result;
 	}
 
 	Result.Mode = WindowModeToMode(QueryLiveWindowMode(*Settings));
 	Result.Resolution = QueryLiveResolution(*Settings);
 	Result.Quality = InferQualityLevel(*Settings);
+	Result.FrameCap = FrameChoice(GGameUserSettingsIni, Settings->GetFrameRateLimit(), float(DisplayCap()));
 	return Result;
 }
 
@@ -499,8 +577,11 @@ bool FCalScreen::TryApply(FString& Error) const
 	}
 
 	FRealScreenRevertState& State = RealState();
+	const float DisplayRate = float(DisplayCap());
+	const int32 CapBefore = State.bHasPending ? State.PendingFrameCap : FrameChoice(GGameUserSettingsIni, Settings->GetFrameRateLimit(), DisplayRate);
 	if (!State.bHasPending)
 	{
+		State.ConfirmedFrameLimit = Settings->GetFrameRateLimit();
 		State.ConfirmedWindowMode = QueryLiveWindowMode(*Settings);
 		State.ConfirmedResolution = QueryLiveResolution(*Settings);
 		State.ConfirmedScalability = Scalability::GetQualityLevels();
@@ -527,6 +608,8 @@ bool FCalScreen::TryApply(FString& Error) const
 	Settings->SetScreenResolution(TargetRes);
 	Settings->ScalabilityQuality = Levels;
 	State.PendingQuality = Quality;
+	SetFrameLimit(*Settings, FrameCap, CapBefore, DisplayRate);
+	State.PendingFrameCap = FrameCap;
 
 	// Apply temporarily without SaveSettings(); Confirm() persists and Revert() restores.
 	// Pass bCheckForCommandLineOverrides=false so launcher flags (e.g. -windowed -ResX=...)
@@ -557,9 +640,11 @@ void FCalScreen::Confirm() const
 	}
 
 	Settings->ConfirmVideoMode();
+	StoreFrameChoice(GGameUserSettingsIni, FrameCap);
 	Settings->SaveSettings();
 
 	FRealScreenRevertState& State = RealState();
+	State.ConfirmedFrameLimit = Settings->GetFrameRateLimit();
 	State.ConfirmedWindowMode = Settings->GetFullscreenMode();
 	State.ConfirmedResolution = Settings->GetScreenResolution();
 	State.ConfirmedScalability = Settings->ScalabilityQuality;
@@ -592,6 +677,7 @@ void FCalScreen::Revert() const
 	Settings->SetFullscreenMode(State.ConfirmedWindowMode);
 	Settings->SetScreenResolution(State.ConfirmedResolution);
 	Settings->ScalabilityQuality = State.ConfirmedScalability;
+	Settings->SetFrameRateLimit(State.ConfirmedFrameLimit);
 
 	{
 		FGlobalComponentRecreateRenderStateContext RecreateContext;
@@ -611,6 +697,27 @@ void ResetSimulationForTest(const FCalScreen& Initial)
 	State.Active = Initial;
 	State.Confirmed = Initial;
 	State.bHasPending = false;
+	State.bVSync = false;
+}
+
+void SimulateVSyncForTest(bool bOn)
+{
+	SimState().bVSync = bOn;
+}
+
+int32 FrameChoiceForTest(const FString& Ini, float SavedLimit, float DisplayRate)
+{
+	return FrameChoice(Ini, SavedLimit, DisplayRate);
+}
+
+void StoreFrameChoiceForTest(const FString& Ini, int32 Choice)
+{
+	StoreFrameChoice(Ini, Choice);
+}
+
+void SetFrameLimitForTest(UGameUserSettings& Settings, int32 Choice, int32 Before, float DisplayRate)
+{
+	SetFrameLimit(Settings, Choice, Before, DisplayRate);
 }
 
 bool EvaluateSimulatedForTest(

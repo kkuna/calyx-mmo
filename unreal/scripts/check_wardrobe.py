@@ -16,6 +16,10 @@ Verifies real local UI keyboard controls + Slate text entry across:
   4. Close sheet with Escape, verify ordinary gameplay movement stays active, capture 05_play.png
   5. With --kits, change both slots at the loom and check Whirlwind, Blaze and Circle in the clearing.
 
+With --gear, wear and take off by right-click and double-click, try the refusals, temper and retune at the forge,
+then launch a second time on the same save and read it all back.
+--size and --ui-scale repeat any of these at another window size or interface scale.
+
 With --road, visit the smith, cart, relay and Lodge after creation instead of checking the wardrobe.
 With --workshop, continue the road trip through gathering, brewing and forging.
 With --west, follow The Last Shift from the Lodge and cross the meadow on foot.
@@ -40,6 +44,10 @@ PAIRED_SIZE = (960, 540)
 MIN_PNG_BYTES = 25_000
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 PNG_IEND_TRAILER = b"IEND\xaeB`\x82"
+
+GEAR_SHOTS = tuple(f"gear_{name}.png" for name in
+                   "weapon_armory refused_combat refused_level refused_full tempered retune_ask retuned".split())
+GEAR_MILESTONES = tuple(f"WARDROBECHECK MILESTONE {name}" for name in ("gear_tempered", "gear_retuned", "gear_run_complete"))
 
 EXPECTED_SHOTS = (
     "01_choose.png",
@@ -150,13 +158,16 @@ def _check_workshop_save(db_file):
     return None
 
 
-def run(test_id=None, timeout=150, kits=False, paired_size=False, portraits=False, road=False, workshop=False, west=False):
+def run(test_id=None, timeout=150, kits=False, paired_size=False, portraits=False, road=False, workshop=False, west=False,
+        gear=False, size=None, ui_scale=None):
     if west and workshop:
         raise ValueError("Use --west separately from --workshop.")
     road = road or workshop or west
     if road and (kits or portraits):
         raise ValueError("Use --road separately from --kits and --portraits.")
-    size = PAIRED_SIZE if paired_size else DEFAULT_SIZE
+    if gear and (road or kits or portraits):
+        raise ValueError("Use --gear on its own.")
+    size = size or (PAIRED_SIZE if paired_size else DEFAULT_SIZE)
     if test_id is None:
         test_id = f"wui{time.strftime('%Y%m%d%H%M%S')}{os.getpid()}"
     if not re.fullmatch(r"[A-Za-z0-9]{4,40}", test_id):
@@ -190,10 +201,22 @@ def run(test_id=None, timeout=150, kits=False, paired_size=False, portraits=Fals
         "-ExecCmds=t.MaxFPS 60,t.IdleWhenNotForeground 0",
     ]
 
+    if ui_scale:
+        # The interface scale is a player preference, so it goes into a private preference file under Saved/DesktopTests.
+        prefs = ROOT / "Calyx" / "Saved" / "DesktopTests" / test_id
+        prefs.mkdir(parents=True, exist_ok=False)
+        (prefs / "Preferences.ini").write_text(f"[Calyx.Preferences]\nVersion=1\nScale={ui_scale}\n", encoding="ascii")
+        args.append(f"-CalyxDesktopTest={test_id}")
+
     if kits:
         args.append("-CalyxWardrobeKits")
+    if gear:
+        args.append("-CalyxGearRun")
     expected_shots = EXPECTED_SHOTS + (KIT_SHOTS if kits else ())
     milestones = REQUIRED_MILESTONES + (KIT_MILESTONES if kits else ())
+    if gear:
+        expected_shots = EXPECTED_SHOTS[:2] + GEAR_SHOTS
+        milestones = REQUIRED_MILESTONES[:6] + GEAR_MILESTONES + ("WARDROBECHECK PASS ",)
     if road:
         args.append("-CalyxRoadJobs")
         expected_shots = EXPECTED_SHOTS[:2] + tuple(
@@ -221,9 +244,14 @@ def run(test_id=None, timeout=150, kits=False, paired_size=False, portraits=Fals
     with LocalRuntime(out) as rt:
         game = rt.start("wardrobe", args, render=True)
         rt.until(lambda: game.poll() is not None, timeout, f"Wardrobe UI check timed out after {timeout}s, see {out / 'wardrobe.log'}")
+        if gear and game.returncode == 0:
+            # A fresh process on the same save.
+            again = [a for a in args if a != "-CalyxGearRun"] + ["-CalyxGearReload"]
+            reload = rt.start("reload", again, render=True)
+            rt.until(lambda: reload.poll() is not None, timeout, f"Wardrobe reload timed out after {timeout}s, see {out / 'reload.log'}")
 
-    log_path = out / "wardrobe.log"
-    text = log_path.read_text(encoding="utf-8", errors="replace") if log_path.is_file() else ""
+    names = ["wardrobe.log"] + (["reload.log"] if gear else [])
+    text = "\n".join((out / n).read_text(encoding="utf-8", errors="replace") for n in names if (out / n).is_file())
     lines = text.splitlines()
 
     for line in lines:
@@ -239,6 +267,12 @@ def run(test_id=None, timeout=150, kits=False, paired_size=False, portraits=Fals
             if bad in line:
                 faults.append(f"log error: {line.strip()}")
                 break
+
+    if gear:
+        expected_shots += ("gear_reloaded.png",)
+        milestones += ("WARDROBECHECK MILESTONE gear_reload_complete",)
+        if game.returncode == 0 and reload.returncode != 0:
+            faults.append(f"reload process exited with code {reload.returncode}")
 
     for token in milestones:
         if token not in text:
@@ -287,9 +321,13 @@ if __name__ == "__main__":
     )
     parser.add_argument("--kits", action="store_true", help="Also preview, equip and use the three new weapons.")
     parser.add_argument("--paired-size", action="store_true", help="Check the 960x540 window used by Play Together.")
+    parser.add_argument("--gear", action="store_true", help="Equip, refuse, temper and retune through the sheet, then restart and read the save.")
+    parser.add_argument("--size", type=lambda s: tuple(int(v) for v in s.lower().split("x")), help="Window size, such as 2560x1440.")
+    parser.add_argument("--ui-scale", type=float, choices=(0.75, 1.0, 1.25, 1.5), help="Interface scale from the settings screen.")
     parser.add_argument("--portraits", action="store_true", help="Compare two looks, verify the portrait light leaves with the close view.")
     parser.add_argument("--road", action="store_true", help="Take The Empty Cart through to hand-in and check the Lodge board.")
     parser.add_argument("--west", action="store_true", help="Follow The Last Shift west, cross the meadow on foot and return to the Lodge.")
     parser.add_argument("--workshop", action="store_true", help="Continue --road to gather supplies, brew a salve and forge a Tear Coil.")
     opts = parser.parse_args()
-    run(test_id=opts.test_id, timeout=opts.timeout, kits=opts.kits, paired_size=opts.paired_size, portraits=opts.portraits, road=opts.road, workshop=opts.workshop, west=opts.west)
+    run(test_id=opts.test_id, timeout=opts.timeout, kits=opts.kits, paired_size=opts.paired_size, portraits=opts.portraits, road=opts.road, workshop=opts.workshop, west=opts.west,
+        gear=opts.gear, size=opts.size, ui_scale=opts.ui_scale)

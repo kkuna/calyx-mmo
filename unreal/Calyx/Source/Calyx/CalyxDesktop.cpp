@@ -296,6 +296,8 @@ struct FCalyxDesktop::FImpl
 	void OnDisplayModePicked(int32 Mode);
 	void OnResolutionStep(int32 Delta);
 	void OnQualityPicked(int32 Quality);
+	void OnFrameCapPicked(int32 Index);
+	void StepFrameCap(int32 Delta);
 	void OnApplyDisplayClicked();
 	void OnConfirmDisplayClicked();
 	void OnRevertDisplayClicked();
@@ -953,14 +955,26 @@ public:
 				MakeChoiceStrip(MakeArrayView(QualityLabels), DisplayQualityButtons, DisplayQualityTexts, [this](int32 Quality) { if (Owner) Owner->OnQualityPicked(Quality); }));
 		}
 
-		// Row 3: Apply Display Settings
+		// Row 3: Frame Limit (Off / 30 / 60 / 120 / three under the display's refresh)
+		{
+			static const TCHAR* CapLabels[UE_ARRAY_COUNT(CalyxDesktopUI::FrameCaps)] = { TEXT("Off"), TEXT("30"), TEXT("60"), TEXT("120"), TEXT("Display") };
+			FrameCapSubText = MakeText(TEXT("Frames a second"), Style.FontMicro, P.IvoryMuted);
+			AddSettingRow(DisplayBox, DisplayRowBorders,
+				MakeText(TEXT("Frame Limit"), Style.FontBodyBold, P.Ivory),
+				FrameCapSubText,
+				MakeChoiceStrip(MakeArrayView(CapLabels), FrameCapButtons, FrameCapTexts, [this](int32 Index) { if (Owner) Owner->OnFrameCapPicked(Index); }));
+		}
+
+		for (int32 c = 0; c < FrameCapButtons.Num(); ++c) FrameCapButtons[c]->SetTag(FName(TEXT("FrameCap"), c + 1));
+
+		// Row 4: Apply Display Settings
 		AddSettingRow(DisplayBox, DisplayRowBorders,
 			MakeText(TEXT("Apply Display Settings"), Style.FontBodyBold, P.Ivory),
 			MakeText(TEXT("Reverts after 15 seconds unless you keep the change"), Style.FontMicro, P.IvoryMuted),
 			MakeTextButton(&DisplayApplyBtn, &DisplayApplyText, TEXT("Apply Changes"), P.Gold, P.GoldBright, [this]() { if (Owner) Owner->OnApplyDisplayClicked(); }),
 			7.0f, 12.0f);
 
-		// Row 4: Quick Enter / Exit Fullscreen
+		// Row 5: Quick Enter / Exit Fullscreen
 		DisplayFullscreenRowTitle = MakeText(TEXT("Enter Fullscreen"), Style.FontBodyBold, P.Ivory);
 		AddSettingRow(DisplayBox, DisplayRowBorders,
 			DisplayFullscreenRowTitle.ToSharedRef(),
@@ -1657,6 +1671,9 @@ public:
 		Key.PendingMode = State.PendingScreen.Mode;
 		Key.PendingQuality = State.PendingScreen.Quality;
 		Key.PendingRes = State.PendingScreen.Resolution;
+		Key.CurCap = State.CurrentScreen.FrameCap;
+		Key.DraftCap = State.DraftScreen.FrameCap;
+		Key.PendingCap = State.PendingScreen.FrameCap;
 		Key.ResolutionIndex = State.FindResolutionIndex(State.DraftScreen.Resolution);
 		Key.ResolutionCount = State.ResolutionChoices.Num();
 		Key.DisplayConfirmWholeSeconds = State.bDisplayConfirmPending
@@ -1885,6 +1902,25 @@ public:
 				DisplayQualityTexts[q]->SetColorAndOpacity(bPicked ? P.GoldBright : P.IvorySoft);
 			}
 
+			const bool bVSync = FCalScreen::VSync();
+			const int32 DisplayCap = FCalScreen::DisplayCap();
+			for (int32 c = 0; c < FrameCapButtons.Num(); ++c)
+			{
+				const int32 Cap = CalyxDesktopUI::FrameCaps[c];
+				const bool bOffered = !bVSync && (Cap != FCalScreen::FollowDisplay || DisplayCap > 0);
+				const bool bPicked = !bVSync && Cap == State.DraftScreen.FrameCap;
+				FrameCapButtons[c]->SetEnabled(bOffered);
+				FrameCapButtons[c]->SetSelected(bPicked);
+				FrameCapTexts[c]->SetColorAndOpacity(bPicked ? P.GoldBright : bOffered ? P.IvorySoft : P.IvoryMuted);
+				if (Cap == FCalScreen::FollowDisplay && DisplayCap > 0)
+				{
+					FrameCapTexts[c]->SetText(FText::FromString(FString::Printf(TEXT("Display \u00B7 %d"), DisplayCap)));
+				}
+			}
+			FrameCapSubText->SetText(FText::FromString(bVSync
+				? TEXT("Not used while VSync is on, which already holds your screen's rate")
+				: TEXT("Frames a second. Display stays just under your screen's rate")));
+
 			DisplayApplyBtn->SetEnabled(bHasDraftDiff);
 			DisplayApplyBtn->SetSelected(bHasDraftDiff);
 			DisplayApplyText->SetText(FText::FromString(bHasDraftDiff ? TEXT("Apply Changes") : TEXT("Applied")));
@@ -2016,6 +2052,9 @@ private:
 	TSharedPtr<STextBlock> ResolutionValueText;
 	TArray<TSharedPtr<SInkButton>> DisplayQualityButtons;
 	TArray<TSharedPtr<STextBlock>> DisplayQualityTexts;
+	TArray<TSharedPtr<SInkButton>> FrameCapButtons;
+	TArray<TSharedPtr<STextBlock>> FrameCapTexts;
+	TSharedPtr<STextBlock> FrameCapSubText;
 	TSharedPtr<SInkButton> DisplayApplyBtn;
 	TSharedPtr<STextBlock> DisplayApplyText;
 	TSharedPtr<STextBlock> DisplayFullscreenRowTitle;
@@ -2747,6 +2786,10 @@ void FCalyxDesktop::FImpl::AdjustFocusedRow(ACalyxController& PC, int32 Delta)
 			const int32 NextQuality = (DraftScreen.Quality + Delta + 4) % 4;
 			OnQualityPicked(NextQuality);
 		}
+		else if (Row == 3)
+		{
+			StepFrameCap(Delta);
+		}
 		break;
 
 	case CalyxDesktopUI::EDesktopTab::Audio:
@@ -2788,8 +2831,9 @@ void FCalyxDesktop::FImpl::ActivateFocusedRow(ACalyxController& PC, bool bOtherP
 		if (Row == 0) OnDisplayModePicked((DraftScreen.Mode + 1) % 3);
 		else if (Row == 1) OnResolutionStep(+1);
 		else if (Row == 2) OnQualityPicked((DraftScreen.Quality + 1) % 4);
-		else if (Row == 3) OnApplyDisplayClicked();
-		else if (Row == 4) ToggleFullscreen(PC, bOtherPanel, true);
+		else if (Row == 3) StepFrameCap(+1);
+		else if (Row == 4) OnApplyDisplayClicked();
+		else if (Row == 5) ToggleFullscreen(PC, bOtherPanel, true);
 		break;
 
 	case CalyxDesktopUI::EDesktopTab::Audio:
@@ -3035,6 +3079,26 @@ void FCalyxDesktop::FImpl::OnQualityPicked(int32 Quality)
 	DraftScreen.Quality = FMath::Clamp(Quality, 0, 3);
 	MarkInputConsumedThisFrame();
 	SyncOverlayIfAttached();
+}
+
+void FCalyxDesktop::FImpl::OnFrameCapPicked(int32 Index)
+{
+	if (FCalScreen::VSync() || Index < 0 || Index >= UE_ARRAY_COUNT(CalyxDesktopUI::FrameCaps)) return;
+	DraftScreen.FrameCap = CalyxDesktopUI::FrameCaps[Index];
+	MarkInputConsumedThisFrame();
+	SyncOverlayIfAttached();
+}
+
+void FCalyxDesktop::FImpl::StepFrameCap(int32 Delta)
+{
+	// A screen that does not report its rate has no "Display" choice.
+	const int32 Count = UE_ARRAY_COUNT(CalyxDesktopUI::FrameCaps) - (FCalScreen::DisplayCap() > 0 ? 0 : 1);
+	int32 At = 0;
+	for (int32 i = 0; i < Count; ++i)
+	{
+		if (CalyxDesktopUI::FrameCaps[i] == DraftScreen.FrameCap) At = i;
+	}
+	OnFrameCapPicked((At + Delta + Count) % Count);
 }
 
 void FCalyxDesktop::FImpl::OnApplyDisplayClicked()
