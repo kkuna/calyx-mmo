@@ -28,6 +28,8 @@ flowchart LR
   - Third-person over-the-shoulder **Pointer-Lock Camera** with smooth **wall-collision spring-arm** and `Tab`/`Esc` cursor toggle.
   - A short, replayable trail through three relay beacons for testing traversal. Trail progress lasts for the current run and has no effect on future quest saves.
   - A peaceful Reedbinder at the creek as the first visual test of [machine anatomy and behavior](01-vision-world-and-zones.md#4-machine-bestiary). Approach it from the bank, walk around it and watch it resume work. The first combat encounters come in Part 4.
+  - Three travel speeds on a shared rig. Inspect walk, jog and sprint from the front, side and back. Match planted feet to ground travel and trigger each surface sound and dust effect from the same foot contact.
+  - A weaver’s workshop with a fitting at the loom. Try on the crown and guards individually and together. Turn, wear, cancel and check both parts while moving and dodging. Saved ownership and item stats arrive in Part 6.
 - **Playable Exit Gate:** Run around, jump/slide cleanly off walls and rocks, spin the camera near obstacles without clipping, and hold 60+ FPS in the browser.
 - **Verification** · The [run guide](../README.md#verify-the-build) covers both browsers, the headless walk and sprint routes, full camera orbits near obstacles, and a repeatable frame-time test. Record the browser, GPU, resolution and graphics preset with each performance result.
 

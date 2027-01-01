@@ -144,9 +144,18 @@ game/
 - Give each breakable machine component a stable part ID, model joint, collider, break threshold, affected attacks and salvage rule. Update the intact-parts mask, targetable colliders and allowed moves on the same server tick. A late joiner sees the damaged pose and missing geometry without replaying the detachment or awarding salvage again.
 - Store objective progress per character. Complete a quest run, grant its rewards, unlock the next objective, and record the grant in one immediate transaction keyed by character, quest and run.
 
+### 3D asset pipeline
+
+Use Tripo Studio for original organic forms, clothing, creatures and other detailed props. Keep moving joints, breakable parts and gameplay collision explicit. The [workshop](../art/waystation/README.md) is an example of using the same Blender dimensions to generate a rendered prop and a traversal surface.
+
+1. **Prepare a reference.** Use an original design with readable proportions, distinct materials and a clear silhouette. For gear, include a guide for the body and its attachment points. Keep inspiration screenshots private.
+2. **Generate once per design.** Follow [Tripo Studio MCP](https://github.com/Tripo-Developer/Tripo-Studio-MCP) through OAuth. Record the input, generation settings and estimated cost. Keep job identifiers and raw exports local. Retrying a dropped response uses the original request key. The Studio subscription and [API balance](https://www.tripo3d.ai/help/api-plugins/tripo-studiotripo-api) are separate.
+3. **Fit in Blender.** Use metres and the existing rest pose. Remove baked lighting, repair seams, simplify hidden geometry, set material roughness, and keep each piece attached through a full turn, stride, jump and roll. Decouple visual geometry from attack volumes.
+4. **Ship locally.** Store reusable source and conversion notes under `art/` and optimized models under `apps/client/public/models/`. Include all textures in the asset or its local manifest. Check both desktop browsers, the real third-person camera and the production download budget. Players need no modeling service or account.
+
 ### Rendering equipment
 
-The [slot rules](02-gameplay-systems.md#equipment-on-the-character) guide the Part 6 equipment system. Part 1 has one explorer outfit. It establishes the proportions and joints for future items.
+The [slot rules](02-gameplay-systems.md#equipment-on-the-character) guide the Part 6 equipment system. The [Part 1 fitting](../apps/client/src/engine/fitting.ts) keeps the worn and preview choices separate. The crown and guards bind to the Seeker's existing joints. A cancelled preview restores the previous pieces, a confirmed one lasts for this run, and neither changes the collider or stats.
 
 1. **Define each piece.** A wearable item template references a visual ID. The client catalog maps that ID to a slot, geometry, material and dye masks, covered body regions, attachment joints and simpler distant models. Validate every wearable against its slot and supported body builds at content build time.
 2. **Dress one skeleton.** Bind fitted garments to the existing skeleton and attach hard plates, weapons and accessories to named joints. Swap only affected parts. Hide covered pieces of the base outfit, choose a hair variant compatible with the headgear, and fit the cloak behind the weapon harness. Recompute coverage on removal. Animation, colliders and movement stay unchanged.

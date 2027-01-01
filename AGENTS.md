@@ -19,6 +19,11 @@ Read the master planning docs in `docs/` before implementing any subsystem:
 - **Default to parallelism:** Whenever a build part splits into independent workstreams, fan them out in parallel across the routed models above with strict file-ownership boundaries so execution stays fast and non-blocking.
 - **Avoid bottlenecks:** Favor autonomous end-to-end execution of each planned part (implement → typecheck/test → verify browser exit gate → commit cleanly) and only pause to ask the user when a major creative or irreversible decision is needed.
 
+## 3D assets
+- Use the [Tripo Studio skill](https://github.com/Tripo-Developer/Tripo-Studio-MCP) and the Studio MCP server at `https://msapi.tripo3d.ai/mcp` for new models wherever useful. Verify the connection with a read-only list call in each provider before submitting a job. Sign in with OAuth outside the game. Never store credentials, signed download links or private references in Git.
+- The project's Studio subscription has a stated 12,000-credit allowance. Check the estimated cost first. Assign each asset to one agent and use a stable idempotency key for that request. Check outstanding tasks before retrying. The [Tripo CLI uses a separate API balance](https://www.tripo3d.ai/help/api-plugins/tripo-studiotripo-api).
+- Use original Calyx concepts for generation. Check the exported mesh from all sides in Blender. Fix scale, topology, materials, skin weights and fits there, then ship only the optimized local asset. Keep source notes and reproducible processing steps under `art/`. See [the asset pipeline](docs/03-technical-architecture.md#3d-asset-pipeline).
+
 ## Offline Asset Generation (Gemini API)
 - `GEMINI_API_KEY` lives in `.env` (strictly gitignored — never print, log, or commit secrets).
 - Budget: ~$120 in Gemini API credits reserved for offline build-time generation:
