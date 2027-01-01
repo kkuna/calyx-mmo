@@ -27,5 +27,8 @@ namespace CalyxFightCheck
 #if WITH_EDITOR
 	bool IsServerEnabled();
 	void TickServer(UWorld* World, float Dt);
+#else
+	inline bool IsServerEnabled() { return false; }
+	inline void TickServer(UWorld*, float) {}
 #endif
 }
