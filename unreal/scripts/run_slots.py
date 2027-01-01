@@ -169,10 +169,11 @@ class Job:
         if not self.kernel.AssignProcessToJobObject(self.handle, int(child._handle)) and child.poll() is None:
             raise ctypes.WinError(ctypes.get_last_error())
 
-    def close(self):
-        """A normal end: leave alone what stays behind by design, such as the compiler's shared symbol server."""
+    def close(self, spare=False):
+        """End whatever is left, or spare it: the compiler leaves a symbol server running that other builds may share."""
         if self.handle:
-            self._limit(0)
+            if spare:
+                self._limit(0)
             self.kernel.CloseHandle(self.handle)
             self.handle = None
 
@@ -382,7 +383,7 @@ def run_alone(what, command, *, builds_editor=False, folder=LOCKS, wait=None):
                 break
             except KeyboardInterrupt:  # the command got it too, and ends by itself
                 continue
-        job.close()
+        job.close(spare=True)
         if builds_editor:  # It ended by itself. After a compile error the files of the last good build are still whole.
             mark.unlink(missing_ok=True)
         return code
@@ -402,7 +403,7 @@ def status(folder=LOCKS):
             print(f"Slot {number}, port {port_of(number)}: {turn._who(lock)}")
     for text in turn._strangers(turn._others()):
         print("Outside the slots:", text)
-    if unfinished_build(folder):
+    if state != "alone" and unfinished_build(folder):
         print("Unfinished build:", unfinished_build(folder))
 
 
