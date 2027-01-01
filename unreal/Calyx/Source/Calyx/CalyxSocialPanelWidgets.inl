@@ -1,7 +1,10 @@
 #pragma once
 
+// Shares the CalyxInk palette, smoke surfaces and plate-free buttons with the pause menu.
+#include "CalyxDesktopWidgets.inl"
+
 /**
- * Private UI styling, typography, and view-model helpers for CalyxSocialPanel.cpp.
+ * Private typography and view-model helpers for CalyxSocialPanel.cpp.
  * Included only by CalyxSocialPanel.cpp; zero world globals.
  */
 namespace CalyxSocialUI
@@ -21,192 +24,49 @@ namespace CalyxSocialUI
 	constexpr int32 ChatInputSoftMaxLength = CalyxSocial::MaxChatTextLength + 24;
 	constexpr int32 ProfileInputSoftMaxLength = 40;
 
-	static FLinearColor SRGB(uint8 R, uint8 G, uint8 B, float A = 1.0f)
-	{
-		FLinearColor Color = FLinearColor::FromSRGBColor(FColor(R, G, B, 255));
-		Color.A = A;
-		return Color;
-	}
+	constexpr float ChatWidth = 408.0f;
+	constexpr float PlayersWidth = 384.0f;
+	constexpr float InviteWidth = 348.0f;
 
-	static FLinearColor WithAlpha(const FLinearColor& Color, float AlphaScale)
-	{
-		return FLinearColor(Color.R, Color.G, Color.B, Color.A * AlphaScale);
-	}
-
-	struct FPalette
-	{
-		FLinearColor Ivory        = SRGB(245, 240, 229, 1.00f);
-		FLinearColor IvorySoft    = SRGB(228, 221, 207, 0.94f);
-		FLinearColor IvoryMuted   = SRGB(202, 195, 181, 0.74f);
-		FLinearColor Shadow       = SRGB(4, 9, 10, 0.86f);
-
-		FLinearColor PineDeep     = SRGB(9, 17, 18, 0.92f);
-		FLinearColor PineScrim    = SRGB(10, 19, 20, 0.78f);
-		FLinearColor PineWell     = SRGB(7, 14, 15, 0.96f);
-		FLinearColor PineRow      = SRGB(13, 24, 25, 0.74f);
-		FLinearColor PineHover    = SRGB(20, 36, 37, 0.94f);
-		FLinearColor PinePressed  = SRGB(12, 23, 24, 0.98f);
-
-		FLinearColor Hairline     = SRGB(236, 228, 212, 0.22f);
-		FLinearColor HairlineHi   = SRGB(236, 228, 212, 0.42f);
-
-		FLinearColor Brass        = SRGB(222, 168, 86, 1.00f);
-		FLinearColor BrassSoft    = SRGB(222, 168, 86, 0.42f);
-		FLinearColor BrassBright  = SRGB(248, 220, 148, 1.00f);
-		FLinearColor Copper       = SRGB(168, 98, 46, 1.00f);
-
-		FLinearColor TealDeep     = SRGB(34, 114, 106, 0.88f);
-		FLinearColor Teal         = SRGB(68, 172, 160, 1.00f);
-		FLinearColor TealSoft     = SRGB(68, 172, 160, 0.38f);
-		FLinearColor TealBright   = SRGB(148, 234, 222, 1.00f);
-
-		FLinearColor EmberDeep    = SRGB(152, 52, 38, 0.88f);
-		FLinearColor Ember        = SRGB(220, 96, 70, 1.00f);
-		FLinearColor EmberBright  = SRGB(248, 158, 128, 1.00f);
-	};
+	using CalyxInk::WithAlpha;
 
 	struct FSocialStyle
 	{
-		FPalette Colors;
-
-		FSlateNoResource NoBrush;
-		FSlateRoundedBoxBrush PanelBrush;
-		FSlateRoundedBoxBrush InviteCardBrush;
-		FSlateRoundedBoxBrush PartySummaryPrivateBrush;
-		FSlateRoundedBoxBrush PartySummaryOpenBrush;
-		FSlateRoundedBoxBrush WellBrush;
-		FSlateRoundedBoxBrush PassiveLineBrush;
-		FSlateRoundedBoxBrush RosterRowBrush;
-		FSlateRoundedBoxBrush RosterSelfRowBrush;
-		FSlateRoundedBoxBrush RosterPartyRowBrush;
-		FSlateRoundedBoxBrush BadgePartyPrivateBrush;
-		FSlateRoundedBoxBrush BadgePartyOpenBrush;
-		FSlateRoundedBoxBrush BadgePartyOtherBrush;
-		FSlateRoundedBoxBrush BadgeAwayBrush;
-		FSlateRoundedBoxBrush NoticeInfoBrush;
-		FSlateRoundedBoxBrush NoticeWarnBrush;
-		FSlateRoundedBoxBrush NoticeErrorBrush;
-
-		FSlateColorBrush BrassRuleBrush;
-		FSlateColorBrush TealRuleBrush;
-		FSlateColorBrush HairlineRuleBrush;
-		FSlateColorBrush TransparentBrush;
-
-		FButtonStyle SubtleButtonStyle;
-		FButtonStyle BrassButtonStyle;
-		FButtonStyle TealButtonStyle;
-		FButtonStyle EmberButtonStyle;
-		FButtonStyle CompactSubtleButtonStyle;
-		FButtonStyle CompactTealButtonStyle;
-		FButtonStyle CompactEmberButtonStyle;
+		CalyxInk::FPalette Colors;
 
 		FEditableTextBoxStyle InputStyle;
-		FScrollBoxStyle ScrollBoxStyle;
-		FScrollBarStyle ScrollBarStyle;
+		FScrollBoxStyle ScrollBoxStyle = CalyxInk::MakeScrollBoxStyle();
+		FScrollBarStyle ScrollBarStyle = CalyxInk::MakeScrollBarStyle();
 
-		FSlateFontInfo FontTitle;
-		FSlateFontInfo FontLabel;
-		FSlateFontInfo FontMicro;
-		FSlateFontInfo FontBody;
-		FSlateFontInfo FontBodyBold;
-		FSlateFontInfo FontSmall;
-		FSlateFontInfo FontSmallBold;
+		FSlateFontInfo FontTitle     = CalyxTypeface::Title(20.0f);
+		FSlateFontInfo FontSection   = CalyxTypeface::Title(14.0f);
+		FSlateFontInfo FontLabel     = CalyxTypeface::Body(10.5f, true);
+		FSlateFontInfo FontMicro     = CalyxTypeface::Body(9.5f);
+		FSlateFontInfo FontBody      = CalyxTypeface::Body(11.5f);
+		FSlateFontInfo FontBodyBold  = CalyxTypeface::Body(11.5f, true);
+		FSlateFontInfo FontSmall     = CalyxTypeface::Body(10.5f);
 
 		FSocialStyle()
-			: PanelBrush(Colors.PineDeep, 3.0f, Colors.Hairline, 1.0f)
-			, InviteCardBrush(SRGB(11, 27, 28, 0.95f), 3.0f, Colors.Teal, 1.15f)
-			, PartySummaryPrivateBrush(SRGB(12, 30, 30, 0.90f), 2.5f, Colors.TealSoft, 1.0f)
-			, PartySummaryOpenBrush(SRGB(24, 24, 17, 0.88f), 2.5f, Colors.BrassSoft, 1.0f)
-			, WellBrush(Colors.PineWell, 2.5f, Colors.Hairline, 1.0f)
-			, PassiveLineBrush(Colors.PineScrim, 2.5f, WithAlpha(Colors.Hairline, 0.55f), 1.0f)
-			, RosterRowBrush(Colors.PineRow, 2.0f, WithAlpha(Colors.Hairline, 0.45f), 1.0f)
-			, RosterSelfRowBrush(SRGB(16, 29, 30, 0.86f), 2.0f, Colors.BrassSoft, 1.0f)
-			, RosterPartyRowBrush(SRGB(13, 30, 30, 0.84f), 2.0f, Colors.TealSoft, 1.0f)
-			, BadgePartyPrivateBrush(SRGB(18, 60, 56, 0.88f), 2.0f, Colors.TealSoft, 1.0f)
-			, BadgePartyOpenBrush(SRGB(40, 34, 20, 0.86f), 2.0f, Colors.BrassSoft, 1.0f)
-			, BadgePartyOtherBrush(SRGB(22, 31, 31, 0.82f), 2.0f, WithAlpha(Colors.Hairline, 0.65f), 1.0f)
-			, BadgeAwayBrush(SRGB(44, 36, 24, 0.82f), 2.0f, WithAlpha(Colors.BrassSoft, 0.80f), 1.0f)
-			, NoticeInfoBrush(SRGB(13, 32, 33, 0.92f), 2.5f, Colors.TealSoft, 1.0f)
-			, NoticeWarnBrush(SRGB(36, 28, 16, 0.92f), 2.5f, Colors.BrassSoft, 1.0f)
-			, NoticeErrorBrush(SRGB(42, 18, 16, 0.92f), 2.5f, WithAlpha(Colors.Ember, 0.55f), 1.0f)
-			, BrassRuleBrush(Colors.Brass)
-			, TealRuleBrush(Colors.Teal)
-			, HairlineRuleBrush(Colors.Hairline)
-			, TransparentBrush(FLinearColor::Transparent)
-			, FontTitle(FCoreStyle::GetDefaultFontStyle("Bold", 10))
-			, FontLabel(FCoreStyle::GetDefaultFontStyle("Bold", 8))
-			, FontMicro(FCoreStyle::GetDefaultFontStyle("Regular", 7.8f))
-			, FontBody(FCoreStyle::GetDefaultFontStyle("Regular", 9.5f))
-			, FontBodyBold(FCoreStyle::GetDefaultFontStyle("Bold", 9.5f))
-			, FontSmall(FCoreStyle::GetDefaultFontStyle("Regular", 8.5f))
-			, FontSmallBold(FCoreStyle::GetDefaultFontStyle("Bold", 8.5f))
 		{
-			auto MakeButtonStyle = [this](
-				const FLinearColor& Fill,
-				const FLinearColor& HoverFill,
-				const FLinearColor& Outline,
-				const FLinearColor& HoverOutline,
-				const FMargin& Pad)
-			{
-				FButtonStyle Style;
-				Style.SetNormal(FSlateRoundedBoxBrush(Fill, 2.5f, Outline, 1.0f));
-				Style.SetHovered(FSlateRoundedBoxBrush(HoverFill, 2.5f, HoverOutline, 1.0f));
-				Style.SetPressed(FSlateRoundedBoxBrush(Colors.PinePressed, 2.5f, HoverOutline, 1.0f));
-				Style.SetDisabled(FSlateRoundedBoxBrush(WithAlpha(Colors.PineWell, 0.52f), 2.5f, WithAlpha(Colors.Hairline, 0.35f), 1.0f));
-				Style.SetNormalPadding(Pad);
-				Style.SetPressedPadding(FMargin(Pad.Left, Pad.Top + 0.5f, Pad.Right, FMath::Max(0.0f, Pad.Bottom - 0.5f)));
-				return Style;
-			};
-
-			const FMargin StdPad(7.0f, 3.0f);
-			const FMargin RowPad(5.5f, 2.5f);
-
-			SubtleButtonStyle        = MakeButtonStyle(Colors.PineWell, Colors.PineHover, Colors.Hairline, Colors.HairlineHi, StdPad);
-			BrassButtonStyle         = MakeButtonStyle(SRGB(34, 29, 18, 0.90f), SRGB(48, 39, 23, 0.95f), Colors.BrassSoft, Colors.Brass, StdPad);
-			TealButtonStyle          = MakeButtonStyle(SRGB(16, 52, 49, 0.92f), SRGB(22, 72, 68, 0.98f), Colors.TealSoft, Colors.Teal, StdPad);
-			EmberButtonStyle         = MakeButtonStyle(SRGB(44, 20, 18, 0.90f), SRGB(62, 26, 22, 0.96f), WithAlpha(Colors.Ember, 0.55f), Colors.Ember, StdPad);
-
-			CompactSubtleButtonStyle = MakeButtonStyle(Colors.PineWell, Colors.PineHover, Colors.Hairline, Colors.HairlineHi, RowPad);
-			CompactTealButtonStyle   = MakeButtonStyle(SRGB(16, 48, 46, 0.90f), SRGB(22, 68, 64, 0.96f), Colors.TealSoft, Colors.Teal, RowPad);
-			CompactEmberButtonStyle  = MakeButtonStyle(SRGB(44, 20, 18, 0.90f), SRGB(62, 26, 22, 0.96f), WithAlpha(Colors.Ember, 0.55f), Colors.Ember, RowPad);
-
 			FTextBlockStyle InputTextStyle = FTextBlockStyle::GetDefault();
 			InputTextStyle
 				.SetFont(FontBody)
 				.SetColorAndOpacity(Colors.Ivory)
-				.SetSelectedBackgroundColor(Colors.TealDeep);
+				.SetSelectedBackgroundColor(WithAlpha(Colors.Gold, 0.40f));
 
+			// A writing line, not a field: only a breath of smoke marks where the caret can go.
 			InputStyle = FCoreStyle::Get().GetWidgetStyle<FEditableTextBoxStyle>("NormalEditableTextBox");
 			InputStyle
-				.SetBackgroundImageNormal(FSlateRoundedBoxBrush(Colors.PineWell, 2.5f, Colors.Hairline, 1.0f))
-				.SetBackgroundImageHovered(FSlateRoundedBoxBrush(Colors.PineWell, 2.5f, Colors.BrassSoft, 1.0f))
-				.SetBackgroundImageFocused(FSlateRoundedBoxBrush(Colors.PineWell, 2.5f, Colors.Teal, 1.25f))
-				.SetBackgroundImageReadOnly(FSlateRoundedBoxBrush(Colors.PineDeep, 2.5f, Colors.Hairline, 1.0f))
+				.SetBackgroundImageNormal(FSlateRoundedBoxBrush(WithAlpha(Colors.Smoke, 0.30f), 2.0f))
+				.SetBackgroundImageHovered(FSlateRoundedBoxBrush(WithAlpha(Colors.Gold, 0.07f), 2.0f))
+				.SetBackgroundImageFocused(FSlateRoundedBoxBrush(WithAlpha(Colors.Gold, 0.11f), 2.0f))
+				.SetBackgroundImageReadOnly(FSlateNoResource())
 				.SetBackgroundColor(FLinearColor::White)
 				.SetForegroundColor(Colors.Ivory)
 				.SetFocusedForegroundColor(Colors.Ivory)
 				.SetReadOnlyForegroundColor(Colors.IvoryMuted)
 				.SetPadding(FMargin(8.0f, 4.0f))
 				.SetTextStyle(InputTextStyle);
-
-			ScrollBoxStyle = FScrollBoxStyle::GetDefault();
-			ScrollBoxStyle
-				.SetTopShadowBrush(NoBrush)
-				.SetBottomShadowBrush(NoBrush)
-				.SetLeftShadowBrush(NoBrush)
-				.SetRightShadowBrush(NoBrush);
-
-			ScrollBarStyle = FScrollBarStyle::GetDefault();
-			ScrollBarStyle
-				.SetHorizontalBackgroundImage(NoBrush)
-				.SetVerticalBackgroundImage(FSlateRoundedBoxBrush(SRGB(7, 14, 15, 0.55f), 2.0f))
-				.SetVerticalTopSlotImage(NoBrush)
-				.SetVerticalBottomSlotImage(NoBrush)
-				.SetHorizontalTopSlotImage(NoBrush)
-				.SetHorizontalBottomSlotImage(NoBrush)
-				.SetNormalThumbImage(FSlateRoundedBoxBrush(WithAlpha(Colors.Brass, 0.42f), 2.0f))
-				.SetHoveredThumbImage(FSlateRoundedBoxBrush(WithAlpha(Colors.Brass, 0.72f), 2.0f))
-				.SetDraggedThumbImage(FSlateRoundedBoxBrush(Colors.Brass, 2.0f));
 		}
 	};
 

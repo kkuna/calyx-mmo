@@ -5,9 +5,6 @@
 #include "CalyxWorld.h"
 #include "HuntClientGroup.h"
 
-#include "Brushes/SlateColorBrush.h"
-#include "Brushes/SlateNoResource.h"
-#include "Brushes/SlateRoundedBoxBrush.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
@@ -20,11 +17,9 @@
 #include "Misc/App.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
-#include "Styling/CoreStyle.h"
 #include "Styling/SlateTypes.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SSlider.h"
-#include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SDPIScaler.h"
 #include "Engine/UserInterfaceSettings.h"
@@ -234,6 +229,7 @@ struct FCalyxDesktop::FImpl
 	// Cached viewport sizing
 	float CachedScale = 1.0f;
 	float CachedCardMaxHeight = CalyxDesktopUI::CardDefaultMaxHeight;
+	float CachedCardLeft = 0.0f;
 
 	// Helpers
 	bool ShouldEnableForController(const ACalyxController& PC) const;
@@ -383,6 +379,20 @@ public:
 		SLATE_ARGUMENT(FCalyxDesktop::FImpl*, Owner)
 	SLATE_END_ARGS()
 
+	using EInkMark = CalyxInk::EInkMark;
+	using EInkSurface = CalyxInk::EInkSurface;
+	using SInkButton = CalyxInk::SInkButton;
+	using SInkMark = CalyxInk::SInkMark;
+	using SInkSlider = CalyxInk::SInkSlider;
+	using SInkSurface = CalyxInk::SInkSurface;
+	using SInkVeil = CalyxInk::SInkVeil;
+
+	struct FToggle
+	{
+		TSharedPtr<SInkMark> Mark;
+		TSharedPtr<STextBlock> Text;
+	};
+
 	virtual ~SCalyxDesktopOverlay() override
 	{
 		Owner = nullptr;
@@ -460,49 +470,160 @@ public:
 	void Construct(const FArguments& InArgs)
 	{
 		Owner = InArgs._Owner;
-		const CalyxDesktopUI::FPalette& P = Style.Colors;
+		const CalyxInk::FPalette& P = Style.Colors;
 
-		auto MakeSectionLabel = [&](const TCHAR* Title, float TopPad = 6.0f) -> TSharedRef<SWidget>
+		auto MakeText = [](const FString& Text, const FSlateFontInfo& Font, const FLinearColor& Color) -> TSharedRef<STextBlock>
 		{
-			return SNew(SBox)
-				.Padding(FMargin(2.0f, TopPad, 2.0f, 3.0f))
+			return SNew(STextBlock)
+				.Text(FText::FromString(Text))
+				.Font(Font)
+				.ColorAndOpacity(Color);
+		};
+
+		auto MakeSectionLabel = [&](const TCHAR* Title, float TopPad) -> TSharedRef<SWidget>
+		{
+			return SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot()
+				.AutoWidth()
+				.VAlign(VAlign_Center)
+				.Padding(FMargin(22.0f, TopPad, 14.0f, 4.0f))
 				[
-					SNew(STextBlock)
-					.Text(FText::FromString(Title))
-					.Font(Style.FontSection)
-					.ColorAndOpacity(P.Brass)
+					MakeText(Title, Style.FontSection, P.Gold)
+				]
+				+ SHorizontalBox::Slot()
+				.FillWidth(1.0f)
+				.VAlign(VAlign_Center)
+				.Padding(FMargin(0.0f, TopPad, 0.0f, 2.0f))
+				[
+					SNew(SInkMark)
+					.Mark(EInkMark::RuleLeft)
+					.Size(FVector2D(10.0, 16.0))
+					.Color(CalyxInk::WithAlpha(P.Gold, 0.55f))
 				];
 		};
 
-		// ---- Tab Strip (5 pages)
+		// One setting: words on the left, its control on a shared left edge.
+		auto AddSettingRow = [&](
+			const TSharedRef<SVerticalBox>& Parent,
+			TArray<TSharedPtr<SInkSurface>>& RowList,
+			const TSharedRef<STextBlock>& Title,
+			const TSharedPtr<STextBlock>& Subtitle,
+			const TSharedRef<SWidget>& Control,
+			float VerticalPad = 7.0f,
+			float TopGap = 0.0f)
+		{
+			TSharedRef<SVerticalBox> Words = SNew(SVerticalBox);
+			Words->AddSlot().AutoHeight()[ Title ];
+			if (Subtitle.IsValid())
+			{
+				Words->AddSlot().AutoHeight().Padding(FMargin(0.0f, 1.0f, 0.0f, 0.0f))[ Subtitle.ToSharedRef() ];
+			}
+
+			TSharedPtr<SInkSurface> Row;
+			Parent->AddSlot()
+				.AutoHeight()
+				.Padding(FMargin(0.0f, TopGap, 0.0f, 0.0f))
+				[
+					SAssignNew(Row, SInkSurface)
+					.Kind(EInkSurface::Row)
+					.Padding(FMargin(22.0f, VerticalPad, 8.0f, VerticalPad + 1.0f))
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot()
+						.FillWidth(1.0f)
+						.VAlign(VAlign_Center)
+						.Padding(FMargin(0.0f, 0.0f, 18.0f, 0.0f))
+						[
+							Words
+						]
+						+ SHorizontalBox::Slot()
+						.AutoWidth()
+						.VAlign(VAlign_Center)
+						[
+							SNew(SBox)
+							.WidthOverride(CalyxDesktopUI::ControlWidth)
+							.HAlign(HAlign_Left)
+							.VAlign(VAlign_Center)
+							[
+								Control
+							]
+						]
+					]
+				];
+			RowList.Add(Row);
+		};
+
+		auto MakeStepButton = [&](int32 Dir, TFunction<void(int32)> OnStep) -> TSharedRef<SWidget>
+		{
+			return SNew(SInkButton)
+				.Padding(FMargin(9.0f, 8.0f))
+				.bRule(false)
+				.OnClicked_Lambda([OnStep, Dir]()
+				{
+					OnStep(Dir);
+					return FReply::Handled();
+				})
+				[
+					SNew(SInkMark)
+					.Mark(Dir < 0 ? EInkMark::ChevronLeft : EInkMark::ChevronRight)
+					.Size(FVector2D(12.0, 12.0))
+					.Color(P.Gold)
+				];
+		};
+
+		auto MakeTextButton = [&](TSharedPtr<SInkButton>* OutButton, TSharedPtr<STextBlock>* OutText, const TCHAR* Label, const FLinearColor& Accent, const FLinearColor& TextColor, TFunction<void()> OnClick) -> TSharedRef<SWidget>
+		{
+			TSharedRef<STextBlock> Text = MakeText(Label, Style.FontLabel, TextColor);
+			TSharedRef<SInkButton> Button = SNew(SInkButton)
+				.Accent(Accent)
+				.OnClicked_Lambda([OnClick]()
+				{
+					OnClick();
+					return FReply::Handled();
+				})
+				[
+					Text
+				];
+			if (OutButton) *OutButton = Button;
+			if (OutText) *OutText = Text;
+			return Button;
+		};
+
+		// ---- Tab strip (5 pages)
 		TSharedRef<SHorizontalBox> TabStrip = SNew(SHorizontalBox);
 		TabButtons.Empty();
 		TabTexts.Empty();
 		for (int32 i = 0; i < CalyxDesktopUI::TabCount; ++i)
 		{
 			const CalyxDesktopUI::EDesktopTab Tab = static_cast<CalyxDesktopUI::EDesktopTab>(i);
-			TSharedPtr<SButton> Btn;
-			TSharedPtr<STextBlock> Txt;
+			TSharedPtr<SInkButton> Btn;
+			TSharedRef<STextBlock> Txt = MakeText(CalyxDesktopUI::TabName(Tab), Style.FontTab, P.IvorySoft);
 			TabStrip->AddSlot()
-				.FillWidth(1.0f)
-				.Padding(FMargin(i == 0 ? 0.0f : 4.0f, 0.0f, 0.0f, 0.0f))
+				.AutoWidth()
+				.Padding(FMargin(0.0f, 0.0f, 8.0f, 0.0f))
 				[
-					SAssignNew(Btn, SButton)
-					.ButtonStyle(&Style.TabIdleButtonStyle)
-					.IsFocusable(false)
+					SAssignNew(Btn, SInkButton)
+					.Padding(FMargin(16.0f, 7.0f, 18.0f, 9.0f))
+					.bRule(false)
 					.OnClicked_Lambda([this, Tab]()
 					{
 						if (Owner) Owner->OnTabClicked(Tab);
 						return FReply::Handled();
 					})
 					[
-						SNew(SBox)
-						.HAlign(HAlign_Center)
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot()
+						.AutoWidth()
+						.VAlign(VAlign_Center)
+						.Padding(FMargin(0.0f, 2.0f, 8.0f, 0.0f))
 						[
-							SAssignNew(Txt, STextBlock)
-							.Text(FText::FromString(FString::Printf(TEXT("%d  %s"), i + 1, CalyxDesktopUI::TabName(Tab))))
-							.Font(Style.FontLabel)
-							.ColorAndOpacity(P.IvorySoft)
+							MakeText(FString::FromInt(i + 1), Style.FontMicro, P.IvoryMuted)
+						]
+						+ SHorizontalBox::Slot()
+						.AutoWidth()
+						.VAlign(VAlign_Center)
+						[
+							Txt
 						]
 					]
 				];
@@ -513,28 +634,27 @@ public:
 		// ---- Tab 0: GAME (7 rows)
 		TSharedRef<SVerticalBox> GameBox = SNew(SVerticalBox);
 		GameRowBorders.Empty();
-		GameRowButtons.Empty();
 		GameRowTitles.Empty();
 		GameRowMetaTexts.Empty();
 
-		auto AddGameActionRow = [&](int32 RowIdx, const TCHAR* Title, const TCHAR* Sub, const FButtonStyle* BtnStyle, TFunction<void()> OnClick)
+		auto AddGameActionRow = [&](const TCHAR* Title, const FString& Sub, const FLinearColor& Accent, float TopGap, TFunction<void()> OnClick)
 		{
-			TSharedPtr<SBorder> Border;
-			TSharedPtr<SButton> Btn;
-			TSharedPtr<STextBlock> TitleTxt;
-			TSharedPtr<STextBlock> MetaTxt;
+			TSharedPtr<SInkSurface> Row;
+			TSharedRef<STextBlock> TitleTxt = MakeText(Title, Style.FontAction, P.Ivory);
+			TSharedRef<STextBlock> MetaTxt = MakeText(Sub, Style.FontSmall, P.IvoryMuted);
 
 			GameBox->AddSlot()
 				.AutoHeight()
-				.Padding(FMargin(0.0f, RowIdx == 0 ? 0.0f : 4.0f, 0.0f, 0.0f))
+				.Padding(FMargin(0.0f, TopGap, 0.0f, 0.0f))
 				[
-					SAssignNew(Border, SBorder)
-					.BorderImage(&Style.NoBrush)
-					.Padding(1.5f)
+					SAssignNew(Row, SInkSurface)
+					.Kind(EInkSurface::None)
 					[
-						SAssignNew(Btn, SButton)
-						.ButtonStyle(BtnStyle)
-						.IsFocusable(false)
+						SNew(SInkButton)
+						.Accent(Accent)
+						.Padding(FMargin(22.0f, 9.0f, 12.0f, 11.0f))
+						.HAlign(HAlign_Fill)
+						.bWide(true)
 						.OnClicked_Lambda([OnClick]()
 						{
 							OnClick();
@@ -543,48 +663,45 @@ public:
 						[
 							SNew(SHorizontalBox)
 							+ SHorizontalBox::Slot()
-							.FillWidth(1.0f)
-							.VAlign(VAlign_Center)
-							[
-								SAssignNew(TitleTxt, STextBlock)
-								.Text(FText::FromString(Title))
-								.Font(Style.FontBodyBold)
-								.ColorAndOpacity(P.Ivory)
-							]
-							+ SHorizontalBox::Slot()
 							.AutoWidth()
 							.VAlign(VAlign_Center)
-							.Padding(FMargin(10.0f, 0.0f, 0.0f, 0.0f))
 							[
-								SAssignNew(MetaTxt, STextBlock)
-								.Text(FText::FromString(Sub))
-								.Font(Style.FontSmall)
-								.ColorAndOpacity(P.IvoryMuted)
+								SNew(SBox)
+								.MinDesiredWidth(300.0f)
+								[
+									TitleTxt
+								]
+							]
+							+ SHorizontalBox::Slot()
+							.FillWidth(1.0f)
+							.VAlign(VAlign_Center)
+							.Padding(FMargin(16.0f, 3.0f, 0.0f, 0.0f))
+							[
+								MetaTxt
 							]
 						]
 					]
 				];
 
-			GameRowBorders.Add(Border);
-			GameRowButtons.Add(Btn);
+			GameRowBorders.Add(Row);
 			GameRowTitles.Add(TitleTxt);
 			GameRowMetaTexts.Add(MetaTxt);
 		};
 
-		AddGameActionRow(0, TEXT("RETURN TO GAME"), TEXT("ESC"), &Style.MenuActionPrimaryStyle, [this]() { if (Owner) Owner->OnReturnClicked(); });
-		AddGameActionRow(1, TEXT("ENTER FULLSCREEN"), TEXT("Alt+Enter  \u00B7  15s confirm"), &Style.MenuActionRowStyle, [this]() { if (Owner) Owner->OnToggleFullscreenClicked(false); });
-		AddGameActionRow(2, TEXT("GAMEPLAY & HUD"), TEXT("Mouse, comfort, scale, HUD toggles"), &Style.MenuActionRowStyle, [this]() { if (Owner) Owner->OnTabClicked(CalyxDesktopUI::EDesktopTab::Gameplay); });
-		AddGameActionRow(3, TEXT("DISPLAY & GRAPHICS"), TEXT("Windowed  \u00B7  1280 \u00D7 720  \u00B7  High"), &Style.MenuActionRowStyle, [this]() { if (Owner) Owner->OnTabClicked(CalyxDesktopUI::EDesktopTab::Display); });
-		AddGameActionRow(4, TEXT("AUDIO"), TEXT("Master 100%"), &Style.MenuActionRowStyle, [this]() { if (Owner) Owner->OnTabClicked(CalyxDesktopUI::EDesktopTab::Audio); });
-		AddGameActionRow(5, TEXT("KEYBINDS"), TEXT("20 actions  \u00B7  click or Enter to remap"), &Style.MenuActionRowStyle, [this]() { if (Owner) Owner->OnTabClicked(CalyxDesktopUI::EDesktopTab::Keybinds); });
-		AddGameActionRow(6, TEXT("EXIT GAME"), TEXT("Confirm before leaving"), &Style.MenuActionDangerStyle, [this]() { if (Owner) Owner->OnRequestExitClicked(); });
+		AddGameActionRow(TEXT("Return to Game"), TEXT("Esc"), P.Gold, 0.0f, [this]() { if (Owner) Owner->OnReturnClicked(); });
+		AddGameActionRow(TEXT("Enter Fullscreen"), TEXT("Alt+Enter"), P.Gold, 0.0f, [this]() { if (Owner) Owner->OnToggleFullscreenClicked(false); });
+		AddGameActionRow(TEXT("Gameplay & HUD"), TEXT("Mouse, comfort, compass and interface scale"), P.Gold, 14.0f, [this]() { if (Owner) Owner->OnTabClicked(CalyxDesktopUI::EDesktopTab::Gameplay); });
+		AddGameActionRow(TEXT("Display & Graphics"), FString(), P.Gold, 0.0f, [this]() { if (Owner) Owner->OnTabClicked(CalyxDesktopUI::EDesktopTab::Display); });
+		AddGameActionRow(TEXT("Audio"), FString(), P.Gold, 0.0f, [this]() { if (Owner) Owner->OnTabClicked(CalyxDesktopUI::EDesktopTab::Audio); });
+		AddGameActionRow(TEXT("Keybinds"), FString::Printf(TEXT("%d actions, all rebindable"), CalyxDesktopUI::KeybindActionCount), P.Gold, 0.0f, [this]() { if (Owner) Owner->OnTabClicked(CalyxDesktopUI::EDesktopTab::Keybinds); });
+		AddGameActionRow(TEXT("Exit Game"), TEXT("Asks before leaving"), P.Ember, 14.0f, [this]() { if (Owner) Owner->OnRequestExitClicked(); });
 
 		GamePanel = GameBox;
 
-		// ---- Helper to build slider & toggle rows
+		// ---- Slider & toggle rows
 		auto BuildSliderRow = [&](
-			TSharedRef<SVerticalBox>& Parent,
-			TArray<TSharedPtr<SBorder>>& RowList,
+			const TSharedRef<SVerticalBox>& Parent,
+			TArray<TSharedPtr<SInkSurface>>& RowList,
 			const TCHAR* Title,
 			const TCHAR* Subtitle,
 			float MinVal,
@@ -595,192 +712,101 @@ public:
 			TFunction<void(float, bool)> OnChanged,
 			TFunction<void(int32)> OnStep)
 		{
-			TSharedPtr<SBorder> RowBorder;
-			Parent->AddSlot()
-				.AutoHeight()
-				.Padding(FMargin(0.0f, 2.5f))
+			TSharedRef<SWidget> Control = SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot()
+				.AutoWidth()
+				.VAlign(VAlign_Center)
 				[
-					SAssignNew(RowBorder, SBorder)
-					.BorderImage(&Style.CardBrush)
-					.Padding(FMargin(10.0f, 6.0f))
+					MakeStepButton(-1, OnStep)
+				]
+				+ SHorizontalBox::Slot()
+				.AutoWidth()
+				.VAlign(VAlign_Center)
+				[
+					SNew(SBox)
+					.WidthOverride(222.0f)
 					[
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot()
-						.FillWidth(1.0f)
-						.VAlign(VAlign_Center)
-						.Padding(FMargin(0.0f, 0.0f, 10.0f, 0.0f))
-						[
-							SNew(SVerticalBox)
-							+ SVerticalBox::Slot()
-							.AutoHeight()
-							[
-								SNew(STextBlock)
-								.Text(FText::FromString(Title))
-								.Font(Style.FontBodyBold)
-								.ColorAndOpacity(P.Ivory)
-							]
-							+ SVerticalBox::Slot()
-							.AutoHeight()
-							[
-								SNew(STextBlock)
-								.Text(FText::FromString(Subtitle))
-								.Font(Style.FontMicro)
-								.ColorAndOpacity(P.IvoryMuted)
-							]
-						]
-						+ SHorizontalBox::Slot()
-						.AutoWidth()
-						.VAlign(VAlign_Center)
-						.Padding(FMargin(0.0f, 0.0f, 4.0f, 0.0f))
-						[
-							SNew(SButton)
-							.ButtonStyle(&Style.StepButtonStyle)
-							.IsFocusable(false)
-							.OnClicked_Lambda([OnStep]()
+						SAssignNew(OutSlider, SInkSlider)
+						.Style(&Style.SliderStyle)
+						.MinValue(MinVal)
+						.MaxValue(MaxVal)
+						.StepSize(StepVal)
+						.IsFocusable(false)
+						.OnValueChanged_Lambda([this, OnChanged](float Val)
+						{
+							if (!bSuppressSliderEvents)
 							{
-								OnStep(-1);
-								return FReply::Handled();
-							})
-							[
-								SNew(STextBlock)
-								.Text(FText::FromString(TEXT("\u25C0")))
-								.Font(Style.FontMicro)
-								.ColorAndOpacity(P.IvorySoft)
-							]
-						]
-						+ SHorizontalBox::Slot()
-						.AutoWidth()
-						.VAlign(VAlign_Center)
-						[
-							SNew(SBox)
-							.WidthOverride(168.0f)
-							[
-								SAssignNew(OutSlider, SSlider)
-								.Style(&Style.SliderStyle)
-								.MinValue(MinVal)
-								.MaxValue(MaxVal)
-								.StepSize(StepVal)
-								.IsFocusable(false)
-								.OnValueChanged_Lambda([this, OnChanged](float Val)
-								{
-									if (!bSuppressSliderEvents)
-									{
-										OnChanged(Val, false);
-									}
-								})
-								.OnMouseCaptureEnd_Lambda([this, OutSliderPtr = &OutSlider, OnChanged]()
-								{
-									if (!bSuppressSliderEvents && OutSliderPtr && OutSliderPtr->IsValid())
-									{
-										OnChanged((*OutSliderPtr)->GetValue(), true);
-									}
-								})
-							]
-						]
-						+ SHorizontalBox::Slot()
-						.AutoWidth()
-						.VAlign(VAlign_Center)
-						.Padding(FMargin(4.0f, 0.0f, 8.0f, 0.0f))
-						[
-							SNew(SButton)
-							.ButtonStyle(&Style.StepButtonStyle)
-							.IsFocusable(false)
-							.OnClicked_Lambda([OnStep]()
+								OnChanged(Val, false);
+							}
+						})
+						.OnMouseCaptureEnd_Lambda([this, OutSliderPtr = &OutSlider, OnChanged]()
+						{
+							if (!bSuppressSliderEvents && OutSliderPtr && OutSliderPtr->IsValid())
 							{
-								OnStep(+1);
-								return FReply::Handled();
-							})
-							[
-								SNew(STextBlock)
-								.Text(FText::FromString(TEXT("\u25B6")))
-								.Font(Style.FontMicro)
-								.ColorAndOpacity(P.IvorySoft)
-							]
-						]
-						+ SHorizontalBox::Slot()
-						.AutoWidth()
-						.VAlign(VAlign_Center)
-						[
-							SNew(SBox)
-							.WidthOverride(56.0f)
-							.HAlign(HAlign_Right)
-							[
-								SAssignNew(OutValueText, STextBlock)
-								.Font(Style.FontSmallBold)
-								.ColorAndOpacity(P.BrassBright)
-							]
-						]
+								OnChanged((*OutSliderPtr)->GetValue(), true);
+							}
+						})
 					]
+				]
+				+ SHorizontalBox::Slot()
+				.AutoWidth()
+				.VAlign(VAlign_Center)
+				[
+					MakeStepButton(+1, OnStep)
+				]
+				+ SHorizontalBox::Slot()
+				.AutoWidth()
+				.VAlign(VAlign_Center)
+				.Padding(FMargin(10.0f, 0.0f, 0.0f, 0.0f))
+				[
+					SAssignNew(OutValueText, STextBlock)
+					.Font(Style.FontBodyBold)
+					.ColorAndOpacity(P.Ivory)
 				];
-			RowList.Add(RowBorder);
+			AddSettingRow(Parent, RowList, MakeText(Title, Style.FontBodyBold, P.Ivory), MakeText(Subtitle, Style.FontMicro, P.IvoryMuted), Control);
 		};
 
 		auto BuildToggleRow = [&](
-			TSharedRef<SVerticalBox>& Parent,
-			TArray<TSharedPtr<SBorder>>& RowList,
+			const TSharedRef<SVerticalBox>& Parent,
+			TArray<TSharedPtr<SInkSurface>>& RowList,
 			const TCHAR* Title,
 			const TCHAR* Subtitle,
 			TSharedPtr<STextBlock>* OutSubtitleText,
-			TSharedPtr<SButton>& OutBtn,
-			TSharedPtr<STextBlock>& OutBtnText,
+			FToggle& OutToggle,
 			int32 GameplayRowIdx)
 		{
-			TSharedPtr<SBorder> RowBorder;
-			TSharedPtr<STextBlock> SubTxt;
-			Parent->AddSlot()
-				.AutoHeight()
-				.Padding(FMargin(0.0f, 2.5f))
+			TSharedRef<STextBlock> SubTxt = MakeText(Subtitle, Style.FontMicro, P.IvoryMuted);
+			TSharedRef<SWidget> Control = SNew(SInkButton)
+				.Padding(FMargin(8.0f, 6.0f, 26.0f, 6.0f))
+				.HAlign(HAlign_Left)
+				.bRule(false)
+				.OnClicked_Lambda([this, GameplayRowIdx]()
+				{
+					if (Owner) Owner->OnToggleGameplayBool(GameplayRowIdx);
+					return FReply::Handled();
+				})
 				[
-					SAssignNew(RowBorder, SBorder)
-					.BorderImage(&Style.CardBrush)
-					.Padding(FMargin(10.0f, 6.0f))
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot()
+					.AutoWidth()
+					.VAlign(VAlign_Center)
+					.Padding(FMargin(0.0f, 0.0f, 12.0f, 0.0f))
 					[
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot()
-						.FillWidth(1.0f)
-						.VAlign(VAlign_Center)
-						.Padding(FMargin(0.0f, 0.0f, 10.0f, 0.0f))
+						SAssignNew(OutToggle.Mark, SInkMark)
+						.Mark(EInkMark::ReceiverOpen)
+						.Size(FVector2D(16.0, 16.0))
+						.Color(P.IvoryMuted)
+					]
+					+ SHorizontalBox::Slot()
+					.AutoWidth()
+					.VAlign(VAlign_Center)
+					[
+						SNew(SBox)
+						.MinDesiredWidth(34.0f)
 						[
-							SNew(SVerticalBox)
-							+ SVerticalBox::Slot()
-							.AutoHeight()
-							[
-								SNew(STextBlock)
-								.Text(FText::FromString(Title))
-								.Font(Style.FontBodyBold)
-								.ColorAndOpacity(P.Ivory)
-							]
-							+ SVerticalBox::Slot()
-							.AutoHeight()
-							[
-								SAssignNew(SubTxt, STextBlock)
-								.Text(FText::FromString(Subtitle))
-								.Font(Style.FontMicro)
-								.ColorAndOpacity(P.IvoryMuted)
-							]
-						]
-						+ SHorizontalBox::Slot()
-						.AutoWidth()
-						.VAlign(VAlign_Center)
-						[
-							SAssignNew(OutBtn, SButton)
-							.ButtonStyle(&Style.SubtleButtonStyle)
-							.IsFocusable(false)
-							.OnClicked_Lambda([this, GameplayRowIdx]()
-							{
-								if (Owner) Owner->OnToggleGameplayBool(GameplayRowIdx);
-								return FReply::Handled();
-							})
-							[
-								SNew(SBox)
-								.MinDesiredWidth(72.0f)
-								.HAlign(HAlign_Center)
-								[
-									SAssignNew(OutBtnText, STextBlock)
-									.Font(Style.FontLabel)
-									.ColorAndOpacity(P.Ivory)
-								]
-							]
+							SAssignNew(OutToggle.Text, STextBlock)
+							.Font(Style.FontBodyBold)
+							.ColorAndOpacity(P.Ivory)
 						]
 					]
 				];
@@ -788,34 +814,34 @@ public:
 			{
 				*OutSubtitleText = SubTxt;
 			}
-			RowList.Add(RowBorder);
+			AddSettingRow(Parent, RowList, MakeText(Title, Style.FontBodyBold, P.Ivory), SubTxt, Control);
 		};
 
 		// ---- Tab 1: GAMEPLAY & HUD (8 rows)
 		TSharedRef<SVerticalBox> GameplayBox = SNew(SVerticalBox);
 		GameplayRowBorders.Empty();
 
-		GameplayBox->AddSlot().AutoHeight()[ MakeSectionLabel(TEXT("CAMERA & COMFORT"), 0.0f) ];
+		GameplayBox->AddSlot().AutoHeight()[ MakeSectionLabel(TEXT("Camera & Comfort"), 0.0f) ];
 		BuildSliderRow(
 			GameplayBox, GameplayRowBorders,
-			TEXT("Mouse Sensitivity"), TEXT("Camera orbit and aim speed (0.20\u00D7 \u2013 3.00\u00D7)"),
+			TEXT("Mouse Sensitivity"), TEXT("Camera orbit and aim speed"),
 			CalyxDesktopUI::SensitivityMin, CalyxDesktopUI::SensitivityMax, CalyxDesktopUI::SensitivityStep,
 			SensitivitySlider, SensitivityValueText,
 			[this](float Val, bool bCommit) { if (Owner) Owner->OnSensitivityChanged(Val, bCommit); },
 			[this](int32 Dir) { if (Owner) Owner->OnSensitivityChanged(Owner->Owner.Prefs.Sensitivity + float(Dir) * CalyxDesktopUI::SensitivityStep, true); });
 
-		BuildToggleRow(GameplayBox, GameplayRowBorders, TEXT("Invert Look Y"), TEXT("Flip vertical mouse camera movement"), nullptr, InvertYBtn, InvertYText, 1);
-		BuildToggleRow(GameplayBox, GameplayRowBorders, TEXT("Reduce Camera Shake"), TEXT("Soften impact and boss shockwave trauma"), nullptr, ReduceShakeBtn, ReduceShakeText, 2);
+		BuildToggleRow(GameplayBox, GameplayRowBorders, TEXT("Invert Look Y"), TEXT("Flip vertical mouse camera movement"), nullptr, InvertYToggle, 1);
+		BuildToggleRow(GameplayBox, GameplayRowBorders, TEXT("Reduce Camera Shake"), TEXT("Soften impacts and boss shockwaves"), nullptr, ReduceShakeToggle, 2);
 
-		GameplayBox->AddSlot().AutoHeight()[ MakeSectionLabel(TEXT("HEADS-UP DISPLAY"), 8.0f) ];
-		BuildToggleRow(GameplayBox, GameplayRowBorders, TEXT("Floating Damage Numbers"), TEXT("Show server-confirmed hit, crit and block numbers"), nullptr, NumbersBtn, NumbersText, 3);
-		BuildToggleRow(GameplayBox, GameplayRowBorders, TEXT("Overhead Nameplates"), TEXT("Show teammate and enemy overhead names (synced with toggle key)"), &NameplatesSubText, NameplatesBtn, NameplatesText, 4);
-		BuildToggleRow(GameplayBox, GameplayRowBorders, TEXT("Compass & Waypoints"), TEXT("Show relay trail and horizon direction markers"), nullptr, CompassBtn, CompassText, 5);
-		BuildToggleRow(GameplayBox, GameplayRowBorders, TEXT("Combat Log"), TEXT("Show recent combat events in the HUD"), nullptr, CombatLogBtn, CombatLogText, 6);
+		GameplayBox->AddSlot().AutoHeight()[ MakeSectionLabel(TEXT("Heads-Up Display"), 12.0f) ];
+		BuildToggleRow(GameplayBox, GameplayRowBorders, TEXT("Floating Damage Numbers"), TEXT("Show hit, critical and block numbers"), nullptr, NumbersToggle, 3);
+		BuildToggleRow(GameplayBox, GameplayRowBorders, TEXT("Overhead Nameplates"), TEXT("Show teammate and enemy names"), &NameplatesSubText, NameplatesToggle, 4);
+		BuildToggleRow(GameplayBox, GameplayRowBorders, TEXT("Compass"), TEXT("Show your heading and waypoints"), nullptr, CompassToggle, 5);
+		BuildToggleRow(GameplayBox, GameplayRowBorders, TEXT("Combat Log"), TEXT("Show recent combat events"), nullptr, CombatLogToggle, 6);
 
 		BuildSliderRow(
 			GameplayBox, GameplayRowBorders,
-			TEXT("HUD & Menu Scale"), TEXT("Desktop interface scale (75% \u2013 150%, auto-fits small viewports)"),
+			TEXT("HUD & Menu Scale"), TEXT("Fits itself to small windows"),
 			CalyxDesktopUI::UiScaleMin, CalyxDesktopUI::UiScaleMax, CalyxDesktopUI::UiScaleStep,
 			UiScaleSlider, UiScaleValueText,
 			[this](float Val, bool bCommit) { if (Owner) Owner->OnUiScaleChanged(Val, bCommit); },
@@ -829,19 +855,19 @@ public:
 
 		DisplayBox->AddSlot()
 			.AutoHeight()
-			.Padding(FMargin(0.0f, 0.0f, 0.0f, 6.0f))
+			.Padding(FMargin(0.0f, 0.0f, 0.0f, 8.0f))
 			[
-				SAssignNew(DisplayStatusBorder, SBorder)
-				.BorderImage(&Style.WellBrush)
-				.Padding(FMargin(10.0f, 7.0f))
+				SAssignNew(DisplayStatusBorder, SInkSurface)
+				.Kind(EInkSurface::None)
+				.Padding(FMargin(22.0f, 8.0f, 16.0f, 9.0f))
 				[
 					SNew(SVerticalBox)
 					+ SVerticalBox::Slot()
 					.AutoHeight()
 					[
 						SAssignNew(DisplayActiveSummaryText, STextBlock)
-						.Font(Style.FontSmallBold)
-						.ColorAndOpacity(P.TealBright)
+						.Font(Style.FontBodyBold)
+						.ColorAndOpacity(P.Ivory)
 					]
 					+ SVerticalBox::Slot()
 					.AutoHeight()
@@ -855,349 +881,91 @@ public:
 				]
 			];
 
+		auto MakeChoiceStrip = [&](TConstArrayView<const TCHAR*> Labels, TArray<TSharedPtr<SInkButton>>& OutButtons, TArray<TSharedPtr<STextBlock>>& OutTexts, TFunction<void(int32)> OnPick) -> TSharedRef<SWidget>
+		{
+			TSharedRef<SHorizontalBox> Strip = SNew(SHorizontalBox);
+			OutButtons.Empty();
+			OutTexts.Empty();
+			for (int32 i = 0; i < Labels.Num(); ++i)
+			{
+				TSharedPtr<SInkButton> Btn;
+				TSharedPtr<STextBlock> Txt;
+				Strip->AddSlot()
+					.AutoWidth()
+					.Padding(FMargin(i == 0 ? 0.0f : 6.0f, 0.0f, 0.0f, 0.0f))
+					[
+						MakeTextButton(&Btn, &Txt, Labels[i], P.Gold, P.IvorySoft, [OnPick, i]() { OnPick(i); })
+					];
+				OutButtons.Add(Btn);
+				OutTexts.Add(Txt);
+			}
+			return Strip;
+		};
+
 		// Row 0: Display Mode (Windowed / Borderless / Exclusive)
 		{
-			TSharedPtr<SBorder> RowBorder;
-			TSharedRef<SHorizontalBox> ModeButtonsBox = SNew(SHorizontalBox);
-			DisplayModeButtons.Empty();
-			static const TCHAR* ModeLabels[3] = { TEXT("WINDOWED"), TEXT("BORDERLESS"), TEXT("EXCLUSIVE") };
-			for (int32 m = 0; m < 3; ++m)
-			{
-				TSharedPtr<SButton> Btn;
-				ModeButtonsBox->AddSlot()
-					.AutoWidth()
-					.Padding(FMargin(m == 0 ? 0.0f : 4.0f, 0.0f, 0.0f, 0.0f))
-					[
-						SAssignNew(Btn, SButton)
-						.ButtonStyle(&Style.SubtleButtonStyle)
-						.IsFocusable(false)
-						.OnClicked_Lambda([this, m]()
-						{
-							if (Owner) Owner->OnDisplayModePicked(m);
-							return FReply::Handled();
-						})
-						[
-							SNew(STextBlock)
-							.Text(FText::FromString(ModeLabels[m]))
-							.Font(Style.FontLabel)
-							.ColorAndOpacity(P.Ivory)
-						]
-					];
-				DisplayModeButtons.Add(Btn);
-			}
-
-			DisplayBox->AddSlot()
-				.AutoHeight()
-				.Padding(FMargin(0.0f, 2.5f))
-				[
-					SAssignNew(RowBorder, SBorder)
-					.BorderImage(&Style.CardBrush)
-					.Padding(FMargin(10.0f, 6.0f))
-					[
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot()
-						.FillWidth(1.0f)
-						.VAlign(VAlign_Center)
-						[
-							SNew(SVerticalBox)
-							+ SVerticalBox::Slot().AutoHeight()
-							[
-								SNew(STextBlock)
-								.Text(FText::FromString(TEXT("Display Mode")))
-								.Font(Style.FontBodyBold)
-								.ColorAndOpacity(P.Ivory)
-							]
-							+ SVerticalBox::Slot().AutoHeight()
-							[
-								SNew(STextBlock)
-								.Text(FText::FromString(TEXT("Windowed, Borderless Fullscreen, or Exclusive Fullscreen")))
-								.Font(Style.FontMicro)
-								.ColorAndOpacity(P.IvoryMuted)
-							]
-						]
-						+ SHorizontalBox::Slot()
-						.AutoWidth()
-						.VAlign(VAlign_Center)
-						[
-							ModeButtonsBox
-						]
-					]
-				];
-			DisplayRowBorders.Add(RowBorder);
+			static const TCHAR* ModeLabels[3] = { TEXT("Windowed"), TEXT("Borderless"), TEXT("Exclusive") };
+			AddSettingRow(DisplayBox, DisplayRowBorders,
+				MakeText(TEXT("Display Mode"), Style.FontBodyBold, P.Ivory),
+				MakeText(TEXT("A window, borderless or exclusive fullscreen"), Style.FontMicro, P.IvoryMuted),
+				MakeChoiceStrip(MakeArrayView(ModeLabels), DisplayModeButtons, DisplayModeTexts, [this](int32 Mode) { if (Owner) Owner->OnDisplayModePicked(Mode); }));
 		}
 
-		// Row 1: Resolution Stepper
+		// Row 1: Resolution stepper
 		{
-			TSharedPtr<SBorder> RowBorder;
-			DisplayBox->AddSlot()
-				.AutoHeight()
-				.Padding(FMargin(0.0f, 2.5f))
+			auto OnStep = [this](int32 Dir) { if (Owner) Owner->OnResolutionStep(Dir); };
+			TSharedRef<SWidget> Stepper = SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot()
+				.AutoWidth()
+				.VAlign(VAlign_Center)
 				[
-					SAssignNew(RowBorder, SBorder)
-					.BorderImage(&Style.CardBrush)
-					.Padding(FMargin(10.0f, 6.0f))
+					MakeStepButton(-1, OnStep)
+				]
+				+ SHorizontalBox::Slot()
+				.AutoWidth()
+				.VAlign(VAlign_Center)
+				[
+					SNew(SBox)
+					.MinDesiredWidth(132.0f)
+					.HAlign(HAlign_Center)
 					[
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot()
-						.FillWidth(1.0f)
-						.VAlign(VAlign_Center)
-						[
-							SNew(SVerticalBox)
-							+ SVerticalBox::Slot().AutoHeight()
-							[
-								SNew(STextBlock)
-								.Text(FText::FromString(TEXT("Resolution")))
-								.Font(Style.FontBodyBold)
-								.ColorAndOpacity(P.Ivory)
-							]
-							+ SVerticalBox::Slot().AutoHeight()
-							[
-								SAssignNew(ResolutionSubText, STextBlock)
-								.Text(FText::FromString(TEXT("Available desktop resolutions for this monitor")))
-								.Font(Style.FontMicro)
-								.ColorAndOpacity(P.IvoryMuted)
-							]
-						]
-						+ SHorizontalBox::Slot()
-						.AutoWidth()
-						.VAlign(VAlign_Center)
-						.Padding(FMargin(0.0f, 0.0f, 6.0f, 0.0f))
-						[
-							SNew(SButton)
-							.ButtonStyle(&Style.StepButtonStyle)
-							.IsFocusable(false)
-							.OnClicked_Lambda([this]()
-							{
-								if (Owner) Owner->OnResolutionStep(-1);
-								return FReply::Handled();
-							})
-							[
-								SNew(STextBlock)
-								.Text(FText::FromString(TEXT("\u25C0")))
-								.Font(Style.FontMicro)
-								.ColorAndOpacity(P.IvorySoft)
-							]
-						]
-						+ SHorizontalBox::Slot()
-						.AutoWidth()
-						.VAlign(VAlign_Center)
-						[
-							SNew(SBox)
-							.MinDesiredWidth(116.0f)
-							.HAlign(HAlign_Center)
-							[
-								SAssignNew(ResolutionValueText, STextBlock)
-								.Font(Style.FontSmallBold)
-								.ColorAndOpacity(P.Ivory)
-							]
-						]
-						+ SHorizontalBox::Slot()
-						.AutoWidth()
-						.VAlign(VAlign_Center)
-						.Padding(FMargin(6.0f, 0.0f, 0.0f, 0.0f))
-						[
-							SNew(SButton)
-							.ButtonStyle(&Style.StepButtonStyle)
-							.IsFocusable(false)
-							.OnClicked_Lambda([this]()
-							{
-								if (Owner) Owner->OnResolutionStep(+1);
-								return FReply::Handled();
-							})
-							[
-								SNew(STextBlock)
-								.Text(FText::FromString(TEXT("\u25B6")))
-								.Font(Style.FontMicro)
-								.ColorAndOpacity(P.IvorySoft)
-							]
-						]
+						SAssignNew(ResolutionValueText, STextBlock)
+						.Font(Style.FontBodyBold)
+						.ColorAndOpacity(P.Ivory)
 					]
+				]
+				+ SHorizontalBox::Slot()
+				.AutoWidth()
+				.VAlign(VAlign_Center)
+				[
+					MakeStepButton(+1, OnStep)
 				];
-			DisplayRowBorders.Add(RowBorder);
+			ResolutionSubText = MakeText(TEXT("Available desktop resolutions for this monitor"), Style.FontMicro, P.IvoryMuted);
+			AddSettingRow(DisplayBox, DisplayRowBorders, MakeText(TEXT("Resolution"), Style.FontBodyBold, P.Ivory), ResolutionSubText, Stepper);
 		}
 
 		// Row 2: Graphics Preset (Low / Medium / High / Epic)
 		{
-			TSharedPtr<SBorder> RowBorder;
-			TSharedRef<SHorizontalBox> QualityButtonsBox = SNew(SHorizontalBox);
-			DisplayQualityButtons.Empty();
-			static const TCHAR* QualityLabels[4] = { TEXT("LOW"), TEXT("MEDIUM"), TEXT("HIGH"), TEXT("EPIC") };
-			for (int32 q = 0; q < 4; ++q)
-			{
-				TSharedPtr<SButton> Btn;
-				QualityButtonsBox->AddSlot()
-					.AutoWidth()
-					.Padding(FMargin(q == 0 ? 0.0f : 4.0f, 0.0f, 0.0f, 0.0f))
-					[
-						SAssignNew(Btn, SButton)
-						.ButtonStyle(&Style.SubtleButtonStyle)
-						.IsFocusable(false)
-						.OnClicked_Lambda([this, q]()
-						{
-							if (Owner) Owner->OnQualityPicked(q);
-							return FReply::Handled();
-						})
-						[
-							SNew(STextBlock)
-							.Text(FText::FromString(QualityLabels[q]))
-							.Font(Style.FontLabel)
-							.ColorAndOpacity(P.Ivory)
-						]
-					];
-				DisplayQualityButtons.Add(Btn);
-			}
-
-			DisplayBox->AddSlot()
-				.AutoHeight()
-				.Padding(FMargin(0.0f, 2.5f))
-				[
-					SAssignNew(RowBorder, SBorder)
-					.BorderImage(&Style.CardBrush)
-					.Padding(FMargin(10.0f, 6.0f))
-					[
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot()
-						.FillWidth(1.0f)
-						.VAlign(VAlign_Center)
-						[
-							SNew(SVerticalBox)
-							+ SVerticalBox::Slot().AutoHeight()
-							[
-								SNew(STextBlock)
-								.Text(FText::FromString(TEXT("Graphics Preset")))
-								.Font(Style.FontBodyBold)
-								.ColorAndOpacity(P.Ivory)
-							]
-							+ SVerticalBox::Slot().AutoHeight()
-							[
-								SNew(STextBlock)
-								.Text(FText::FromString(TEXT("Shadows, Lumen GI, foliage density and post-processing")))
-								.Font(Style.FontMicro)
-								.ColorAndOpacity(P.IvoryMuted)
-							]
-						]
-						+ SHorizontalBox::Slot()
-						.AutoWidth()
-						.VAlign(VAlign_Center)
-						[
-							QualityButtonsBox
-						]
-					]
-				];
-			DisplayRowBorders.Add(RowBorder);
+			static const TCHAR* QualityLabels[4] = { TEXT("Low"), TEXT("Medium"), TEXT("High"), TEXT("Epic") };
+			AddSettingRow(DisplayBox, DisplayRowBorders,
+				MakeText(TEXT("Graphics Preset"), Style.FontBodyBold, P.Ivory),
+				MakeText(TEXT("Shadows, global light, foliage and post-processing"), Style.FontMicro, P.IvoryMuted),
+				MakeChoiceStrip(MakeArrayView(QualityLabels), DisplayQualityButtons, DisplayQualityTexts, [this](int32 Quality) { if (Owner) Owner->OnQualityPicked(Quality); }));
 		}
 
 		// Row 3: Apply Display Settings
-		{
-			TSharedPtr<SBorder> RowBorder;
-			DisplayBox->AddSlot()
-				.AutoHeight()
-				.Padding(FMargin(0.0f, 6.0f, 0.0f, 2.5f))
-				[
-					SAssignNew(RowBorder, SBorder)
-					.BorderImage(&Style.CardBrush)
-					.Padding(FMargin(10.0f, 6.0f))
-					[
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot()
-						.FillWidth(1.0f)
-						.VAlign(VAlign_Center)
-						[
-							SNew(SVerticalBox)
-							+ SVerticalBox::Slot().AutoHeight()
-							[
-								SNew(STextBlock)
-								.Text(FText::FromString(TEXT("Apply Display Settings")))
-								.Font(Style.FontBodyBold)
-								.ColorAndOpacity(P.Ivory)
-							]
-							+ SVerticalBox::Slot().AutoHeight()
-							[
-								SNew(STextBlock)
-								.Text(FText::FromString(TEXT("Applies temporarily with a 15-second automatic revert timer")))
-								.Font(Style.FontMicro)
-								.ColorAndOpacity(P.IvoryMuted)
-							]
-						]
-						+ SHorizontalBox::Slot()
-						.AutoWidth()
-						.VAlign(VAlign_Center)
-						[
-							SAssignNew(DisplayApplyBtn, SButton)
-							.ButtonStyle(&Style.TealButtonStyle)
-							.IsFocusable(false)
-							.OnClicked_Lambda([this]()
-							{
-								if (Owner) Owner->OnApplyDisplayClicked();
-								return FReply::Handled();
-							})
-							[
-								SAssignNew(DisplayApplyText, STextBlock)
-								.Text(FText::FromString(TEXT("APPLY CHANGES")))
-								.Font(Style.FontLabel)
-								.ColorAndOpacity(P.Ivory)
-							]
-						]
-					]
-				];
-			DisplayRowBorders.Add(RowBorder);
-		}
+		AddSettingRow(DisplayBox, DisplayRowBorders,
+			MakeText(TEXT("Apply Display Settings"), Style.FontBodyBold, P.Ivory),
+			MakeText(TEXT("Reverts after 15 seconds unless you keep the change"), Style.FontMicro, P.IvoryMuted),
+			MakeTextButton(&DisplayApplyBtn, &DisplayApplyText, TEXT("Apply Changes"), P.Gold, P.GoldBright, [this]() { if (Owner) Owner->OnApplyDisplayClicked(); }),
+			7.0f, 12.0f);
 
 		// Row 4: Quick Enter / Exit Fullscreen
-		{
-			TSharedPtr<SBorder> RowBorder;
-			DisplayBox->AddSlot()
-				.AutoHeight()
-				.Padding(FMargin(0.0f, 2.5f))
-				[
-					SAssignNew(RowBorder, SBorder)
-					.BorderImage(&Style.CardBrush)
-					.Padding(FMargin(10.0f, 6.0f))
-					[
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot()
-						.FillWidth(1.0f)
-						.VAlign(VAlign_Center)
-						[
-							SNew(SVerticalBox)
-							+ SVerticalBox::Slot().AutoHeight()
-							[
-								SAssignNew(DisplayFullscreenRowTitle, STextBlock)
-								.Text(FText::FromString(TEXT("Enter Fullscreen")))
-								.Font(Style.FontBodyBold)
-								.ColorAndOpacity(P.Ivory)
-							]
-							+ SVerticalBox::Slot().AutoHeight()
-							[
-								SNew(STextBlock)
-								.Text(FText::FromString(TEXT("Desktop shortcut: Alt+Enter or F11  \u00B7  Safe 15s revert")))
-								.Font(Style.FontMicro)
-								.ColorAndOpacity(P.IvoryMuted)
-							]
-						]
-						+ SHorizontalBox::Slot()
-						.AutoWidth()
-						.VAlign(VAlign_Center)
-						[
-							SAssignNew(DisplayFullscreenBtn, SButton)
-							.ButtonStyle(&Style.BrassButtonStyle)
-							.IsFocusable(false)
-							.OnClicked_Lambda([this]()
-							{
-								if (Owner) Owner->OnToggleFullscreenClicked(true);
-								return FReply::Handled();
-							})
-							[
-								SAssignNew(DisplayFullscreenBtnText, STextBlock)
-								.Text(FText::FromString(TEXT("ENTER FULLSCREEN")))
-								.Font(Style.FontLabel)
-								.ColorAndOpacity(P.BrassBright)
-							]
-						]
-					]
-				];
-			DisplayRowBorders.Add(RowBorder);
-		}
+		DisplayFullscreenRowTitle = MakeText(TEXT("Enter Fullscreen"), Style.FontBodyBold, P.Ivory);
+		AddSettingRow(DisplayBox, DisplayRowBorders,
+			DisplayFullscreenRowTitle.ToSharedRef(),
+			MakeText(TEXT("Alt+Enter or F11 from anywhere, with the same 15-second revert"), Style.FontMicro, P.IvoryMuted),
+			MakeTextButton(nullptr, &DisplayFullscreenBtnText, TEXT("Enter Fullscreen"), P.Gold, P.IvorySoft, [this]() { if (Owner) Owner->OnToggleFullscreenClicked(true); }));
 
 		DisplayPanel = DisplayBox;
 
@@ -1205,25 +973,9 @@ public:
 		TSharedRef<SVerticalBox> AudioBox = SNew(SVerticalBox);
 		AudioRowBorders.Empty();
 
-		AudioBox->AddSlot()
-			.AutoHeight()
-			.Padding(FMargin(0.0f, 0.0f, 0.0f, 6.0f))
-			[
-				SNew(SBorder)
-				.BorderImage(&Style.WellBrush)
-				.Padding(FMargin(10.0f, 7.0f))
-				[
-					SNew(STextBlock)
-					.Text(FText::FromString(TEXT("Audio pauses automatically while Calyx is unfocused and resumes when you click back into the window.")))
-					.Font(Style.FontSmall)
-					.ColorAndOpacity(P.IvorySoft)
-					.AutoWrapText(true)
-				]
-			];
-
 		BuildSliderRow(
 			AudioBox, AudioRowBorders,
-			TEXT("Master Volume"), TEXT("Overall desktop game loudness"),
+			TEXT("Master Volume"), TEXT("Everything you hear"),
 			CalyxDesktopUI::VolumeMin, CalyxDesktopUI::VolumeMax, CalyxDesktopUI::VolumeStep,
 			MasterSlider, MasterValueText,
 			[this](float Val, bool bCommit) { if (Owner) Owner->OnMasterVolumeChanged(Val, bCommit); },
@@ -1231,7 +983,7 @@ public:
 
 		BuildSliderRow(
 			AudioBox, AudioRowBorders,
-			TEXT("Effects Volume"), TEXT("Footsteps, weapon strikes, machine telegraphs and impacts"),
+			TEXT("Effects Volume"), TEXT("Footsteps, strikes, machine warnings and impacts"),
 			CalyxDesktopUI::VolumeMin, CalyxDesktopUI::VolumeMax, CalyxDesktopUI::VolumeStep,
 			EffectsSlider, EffectsValueText,
 			[this](float Val, bool bCommit) { if (Owner) Owner->OnEffectsVolumeChanged(Val, bCommit); },
@@ -1239,15 +991,26 @@ public:
 
 		BuildSliderRow(
 			AudioBox, AudioRowBorders,
-			TEXT("Ambience Volume"), TEXT("Valley wind, forest bed and Foundry atmosphere"),
+			TEXT("Ambience Volume"), TEXT("Valley wind, forest and Foundry atmosphere"),
 			CalyxDesktopUI::VolumeMin, CalyxDesktopUI::VolumeMax, CalyxDesktopUI::VolumeStep,
 			AmbienceSlider, AmbienceValueText,
 			[this](float Val, bool bCommit) { if (Owner) Owner->OnAmbienceVolumeChanged(Val, bCommit); },
 			[this](int32 Dir) { if (Owner) Owner->OnAmbienceVolumeChanged(Owner->Owner.Prefs.Ambience + float(Dir) * CalyxDesktopUI::VolumeStep, true); });
 
+		AudioBox->AddSlot()
+			.AutoHeight()
+			.Padding(FMargin(22.0f, 16.0f, 16.0f, 0.0f))
+			[
+				SNew(STextBlock)
+				.Text(FText::FromString(TEXT("Audio pauses while Calyx is unfocused and resumes when you click back into the window.")))
+				.Font(Style.FontSmall)
+				.ColorAndOpacity(P.IvoryMuted)
+				.AutoWrapText(true)
+			];
+
 		AudioPanel = AudioBox;
 
-		// ---- Tab 4: KEYBINDS (20 actions + Reset Keybinds row)
+		// ---- Tab 4: KEYBINDS (every action + Reset Keybinds row)
 		TSharedRef<SVerticalBox> KeybindsBox = SNew(SVerticalBox);
 		KeybindRowBorders.Empty();
 		KeybindButtons.Empty();
@@ -1255,135 +1018,101 @@ public:
 
 		KeybindsBox->AddSlot()
 			.AutoHeight()
-			.Padding(FMargin(0.0f, 0.0f, 0.0f, 4.0f))
+			.Padding(FMargin(22.0f, 0.0f, 16.0f, 10.0f))
 			[
-				SNew(SBorder)
-				.BorderImage(&Style.WellBrush)
-				.Padding(FMargin(10.0f, 6.0f))
-				[
-					SNew(STextBlock)
-					.Text(FText::FromString(TEXT("Click any binding or press Enter to capture a new key or mouse button. Conflicts swap automatically. Press Esc to cancel capture.")))
-					.Font(Style.FontMicro)
-					.ColorAndOpacity(P.IvorySoft)
-					.AutoWrapText(true)
-				]
+				SNew(STextBlock)
+				.Text(FText::FromString(TEXT("Click a binding or press Enter, then press a key or mouse button. A key already in use swaps places.")))
+				.Font(Style.FontSmall)
+				.ColorAndOpacity(P.IvoryMuted)
+				.AutoWrapText(true)
 			];
 
 		for (int32 i = 0; i < CalyxDesktopUI::KeybindActionCount; ++i)
 		{
 			if (i == int32(ECalBind::Forward))
 			{
-				KeybindsBox->AddSlot().AutoHeight()[ MakeSectionLabel(TEXT("MOVEMENT"), 2.0f) ];
+				KeybindsBox->AddSlot().AutoHeight()[ MakeSectionLabel(TEXT("Movement"), 0.0f) ];
 			}
 			else if (i == int32(ECalBind::Primary))
 			{
-				KeybindsBox->AddSlot().AutoHeight()[ MakeSectionLabel(TEXT("COMBAT & SKILLS"), 8.0f) ];
+				KeybindsBox->AddSlot().AutoHeight()[ MakeSectionLabel(TEXT("Combat & Skills"), 14.0f) ];
 			}
 			else if (i == int32(ECalBind::Interact))
 			{
-				KeybindsBox->AddSlot().AutoHeight()[ MakeSectionLabel(TEXT("WORLD & PANELS"), 8.0f) ];
+				KeybindsBox->AddSlot().AutoHeight()[ MakeSectionLabel(TEXT("World & Panels"), 14.0f) ];
 			}
 
 			const ECalBind Action = static_cast<ECalBind>(i);
-			TSharedPtr<SBorder> RowBorder;
-			TSharedPtr<SButton> BindBtn;
+			TSharedPtr<SInkButton> BindBtn;
 			TSharedPtr<STextBlock> BindKeyText;
-
-			KeybindsBox->AddSlot()
-				.AutoHeight()
-				.Padding(FMargin(0.0f, 1.5f))
+			TSharedRef<SWidget> Control = SAssignNew(BindBtn, SInkButton)
+				.Padding(FMargin(8.0f, 4.0f, 14.0f, 5.0f))
+				.HAlign(HAlign_Left)
+				.OnClicked_Lambda([this, Action]()
+				{
+					if (Owner) Owner->OnKeybindRowClicked(Action);
+					return FReply::Handled();
+				})
 				[
-					SAssignNew(RowBorder, SBorder)
-					.BorderImage(&Style.CardBrush)
-					.Padding(FMargin(10.0f, 4.5f))
+					SNew(SBox)
+					.MinDesiredWidth(148.0f)
 					[
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot()
-						.FillWidth(1.0f)
-						.VAlign(VAlign_Center)
-						[
-							SNew(STextBlock)
-							.Text(FText::FromString(CalyxDesktopUI::SafeText(FCalPreferences::Label(Action))))
-							.Font(Style.FontBody)
-							.ColorAndOpacity(P.Ivory)
-						]
-						+ SHorizontalBox::Slot()
-						.AutoWidth()
-						.VAlign(VAlign_Center)
-						[
-							SAssignNew(BindBtn, SButton)
-							.ButtonStyle(&Style.KeyBadgeStyle)
-							.IsFocusable(false)
-							.OnClicked_Lambda([this, Action]()
-							{
-								if (Owner) Owner->OnKeybindRowClicked(Action);
-								return FReply::Handled();
-							})
-							[
-								SNew(SBox)
-								.MinDesiredWidth(132.0f)
-								.HAlign(HAlign_Center)
-								[
-									SAssignNew(BindKeyText, STextBlock)
-									.Font(Style.FontLabel)
-									.ColorAndOpacity(P.Ivory)
-								]
-							]
-						]
+						SAssignNew(BindKeyText, STextBlock)
+						.Font(Style.FontBodyBold)
+						.ColorAndOpacity(P.Ivory)
 					]
 				];
-
-			KeybindRowBorders.Add(RowBorder);
+			AddSettingRow(KeybindsBox, KeybindRowBorders,
+				MakeText(CalyxDesktopUI::SafeText(FCalPreferences::Label(Action)), Style.FontBody, P.Ivory),
+				nullptr, Control, 3.0f);
 			KeybindButtons.Add(BindBtn);
 			KeybindKeyTexts.Add(BindKeyText);
 		}
 
-		// Row 20: Reset Keybinds to Defaults
-		{
-			TSharedPtr<SBorder> RowBorder;
-			KeybindsBox->AddSlot()
-				.AutoHeight()
-				.Padding(FMargin(0.0f, 8.0f, 0.0f, 2.0f))
-				[
-					SAssignNew(RowBorder, SBorder)
-					.BorderImage(&Style.CardBrush)
-					.Padding(FMargin(10.0f, 6.0f))
-					[
-						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot()
-						.FillWidth(1.0f)
-						.VAlign(VAlign_Center)
-						[
-							SNew(STextBlock)
-							.Text(FText::FromString(TEXT("Restore Default Keybinds")))
-							.Font(Style.FontBodyBold)
-							.ColorAndOpacity(P.IvorySoft)
-						]
-						+ SHorizontalBox::Slot()
-						.AutoWidth()
-						.VAlign(VAlign_Center)
-						[
-							SNew(SButton)
-							.ButtonStyle(&Style.BrassButtonStyle)
-							.IsFocusable(false)
-							.OnClicked_Lambda([this]()
-							{
-								if (Owner) Owner->OnResetKeybindsClicked();
-								return FReply::Handled();
-							})
-							[
-								SNew(STextBlock)
-								.Text(FText::FromString(TEXT("RESET KEYBINDS")))
-								.Font(Style.FontLabel)
-								.ColorAndOpacity(P.BrassBright)
-							]
-						]
-					]
-				];
-			KeybindRowBorders.Add(RowBorder);
-		}
+		// Last row: Reset Keybinds to Defaults
+		AddSettingRow(KeybindsBox, KeybindRowBorders,
+			MakeText(TEXT("Restore Default Keybinds"), Style.FontBodyBold, P.Ivory),
+			nullptr,
+			MakeTextButton(nullptr, nullptr, TEXT("Reset Keybinds"), P.Gold, P.GoldBright, [this]() { if (Owner) Owner->OnResetKeybindsClicked(); }),
+			6.0f, 14.0f);
 
 		KeybindsPanel = KeybindsBox;
+
+		// ---- Confirmation strips share one layout
+		auto MakeConfirmStrip = [&](TSharedPtr<SInkSurface>& OutStrip, EInkSurface Kind, const TCHAR* Question, const TSharedRef<SWidget>& Cancel, const TSharedRef<SWidget>& Confirm) -> TSharedRef<SWidget>
+		{
+			return SAssignNew(OutStrip, SInkSurface)
+				.Kind(Kind)
+				.Padding(FMargin(22.0f, 9.0f, 12.0f, 9.0f))
+				.Visibility(EVisibility::Collapsed)
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot()
+					.FillWidth(1.0f)
+					.VAlign(VAlign_Center)
+					[
+						SNew(STextBlock)
+						.Text(FText::FromString(Question))
+						.Font(Style.FontBodyBold)
+						.ColorAndOpacity(P.Ivory)
+						.AutoWrapText(true)
+					]
+					+ SHorizontalBox::Slot()
+					.AutoWidth()
+					.VAlign(VAlign_Center)
+					.Padding(FMargin(12.0f, 0.0f, 8.0f, 0.0f))
+					[
+						Cancel
+					]
+					+ SHorizontalBox::Slot()
+					.AutoWidth()
+					.VAlign(VAlign_Center)
+					[
+						Confirm
+					]
+				];
+		};
+		const FMargin StripPad(0.0f, 0.0f, 0.0f, 8.0f);
 
 		// ---- Root Overlay (Menu + Display Confirm Modal + Click-to-Resume Overlay)
 		ChildSlot
@@ -1399,80 +1128,72 @@ public:
 					SAssignNew(MenuRootOverlay, SOverlay)
 					.Visibility(EVisibility::Collapsed)
 
-					// Subtle veil over the live world
+					// Umber shade behind the column, lifting to leave the far side of the live world clear
 					+ SOverlay::Slot()
 					[
 						SNew(SCalyxDesktopBackdropCatcher)
 						[
-							SNew(SBorder)
-							.BorderImage(&Style.WorldVeilBrush)
-							.Padding(0.0f)
+							SAssignNew(MenuVeil, SInkVeil)
+							.bMenu(true)
 						]
 					]
 
-					// Centered menu card
 					+ SOverlay::Slot()
-					.HAlign(HAlign_Center)
+					.HAlign(HAlign_Left)
 					.VAlign(VAlign_Center)
-					.Padding(FMargin(14.0f))
 					[
-						SAssignNew(CardSizeBox, SBox)
-						.WidthOverride(CalyxDesktopUI::CardWidth)
-						.MaxDesiredHeight(CalyxDesktopUI::CardDefaultMaxHeight)
+						// Empty space in the column falls through to the backdrop catcher, never to the game.
+						SAssignNew(CardPlaceBox, SBox)
+						.Visibility(EVisibility::SelfHitTestInvisible)
 						[
-							SNew(SBorder)
-							.BorderImage(&Style.PanelBrush)
-							.Padding(0.0f)
+							SAssignNew(CardSizeBox, SBox)
+							.Visibility(EVisibility::SelfHitTestInvisible)
+							.WidthOverride(CalyxDesktopUI::CardWidth)
+							.HeightOverride(CalyxDesktopUI::CardDefaultMaxHeight)
 							[
 								SNew(SVerticalBox)
 
-								// Top brass rule
+								// Header
 								+ SVerticalBox::Slot()
 								.AutoHeight()
-								[
-									SNew(SBox)
-									.HeightOverride(2.0f)
-									[
-										SNew(SBorder)
-										.BorderImage(&Style.BrassRuleBrush)
-										.Padding(0.0f)
-									]
-								]
-
-								// Header bar
-								+ SVerticalBox::Slot()
-								.AutoHeight()
-								.Padding(FMargin(14.0f, 10.0f, 12.0f, 9.0f))
+								.Padding(FMargin(8.0f, 0.0f, 8.0f, 10.0f))
 								[
 									SNew(SHorizontalBox)
 									+ SHorizontalBox::Slot()
 									.AutoWidth()
 									.VAlign(VAlign_Center)
-									.Padding(FMargin(0.0f, 0.0f, 7.0f, 0.0f))
+									.Padding(FMargin(0.0f, 0.0f, 14.0f, 0.0f))
 									[
-										SNew(STextBlock)
-										.Text(FText::FromString(TEXT("\u25C6")))
-										.Font(Style.FontTitle)
-										.ColorAndOpacity(P.Brass)
+										SNew(SInkMark)
+										.Mark(EInkMark::Compass)
+										.Size(FVector2D(46.0, 46.0))
+										.Color(P.Gold)
 									]
 									+ SHorizontalBox::Slot()
 									.AutoWidth()
 									.VAlign(VAlign_Center)
 									[
-										SNew(STextBlock)
-										.Text(FText::FromString(TEXT("CALYX")))
-										.Font(Style.FontHero)
-										.ColorAndOpacity(P.Ivory)
+										MakeText(TEXT("Calyx"), Style.FontHero, P.Ivory)
 									]
 									+ SHorizontalBox::Slot()
 									.AutoWidth()
 									.VAlign(VAlign_Center)
-									.Padding(FMargin(10.0f, 1.0f, 0.0f, 0.0f))
+									.Padding(FMargin(22.0f, 8.0f, 7.0f, 0.0f))
 									[
-										SNew(STextBlock)
-										.Text(FText::FromString(TEXT("MENU")))
-										.Font(Style.FontLabel)
-										.ColorAndOpacity(P.IvoryMuted)
+										SAssignNew(WorldStatusMark, SInkMark)
+										.Mark(EInkMark::Receiver)
+										.Size(FVector2D(12.0, 12.0))
+										.Color(P.Verdigris)
+									]
+									+ SHorizontalBox::Slot()
+									.AutoWidth()
+									.VAlign(VAlign_Center)
+									.Padding(FMargin(0.0f, 8.0f, 0.0f, 0.0f))
+									[
+										SAssignNew(WorldStatusBadgeText, STextBlock)
+										.Text(FText::FromString(TEXT("World live")))
+										.Font(Style.FontSmall)
+										.ColorAndOpacity(P.Verdigris)
 									]
 									+ SHorizontalBox::Slot()
 									.FillWidth(1.0f)
@@ -1482,94 +1203,39 @@ public:
 									+ SHorizontalBox::Slot()
 									.AutoWidth()
 									.VAlign(VAlign_Center)
-									.Padding(FMargin(0.0f, 0.0f, 8.0f, 0.0f))
 									[
-										SAssignNew(WorldStatusBadgeBorder, SBorder)
-										.BorderImage(&Style.BadgeLiveBrush)
-										.Padding(FMargin(7.0f, 2.5f))
-										[
-											SAssignNew(WorldStatusBadgeText, STextBlock)
-											.Text(FText::FromString(TEXT("WORLD LIVE")))
-											.Font(Style.FontMicro)
-											.ColorAndOpacity(P.TealBright)
-										]
-									]
-									+ SHorizontalBox::Slot()
-									.AutoWidth()
-									.VAlign(VAlign_Center)
-									[
-										SNew(SButton)
-										.ButtonStyle(&Style.SubtleButtonStyle)
-										.IsFocusable(false)
-										.OnClicked_Lambda([this]()
-										{
-											if (Owner) Owner->OnReturnClicked();
-											return FReply::Handled();
-										})
-										[
-											SNew(STextBlock)
-											.Text(FText::FromString(TEXT("ESC  RETURN")))
-											.Font(Style.FontLabel)
-											.ColorAndOpacity(P.IvorySoft)
-										]
+										MakeTextButton(nullptr, nullptr, TEXT("Esc  Return"), P.Gold, P.IvorySoft, [this]() { if (Owner) Owner->OnReturnClicked(); })
 									]
 								]
 
-								// Divider
+								// Tab strip over one long needle rule
 								+ SVerticalBox::Slot()
 								.AutoHeight()
-								[
-									SNew(SBox)
-									.HeightOverride(1.0f)
-									[
-										SNew(SBorder)
-										.BorderImage(&Style.HairlineRuleBrush)
-										.Padding(0.0f)
-									]
-								]
-
-								// Tab strip
-								+ SVerticalBox::Slot()
-								.AutoHeight()
-								.Padding(FMargin(12.0f, 8.0f, 12.0f, 8.0f))
+								.Padding(FMargin(4.0f, 0.0f, 0.0f, 0.0f))
 								[
 									TabStrip
 								]
-
-								// Divider
 								+ SVerticalBox::Slot()
 								.AutoHeight()
+								.Padding(FMargin(0.0f, 0.0f, 0.0f, 10.0f))
 								[
-									SNew(SBox)
-									.HeightOverride(1.0f)
-									[
-										SNew(SBorder)
-										.BorderImage(&Style.HairlineRuleBrush)
-										.Padding(0.0f)
-									]
+									SNew(SInkMark)
+									.Mark(EInkMark::Hair)
+									.Size(FVector2D(10.0, 4.0))
+									.Color(CalyxInk::WithAlpha(P.Ivory, 0.34f))
 								]
 
-								// Feedback banner
+								// Feedback
 								+ SVerticalBox::Slot()
 								.AutoHeight()
-								.Padding(FMargin(12.0f, 8.0f, 12.0f, 0.0f))
+								.Padding(StripPad)
 								[
-									SAssignNew(FeedbackBorder, SBorder)
-									.BorderImage(&Style.NoticeInfoBrush)
-									.Padding(FMargin(9.0f, 5.5f))
+									SAssignNew(FeedbackBorder, SInkSurface)
+									.Kind(EInkSurface::NoticeInfo)
+									.Padding(FMargin(22.0f, 6.0f, 8.0f, 6.0f))
 									.Visibility(EVisibility::Collapsed)
 									[
 										SNew(SHorizontalBox)
-										+ SHorizontalBox::Slot()
-										.AutoWidth()
-										.VAlign(VAlign_Center)
-										.Padding(FMargin(0.0f, 0.0f, 7.0f, 0.0f))
-										[
-											SAssignNew(FeedbackGlyphText, STextBlock)
-											.Text(FText::FromString(TEXT("\u25C6")))
-											.Font(Style.FontSmallBold)
-											.ColorAndOpacity(P.TealBright)
-										]
 										+ SHorizontalBox::Slot()
 										.FillWidth(1.0f)
 										.VAlign(VAlign_Center)
@@ -1584,19 +1250,19 @@ public:
 										.VAlign(VAlign_Center)
 										.Padding(FMargin(8.0f, 0.0f, 0.0f, 0.0f))
 										[
-											SNew(SButton)
-											.ButtonStyle(&Style.StepButtonStyle)
-											.IsFocusable(false)
+											SNew(SInkButton)
+											.Padding(FMargin(9.0f, 8.0f))
+											.bRule(false)
 											.OnClicked_Lambda([this]()
 											{
 												if (Owner) Owner->OnDismissFeedbackClicked();
 												return FReply::Handled();
 											})
 											[
-												SNew(STextBlock)
-												.Text(FText::FromString(TEXT("\u00D7")))
-												.Font(Style.FontLabel)
-												.ColorAndOpacity(P.IvoryMuted)
+												SNew(SInkMark)
+												.Mark(EInkMark::Cross)
+												.Size(FVector2D(9.0, 9.0))
+												.Color(P.IvorySoft)
 											]
 										]
 									]
@@ -1605,13 +1271,13 @@ public:
 								// Scrollable body
 								+ SVerticalBox::Slot()
 								.FillHeight(1.0f)
-								.Padding(FMargin(12.0f, 8.0f, 8.0f, 8.0f))
+								.Padding(FMargin(0.0f, 0.0f, 0.0f, 8.0f))
 								[
 									SAssignNew(BodyScrollBox, SScrollBox)
 									.Style(&Style.ScrollBoxStyle)
 									.ScrollBarStyle(&Style.ScrollBarStyle)
 									.ScrollBarThickness(FVector2f(4.0f, 4.0f))
-									.ScrollBarPadding(FMargin(4.0f, 0.0f, 0.0f, 0.0f))
+									.ScrollBarPadding(FMargin(6.0f, 0.0f, 0.0f, 0.0f))
 									.ConsumeMouseWheel(EConsumeMouseWheel::WhenScrollingPossible)
 									+ SScrollBox::Slot()[ GamePanel.ToSharedRef() ]
 									+ SScrollBox::Slot()[ GameplayPanel.ToSharedRef() ]
@@ -1620,14 +1286,14 @@ public:
 									+ SScrollBox::Slot()[ KeybindsPanel.ToSharedRef() ]
 								]
 
-								// Keybind Capture Banner
+								// Keybind capture prompt
 								+ SVerticalBox::Slot()
 								.AutoHeight()
-								.Padding(FMargin(12.0f, 0.0f, 12.0f, 8.0f))
+								.Padding(StripPad)
 								[
-									SAssignNew(CaptureBannerBorder, SBorder)
-									.BorderImage(&Style.NoticeWarnBrush)
-									.Padding(FMargin(10.0f, 7.0f))
+									SAssignNew(CaptureBannerBorder, SInkSurface)
+									.Kind(EInkSurface::NoticeWarn)
+									.Padding(FMargin(22.0f, 10.0f, 16.0f, 10.0f))
 									.Visibility(EVisibility::Collapsed)
 									[
 										SNew(SHorizontalBox)
@@ -1636,166 +1302,54 @@ public:
 										.VAlign(VAlign_Center)
 										[
 											SAssignNew(CaptureBannerText, STextBlock)
-											.Font(Style.FontSmallBold)
-											.ColorAndOpacity(P.BrassBright)
+											.Font(Style.FontBodyBold)
+											.ColorAndOpacity(P.GoldBright)
 											.AutoWrapText(true)
 										]
 										+ SHorizontalBox::Slot()
 										.AutoWidth()
 										.VAlign(VAlign_Center)
-										.Padding(FMargin(10.0f, 0.0f, 0.0f, 0.0f))
+										.Padding(FMargin(12.0f, 0.0f, 0.0f, 0.0f))
 										[
-											SNew(STextBlock)
-											.Text(FText::FromString(TEXT("ESC TO CANCEL")))
-											.Font(Style.FontLabel)
-											.ColorAndOpacity(P.IvorySoft)
+											MakeText(TEXT("Esc cancels"), Style.FontSmall, P.IvorySoft)
 										]
 									]
 								]
 
-								// Explicit Exit Game Confirmation Bar
+								// Exit confirmation
 								+ SVerticalBox::Slot()
 								.AutoHeight()
-								.Padding(FMargin(12.0f, 0.0f, 12.0f, 8.0f))
+								.Padding(StripPad)
 								[
-									SAssignNew(ExitConfirmBorder, SBorder)
-									.BorderImage(&Style.NoticeErrorBrush)
-									.Padding(FMargin(10.0f, 7.0f))
-									.Visibility(EVisibility::Collapsed)
-									[
-										SNew(SHorizontalBox)
-										+ SHorizontalBox::Slot()
-										.FillWidth(1.0f)
-										.VAlign(VAlign_Center)
-										[
-											SNew(STextBlock)
-											.Text(FText::FromString(TEXT("Exit Calyx now? Your local preferences are saved.")))
-											.Font(Style.FontSmallBold)
-											.ColorAndOpacity(P.Ivory)
-											.AutoWrapText(true)
-										]
-										+ SHorizontalBox::Slot()
-										.AutoWidth()
-										.VAlign(VAlign_Center)
-										.Padding(FMargin(8.0f, 0.0f, 6.0f, 0.0f))
-										[
-											SAssignNew(ExitCancelBtn, SButton)
-											.ButtonStyle(&Style.SubtleButtonStyle)
-											.IsFocusable(false)
-											.OnClicked_Lambda([this]()
-											{
-												if (Owner) Owner->OnCancelExitClicked();
-												return FReply::Handled();
-											})
-											[
-												SNew(STextBlock)
-												.Text(FText::FromString(TEXT("CANCEL  [ESC]")))
-												.Font(Style.FontLabel)
-												.ColorAndOpacity(P.IvorySoft)
-											]
-										]
-										+ SHorizontalBox::Slot()
-										.AutoWidth()
-										.VAlign(VAlign_Center)
-										[
-											SAssignNew(ExitConfirmBtn, SButton)
-											.ButtonStyle(&Style.EmberButtonStyle)
-											.IsFocusable(false)
-											.OnClicked_Lambda([this]()
-											{
-												if (Owner) Owner->OnConfirmExitClicked();
-												return FReply::Handled();
-											})
-											[
-												SNew(STextBlock)
-												.Text(FText::FromString(TEXT("EXIT GAME")))
-												.Font(Style.FontLabel)
-												.ColorAndOpacity(P.EmberBright)
-											]
-										]
-									]
+									MakeConfirmStrip(ExitConfirmBorder, EInkSurface::NoticeError,
+										TEXT("Leave Calyx now? Your preferences are saved."),
+										MakeTextButton(&ExitCancelBtn, nullptr, TEXT("Esc  Stay"), P.Gold, P.Ivory, [this]() { if (Owner) Owner->OnCancelExitClicked(); }),
+										MakeTextButton(&ExitConfirmBtn, nullptr, TEXT("Exit Game"), P.Ember, P.EmberBright, [this]() { if (Owner) Owner->OnConfirmExitClicked(); }))
 								]
 
-								// Defaults Confirmation Bar
+								// Defaults confirmation
 								+ SVerticalBox::Slot()
 								.AutoHeight()
-								.Padding(FMargin(12.0f, 0.0f, 12.0f, 8.0f))
+								.Padding(StripPad)
 								[
-									SAssignNew(DefaultsConfirmBorder, SBorder)
-									.BorderImage(&Style.NoticeWarnBrush)
-									.Padding(FMargin(10.0f, 7.0f))
-									.Visibility(EVisibility::Collapsed)
-									[
-										SNew(SHorizontalBox)
-										+ SHorizontalBox::Slot()
-										.FillWidth(1.0f)
-										.VAlign(VAlign_Center)
-										[
-											SNew(STextBlock)
-											.Text(FText::FromString(TEXT("Restore all preferences and keybinds to defaults?")))
-											.Font(Style.FontSmallBold)
-											.ColorAndOpacity(P.Ivory)
-											.AutoWrapText(true)
-										]
-										+ SHorizontalBox::Slot()
-										.AutoWidth()
-										.VAlign(VAlign_Center)
-										.Padding(FMargin(8.0f, 0.0f, 6.0f, 0.0f))
-										[
-											SAssignNew(DefaultsCancelBtn, SButton)
-											.ButtonStyle(&Style.SubtleButtonStyle)
-											.IsFocusable(false)
-											.OnClicked_Lambda([this]()
-											{
-												if (Owner) Owner->OnCancelDefaultsClicked();
-												return FReply::Handled();
-											})
-											[
-												SNew(STextBlock)
-												.Text(FText::FromString(TEXT("CANCEL  [ESC]")))
-												.Font(Style.FontLabel)
-												.ColorAndOpacity(P.IvorySoft)
-											]
-										]
-										+ SHorizontalBox::Slot()
-										.AutoWidth()
-										.VAlign(VAlign_Center)
-										[
-											SAssignNew(DefaultsConfirmBtn, SButton)
-											.ButtonStyle(&Style.BrassButtonStyle)
-											.IsFocusable(false)
-											.OnClicked_Lambda([this]()
-											{
-												if (Owner) Owner->OnConfirmDefaultsClicked();
-												return FReply::Handled();
-											})
-											[
-												SNew(STextBlock)
-												.Text(FText::FromString(TEXT("RESTORE DEFAULTS")))
-												.Font(Style.FontLabel)
-												.ColorAndOpacity(P.BrassBright)
-											]
-										]
-									]
+									MakeConfirmStrip(DefaultsConfirmBorder, EInkSurface::NoticeWarn,
+										TEXT("Restore all preferences and keybinds to defaults?"),
+										MakeTextButton(&DefaultsCancelBtn, nullptr, TEXT("Esc  Cancel"), P.Gold, P.Ivory, [this]() { if (Owner) Owner->OnCancelDefaultsClicked(); }),
+										MakeTextButton(&DefaultsConfirmBtn, nullptr, TEXT("Restore Defaults"), P.Gold, P.GoldBright, [this]() { if (Owner) Owner->OnConfirmDefaultsClicked(); }))
 								]
 
-								// Footer divider
+								// Footer
 								+ SVerticalBox::Slot()
 								.AutoHeight()
 								[
-									SNew(SBox)
-									.HeightOverride(1.0f)
-									[
-										SNew(SBorder)
-										.BorderImage(&Style.HairlineRuleBrush)
-										.Padding(0.0f)
-									]
+									SNew(SInkMark)
+									.Mark(EInkMark::Hair)
+									.Size(FVector2D(10.0, 4.0))
+									.Color(CalyxInk::WithAlpha(P.Ivory, 0.22f))
 								]
-
-								// Footer bar
 								+ SVerticalBox::Slot()
 								.AutoHeight()
-								.Padding(FMargin(12.0f, 7.0f, 12.0f, 8.0f))
+								.Padding(FMargin(22.0f, 6.0f, 8.0f, 0.0f))
 								[
 									SNew(SHorizontalBox)
 									+ SHorizontalBox::Slot()
@@ -1803,48 +1357,15 @@ public:
 									.VAlign(VAlign_Center)
 									[
 										SAssignNew(FooterHintText, STextBlock)
-										.Text(FText::FromString(TEXT("\u2191\u2193 select  \u00B7  \u2190\u2192 adjust  \u00B7  Enter activate  \u00B7  Tab page  \u00B7  Esc return")))
 										.Font(Style.FontMicro)
 										.ColorAndOpacity(P.IvoryMuted)
 									]
 									+ SHorizontalBox::Slot()
 									.AutoWidth()
 									.VAlign(VAlign_Center)
-									.Padding(FMargin(8.0f, 0.0f, 6.0f, 0.0f))
+									.Padding(FMargin(12.0f, 0.0f, 0.0f, 0.0f))
 									[
-										SNew(SButton)
-										.ButtonStyle(&Style.SubtleButtonStyle)
-										.IsFocusable(false)
-										.OnClicked_Lambda([this]()
-										{
-											if (Owner) Owner->OnRequestDefaultsClicked();
-											return FReply::Handled();
-										})
-										[
-											SNew(STextBlock)
-											.Text(FText::FromString(TEXT("DEFAULTS")))
-											.Font(Style.FontLabel)
-											.ColorAndOpacity(P.IvorySoft)
-										]
-									]
-									+ SHorizontalBox::Slot()
-									.AutoWidth()
-									.VAlign(VAlign_Center)
-									[
-										SNew(SButton)
-										.ButtonStyle(&Style.TealButtonStyle)
-										.IsFocusable(false)
-										.OnClicked_Lambda([this]()
-										{
-											if (Owner) Owner->OnReturnClicked();
-											return FReply::Handled();
-										})
-										[
-											SNew(STextBlock)
-											.Text(FText::FromString(TEXT("RETURN")))
-											.Font(Style.FontLabel)
-											.ColorAndOpacity(P.Ivory)
-										]
+										MakeTextButton(nullptr, nullptr, TEXT("Restore Defaults"), P.Gold, P.IvorySoft, [this]() { if (Owner) Owner->OnRequestDefaultsClicked(); })
 									]
 								]
 							]
@@ -1862,9 +1383,7 @@ public:
 					[
 						SNew(SCalyxDesktopBackdropCatcher)
 						[
-							SNew(SBorder)
-							.BorderImage(&Style.ModalVeilBrush)
-							.Padding(0.0f)
+							SNew(SInkVeil)
 						]
 					]
 
@@ -1876,119 +1395,86 @@ public:
 						SNew(SBox)
 						.WidthOverride(CalyxDesktopUI::ModalWidth)
 						[
-							SNew(SBorder)
-							.BorderImage(&Style.ModalBrush)
-							.Padding(0.0f)
+							SNew(SInkSurface)
+							.Kind(EInkSurface::Band)
+							.Padding(FMargin(16.0f, 14.0f))
 							[
 								SNew(SVerticalBox)
 								+ SVerticalBox::Slot()
 								.AutoHeight()
+								.HAlign(HAlign_Center)
 								[
-									SNew(SBox)
-									.HeightOverride(2.0f)
+									MakeText(TEXT("Keep These Display Settings?"), Style.FontTitle, P.Ivory)
+								]
+								+ SVerticalBox::Slot()
+								.AutoHeight()
+								.Padding(FMargin(0.0f, 4.0f, 0.0f, 8.0f))
+								[
+									SNew(SInkMark)
+									.Mark(EInkMark::Rule)
+									.Size(FVector2D(10.0, 14.0))
+									.Color(P.Gold)
+								]
+								+ SVerticalBox::Slot()
+								.AutoHeight()
+								[
+									SAssignNew(DisplayConfirmSummaryText, STextBlock)
+									.Font(Style.FontBodyBold)
+									.ColorAndOpacity(P.Ivory)
+									.Justification(ETextJustify::Center)
+									.AutoWrapText(true)
+								]
+								+ SVerticalBox::Slot()
+								.AutoHeight()
+								.Padding(FMargin(0.0f, 4.0f, 0.0f, 10.0f))
+								[
+									SAssignNew(DisplayConfirmCountdownText, STextBlock)
+									.Font(Style.FontSmall)
+									.ColorAndOpacity(P.GoldBright)
+									.Justification(ETextJustify::Center)
+									.AutoWrapText(true)
+								]
+								+ SVerticalBox::Slot()
+								.AutoHeight()
+								.HAlign(HAlign_Center)
+								.Padding(FMargin(0.0f, 0.0f, 0.0f, 14.0f))
+								[
+									SNew(SOverlay)
+									+ SOverlay::Slot()
 									[
-										SNew(SBorder)
-										.BorderImage(&Style.BrassRuleBrush)
-										.Padding(0.0f)
+										SNew(SInkMark)
+										.Mark(EInkMark::Hair)
+										.Size(FVector2D(CalyxDesktopUI::CountdownWidth, 8.0))
+										.Color(CalyxInk::WithAlpha(P.Ivory, 0.34f))
+									]
+									+ SOverlay::Slot()
+									.HAlign(HAlign_Left)
+									[
+										SAssignNew(DisplayConfirmBarFillBox, SBox)
+										.WidthOverride(CalyxDesktopUI::CountdownWidth)
+										[
+											SNew(SInkMark)
+											.Mark(EInkMark::Meter)
+											.Size(FVector2D(1.0, 8.0))
+											.Color(P.Gold)
+										]
 									]
 								]
 								+ SVerticalBox::Slot()
 								.AutoHeight()
-								.Padding(FMargin(16.0f, 12.0f, 16.0f, 14.0f))
+								.HAlign(HAlign_Center)
 								[
-									SNew(SVerticalBox)
-									+ SVerticalBox::Slot()
-									.AutoHeight()
+									SNew(SHorizontalBox)
+									+ SHorizontalBox::Slot()
+									.AutoWidth()
+									.Padding(FMargin(0.0f, 0.0f, 20.0f, 0.0f))
 									[
-										SNew(STextBlock)
-										.Text(FText::FromString(TEXT("KEEP DISPLAY CHANGES?")))
-										.Font(Style.FontTitle)
-										.ColorAndOpacity(P.Ivory)
+										MakeTextButton(nullptr, nullptr, TEXT("Enter  Keep Changes"), P.Gold, P.GoldBright, [this]() { if (Owner) Owner->OnConfirmDisplayClicked(); })
 									]
-									+ SVerticalBox::Slot()
-									.AutoHeight()
-									.Padding(FMargin(0.0f, 6.0f, 0.0f, 0.0f))
+									+ SHorizontalBox::Slot()
+									.AutoWidth()
 									[
-										SAssignNew(DisplayConfirmSummaryText, STextBlock)
-										.Font(Style.FontBodyBold)
-										.ColorAndOpacity(P.TealBright)
-										.AutoWrapText(true)
-									]
-									+ SVerticalBox::Slot()
-									.AutoHeight()
-									.Padding(FMargin(0.0f, 4.0f, 0.0f, 8.0f))
-									[
-										SAssignNew(DisplayConfirmCountdownText, STextBlock)
-										.Font(Style.FontSmall)
-										.ColorAndOpacity(P.BrassBright)
-										.AutoWrapText(true)
-									]
-									+ SVerticalBox::Slot()
-									.AutoHeight()
-									.Padding(FMargin(0.0f, 0.0f, 0.0f, 12.0f))
-									[
-										SNew(SBox)
-										.HeightOverride(5.0f)
-										[
-											SNew(SBorder)
-											.BorderImage(&Style.BarTrackBrush)
-											.Padding(0.0f)
-											.HAlign(HAlign_Left)
-											[
-												SAssignNew(DisplayConfirmBarFillBox, SBox)
-												.WidthOverride(404.0f)
-												[
-													SNew(SBorder)
-													.BorderImage(&Style.BarFillBrassBrush)
-													.Padding(0.0f)
-												]
-											]
-										]
-									]
-									+ SVerticalBox::Slot()
-									.AutoHeight()
-									[
-										SNew(SHorizontalBox)
-										+ SHorizontalBox::Slot()
-										.FillWidth(1.0f)
-										.Padding(FMargin(0.0f, 0.0f, 6.0f, 0.0f))
-										[
-											SNew(SButton)
-											.ButtonStyle(&Style.TealButtonStyle)
-											.IsFocusable(false)
-											.HAlign(HAlign_Center)
-											.OnClicked_Lambda([this]()
-											{
-												if (Owner) Owner->OnConfirmDisplayClicked();
-												return FReply::Handled();
-											})
-											[
-												SNew(STextBlock)
-												.Text(FText::FromString(TEXT("KEEP CHANGES  [ENTER]")))
-												.Font(Style.FontLabel)
-												.ColorAndOpacity(P.Ivory)
-											]
-										]
-										+ SHorizontalBox::Slot()
-										.FillWidth(1.0f)
-										.Padding(FMargin(6.0f, 0.0f, 0.0f, 0.0f))
-										[
-											SNew(SButton)
-											.ButtonStyle(&Style.EmberButtonStyle)
-											.IsFocusable(false)
-											.HAlign(HAlign_Center)
-											.OnClicked_Lambda([this]()
-											{
-												if (Owner) Owner->OnRevertDisplayClicked();
-												return FReply::Handled();
-											})
-											[
-												SNew(STextBlock)
-												.Text(FText::FromString(TEXT("REVERT NOW  [ESC]")))
-												.Font(Style.FontLabel)
-												.ColorAndOpacity(P.EmberBright)
-											]
-										]
+										MakeTextButton(nullptr, nullptr, TEXT("Esc  Revert Now"), P.Gold, P.IvorySoft, [this]() { if (Owner) Owner->OnRevertDisplayClicked(); })
 									]
 								]
 							]
@@ -2007,108 +1493,87 @@ public:
 						SNew(SCalyxDesktopResumeCatcher)
 						.OwnerSlot(&Owner)
 						[
-							SNew(SBorder)
-							.BorderImage(&Style.ModalVeilBrush)
-							.Padding(0.0f)
+							SNew(SOverlay)
+							+ SOverlay::Slot()
+							[
+								SNew(SInkVeil)
+							]
+							+ SOverlay::Slot()
 							.HAlign(HAlign_Center)
 							.VAlign(VAlign_Center)
 							[
 								SNew(SBox)
 								.WidthOverride(CalyxDesktopUI::ResumeCardWidth)
 								[
-									SNew(SBorder)
-									.BorderImage(&Style.ResumeCardBrush)
-									.Padding(0.0f)
+									SNew(SInkSurface)
+									.Kind(EInkSurface::Band)
+									.Padding(FMargin(18.0f, 14.0f))
 									[
 										SNew(SVerticalBox)
 										+ SVerticalBox::Slot()
 										.AutoHeight()
+										.HAlign(HAlign_Center)
 										[
-											SNew(SBox)
-											.HeightOverride(2.0f)
-											[
-												SNew(SBorder)
-												.BorderImage(&Style.TealRuleBrush)
-												.Padding(0.0f)
-											]
+											MakeText(TEXT("Audio paused"), Style.FontSmall, P.IvoryMuted)
 										]
 										+ SVerticalBox::Slot()
 										.AutoHeight()
-										.Padding(FMargin(18.0f, 14.0f, 18.0f, 16.0f))
+										.HAlign(HAlign_Center)
+										.Padding(FMargin(0.0f, 2.0f, 0.0f, 0.0f))
 										[
-											SNew(SVerticalBox)
-											+ SVerticalBox::Slot()
-											.AutoHeight()
-											.HAlign(HAlign_Center)
+											MakeText(TEXT("Click to Resume"), Style.FontHero, P.Ivory)
+										]
+										+ SVerticalBox::Slot()
+										.AutoHeight()
+										.Padding(FMargin(0.0f, 4.0f, 0.0f, 10.0f))
+										[
+											SNew(SInkMark)
+											.Mark(EInkMark::Rule)
+											.Size(FVector2D(10.0, 14.0))
+											.Color(P.Gold)
+										]
+										+ SVerticalBox::Slot()
+										.AutoHeight()
+										.Padding(FMargin(0.0f, 0.0f, 0.0f, 14.0f))
+										[
+											SAssignNew(ResumeBodyText, STextBlock)
+											.Font(Style.FontSmall)
+											.ColorAndOpacity(P.IvorySoft)
+											.Justification(ETextJustify::Center)
+											.AutoWrapText(true)
+										]
+										+ SVerticalBox::Slot()
+										.AutoHeight()
+										.HAlign(HAlign_Center)
+										[
+											SNew(SHorizontalBox)
+											+ SHorizontalBox::Slot()
+											.AutoWidth()
+											.Padding(FMargin(0.0f, 0.0f, 20.0f, 0.0f))
 											[
-												SNew(STextBlock)
-												.Text(FText::FromString(TEXT("WINDOW RETURNED  \u00B7  AUDIO PAUSED")))
-												.Font(Style.FontLabel)
-												.ColorAndOpacity(P.Brass)
-											]
-											+ SVerticalBox::Slot()
-											.AutoHeight()
-											.HAlign(HAlign_Center)
-											.Padding(FMargin(0.0f, 6.0f, 0.0f, 6.0f))
-											[
-												SNew(STextBlock)
-												.Text(FText::FromString(TEXT("CLICK TO RESUME")))
-												.Font(Style.FontHero)
-												.ColorAndOpacity(P.Ivory)
-											]
-											+ SVerticalBox::Slot()
-											.AutoHeight()
-											.Padding(FMargin(0.0f, 0.0f, 0.0f, 12.0f))
-											[
-												SAssignNew(ResumeBodyText, STextBlock)
-												.Font(Style.FontSmall)
-												.ColorAndOpacity(P.IvorySoft)
-												.Justification(ETextJustify::Center)
-												.AutoWrapText(true)
-											]
-											+ SVerticalBox::Slot()
-											.AutoHeight()
-											.HAlign(HAlign_Center)
-											[
-												SNew(SHorizontalBox)
-												+ SHorizontalBox::Slot()
-												.AutoWidth()
-												.Padding(FMargin(0.0f, 0.0f, 6.0f, 0.0f))
+												SNew(SInkButton)
+												.ClickMethod(EButtonClickMethod::MouseDown)
+												.OnClicked_Lambda([this]()
+												{
+													if (Owner) Owner->OnResumeLeftClicked();
+													return FReply::Handled();
+												})
 												[
-													SNew(SButton)
-													.ButtonStyle(&Style.TealButtonStyle)
-													.ClickMethod(EButtonClickMethod::MouseDown)
-													.IsFocusable(false)
-													.OnClicked_Lambda([this]()
-													{
-														if (Owner) Owner->OnResumeLeftClicked();
-														return FReply::Handled();
-													})
-													[
-														SNew(STextBlock)
-														.Text(FText::FromString(TEXT("CLICK TO RESUME")))
-														.Font(Style.FontLabel)
-														.ColorAndOpacity(P.Ivory)
-													]
+													MakeText(TEXT("Resume"), Style.FontLabel, P.GoldBright)
 												]
-												+ SHorizontalBox::Slot()
-												.AutoWidth()
+											]
+											+ SHorizontalBox::Slot()
+											.AutoWidth()
+											[
+												SAssignNew(ResumeOpenMenuBtn, SInkButton)
+												.ClickMethod(EButtonClickMethod::MouseDown)
+												.OnClicked_Lambda([this]()
+												{
+													if (Owner) Owner->OnResumeOpenMenuClicked();
+													return FReply::Handled();
+												})
 												[
-													SAssignNew(ResumeOpenMenuBtn, SButton)
-													.ButtonStyle(&Style.SubtleButtonStyle)
-													.ClickMethod(EButtonClickMethod::MouseDown)
-													.IsFocusable(false)
-													.OnClicked_Lambda([this]()
-													{
-														if (Owner) Owner->OnResumeOpenMenuClicked();
-														return FReply::Handled();
-													})
-													[
-														SNew(STextBlock)
-														.Text(FText::FromString(TEXT("OPEN MENU")))
-														.Font(Style.FontLabel)
-														.ColorAndOpacity(P.IvorySoft)
-													]
+													MakeText(TEXT("Open Menu"), Style.FontLabel, P.IvorySoft)
 												]
 											]
 										]
@@ -2146,7 +1611,7 @@ public:
 		if (State.bDisplayConfirmPending && DisplayConfirmBarFillBox.IsValid())
 		{
 			const float Alpha = FMath::Clamp(State.DisplayConfirmRemaining / CalyxDesktopUI::DisplayConfirmSeconds, 0.0f, 1.0f);
-			DisplayConfirmBarFillBox->SetWidthOverride(404.0f * Alpha);
+			DisplayConfirmBarFillBox->SetWidthOverride(CalyxDesktopUI::CountdownWidth * Alpha);
 		}
 
 		CalyxDesktopUI::FDesktopSyncKey Key;
@@ -2198,6 +1663,7 @@ public:
 			? FMath::Max(1, FMath::CeilToInt(State.DisplayConfirmRemaining))
 			: 0;
 		Key.CardMaxHeightPx = FMath::RoundToInt(State.CachedCardMaxHeight);
+		Key.CardLeftPx = FMath::RoundToInt(State.CachedCardLeft);
 
 		if (LastSyncKey == Key)
 		{
@@ -2205,7 +1671,7 @@ public:
 		}
 		LastSyncKey = Key;
 
-		const CalyxDesktopUI::FPalette& P = Style.Colors;
+		const CalyxInk::FPalette& P = Style.Colors;
 
 		// Layer visibility
 		MenuRootOverlay->SetVisibility(Key.bMenuOpen ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed);
@@ -2242,19 +1708,23 @@ public:
 			return;
 		}
 
-		CardSizeBox->SetMaxDesiredHeight(State.CachedCardMaxHeight);
+		// Fixed height, so the header and footer hold still while pages change length.
+		CardSizeBox->SetHeightOverride(State.CachedCardMaxHeight);
+		CardPlaceBox->SetPadding(FMargin(State.CachedCardLeft, 0.0f, 0.0f, 0.0f));
+		MenuVeil->SetEdge(State.CachedCardLeft + CalyxDesktopUI::CardWidth);
 
-		// Header status pill
-		WorldStatusBadgeBorder->SetBorderImage(Key.bSimulatedScreen ? &Style.BadgeSimBrush : &Style.BadgeLiveBrush);
-		WorldStatusBadgeText->SetText(FText::FromString(Key.bSimulatedScreen ? TEXT("SIMULATED DISPLAY") : TEXT("WORLD LIVE")));
-		WorldStatusBadgeText->SetColorAndOpacity(Key.bSimulatedScreen ? P.BrassBright : P.TealBright);
+		// Header status
+		const FLinearColor StatusColor = Key.bSimulatedScreen ? P.GoldBright : P.Verdigris;
+		WorldStatusMark->SetColor(StatusColor);
+		WorldStatusBadgeText->SetText(FText::FromString(Key.bSimulatedScreen ? TEXT("Simulated display") : TEXT("World live")));
+		WorldStatusBadgeText->SetColorAndOpacity(StatusColor);
 
 		// Tabs
 		for (int32 i = 0; i < TabButtons.Num(); ++i)
 		{
 			const bool bActive = (i == int32(Key.ActiveTab));
-			TabButtons[i]->SetButtonStyle(bActive ? &Style.TabActiveButtonStyle : &Style.TabIdleButtonStyle);
-			TabTexts[i]->SetColorAndOpacity(bActive ? P.TealBright : P.IvorySoft);
+			TabButtons[i]->SetSelected(bActive);
+			TabTexts[i]->SetColorAndOpacity(bActive ? P.GoldBright : P.IvorySoft);
 		}
 
 		// Active tab panel visibility
@@ -2272,18 +1742,15 @@ public:
 			switch (Key.FeedbackTone)
 			{
 			case CalyxDesktopUI::EFeedbackTone::Error:
-				FeedbackBorder->SetBorderImage(&Style.NoticeErrorBrush);
-				FeedbackGlyphText->SetColorAndOpacity(P.EmberBright);
+				FeedbackBorder->SetKind(EInkSurface::NoticeError);
 				FeedbackBodyText->SetColorAndOpacity(P.EmberBright);
 				break;
 			case CalyxDesktopUI::EFeedbackTone::Warn:
-				FeedbackBorder->SetBorderImage(&Style.NoticeWarnBrush);
-				FeedbackGlyphText->SetColorAndOpacity(P.BrassBright);
-				FeedbackBodyText->SetColorAndOpacity(P.BrassBright);
+				FeedbackBorder->SetKind(EInkSurface::NoticeWarn);
+				FeedbackBodyText->SetColorAndOpacity(P.GoldBright);
 				break;
 			default:
-				FeedbackBorder->SetBorderImage(&Style.NoticeInfoBrush);
-				FeedbackGlyphText->SetColorAndOpacity(P.TealBright);
+				FeedbackBorder->SetKind(EInkSurface::NoticeInfo);
 				FeedbackBodyText->SetColorAndOpacity(P.Ivory);
 				break;
 			}
@@ -2302,34 +1769,38 @@ public:
 		ExitConfirmBorder->SetVisibility(Key.bExitConfirmOpen ? EVisibility::Visible : EVisibility::Collapsed);
 		if (Key.bExitConfirmOpen)
 		{
-			ExitCancelBtn->SetButtonStyle(Key.ConfirmButtonFocus == 0 ? &Style.TealButtonStyle : &Style.SubtleButtonStyle);
-			ExitConfirmBtn->SetButtonStyle(Key.ConfirmButtonFocus == 1 ? &Style.EmberButtonStyle : &Style.SubtleButtonStyle);
+			ExitCancelBtn->SetSelected(Key.ConfirmButtonFocus == 0);
+			ExitConfirmBtn->SetSelected(Key.ConfirmButtonFocus == 1);
 		}
 
 		DefaultsConfirmBorder->SetVisibility(Key.bDefaultsConfirmOpen ? EVisibility::Visible : EVisibility::Collapsed);
 		if (Key.bDefaultsConfirmOpen)
 		{
-			DefaultsCancelBtn->SetButtonStyle(Key.ConfirmButtonFocus == 0 ? &Style.TealButtonStyle : &Style.SubtleButtonStyle);
-			DefaultsConfirmBtn->SetButtonStyle(Key.ConfirmButtonFocus == 1 ? &Style.BrassButtonStyle : &Style.SubtleButtonStyle);
+			DefaultsCancelBtn->SetSelected(Key.ConfirmButtonFocus == 0);
+			DefaultsConfirmBtn->SetSelected(Key.ConfirmButtonFocus == 1);
 		}
 
 		// Sync active tab content
 		const bool bWindowed = (State.CurrentScreen.Mode == 0);
 		if (Key.ActiveTab == CalyxDesktopUI::EDesktopTab::Game)
 		{
-			GameRowTitles[1]->SetText(FText::FromString(bWindowed ? TEXT("ENTER FULLSCREEN") : TEXT("EXIT FULLSCREEN")));
+			GameRowTitles[1]->SetText(FText::FromString(bWindowed ? TEXT("Enter Fullscreen") : TEXT("Exit Fullscreen")));
 			GameRowMetaTexts[1]->SetText(FText::FromString(FString::Printf(
 				TEXT("%s  \u00B7  Alt+Enter"),
 				CalyxDesktopUI::ScreenModeName(State.CurrentScreen.Mode))));
 			GameRowMetaTexts[3]->SetText(FText::FromString(CalyxDesktopUI::FormatScreenSummary(State.CurrentScreen)));
 			GameRowMetaTexts[4]->SetText(FText::FromString(FString::Printf(
-				TEXT("Master %s  \u00B7  FX %s  \u00B7  Amb %s"),
+				TEXT("Master %s  \u00B7  Effects %s  \u00B7  Ambience %s"),
 				*CalyxDesktopUI::FormatPercent(Prefs.Master, true),
 				*CalyxDesktopUI::FormatPercent(Prefs.Effects, true),
 				*CalyxDesktopUI::FormatPercent(Prefs.Ambience, true))));
 			for (int32 i = 0; i < GameRowBorders.Num(); ++i)
 			{
-				GameRowBorders[i]->SetBorderImage(i == Key.FocusedRow ? static_cast<const FSlateBrush*>(&Style.RowFocusBrush) : &Style.NoBrush);
+				const bool bFocused = (i == Key.FocusedRow);
+				const bool bExitRow = (i == CalyxDesktopUI::GameRowCount - 1);
+				GameRowBorders[i]->SetKind(bFocused ? EInkSurface::RowFocus : EInkSurface::None);
+				GameRowTitles[i]->SetColorAndOpacity(bFocused ? P.GoldBright : (bExitRow ? P.EmberBright : P.Ivory));
+				GameRowMetaTexts[i]->SetColorAndOpacity(bFocused ? P.IvorySoft : P.IvoryMuted);
 			}
 			FooterHintText->SetText(FText::FromString(TEXT("\u2191\u2193 select  \u00B7  Enter activate  \u00B7  Tab page  \u00B7  Alt+Enter fullscreen  \u00B7  Esc return")));
 		}
@@ -2343,57 +1814,59 @@ public:
 			SensitivityValueText->SetText(FText::FromString(CalyxDesktopUI::FormatSensitivity(Prefs.Sensitivity)));
 			UiScaleValueText->SetText(FText::FromString(CalyxDesktopUI::FormatPercent(Prefs.Scale)));
 
-			auto SyncToggle = [&](TSharedPtr<SButton>& Btn, TSharedPtr<STextBlock>& Txt, bool bOn)
+			auto SyncToggle = [&](FToggle& Toggle, bool bOn)
 			{
-				Btn->SetButtonStyle(bOn ? &Style.TealButtonStyle : &Style.SubtleButtonStyle);
-				Txt->SetText(FText::FromString(bOn ? TEXT("ON") : TEXT("OFF")));
-				Txt->SetColorAndOpacity(bOn ? P.TealBright : P.IvoryMuted);
+				Toggle.Mark->Set(bOn ? EInkMark::Receiver : EInkMark::ReceiverOpen, bOn ? P.Verdigris : P.IvoryMuted);
+				Toggle.Text->SetText(FText::FromString(bOn ? TEXT("On") : TEXT("Off")));
+				Toggle.Text->SetColorAndOpacity(bOn ? P.Ivory : P.IvoryMuted);
 			};
 
-			SyncToggle(InvertYBtn, InvertYText, Prefs.bInvertY);
-			SyncToggle(ReduceShakeBtn, ReduceShakeText, Prefs.bReduceShake);
-			SyncToggle(NumbersBtn, NumbersText, Prefs.bNumbers);
-			SyncToggle(NameplatesBtn, NameplatesText, Prefs.bNameplates);
-			SyncToggle(CompassBtn, CompassText, Prefs.bCompass);
-			SyncToggle(CombatLogBtn, CombatLogText, Prefs.bLog);
+			SyncToggle(InvertYToggle, Prefs.bInvertY);
+			SyncToggle(ReduceShakeToggle, Prefs.bReduceShake);
+			SyncToggle(NumbersToggle, Prefs.bNumbers);
+			SyncToggle(NameplatesToggle, Prefs.bNameplates);
+			SyncToggle(CompassToggle, Prefs.bCompass);
+			SyncToggle(CombatLogToggle, Prefs.bLog);
 
 			NameplatesSubText->SetText(FText::FromString(FString::Printf(
-				TEXT("Show teammate and enemy names (synced with [%s] toggle key)"),
+				TEXT("Show teammate and enemy names. %s toggles them in play."),
 				*Prefs.KeyLabel(ECalBind::Names))));
 
 			for (int32 i = 0; i < GameplayRowBorders.Num(); ++i)
 			{
-				GameplayRowBorders[i]->SetBorderImage(i == Key.FocusedRow ? &Style.RowFocusBrush : &Style.CardBrush);
+				GameplayRowBorders[i]->SetKind(i == Key.FocusedRow ? EInkSurface::RowFocus : EInkSurface::Row);
 			}
 			FooterHintText->SetText(FText::FromString(TEXT("\u2191\u2193 setting  \u00B7  \u2190\u2192 or Enter change  \u00B7  Changes save automatically  \u00B7  Esc return")));
 		}
 		else if (Key.ActiveTab == CalyxDesktopUI::EDesktopTab::Display)
 		{
 			const bool bHasDraftDiff = !CalyxDesktopUI::ScreensEqual(State.CurrentScreen, State.DraftScreen);
-			DisplayStatusBorder->SetBorderImage(bHasDraftDiff ? &Style.NoticeWarnBrush : &Style.WellBrush);
+			DisplayStatusBorder->SetKind(bHasDraftDiff ? EInkSurface::NoticeWarn : EInkSurface::None);
 			DisplayActiveSummaryText->SetText(FText::FromString(FString::Printf(
-				TEXT("ACTIVE:  %s"), *CalyxDesktopUI::FormatScreenSummary(State.CurrentScreen))));
-			DisplayActiveSummaryText->SetColorAndOpacity(bHasDraftDiff ? P.BrassBright : P.TealBright);
+				TEXT("Now using  %s"), *CalyxDesktopUI::FormatScreenSummary(State.CurrentScreen))));
+			DisplayActiveSummaryText->SetColorAndOpacity(bHasDraftDiff ? P.GoldBright : P.Ivory);
 
 			FString Note;
 			if (bHasDraftDiff)
 			{
-				Note = FString::Printf(TEXT("Pending draft: %s  \u2014  click Apply Changes (reverts automatically after 15s unless confirmed)."),
+				Note = FString::Printf(TEXT("Not applied yet: %s. Apply Changes to try it for 15 seconds."),
 					*CalyxDesktopUI::FormatScreenSummary(State.DraftScreen));
 			}
 			else if (Key.bSimulatedScreen)
 			{
-				Note = TEXT("Offscreen check active \u2014 display changes are simulated safely without altering Windows settings.");
+				Note = TEXT("Offscreen check active. Display changes are simulated without altering Windows settings.");
 			}
 			else
 			{
-				Note = TEXT("Changes apply temporarily with a 15-second confirmation timer so you are never locked out.");
+				Note = TEXT("Every change asks you to keep it within 15 seconds, so you can never be locked out.");
 			}
 			DisplayDraftNoteText->SetText(FText::FromString(Note));
 
 			for (int32 m = 0; m < DisplayModeButtons.Num(); ++m)
 			{
-				DisplayModeButtons[m]->SetButtonStyle(m == State.DraftScreen.Mode ? &Style.TealButtonStyle : &Style.SubtleButtonStyle);
+				const bool bPicked = (m == State.DraftScreen.Mode);
+				DisplayModeButtons[m]->SetSelected(bPicked);
+				DisplayModeTexts[m]->SetColorAndOpacity(bPicked ? P.GoldBright : P.IvorySoft);
 			}
 
 			ResolutionValueText->SetText(FText::FromString(CalyxDesktopUI::FormatResolution(State.DraftScreen.Resolution)));
@@ -2407,20 +1880,22 @@ public:
 
 			for (int32 q = 0; q < DisplayQualityButtons.Num(); ++q)
 			{
-				DisplayQualityButtons[q]->SetButtonStyle(q == State.DraftScreen.Quality ? &Style.TealButtonStyle : &Style.SubtleButtonStyle);
+				const bool bPicked = (q == State.DraftScreen.Quality);
+				DisplayQualityButtons[q]->SetSelected(bPicked);
+				DisplayQualityTexts[q]->SetColorAndOpacity(bPicked ? P.GoldBright : P.IvorySoft);
 			}
 
 			DisplayApplyBtn->SetEnabled(bHasDraftDiff);
-			DisplayApplyBtn->SetButtonStyle(bHasDraftDiff ? &Style.TealButtonStyle : &Style.SubtleButtonStyle);
-			DisplayApplyText->SetText(FText::FromString(bHasDraftDiff ? TEXT("APPLY CHANGES (15s)") : TEXT("APPLIED")));
-			DisplayApplyText->SetColorAndOpacity(bHasDraftDiff ? P.Ivory : P.IvoryMuted);
+			DisplayApplyBtn->SetSelected(bHasDraftDiff);
+			DisplayApplyText->SetText(FText::FromString(bHasDraftDiff ? TEXT("Apply Changes") : TEXT("Applied")));
+			DisplayApplyText->SetColorAndOpacity(bHasDraftDiff ? P.GoldBright : P.IvoryMuted);
 
 			DisplayFullscreenRowTitle->SetText(FText::FromString(bWindowed ? TEXT("Enter Fullscreen") : TEXT("Exit Fullscreen")));
-			DisplayFullscreenBtnText->SetText(FText::FromString(bWindowed ? TEXT("ENTER FULLSCREEN") : TEXT("EXIT FULLSCREEN")));
+			DisplayFullscreenBtnText->SetText(FText::FromString(bWindowed ? TEXT("Enter Fullscreen") : TEXT("Exit Fullscreen")));
 
 			for (int32 i = 0; i < DisplayRowBorders.Num(); ++i)
 			{
-				DisplayRowBorders[i]->SetBorderImage(i == Key.FocusedRow ? &Style.RowFocusBrush : &Style.CardBrush);
+				DisplayRowBorders[i]->SetKind(i == Key.FocusedRow ? EInkSurface::RowFocus : EInkSurface::Row);
 			}
 			FooterHintText->SetText(FText::FromString(TEXT("\u2191\u2193 option  \u00B7  \u2190\u2192 cycle  \u00B7  Enter apply / toggle  \u00B7  Alt+Enter fullscreen")));
 		}
@@ -2438,7 +1913,7 @@ public:
 
 			for (int32 i = 0; i < AudioRowBorders.Num(); ++i)
 			{
-				AudioRowBorders[i]->SetBorderImage(i == Key.FocusedRow ? &Style.RowFocusBrush : &Style.CardBrush);
+				AudioRowBorders[i]->SetKind(i == Key.FocusedRow ? EInkSurface::RowFocus : EInkSurface::Row);
 			}
 			FooterHintText->SetText(FText::FromString(TEXT("\u2191\u2193 channel  \u00B7  \u2190\u2192 adjust 5%  \u00B7  Changes save automatically  \u00B7  Esc return")));
 		}
@@ -2450,19 +1925,19 @@ public:
 				const bool bIsCapturingThis = Key.bCapturingKey && Key.CaptureAction == Action;
 				const bool bIsFocused = (i == Key.FocusedRow);
 
-				KeybindRowBorders[i]->SetBorderImage(bIsCapturingThis
-					? &Style.RowCaptureBrush
-					: (bIsFocused ? &Style.RowFocusBrush : &Style.CardBrush));
-				KeybindButtons[i]->SetButtonStyle(bIsCapturingThis ? &Style.KeyBadgeCaptureStyle : &Style.KeyBadgeStyle);
+				KeybindRowBorders[i]->SetKind(bIsCapturingThis
+					? EInkSurface::RowCapture
+					: (bIsFocused ? EInkSurface::RowFocus : EInkSurface::Row));
+				KeybindButtons[i]->SetSelected(bIsCapturingThis);
 				KeybindKeyTexts[i]->SetText(FText::FromString(bIsCapturingThis
-					? TEXT("PRESS KEY...")
+					? TEXT("Press a key...")
 					: Prefs.KeyLabel(Action)));
-				KeybindKeyTexts[i]->SetColorAndOpacity(bIsCapturingThis ? P.BrassBright : P.Ivory);
+				KeybindKeyTexts[i]->SetColorAndOpacity(bIsCapturingThis ? P.GoldBright : P.Ivory);
 			}
 			if (KeybindRowBorders.IsValidIndex(CalyxDesktopUI::KeybindActionCount))
 			{
 				const bool bResetFocused = (Key.FocusedRow == CalyxDesktopUI::KeybindActionCount);
-				KeybindRowBorders[CalyxDesktopUI::KeybindActionCount]->SetBorderImage(bResetFocused ? &Style.RowFocusBrush : &Style.CardBrush);
+				KeybindRowBorders[CalyxDesktopUI::KeybindActionCount]->SetKind(bResetFocused ? EInkSurface::RowFocus : EInkSurface::Row);
 			}
 			FooterHintText->SetText(FText::FromString(Key.bCapturingKey
 				? TEXT("Press any key or mouse button to assign  \u00B7  Esc cancels capture")
@@ -2483,24 +1958,25 @@ private:
 	TSharedPtr<SOverlay> DisplayConfirmOverlay;
 	TSharedPtr<SOverlay> ResumeOverlay;
 
-	// Main card shell
+	// Main column
+	TSharedPtr<SInkVeil> MenuVeil;
+	TSharedPtr<SBox> CardPlaceBox;
 	TSharedPtr<SBox> CardSizeBox;
-	TSharedPtr<SBorder> WorldStatusBadgeBorder;
+	TSharedPtr<SInkMark> WorldStatusMark;
 	TSharedPtr<STextBlock> WorldStatusBadgeText;
-	TArray<TSharedPtr<SButton>> TabButtons;
+	TArray<TSharedPtr<SInkButton>> TabButtons;
 	TArray<TSharedPtr<STextBlock>> TabTexts;
-	TSharedPtr<SBorder> FeedbackBorder;
-	TSharedPtr<STextBlock> FeedbackGlyphText;
+	TSharedPtr<SInkSurface> FeedbackBorder;
 	TSharedPtr<STextBlock> FeedbackBodyText;
 	TSharedPtr<SScrollBox> BodyScrollBox;
-	TSharedPtr<SBorder> CaptureBannerBorder;
+	TSharedPtr<SInkSurface> CaptureBannerBorder;
 	TSharedPtr<STextBlock> CaptureBannerText;
-	TSharedPtr<SBorder> ExitConfirmBorder;
-	TSharedPtr<SButton> ExitCancelBtn;
-	TSharedPtr<SButton> ExitConfirmBtn;
-	TSharedPtr<SBorder> DefaultsConfirmBorder;
-	TSharedPtr<SButton> DefaultsCancelBtn;
-	TSharedPtr<SButton> DefaultsConfirmBtn;
+	TSharedPtr<SInkSurface> ExitConfirmBorder;
+	TSharedPtr<SInkButton> ExitCancelBtn;
+	TSharedPtr<SInkButton> ExitConfirmBtn;
+	TSharedPtr<SInkSurface> DefaultsConfirmBorder;
+	TSharedPtr<SInkButton> DefaultsCancelBtn;
+	TSharedPtr<SInkButton> DefaultsConfirmBtn;
 	TSharedPtr<STextBlock> FooterHintText;
 
 	// Tab panels
@@ -2511,48 +1987,42 @@ private:
 	TSharedPtr<SVerticalBox> KeybindsPanel;
 
 	// Game rows
-	TArray<TSharedPtr<SBorder>> GameRowBorders;
-	TArray<TSharedPtr<SButton>> GameRowButtons;
+	TArray<TSharedPtr<SInkSurface>> GameRowBorders;
 	TArray<TSharedPtr<STextBlock>> GameRowTitles;
 	TArray<TSharedPtr<STextBlock>> GameRowMetaTexts;
 
 	// Gameplay rows
-	TArray<TSharedPtr<SBorder>> GameplayRowBorders;
+	TArray<TSharedPtr<SInkSurface>> GameplayRowBorders;
 	TSharedPtr<SSlider> SensitivitySlider;
 	TSharedPtr<STextBlock> SensitivityValueText;
-	TSharedPtr<SButton> InvertYBtn;
-	TSharedPtr<STextBlock> InvertYText;
-	TSharedPtr<SButton> ReduceShakeBtn;
-	TSharedPtr<STextBlock> ReduceShakeText;
-	TSharedPtr<SButton> NumbersBtn;
-	TSharedPtr<STextBlock> NumbersText;
+	FToggle InvertYToggle;
+	FToggle ReduceShakeToggle;
+	FToggle NumbersToggle;
+	FToggle NameplatesToggle;
+	FToggle CompassToggle;
+	FToggle CombatLogToggle;
 	TSharedPtr<STextBlock> NameplatesSubText;
-	TSharedPtr<SButton> NameplatesBtn;
-	TSharedPtr<STextBlock> NameplatesText;
-	TSharedPtr<SButton> CompassBtn;
-	TSharedPtr<STextBlock> CompassText;
-	TSharedPtr<SButton> CombatLogBtn;
-	TSharedPtr<STextBlock> CombatLogText;
 	TSharedPtr<SSlider> UiScaleSlider;
 	TSharedPtr<STextBlock> UiScaleValueText;
 
 	// Display rows
-	TArray<TSharedPtr<SBorder>> DisplayRowBorders;
-	TSharedPtr<SBorder> DisplayStatusBorder;
+	TArray<TSharedPtr<SInkSurface>> DisplayRowBorders;
+	TSharedPtr<SInkSurface> DisplayStatusBorder;
 	TSharedPtr<STextBlock> DisplayActiveSummaryText;
 	TSharedPtr<STextBlock> DisplayDraftNoteText;
-	TArray<TSharedPtr<SButton>> DisplayModeButtons;
+	TArray<TSharedPtr<SInkButton>> DisplayModeButtons;
+	TArray<TSharedPtr<STextBlock>> DisplayModeTexts;
 	TSharedPtr<STextBlock> ResolutionSubText;
 	TSharedPtr<STextBlock> ResolutionValueText;
-	TArray<TSharedPtr<SButton>> DisplayQualityButtons;
-	TSharedPtr<SButton> DisplayApplyBtn;
+	TArray<TSharedPtr<SInkButton>> DisplayQualityButtons;
+	TArray<TSharedPtr<STextBlock>> DisplayQualityTexts;
+	TSharedPtr<SInkButton> DisplayApplyBtn;
 	TSharedPtr<STextBlock> DisplayApplyText;
 	TSharedPtr<STextBlock> DisplayFullscreenRowTitle;
-	TSharedPtr<SButton> DisplayFullscreenBtn;
 	TSharedPtr<STextBlock> DisplayFullscreenBtnText;
 
 	// Audio rows
-	TArray<TSharedPtr<SBorder>> AudioRowBorders;
+	TArray<TSharedPtr<SInkSurface>> AudioRowBorders;
 	TSharedPtr<SSlider> MasterSlider;
 	TSharedPtr<STextBlock> MasterValueText;
 	TSharedPtr<SSlider> EffectsSlider;
@@ -2561,8 +2031,8 @@ private:
 	TSharedPtr<STextBlock> AmbienceValueText;
 
 	// Keybinds rows
-	TArray<TSharedPtr<SBorder>> KeybindRowBorders;
-	TArray<TSharedPtr<SButton>> KeybindButtons;
+	TArray<TSharedPtr<SInkSurface>> KeybindRowBorders;
+	TArray<TSharedPtr<SInkButton>> KeybindButtons;
 	TArray<TSharedPtr<STextBlock>> KeybindKeyTexts;
 
 	// Display confirm modal
@@ -2572,7 +2042,7 @@ private:
 
 	// Click-to-resume overlay
 	TSharedPtr<STextBlock> ResumeBodyText;
-	TSharedPtr<SButton> ResumeOpenMenuBtn;
+	TSharedPtr<SInkButton> ResumeOpenMenuBtn;
 };
 
 // ------------------------------------------------------------------ FImpl Methods
@@ -2665,19 +2135,21 @@ void FCalyxDesktop::FImpl::UpdateViewportScale(const ACalyxController& PC)
 
 	const float ScaleH = FMath::Lerp(float(Size.Y) / 1080.0f, 1.0f, 0.28f);
 	const float ScaleW = FMath::Lerp(float(Size.X) / 1920.0f, 1.0f, 0.28f);
-	const float BaseScale = FMath::Clamp(FMath::Min(ScaleH, ScaleW), 0.66f, 1.45f);
+	const float BaseScale = FMath::Clamp(FMath::Min(ScaleH, ScaleW), 0.74f, 1.45f);
 	const float UserScale = FMath::Clamp(Owner.Prefs.Scale, CalyxDesktopUI::UiScaleMin, CalyxDesktopUI::UiScaleMax);
 	float FinalScale = BaseScale * UserScale;
 
-	// Ensure the centered menu card fits comfortably inside 960x540, 1280x720, and above without clipping.
+	// Ensure the menu column fits comfortably inside 960x540, 1280x720, and above without clipping.
 	const float MaxFitScaleW = FMath::Max(0.50f, (float(Size.X) - 24.0f) / (CalyxDesktopUI::CardWidth + 24.0f));
 	const float MaxFitScaleH = FMath::Max(0.50f, (float(Size.Y) - 24.0f) / 420.0f);
 	FinalScale = FMath::Clamp(FMath::Min(FinalScale, FMath::Min(MaxFitScaleW, MaxFitScaleH)), 0.50f, 1.55f);
 
 	const float EngineScale = GetDefault<UUserInterfaceSettings>()->GetDPIScaleBasedOnSize(FIntPoint(int32(Size.X), int32(Size.Y)));
 	CachedScale = FinalScale / FMath::Max(EngineScale, 0.1f);
-	const float AvailLogicalHeight = (float(Size.Y) / FinalScale) - 36.0f;
-	CachedCardMaxHeight = FMath::Clamp(AvailLogicalHeight, CalyxDesktopUI::CardMinMaxHeight, 620.0f);
+	const float AvailLogicalHeight = (float(Size.Y) / FinalScale) - 48.0f;
+	CachedCardMaxHeight = FMath::Clamp(AvailLogicalHeight, CalyxDesktopUI::CardMinMaxHeight, CalyxDesktopUI::CardDefaultMaxHeight);
+	// Sit left of center so the world stays open on the right. Narrow windows give the margin back.
+	CachedCardLeft = FMath::Clamp((float(Size.X) / FinalScale - CalyxDesktopUI::CardWidth) * 0.16f, 12.0f, 150.0f);
 }
 
 void FCalyxDesktop::FImpl::ClearHeldActions(ACalyxController& PC) const

@@ -95,6 +95,16 @@ def verify(timeout, *, profiles=False):
         STAGE / "Calyx/Config/Jobs.json",
         STAGE / "Calyx/Content/Calyx/Clearing.umap",
     ]
+    # Slate loads files by name at runtime. Make sure all faces and licenses
+    # travel with the game, including those first used by saved character names.
+    type_dir = Path("Calyx/Content/Calyx/Type")
+    noto = ("", "Coptic", "Armenian", "Hebrew", "Devanagari", "Georgian")
+    faces = ["FiraSans-Regular.ttf", "FiraSans-SemiBold.ttf", "YsabeauSC-ExtraBold.ttf",
+             "FiraSans-OFL.txt", "YsabeauSC-OFL.txt", "NotoSans-OFL.txt"]
+    faces.extend(f"NotoSans{script}-Regular.ttf" for script in noto)
+    required.extend(STAGE / type_dir / name for name in faces)
+    local_props = Path("Calyx/Content/Hunt/LocalFab/Workshop")
+    required.extend(STAGE / local_props / p.name for p in (ROOT / local_props).glob("*.uasset"))
     # A runtime LoadObject by path can succeed in the editor and silently disappear
     # from the packaged game. Check the same manifest as the editor before launch.
     roots = {"Game": STAGE / "Calyx/Content", "Engine": STAGE / "Engine/Content"}
@@ -105,6 +115,9 @@ def verify(timeout, *, profiles=False):
     if missing:
         raise SystemExit(f"Staged Shipping client is incomplete. Missing: {', '.join(missing)}")
 
+    for face in faces:
+        if (STAGE / type_dir / face).read_bytes() != (ROOT / type_dir / face).read_bytes():
+            raise SystemExit(f"Stale staged typeface or license: {face}")
     if (STAGE / "Calyx/Config/Jobs.json").read_bytes() != (ROOT / "Calyx/Config/Jobs.json").read_bytes():
         raise SystemExit("The staged job catalogue is stale. Stage the game again.")
 

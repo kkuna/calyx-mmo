@@ -1,19 +1,692 @@
 #pragma once
 
+#include "CalyxPreferences.h"
+#include "CalyxScreen.h"
+#include "CalyxTypeface.h"
+
+#include "Brushes/SlateNoResource.h"
+#include "Brushes/SlateRoundedBoxBrush.h"
+#include "Rendering/DrawElements.h"
+#include "Styling/SlateTypes.h"
+#include "Widgets/Input/SButton.h"
+#include "Widgets/Input/SSlider.h"
+#include "Widgets/SCompoundWidget.h"
+#include "Widgets/SLeafWidget.h"
+
+#include <initializer_list>
+
 /**
- * Private UI styling, typography, formatting, and sync-key helpers for CalyxDesktop.cpp.
- * Included only by CalyxDesktop.cpp; zero world globals.
+ * Painted vocabulary shared by the pause/settings overlay and the party panels: feathered umber smoke
+ * instead of boxes, and tapered strokes (pine needles, a split receiver, a compass) instead of outlines.
+ * Everything is drawn from Slate lines and gradients. No textures or materials.
+ */
+namespace CalyxInk
+{
+	inline FLinearColor SRGB(uint8 R, uint8 G, uint8 B, float A = 1.0f)
+	{
+		FLinearColor Color = FLinearColor::FromSRGBColor(FColor(R, G, B, 255));
+		Color.A = A;
+		return Color;
+	}
+
+	inline FLinearColor WithAlpha(const FLinearColor& Color, float AlphaScale)
+	{
+		return FLinearColor(Color.R, Color.G, Color.B, Color.A * AlphaScale);
+	}
+
+	struct FPalette
+	{
+		FLinearColor Ivory        = SRGB(246, 239, 224, 1.00f);
+		FLinearColor IvorySoft    = SRGB(232, 222, 203, 0.94f);
+		FLinearColor IvoryMuted   = SRGB(214, 202, 181, 0.78f);
+		FLinearColor Shadow       = SRGB(12, 8, 6, 0.86f);
+
+		FLinearColor Umber        = SRGB(27, 19, 14, 1.00f);
+		FLinearColor Smoke        = SRGB(17, 15, 14, 1.00f);
+
+		// Sun gold: focus, selection and anything that can be acted on.
+		FLinearColor Gold         = SRGB(226, 172, 84, 1.00f);
+		FLinearColor GoldBright   = SRGB(252, 214, 134, 1.00f);
+
+		// Verdigris: positive status only (on, online, saved, in your party).
+		FLinearColor Verdigris    = SRGB(146, 200, 180, 1.00f);
+
+		// Ember: exit, errors and mutes.
+		FLinearColor Ember        = SRGB(214, 104, 74, 1.00f);
+		FLinearColor EmberBright  = SRGB(244, 166, 136, 1.00f);
+	};
+
+	inline const FPalette& Colors()
+	{
+		static const FPalette Palette;
+		return Palette;
+	}
+
+	struct FStop
+	{
+		float At;
+		FLinearColor Color;
+	};
+
+	/** Draws in the local space of one widget. Honors render opacity and the disabled effect. */
+	class FPen
+	{
+	public:
+		FPen(FSlateWindowElementList& InElements, const FGeometry& InGeometry, const FWidgetStyle& InStyle, bool bEnabled)
+			: Size(FVector2f(InGeometry.GetLocalSize()))
+			, Elements(InElements)
+			, Geometry(InGeometry)
+			, Tint(InStyle.GetColorAndOpacityTint())
+			, PixelScale(FMath::Max(0.1f, InGeometry.GetAccumulatedLayoutTransform().GetScale()))
+			, Effects(bEnabled ? ESlateDrawEffect::None : ESlateDrawEffect::DisabledEffect)
+		{
+		}
+
+		const FVector2f Size;
+
+		/** Axis-aligned gradient. Stops are fractions of Extent, left to right or top to bottom. */
+		void Ramp(int32 Layer, const FVector2f& Pos, const FVector2f& Extent, std::initializer_list<FStop> Stops, bool bAcross, float Opacity = 1.0f) const
+		{
+			if (Extent.X <= 0.0f || Extent.Y <= 0.0f || Stops.size() == 0)
+			{
+				return;
+			}
+			TArray<FSlateGradientStop> Points;
+			Points.Reserve(int32(Stops.size()));
+			for (const FStop& Stop : Stops)
+			{
+				Points.Emplace(FVector2f(Stop.At * Extent.X, Stop.At * Extent.Y), WithAlpha(Stop.Color * Tint, Opacity));
+			}
+			// Unsnapped edges keep neighbouring feather bands watertight at every DPI scale.
+			FSlateDrawElement::MakeGradient(
+				Elements,
+				Layer,
+				Geometry.ToPaintGeometry(Extent, FSlateLayoutTransform(Pos)),
+				MoveTemp(Points),
+				bAcross ? Orient_Vertical : Orient_Horizontal,
+				Effects | ESlateDrawEffect::NoPixelSnapping);
+		}
+
+		/** A horizontal ramp whose top and bottom edges dissolve, so it never reads as a box. */
+		void Mist(int32 Layer, const FVector2f& Pos, const FVector2f& Extent, std::initializer_list<FStop> Stops, float Feather) const
+		{
+			const float Edge = FMath::Clamp(Feather, 0.0f, Extent.Y * 0.5f);
+			Ramp(Layer, FVector2f(Pos.X, Pos.Y + Edge), FVector2f(Extent.X, Extent.Y - Edge * 2.0f), Stops, true);
+
+			const int32 Bands = FMath::Clamp(FMath::CeilToInt(Edge / 2.0f), 0, 20);
+			const float BandHeight = Bands > 0 ? Edge / float(Bands) : 0.0f;
+			for (int32 i = 0; i < Bands; ++i)
+			{
+				const float T = (float(i) + 0.5f) / float(Bands);
+				const float Opacity = T * T * (3.0f - 2.0f * T);
+				Ramp(Layer, FVector2f(Pos.X, Pos.Y + BandHeight * float(i)), FVector2f(Extent.X, BandHeight), Stops, true, Opacity);
+				Ramp(Layer, FVector2f(Pos.X, Pos.Y + Extent.Y - BandHeight * float(i + 1)), FVector2f(Extent.X, BandHeight), Stops, true, Opacity);
+			}
+		}
+
+		void Line(int32 Layer, TArray<FVector2f> Points, TArray<FLinearColor> PointColors, float Thickness) const
+		{
+			FSlateDrawElement::MakeLines(
+				Elements,
+				Layer,
+				Geometry.ToPaintGeometry(),
+				MoveTemp(Points),
+				MoveTemp(PointColors),
+				Effects,
+				Tint,
+				true,
+				FMath::Max(0.85f, Thickness * PixelScale));
+		}
+
+		/** One needle: full weight at the root, thinning out to nothing at the tip. */
+		void Needle(int32 Layer, const FVector2f& Root, const FVector2f& Tip, const FLinearColor& Color, float Thickness = 1.5f) const
+		{
+			const FVector2f Waist = FMath::Lerp(Root, Tip, 0.55f);
+			Line(Layer, { Root, Waist }, { Color, WithAlpha(Color, 0.55f) }, Thickness);
+			Line(Layer, { Root, Tip }, { WithAlpha(Color, 0.85f), WithAlpha(Color, 0.0f) }, Thickness * 0.55f);
+		}
+
+		/** A long pulled stroke, heaviest at Peak (0..1) and gone at both ends. */
+		void Taper(int32 Layer, const FVector2f& A, const FVector2f& B, float Peak, const FLinearColor& Color, float Thickness = 1.0f) const
+		{
+			const FLinearColor Clear = WithAlpha(Color, 0.0f);
+			const FVector2f Heart = FMath::Lerp(A, B, Peak);
+			Line(Layer, { Heart, A }, { Color, Clear }, Thickness);
+			Line(Layer, { Heart, B }, { Color, Clear }, Thickness);
+			Line(Layer, { Heart, FMath::Lerp(Heart, A, 0.34f) }, { Color, Clear }, Thickness * 1.9f);
+			Line(Layer, { Heart, FMath::Lerp(Heart, B, 0.34f) }, { Color, Clear }, Thickness * 1.9f);
+		}
+
+		/** Pine sprig growing from Root along Dir (-1 left, +1 right). */
+		void Sprig(int32 Layer, const FVector2f& Root, float Dir, float Length, const FLinearColor& Color) const
+		{
+			Needle(Layer, Root, Root + FVector2f(Dir * Length, 0.0f), Color, 1.4f);
+			static const float At[4] = { 0.10f, 0.28f, 0.47f, 0.66f };
+			for (int32 i = 0; i < 4; ++i)
+			{
+				const FVector2f Joint = Root + FVector2f(Dir * Length * At[i], 0.0f);
+				const float Reach = Length * (0.36f - 0.06f * float(i));
+				Needle(Layer, Joint, Joint + FVector2f(Dir * Reach, -Reach * 0.50f), Color, 1.1f);
+				Needle(Layer, Joint, Joint + FVector2f(Dir * Reach * 0.9f, Reach * 0.56f), Color, 1.1f);
+			}
+		}
+
+		/** Receiver plate split down its seam. The firing pin shows when it is live. */
+		void Receiver(int32 Layer, const FVector2f& Center, float Radius, const FLinearColor& Color, bool bLive) const
+		{
+			const float Seam = Radius * 0.26f;
+			const float Shoulder = Radius * 0.84f;
+			for (const float Side : { -1.0f, 1.0f })
+			{
+				const FVector2f Elbow = Center + FVector2f(Side * Radius, 0.0f);
+				Needle(Layer, Elbow, Center + FVector2f(Side * Seam, -Shoulder), Color, 1.7f);
+				Needle(Layer, Elbow, Center + FVector2f(Side * Seam, Shoulder), Color, 1.7f);
+			}
+			if (bLive)
+			{
+				Needle(Layer, Center, Center + FVector2f(0.0f, -Radius * 0.72f), Color, 2.6f);
+				Needle(Layer, Center, Center + FVector2f(0.0f, Radius * 0.72f), Color, 2.6f);
+			}
+		}
+
+		void Compass(int32 Layer, const FVector2f& Center, float Radius, const FLinearColor& Needles, const FLinearColor& Ring) const
+		{
+			// Four open arcs, broken where the needles cross.
+			for (int32 Quarter = 0; Quarter < 4; ++Quarter)
+			{
+				TArray<FVector2f> Arc;
+				TArray<FLinearColor> ArcColors;
+				for (int32 i = 0; i <= 8; ++i)
+				{
+					const float T = float(i) / 8.0f;
+					const float Angle = (float(Quarter) + FMath::Lerp(0.16f, 0.84f, T)) * UE_HALF_PI;
+					Arc.Add(Center + FVector2f(FMath::Cos(Angle), FMath::Sin(Angle)) * (Radius * 0.70f));
+					ArcColors.Add(WithAlpha(Ring, FMath::Sin(T * UE_PI)));
+				}
+				Line(Layer, MoveTemp(Arc), MoveTemp(ArcColors), 1.1f);
+			}
+			Needle(Layer, Center, Center + FVector2f(0.0f, -Radius), Needles, 2.6f);
+			Needle(Layer, Center, Center + FVector2f(0.0f, Radius * 0.78f), WithAlpha(Needles, 0.70f), 1.6f);
+			Needle(Layer, Center, Center + FVector2f(-Radius * 0.62f, 0.0f), WithAlpha(Needles, 0.70f), 1.4f);
+			Needle(Layer, Center, Center + FVector2f(Radius * 0.62f, 0.0f), WithAlpha(Needles, 0.70f), 1.4f);
+		}
+
+	private:
+		FSlateWindowElementList& Elements;
+		const FGeometry& Geometry;
+		FLinearColor Tint;
+		float PixelScale;
+		ESlateDrawEffect Effects;
+	};
+
+	enum class EInkMark : uint8
+	{
+		Receiver,      // live
+		ReceiverOpen,  // idle
+		Compass,
+		ChevronLeft,
+		ChevronRight,
+		Cross,
+		Rule,          // centered taper with a receiver at its heart
+		RuleLeft,      // taper that starts with a pine sprig and trails off right
+		Hair,          // faint full-width taper
+		Meter,         // solid pull, used as a remaining-time fill
+		Stem,          // vertical needle pair beside a line of text
+	};
+
+	class SInkMark final : public SLeafWidget
+	{
+	public:
+		SLATE_BEGIN_ARGS(SInkMark)
+			: _Mark(EInkMark::Receiver)
+			, _Size(FVector2D(12.0, 12.0))
+			, _Color(Colors().Gold)
+		{
+			_Visibility = EVisibility::HitTestInvisible;
+		}
+			SLATE_ARGUMENT(EInkMark, Mark)
+			SLATE_ARGUMENT(FVector2D, Size)
+			SLATE_ARGUMENT(FLinearColor, Color)
+		SLATE_END_ARGS()
+
+		void Construct(const FArguments& InArgs)
+		{
+			Mark = InArgs._Mark;
+			Extent = InArgs._Size;
+			Color = InArgs._Color;
+		}
+
+		void Set(EInkMark InMark, const FLinearColor& InColor)
+		{
+			if (Mark != InMark || Color != InColor)
+			{
+				Mark = InMark;
+				Color = InColor;
+				Invalidate(EInvalidateWidgetReason::Paint);
+			}
+		}
+
+		void SetColor(const FLinearColor& InColor) { Set(Mark, InColor); }
+
+		virtual FVector2D ComputeDesiredSize(float) const override { return Extent; }
+
+		virtual int32 OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect, FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const override
+		{
+			const FPen Pen(OutDrawElements, AllottedGeometry, InWidgetStyle, ShouldBeEnabled(bParentEnabled));
+			const FVector2f C = Pen.Size * 0.5f;
+			const float R = FMath::Min(C.X, C.Y);
+			switch (Mark)
+			{
+			case EInkMark::Receiver:     Pen.Receiver(LayerId, C, R, Color, true); break;
+			case EInkMark::ReceiverOpen: Pen.Receiver(LayerId, C, R, Color, false); break;
+			case EInkMark::Compass:      Pen.Compass(LayerId, C, R, Color, WithAlpha(Colors().Ivory, 0.60f)); break;
+			case EInkMark::ChevronLeft:
+			case EInkMark::ChevronRight:
+			{
+				const float Dir = Mark == EInkMark::ChevronLeft ? -1.0f : 1.0f;
+				const FVector2f Nose = C + FVector2f(Dir * R * 0.55f, 0.0f);
+				Pen.Needle(LayerId, Nose, C + FVector2f(-Dir * R * 0.55f, -R * 1.05f), Color, 2.0f);
+				Pen.Needle(LayerId, Nose, C + FVector2f(-Dir * R * 0.55f, R * 1.05f), Color, 2.0f);
+				break;
+			}
+			case EInkMark::Cross:
+				for (const float X : { -1.0f, 1.0f })
+				{
+					Pen.Needle(LayerId, C, C + FVector2f(X * R, -R), Color, 1.6f);
+					Pen.Needle(LayerId, C, C + FVector2f(X * R, R), Color, 1.6f);
+				}
+				break;
+			case EInkMark::Rule:
+			{
+				const float Gap = 13.0f;
+				Pen.Needle(LayerId, FVector2f(C.X - Gap, C.Y), FVector2f(0.0f, C.Y), Color, 1.3f);
+				Pen.Needle(LayerId, FVector2f(C.X + Gap, C.Y), FVector2f(Pen.Size.X, C.Y), Color, 1.3f);
+				Pen.Receiver(LayerId, C, 6.0f, Color, true);
+				break;
+			}
+			case EInkMark::RuleLeft:
+				Pen.Sprig(LayerId, FVector2f(0.0f, C.Y), 1.0f, 46.0f, Color);
+				Pen.Needle(LayerId, FVector2f(34.0f, C.Y), FVector2f(Pen.Size.X, C.Y), WithAlpha(Color, 0.60f), 1.1f);
+				break;
+			case EInkMark::Hair:
+				Pen.Taper(LayerId, FVector2f(0.0f, C.Y), FVector2f(Pen.Size.X, C.Y), 0.22f, Color, 0.9f);
+				break;
+			case EInkMark::Meter:
+				Pen.Line(LayerId, { FVector2f(0.0f, C.Y), FVector2f(Pen.Size.X, C.Y) }, { WithAlpha(Color, 0.30f), Color }, 2.6f);
+				break;
+			case EInkMark::Stem:
+				Pen.Needle(LayerId, C, FVector2f(C.X, 0.0f), Color, 2.0f);
+				Pen.Needle(LayerId, C, FVector2f(C.X, Pen.Size.Y), Color, 2.0f);
+				break;
+			}
+			return LayerId + 1;
+		}
+
+	private:
+		EInkMark Mark = EInkMark::Receiver;
+		FVector2D Extent = FVector2D::ZeroVector;
+		FLinearColor Color = FLinearColor::White;
+	};
+
+	enum class EInkSurface : uint8
+	{
+		None,
+		Row,         // a hair line beneath, nothing else
+		RowFocus,    // warm light from the left with a needle tuft
+		RowCapture,  // the same light, held brighter while waiting for a key
+		NoticeInfo,
+		NoticeWarn,
+		NoticeError,
+		Passive,     // smoke behind one line of text over the live world
+		SlabLeft,    // panel rooted in the left screen edge
+		SlabRight,   // panel rooted in the right screen edge
+		Band,        // modal: a drift of smoke across the middle
+	};
+
+	/** Content holder that paints one of the surfaces above. Same layout and hit testing as a plain border. */
+	class SInkSurface final : public SCompoundWidget
+	{
+	public:
+		SLATE_BEGIN_ARGS(SInkSurface) : _Kind(EInkSurface::None), _Padding(FMargin(0.0f)) {}
+			SLATE_ARGUMENT(EInkSurface, Kind)
+			SLATE_ARGUMENT(FMargin, Padding)
+			SLATE_DEFAULT_SLOT(FArguments, Content)
+		SLATE_END_ARGS()
+
+		void Construct(const FArguments& InArgs)
+		{
+			Kind = InArgs._Kind;
+			ChildSlot.Padding(InArgs._Padding)[ InArgs._Content.Widget ];
+		}
+
+		void SetKind(EInkSurface InKind)
+		{
+			if (Kind != InKind)
+			{
+				Kind = InKind;
+				Invalidate(EInvalidateWidgetReason::Paint);
+			}
+		}
+
+		virtual int32 OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect, FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const override
+		{
+			const FPalette& P = Colors();
+			const FPen Pen(OutDrawElements, AllottedGeometry, InWidgetStyle, ShouldBeEnabled(bParentEnabled));
+			const FVector2f S = Pen.Size;
+			const FVector2f Origin = FVector2f::ZeroVector;
+
+			auto Notice = [&](const FLinearColor& Accent)
+			{
+				Pen.Mist(LayerId, Origin, S, { { 0.0f, WithAlpha(P.Umber, 0.78f) }, { 0.62f, WithAlpha(P.Umber, 0.60f) }, { 1.0f, WithAlpha(P.Umber, 0.0f) } }, 8.0f);
+				Pen.Mist(LayerId, Origin, S, { { 0.0f, WithAlpha(Accent, 0.16f) }, { 0.55f, WithAlpha(Accent, 0.0f) } }, 8.0f);
+				const FVector2f Heart(1.5f, S.Y * 0.5f);
+				Pen.Needle(LayerId + 1, Heart, FVector2f(1.5f, 2.0f), Accent, 2.4f);
+				Pen.Needle(LayerId + 1, Heart, FVector2f(1.5f, S.Y - 2.0f), Accent, 2.4f);
+			};
+
+			auto FocusRow = [&](float Light, const FLinearColor& Accent)
+			{
+				Pen.Mist(LayerId, Origin, S, { { 0.0f, WithAlpha(P.Gold, Light) }, { 0.42f, WithAlpha(P.Gold, Light * 0.42f) }, { 1.0f, WithAlpha(P.Gold, 0.0f) } }, 12.0f);
+				Pen.Taper(LayerId + 1, FVector2f(0.0f, S.Y - 1.0f), FVector2f(S.X, S.Y - 1.0f), 0.08f, WithAlpha(Accent, 0.85f), 1.0f);
+				const FVector2f Root(2.0f, S.Y * 0.5f);
+				Pen.Needle(LayerId + 1, Root, Root + FVector2f(13.0f, 0.0f), Accent, 2.2f);
+				Pen.Needle(LayerId + 1, Root, Root + FVector2f(10.0f, -6.0f), Accent, 1.6f);
+				Pen.Needle(LayerId + 1, Root, Root + FVector2f(10.0f, 6.5f), Accent, 1.6f);
+			};
+
+			switch (Kind)
+			{
+			case EInkSurface::None:
+				break;
+			case EInkSurface::Row:
+				Pen.Taper(LayerId, FVector2f(0.0f, S.Y - 1.0f), FVector2f(S.X, S.Y - 1.0f), 0.18f, WithAlpha(P.Ivory, 0.13f), 0.8f);
+				break;
+			case EInkSurface::RowFocus:   FocusRow(0.20f, P.Gold); break;
+			case EInkSurface::RowCapture: FocusRow(0.34f, P.GoldBright); break;
+			case EInkSurface::NoticeInfo:  Notice(P.Verdigris); break;
+			case EInkSurface::NoticeWarn:  Notice(P.Gold); break;
+			case EInkSurface::NoticeError: Notice(P.Ember); break;
+			case EInkSurface::Passive:
+				Pen.Mist(LayerId, FVector2f(-14.0f, -3.0f), S + FVector2f(14.0f, 6.0f), { { 0.0f, WithAlpha(P.Smoke, 0.66f) }, { 0.55f, WithAlpha(P.Smoke, 0.48f) }, { 1.0f, WithAlpha(P.Smoke, 0.0f) } }, 6.0f);
+				break;
+			case EInkSurface::SlabLeft:
+				// Bleeds to the screen edge on one side and dissolves into the world on the other.
+				Pen.Mist(LayerId, FVector2f(-28.0f, -18.0f), S + FVector2f(118.0f, 36.0f), { { 0.0f, WithAlpha(P.Umber, 0.88f) }, { 0.56f, WithAlpha(P.Umber, 0.84f) }, { 0.84f, WithAlpha(P.Smoke, 0.74f) }, { 1.0f, WithAlpha(P.Smoke, 0.0f) } }, 26.0f);
+				break;
+			case EInkSurface::SlabRight:
+				Pen.Mist(LayerId, FVector2f(-90.0f, -22.0f), S + FVector2f(118.0f, 48.0f), { { 0.0f, WithAlpha(P.Smoke, 0.0f) }, { 0.17f, WithAlpha(P.Smoke, 0.76f) }, { 0.40f, WithAlpha(P.Umber, 0.84f) }, { 1.0f, WithAlpha(P.Umber, 0.88f) } }, 26.0f);
+				break;
+			case EInkSurface::Band:
+				Pen.Mist(LayerId, FVector2f(-220.0f, -26.0f), S + FVector2f(440.0f, 52.0f), { { 0.0f, WithAlpha(P.Smoke, 0.0f) }, { 0.26f, WithAlpha(P.Umber, 0.86f) }, { 0.74f, WithAlpha(P.Umber, 0.86f) }, { 1.0f, WithAlpha(P.Smoke, 0.0f) } }, 34.0f);
+				break;
+			}
+
+			return SCompoundWidget::OnPaint(Args, AllottedGeometry, MyCullingRect, OutDrawElements, LayerId + 2, InWidgetStyle, bParentEnabled);
+		}
+
+	private:
+		EInkSurface Kind = EInkSurface::None;
+	};
+
+	/** Full-screen shade. Menu keeps the far side of the world clear; Hush dims evenly behind a modal. */
+	class SInkVeil final : public SLeafWidget
+	{
+	public:
+		SLATE_BEGIN_ARGS(SInkVeil) : _bMenu(false) {}
+			SLATE_ARGUMENT(bool, bMenu)
+		SLATE_END_ARGS()
+
+		void Construct(const FArguments& InArgs) { bMenu = InArgs._bMenu; }
+
+		/** Local X where the menu column ends and the shade starts to lift. */
+		void SetEdge(float InEdge)
+		{
+			if (!FMath::IsNearlyEqual(Edge, InEdge, 0.5f))
+			{
+				Edge = InEdge;
+				Invalidate(EInvalidateWidgetReason::Paint);
+			}
+		}
+
+		virtual FVector2D ComputeDesiredSize(float) const override { return FVector2D::ZeroVector; }
+
+		virtual int32 OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect, FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const override
+		{
+			const FPalette& P = Colors();
+			const FPen Pen(OutDrawElements, AllottedGeometry, InWidgetStyle, true);
+			const FVector2f S = Pen.Size;
+			const FVector2f Origin = FVector2f::ZeroVector;
+			if (bMenu)
+			{
+				const float E = FMath::Clamp(Edge / FMath::Max(1.0f, S.X), 0.30f, 0.96f);
+				Pen.Ramp(LayerId, Origin, S, {
+					{ 0.0f, WithAlpha(P.Umber, 0.88f) },
+					{ E * 0.62f, WithAlpha(P.Umber, 0.82f) },
+					{ E, WithAlpha(P.Umber, 0.66f) },
+					{ FMath::Lerp(E, 1.0f, 0.55f), WithAlpha(P.Smoke, 0.30f) },
+					{ 1.0f, WithAlpha(P.Smoke, 0.14f) } }, true);
+				Pen.Ramp(LayerId, Origin, FVector2f(S.X, S.Y * 0.22f), { { 0.0f, WithAlpha(P.Smoke, 0.46f) }, { 1.0f, WithAlpha(P.Smoke, 0.0f) } }, false);
+				Pen.Ramp(LayerId, FVector2f(0.0f, S.Y * 0.74f), FVector2f(S.X, S.Y * 0.26f), { { 0.0f, WithAlpha(P.Smoke, 0.0f) }, { 1.0f, WithAlpha(P.Smoke, 0.54f) } }, false);
+			}
+			else
+			{
+				Pen.Ramp(LayerId, Origin, S, { { 0.0f, WithAlpha(P.Smoke, 0.52f) }, { 0.5f, WithAlpha(P.Umber, 0.36f) }, { 1.0f, WithAlpha(P.Smoke, 0.60f) } }, false);
+			}
+			return LayerId + 1;
+		}
+
+	private:
+		float Edge = 1040.0f;
+		bool bMenu = false;
+	};
+
+	inline const FButtonStyle& BlankButton()
+	{
+		static const FButtonStyle Blank = []()
+		{
+			FButtonStyle Style;
+			Style.SetNormal(FSlateNoResource());
+			Style.SetHovered(FSlateNoResource());
+			Style.SetPressed(FSlateNoResource());
+			Style.SetDisabled(FSlateNoResource());
+			Style.SetNormalPadding(FMargin(0.0f));
+			Style.SetPressedPadding(FMargin(0.0f, 1.0f, 0.0f, -1.0f));
+			return Style;
+		}();
+		return Blank;
+	}
+
+	/** A real SButton with no plate: lettering, a pulled stroke beneath it, and light on hover or selection. */
+	class SInkButton final : public SButton
+	{
+	public:
+		SLATE_BEGIN_ARGS(SInkButton)
+			: _Accent(Colors().Gold)
+			, _Padding(FMargin(12.0f, 7.0f))
+			, _HAlign(HAlign_Center)
+			, _ClickMethod(EButtonClickMethod::DownAndUp)
+			, _bRule(true)
+			, _bWide(false)
+		{
+		}
+			SLATE_ARGUMENT(FLinearColor, Accent)
+			SLATE_ARGUMENT(FMargin, Padding)
+			SLATE_ARGUMENT(EHorizontalAlignment, HAlign)
+			SLATE_ARGUMENT(EButtonClickMethod::Type, ClickMethod)
+			/** Show a faint resting stroke so the lettering reads as an action. */
+			SLATE_ARGUMENT(bool, bRule)
+			/** Full-width rows take their light from the left edge. */
+			SLATE_ARGUMENT(bool, bWide)
+			SLATE_EVENT(FOnClicked, OnClicked)
+			SLATE_DEFAULT_SLOT(FArguments, Content)
+		SLATE_END_ARGS()
+
+		void Construct(const FArguments& InArgs)
+		{
+			Accent = InArgs._Accent;
+			bRule = InArgs._bRule;
+			bWide = InArgs._bWide;
+			SButton::Construct(SButton::FArguments()
+				.ButtonStyle(&BlankButton())
+				.ContentPadding(InArgs._Padding)
+				.HAlign(InArgs._HAlign)
+				.VAlign(VAlign_Center)
+				.ClickMethod(InArgs._ClickMethod)
+				.IsFocusable(false)
+				.OnClicked(InArgs._OnClicked)
+				[
+					InArgs._Content.Widget
+				]);
+		}
+
+		void SetSelected(bool bInSelected)
+		{
+			if (bSelected != bInSelected)
+			{
+				bSelected = bInSelected;
+				Invalidate(EInvalidateWidgetReason::Paint);
+			}
+		}
+
+		void SetAccent(const FLinearColor& InAccent)
+		{
+			if (Accent != InAccent)
+			{
+				Accent = InAccent;
+				Invalidate(EInvalidateWidgetReason::Paint);
+			}
+		}
+
+		virtual int32 OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect, FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const override
+		{
+			const bool bLive = ShouldBeEnabled(bParentEnabled);
+			const bool bHot = bLive && IsHovered();
+			const FPen Pen(OutDrawElements, AllottedGeometry, InWidgetStyle, bLive);
+			const FVector2f S = Pen.Size;
+			const FLinearColor Clear = WithAlpha(Accent, 0.0f);
+			const float Light = (bSelected ? 0.15f : 0.0f) + (bHot ? (IsPressed() ? 0.20f : 0.12f) : 0.0f);
+
+			if (Light > 0.0f)
+			{
+				if (bWide)
+				{
+					Pen.Mist(LayerId, FVector2f::ZeroVector, S, { { 0.0f, WithAlpha(Accent, Light) }, { 0.7f, Clear } }, 12.0f);
+				}
+				else
+				{
+					Pen.Mist(LayerId, FVector2f::ZeroVector, S, { { 0.0f, Clear }, { 0.5f, WithAlpha(Accent, Light) }, { 1.0f, Clear } }, 10.0f);
+				}
+			}
+			if (!bWide && bLive)
+			{
+				const float Y = S.Y - 1.5f;
+				if (bSelected || bHot)
+				{
+					Pen.Taper(LayerId + 1, FVector2f(0.0f, Y), FVector2f(S.X, Y), 0.42f, Accent, bSelected ? 1.3f : 1.0f);
+				}
+				else if (bRule)
+				{
+					Pen.Taper(LayerId + 1, FVector2f(S.X * 0.12f, Y), FVector2f(S.X * 0.88f, Y), 0.42f, WithAlpha(Accent, 0.42f), 0.8f);
+				}
+			}
+			return SButton::OnPaint(Args, AllottedGeometry, MyCullingRect, OutDrawElements, LayerId + 2, InWidgetStyle, bParentEnabled);
+		}
+
+	private:
+		FLinearColor Accent = FLinearColor::White;
+		bool bRule = true;
+		bool bWide = false;
+		bool bSelected = false;
+	};
+
+	/** Stock slider input and value mapping, drawn as a pulled line with a receiver for a handle. */
+	class SInkSlider final : public SSlider
+	{
+	public:
+		virtual int32 OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect, FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const override
+		{
+			const FPalette& P = Colors();
+			const FPen Pen(OutDrawElements, AllottedGeometry, InWidgetStyle, ShouldBeEnabled(bParentEnabled));
+			const FVector2f S = Pen.Size;
+			const float Inset = HandleWidth; // matches SSlider's indented handle travel
+			const float Y = S.Y * 0.5f;
+			const float X = FMath::Lerp(Inset, S.X - Inset, FMath::Clamp(GetNormalizedValue(), 0.0f, 1.0f));
+			const bool bHot = IsHovered() || HasMouseCapture();
+
+			Pen.Line(LayerId, { FVector2f(Inset, Y), FVector2f(S.X - Inset, Y) }, { WithAlpha(P.Ivory, 0.34f), WithAlpha(P.Ivory, 0.16f) }, 1.0f);
+			Pen.Needle(LayerId, FVector2f(S.X - Inset, Y), FVector2f(S.X - Inset, Y - 6.0f), WithAlpha(P.Ivory, 0.40f), 1.0f);
+			if (X - Inset > 1.0f)
+			{
+				Pen.Line(LayerId + 1, { FVector2f(Inset, Y), FVector2f(X, Y) }, { WithAlpha(P.Gold, 0.25f), P.Gold }, 2.4f);
+			}
+			Pen.Receiver(LayerId + 2, FVector2f(X, Y), bHot ? 9.5f : 8.0f, bHot ? P.GoldBright : P.Gold, true);
+			return LayerId + 3;
+		}
+
+		static constexpr float HandleWidth = 14.0f;
+	};
+
+	inline FSliderStyle MakeSliderStyle()
+	{
+		// Never drawn. The image sizes define SSlider's handle travel and hit area.
+		const FSlateNoResource Handle(FVector2f(SInkSlider::HandleWidth, 22.0f));
+		FSliderStyle Style;
+		Style
+			.SetNormalBarImage(FSlateNoResource())
+			.SetHoveredBarImage(FSlateNoResource())
+			.SetDisabledBarImage(FSlateNoResource())
+			.SetNormalThumbImage(Handle)
+			.SetHoveredThumbImage(Handle)
+			.SetDisabledThumbImage(Handle)
+			.SetBarThickness(2.0f);
+		return Style;
+	}
+
+	inline FScrollBoxStyle MakeScrollBoxStyle()
+	{
+		FScrollBoxStyle Style = FScrollBoxStyle::GetDefault();
+		Style
+			.SetTopShadowBrush(FSlateNoResource())
+			.SetBottomShadowBrush(FSlateNoResource())
+			.SetLeftShadowBrush(FSlateNoResource())
+			.SetRightShadowBrush(FSlateNoResource());
+		return Style;
+	}
+
+	inline FScrollBarStyle MakeScrollBarStyle()
+	{
+		const FPalette& P = Colors();
+		FScrollBarStyle Style = FScrollBarStyle::GetDefault();
+		Style
+			.SetHorizontalBackgroundImage(FSlateNoResource())
+			.SetVerticalBackgroundImage(FSlateNoResource())
+			.SetVerticalTopSlotImage(FSlateNoResource())
+			.SetVerticalBottomSlotImage(FSlateNoResource())
+			.SetHorizontalTopSlotImage(FSlateNoResource())
+			.SetHorizontalBottomSlotImage(FSlateNoResource())
+			.SetNormalThumbImage(FSlateRoundedBoxBrush(WithAlpha(P.Gold, 0.42f), 2.0f))
+			.SetHoveredThumbImage(FSlateRoundedBoxBrush(WithAlpha(P.Gold, 0.75f), 2.0f))
+			.SetDraggedThumbImage(FSlateRoundedBoxBrush(P.GoldBright, 2.0f));
+		return Style;
+	}
+}
+
+/**
+ * Private typography, formatting, and sync-key helpers for CalyxDesktop.cpp. Zero world globals.
+ * CalyxSocialPanel.cpp includes this file for the CalyxInk widgets above.
  */
 namespace CalyxDesktopUI
 {
 	// Renders above CalyxSocialPanel (20) and CalyxProfilePanel (25), including when opened from the Start Screen.
 	constexpr int32 OverlayZOrder = 40;
 
-	constexpr float CardWidth = 748.0f;
-	constexpr float CardDefaultMaxHeight = 580.0f;
+	constexpr float CardWidth = 900.0f;
+	constexpr float CardDefaultMaxHeight = 860.0f;
 	constexpr float CardMinMaxHeight = 310.0f;
-	constexpr float ModalWidth = 436.0f;
-	constexpr float ResumeCardWidth = 428.0f;
+	constexpr float ModalWidth = 520.0f;
+	constexpr float ResumeCardWidth = 520.0f;
+	constexpr float ControlWidth = 356.0f;     // shared left edge for every setting control
+	constexpr float CountdownWidth = 420.0f;
 	constexpr float DisplayConfirmSeconds = 15.0f;
 
 	constexpr float SensitivityMin = 0.20f;
@@ -34,7 +707,7 @@ namespace CalyxDesktopUI
 	constexpr int32 DisplayRowCount = 5;
 	constexpr int32 AudioRowCount = 3;
 	constexpr int32 KeybindActionCount = int32(ECalBind::Count);
-	constexpr int32 KeybindsRowCount = KeybindActionCount + 1; // 20 binds + Reset Keybinds row
+	constexpr int32 KeybindsRowCount = KeybindActionCount + 1; // every bind + the Reset Keybinds row
 
 	enum class EDesktopTab : uint8
 	{
@@ -53,50 +726,38 @@ namespace CalyxDesktopUI
 		Error = 3,
 	};
 
-	static FLinearColor SRGB(uint8 R, uint8 G, uint8 B, float A = 1.0f)
-	{
-		FLinearColor Color = FLinearColor::FromSRGBColor(FColor(R, G, B, 255));
-		Color.A = A;
-		return Color;
-	}
-
-	static FLinearColor WithAlpha(const FLinearColor& Color, float AlphaScale)
-	{
-		return FLinearColor(Color.R, Color.G, Color.B, Color.A * AlphaScale);
-	}
-
-	static const TCHAR* SafeText(const TCHAR* Raw)
+	inline const TCHAR* SafeText(const TCHAR* Raw)
 	{
 		return Raw ? Raw : TEXT("");
 	}
 
-	static float SnapStep(float Value, float MinVal, float MaxVal, float Step)
+	inline float SnapStep(float Value, float MinVal, float MaxVal, float Step)
 	{
 		const float Snapped = FMath::RoundToFloat(Value / Step) * Step;
 		return FMath::Clamp(Snapped, MinVal, MaxVal);
 	}
 
-	static bool ScreensEqual(const FCalScreen& A, const FCalScreen& B)
+	inline bool ScreensEqual(const FCalScreen& A, const FCalScreen& B)
 	{
 		return A.Mode == B.Mode
 			&& A.Quality == B.Quality
 			&& A.Resolution == B.Resolution;
 	}
 
-	static const TCHAR* TabName(EDesktopTab Tab)
+	inline const TCHAR* TabName(EDesktopTab Tab)
 	{
 		switch (Tab)
 		{
-		case EDesktopTab::Game:     return TEXT("GAME");
-		case EDesktopTab::Gameplay: return TEXT("GAMEPLAY");
-		case EDesktopTab::Display:  return TEXT("DISPLAY");
-		case EDesktopTab::Audio:    return TEXT("AUDIO");
-		case EDesktopTab::Keybinds: return TEXT("KEYBINDS");
-		default:                    return TEXT("MENU");
+		case EDesktopTab::Game:     return TEXT("Game");
+		case EDesktopTab::Gameplay: return TEXT("Gameplay");
+		case EDesktopTab::Display:  return TEXT("Display");
+		case EDesktopTab::Audio:    return TEXT("Audio");
+		case EDesktopTab::Keybinds: return TEXT("Keybinds");
+		default:                    return TEXT("Menu");
 		}
 	}
 
-	static const TCHAR* ScreenModeName(int32 Mode)
+	inline const TCHAR* ScreenModeName(int32 Mode)
 	{
 		switch (Mode)
 		{
@@ -106,7 +767,7 @@ namespace CalyxDesktopUI
 		}
 	}
 
-	static const TCHAR* ScreenModeShort(int32 Mode)
+	inline const TCHAR* ScreenModeShort(int32 Mode)
 	{
 		switch (Mode)
 		{
@@ -116,7 +777,7 @@ namespace CalyxDesktopUI
 		}
 	}
 
-	static const TCHAR* QualityName(int32 Quality)
+	inline const TCHAR* QualityName(int32 Quality)
 	{
 		switch (FMath::Clamp(Quality, 0, 3))
 		{
@@ -128,12 +789,12 @@ namespace CalyxDesktopUI
 		}
 	}
 
-	static FString FormatResolution(const FIntPoint& Res)
+	inline FString FormatResolution(const FIntPoint& Res)
 	{
 		return FString::Printf(TEXT("%d \u00D7 %d"), FMath::Max(1, Res.X), FMath::Max(1, Res.Y));
 	}
 
-	static FString FormatScreenSummary(const FCalScreen& Screen)
+	inline FString FormatScreenSummary(const FCalScreen& Screen)
 	{
 		return FString::Printf(
 			TEXT("%s  \u00B7  %s  \u00B7  %s"),
@@ -142,22 +803,22 @@ namespace CalyxDesktopUI
 			QualityName(Screen.Quality));
 	}
 
-	static FString FormatPercent(float Value, bool bShowMutedAtZero = false)
+	inline FString FormatPercent(float Value, bool bShowMutedAtZero = false)
 	{
 		const int32 Pct = FMath::RoundToInt(FMath::Clamp(Value, 0.0f, 3.0f) * 100.0f);
 		if (bShowMutedAtZero && Pct <= 0)
 		{
-			return TEXT("MUTED");
+			return TEXT("Muted");
 		}
 		return FString::Printf(TEXT("%d%%"), Pct);
 	}
 
-	static FString FormatSensitivity(float Value)
+	inline FString FormatSensitivity(float Value)
 	{
 		return FString::Printf(TEXT("%.2f\u00D7"), FMath::Clamp(Value, SensitivityMin, SensitivityMax));
 	}
 
-	static int32 RowCountForTab(EDesktopTab Tab)
+	inline int32 RowCountForTab(EDesktopTab Tab)
 	{
 		switch (Tab)
 		{
@@ -170,197 +831,27 @@ namespace CalyxDesktopUI
 		}
 	}
 
-	// Grounded Calyx palette aligned with CalyxProfilePanel, CalyxSocialPanel, and HuntHUD.
-	struct FPalette
-	{
-		FLinearColor Ivory        = SRGB(245, 240, 229, 1.00f);
-		FLinearColor IvorySoft    = SRGB(228, 221, 207, 0.94f);
-		FLinearColor IvoryMuted   = SRGB(202, 195, 181, 0.76f);
-		FLinearColor Shadow       = SRGB(4, 9, 10, 0.88f);
-
-		FLinearColor WorldVeil    = SRGB(6, 12, 13, 0.38f);
-		FLinearColor ModalVeil    = SRGB(5, 10, 11, 0.58f);
-		FLinearColor PineDeep     = SRGB(9, 17, 18, 0.95f);
-		FLinearColor PineScrim    = SRGB(10, 19, 20, 0.88f);
-		FLinearColor PineWell     = SRGB(7, 14, 15, 0.96f);
-		FLinearColor PineCard     = SRGB(13, 24, 25, 0.88f);
-		FLinearColor PineHover    = SRGB(20, 36, 37, 0.96f);
-		FLinearColor PinePressed  = SRGB(11, 21, 22, 0.98f);
-
-		FLinearColor Hairline     = SRGB(236, 228, 212, 0.22f);
-		FLinearColor HairlineHi   = SRGB(236, 228, 212, 0.44f);
-
-		// Burnished Brass (accent, focus, pending confirmation, capture)
-		FLinearColor Brass        = SRGB(222, 168, 86, 1.00f);
-		FLinearColor BrassSoft    = SRGB(222, 168, 86, 0.45f);
-		FLinearColor BrassBright  = SRGB(248, 220, 148, 1.00f);
-		FLinearColor DraftFill    = SRGB(38, 30, 16, 0.94f);
-
-		// Verdigris Teal (saved, enabled, primary resume)
-		FLinearColor TealDeep     = SRGB(20, 62, 58, 0.92f);
-		FLinearColor Teal         = SRGB(68, 172, 160, 1.00f);
-		FLinearColor TealSoft     = SRGB(68, 172, 160, 0.42f);
-		FLinearColor TealBright   = SRGB(148, 234, 222, 1.00f);
-		FLinearColor SavedFill    = SRGB(12, 32, 31, 0.92f);
-
-		// Terracotta Ember (exit, revert, error)
-		FLinearColor Ember        = SRGB(220, 96, 70, 1.00f);
-		FLinearColor EmberSoft    = SRGB(220, 96, 70, 0.48f);
-		FLinearColor EmberBright  = SRGB(248, 158, 128, 1.00f);
-		FLinearColor EmberFill    = SRGB(44, 18, 16, 0.94f);
-	};
+	using CalyxInk::WithAlpha;
 
 	struct FDesktopStyle
 	{
-		FPalette Colors;
+		CalyxInk::FPalette Colors;
 
-		FSlateNoResource NoBrush;
-		FSlateColorBrush WorldVeilBrush;
-		FSlateColorBrush ModalVeilBrush;
-		FSlateRoundedBoxBrush PanelBrush;
-		FSlateRoundedBoxBrush ModalBrush;
-		FSlateRoundedBoxBrush ResumeCardBrush;
-		FSlateRoundedBoxBrush WellBrush;
-		FSlateRoundedBoxBrush CardBrush;
-		FSlateRoundedBoxBrush RowFocusBrush;
-		FSlateRoundedBoxBrush RowCaptureBrush;
-		FSlateRoundedBoxBrush NoticeInfoBrush;
-		FSlateRoundedBoxBrush NoticeWarnBrush;
-		FSlateRoundedBoxBrush NoticeErrorBrush;
-		FSlateRoundedBoxBrush BadgeLiveBrush;
-		FSlateRoundedBoxBrush BadgeSimBrush;
+		FSliderStyle SliderStyle = CalyxInk::MakeSliderStyle();
+		FScrollBoxStyle ScrollBoxStyle = CalyxInk::MakeScrollBoxStyle();
+		FScrollBarStyle ScrollBarStyle = CalyxInk::MakeScrollBarStyle();
 
-		FSlateColorBrush BrassRuleBrush;
-		FSlateColorBrush TealRuleBrush;
-		FSlateColorBrush EmberRuleBrush;
-		FSlateColorBrush HairlineRuleBrush;
-		FSlateColorBrush BarTrackBrush;
-		FSlateColorBrush BarFillBrassBrush;
-
-		FButtonStyle SubtleButtonStyle;
-		FButtonStyle BrassButtonStyle;
-		FButtonStyle TealButtonStyle;
-		FButtonStyle EmberButtonStyle;
-		FButtonStyle TabActiveButtonStyle;
-		FButtonStyle TabIdleButtonStyle;
-		FButtonStyle StepButtonStyle;
-		FButtonStyle KeyBadgeStyle;
-		FButtonStyle KeyBadgeCaptureStyle;
-		FButtonStyle MenuActionRowStyle;
-		FButtonStyle MenuActionPrimaryStyle;
-		FButtonStyle MenuActionDangerStyle;
-
-		FSliderStyle SliderStyle;
-		FScrollBoxStyle ScrollBoxStyle;
-		FScrollBarStyle ScrollBarStyle;
-
-		FSlateFontInfo FontHero;
-		FSlateFontInfo FontTitle;
-		FSlateFontInfo FontSection;
-		FSlateFontInfo FontBody;
-		FSlateFontInfo FontBodyBold;
-		FSlateFontInfo FontSmall;
-		FSlateFontInfo FontSmallBold;
-		FSlateFontInfo FontLabel;
-		FSlateFontInfo FontMicro;
-
-		FDesktopStyle()
-			: WorldVeilBrush(Colors.WorldVeil)
-			, ModalVeilBrush(Colors.ModalVeil)
-			, PanelBrush(Colors.PineDeep, 3.0f, Colors.Hairline, 1.0f)
-			, ModalBrush(Colors.PineDeep, 3.0f, Colors.Brass, 1.25f)
-			, ResumeCardBrush(Colors.PineDeep, 3.0f, Colors.Teal, 1.25f)
-			, WellBrush(Colors.PineWell, 2.5f, Colors.Hairline, 1.0f)
-			, CardBrush(Colors.PineCard, 2.5f, WithAlpha(Colors.Hairline, 0.72f), 1.0f)
-			, RowFocusBrush(SRGB(20, 36, 37, 0.92f), 2.5f, Colors.Brass, 1.15f)
-			, RowCaptureBrush(Colors.DraftFill, 2.5f, Colors.BrassBright, 1.35f)
-			, NoticeInfoBrush(SRGB(13, 32, 33, 0.94f), 2.5f, Colors.TealSoft, 1.0f)
-			, NoticeWarnBrush(Colors.DraftFill, 2.5f, Colors.BrassSoft, 1.0f)
-			, NoticeErrorBrush(Colors.EmberFill, 2.5f, Colors.EmberSoft, 1.0f)
-			, BadgeLiveBrush(SRGB(14, 48, 44, 0.92f), 2.0f, Colors.TealSoft, 1.0f)
-			, BadgeSimBrush(SRGB(52, 38, 16, 0.94f), 2.0f, Colors.Brass, 1.0f)
-			, BrassRuleBrush(Colors.Brass)
-			, TealRuleBrush(Colors.Teal)
-			, EmberRuleBrush(Colors.Ember)
-			, HairlineRuleBrush(Colors.Hairline)
-			, BarTrackBrush(SRGB(6, 12, 13, 0.95f))
-			, BarFillBrassBrush(Colors.Brass)
-			, FontHero(FCoreStyle::GetDefaultFontStyle("Bold", 13.0f))
-			, FontTitle(FCoreStyle::GetDefaultFontStyle("Bold", 10.5f))
-			, FontSection(FCoreStyle::GetDefaultFontStyle("Bold", 8.4f))
-			, FontBody(FCoreStyle::GetDefaultFontStyle("Regular", 9.4f))
-			, FontBodyBold(FCoreStyle::GetDefaultFontStyle("Bold", 9.4f))
-			, FontSmall(FCoreStyle::GetDefaultFontStyle("Regular", 8.5f))
-			, FontSmallBold(FCoreStyle::GetDefaultFontStyle("Bold", 8.5f))
-			, FontLabel(FCoreStyle::GetDefaultFontStyle("Bold", 7.9f))
-			, FontMicro(FCoreStyle::GetDefaultFontStyle("Regular", 7.5f))
-		{
-			auto MakeBtn = [this](
-				const FLinearColor& Fill,
-				const FLinearColor& HoverFill,
-				const FLinearColor& Outline,
-				const FLinearColor& HoverOutline,
-				const FMargin& Pad,
-				float Radius = 2.5f,
-				float OutlineW = 1.0f)
-			{
-				FButtonStyle S;
-				S.SetNormal(FSlateRoundedBoxBrush(Fill, Radius, Outline, OutlineW));
-				S.SetHovered(FSlateRoundedBoxBrush(HoverFill, Radius, HoverOutline, OutlineW));
-				S.SetPressed(FSlateRoundedBoxBrush(Colors.PinePressed, Radius, HoverOutline, OutlineW));
-				S.SetDisabled(FSlateRoundedBoxBrush(WithAlpha(Colors.PineWell, 0.50f), Radius, WithAlpha(Colors.Hairline, 0.28f), 1.0f));
-				S.SetNormalPadding(Pad);
-				S.SetPressedPadding(FMargin(Pad.Left, Pad.Top + 0.5f, Pad.Right, FMath::Max(0.0f, Pad.Bottom - 0.5f)));
-				return S;
-			};
-
-			const FMargin StdPad(9.0f, 4.5f);
-			const FMargin CompactPad(6.5f, 3.0f);
-			const FMargin RowPad(11.0f, 7.0f);
-
-			SubtleButtonStyle      = MakeBtn(Colors.PineWell, Colors.PineHover, Colors.Hairline, Colors.HairlineHi, StdPad);
-			BrassButtonStyle       = MakeBtn(SRGB(40, 32, 18, 0.94f), SRGB(56, 44, 24, 0.98f), Colors.BrassSoft, Colors.Brass, StdPad);
-			TealButtonStyle        = MakeBtn(SRGB(16, 56, 52, 0.94f), SRGB(22, 76, 70, 0.98f), Colors.TealSoft, Colors.Teal, StdPad);
-			EmberButtonStyle       = MakeBtn(SRGB(48, 20, 18, 0.92f), SRGB(68, 28, 24, 0.98f), Colors.EmberSoft, Colors.Ember, StdPad);
-			TabActiveButtonStyle   = MakeBtn(SRGB(18, 52, 49, 0.96f), SRGB(22, 64, 60, 0.98f), Colors.Teal, Colors.TealBright, FMargin(10.0f, 5.0f), 2.5f, 1.15f);
-			TabIdleButtonStyle     = MakeBtn(Colors.PineWell, Colors.PineHover, Colors.Hairline, Colors.HairlineHi, FMargin(10.0f, 5.0f));
-			StepButtonStyle        = MakeBtn(Colors.PineWell, Colors.PineHover, Colors.Hairline, Colors.Brass, CompactPad, 2.0f);
-			KeyBadgeStyle          = MakeBtn(Colors.PineWell, Colors.PineHover, Colors.HairlineHi, Colors.Brass, FMargin(10.0f, 4.0f), 2.5f);
-			KeyBadgeCaptureStyle   = MakeBtn(Colors.DraftFill, SRGB(52, 40, 20, 0.98f), Colors.BrassBright, Colors.BrassBright, FMargin(10.0f, 4.0f), 2.5f, 1.35f);
-
-			MenuActionRowStyle     = MakeBtn(Colors.PineCard, Colors.PineHover, WithAlpha(Colors.Hairline, 0.72f), Colors.BrassSoft, RowPad);
-			MenuActionPrimaryStyle = MakeBtn(Colors.SavedFill, SRGB(18, 58, 54, 0.98f), Colors.TealSoft, Colors.TealBright, RowPad, 2.5f, 1.15f);
-			MenuActionDangerStyle  = MakeBtn(SRGB(36, 17, 16, 0.92f), SRGB(56, 24, 21, 0.98f), Colors.EmberSoft, Colors.Ember, RowPad);
-
-			SliderStyle = FSliderStyle::GetDefault();
-			SliderStyle
-				.SetNormalBarImage(FSlateRoundedBoxBrush(SRGB(26, 44, 45, 0.96f), 2.0f, Colors.Hairline, 1.0f, FVector2f(8.0f, 5.0f)))
-				.SetHoveredBarImage(FSlateRoundedBoxBrush(SRGB(32, 58, 56, 0.98f), 2.0f, Colors.TealSoft, 1.0f, FVector2f(8.0f, 5.0f)))
-				.SetDisabledBarImage(FSlateRoundedBoxBrush(WithAlpha(Colors.PineWell, 0.55f), 2.0f, FVector2f(8.0f, 5.0f)))
-				.SetNormalThumbImage(FSlateRoundedBoxBrush(Colors.Brass, 2.5f, Colors.IvorySoft, 1.0f, FVector2f(10.0f, 16.0f)))
-				.SetHoveredThumbImage(FSlateRoundedBoxBrush(Colors.BrassBright, 2.5f, Colors.Ivory, 1.2f, FVector2f(11.0f, 17.0f)))
-				.SetDisabledThumbImage(FSlateRoundedBoxBrush(Colors.IvoryMuted, 2.5f, FVector2f(10.0f, 16.0f)))
-				.SetBarThickness(5.0f);
-
-			ScrollBoxStyle = FScrollBoxStyle::GetDefault();
-			ScrollBoxStyle
-				.SetTopShadowBrush(NoBrush)
-				.SetBottomShadowBrush(NoBrush)
-				.SetLeftShadowBrush(NoBrush)
-				.SetRightShadowBrush(NoBrush);
-
-			ScrollBarStyle = FScrollBarStyle::GetDefault();
-			ScrollBarStyle
-				.SetHorizontalBackgroundImage(NoBrush)
-				.SetVerticalBackgroundImage(FSlateRoundedBoxBrush(SRGB(7, 14, 15, 0.55f), 2.0f))
-				.SetVerticalTopSlotImage(NoBrush)
-				.SetVerticalBottomSlotImage(NoBrush)
-				.SetHorizontalTopSlotImage(NoBrush)
-				.SetHorizontalBottomSlotImage(NoBrush)
-				.SetNormalThumbImage(FSlateRoundedBoxBrush(WithAlpha(Colors.Brass, 0.45f), 2.0f))
-				.SetHoveredThumbImage(FSlateRoundedBoxBrush(WithAlpha(Colors.Brass, 0.75f), 2.0f))
-				.SetDraggedThumbImage(FSlateRoundedBoxBrush(Colors.Brass, 2.0f));
-		}
+		FSlateFontInfo FontHero      = CalyxTypeface::Title(32.0f);
+		FSlateFontInfo FontTitle     = CalyxTypeface::Title(24.0f);
+		FSlateFontInfo FontAction    = CalyxTypeface::Title(20.0f);
+		FSlateFontInfo FontTab       = CalyxTypeface::Title(16.0f);
+		FSlateFontInfo FontSection   = CalyxTypeface::Title(14.0f);
+		FSlateFontInfo FontBody      = CalyxTypeface::Body(12.5f);
+		FSlateFontInfo FontBodyBold  = CalyxTypeface::Body(12.5f, true);
+		FSlateFontInfo FontSmall     = CalyxTypeface::Body(11.5f);
+		FSlateFontInfo FontSmallBold = CalyxTypeface::Body(11.5f, true);
+		FSlateFontInfo FontLabel     = CalyxTypeface::Body(11.5f, true);
+		FSlateFontInfo FontMicro     = CalyxTypeface::Body(10.5f);
 	};
 
 	struct FDesktopSyncKey
@@ -410,7 +901,8 @@ namespace CalyxDesktopUI
 		int32 ResolutionIndex = 0;
 		int32 ResolutionCount = 0;
 		int32 DisplayConfirmWholeSeconds = 0;
-		int32 CardMaxHeightPx = 580;
+		int32 CardMaxHeightPx = 860;
+		int32 CardLeftPx = 0;
 
 		bool operator==(const FDesktopSyncKey& Other) const
 		{
@@ -452,7 +944,8 @@ namespace CalyxDesktopUI
 				|| ResolutionIndex != Other.ResolutionIndex
 				|| ResolutionCount != Other.ResolutionCount
 				|| DisplayConfirmWholeSeconds != Other.DisplayConfirmWholeSeconds
-				|| CardMaxHeightPx != Other.CardMaxHeightPx)
+				|| CardMaxHeightPx != Other.CardMaxHeightPx
+				|| CardLeftPx != Other.CardLeftPx)
 			{
 				return false;
 			}

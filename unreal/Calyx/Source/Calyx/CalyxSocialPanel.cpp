@@ -5,9 +5,6 @@
 #include "CalyxWorld.h"
 #include "HuntClientGroup.h"
 
-#include "Brushes/SlateColorBrush.h"
-#include "Brushes/SlateNoResource.h"
-#include "Brushes/SlateRoundedBoxBrush.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
@@ -23,7 +20,6 @@
 #include "Styling/SlateTypes.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SEditableTextBox.h"
-#include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SDPIScaler.h"
 #include "Widgets/Layout/SScrollBox.h"
@@ -48,6 +44,12 @@ public:
 		SLATE_ARGUMENT(TWeakPtr<FCalyxSocialPanel>, Owner)
 	SLATE_END_ARGS()
 
+	using EInkMark = CalyxInk::EInkMark;
+	using EInkSurface = CalyxInk::EInkSurface;
+	using SInkButton = CalyxInk::SInkButton;
+	using SInkMark = CalyxInk::SInkMark;
+	using SInkSurface = CalyxInk::SInkSurface;
+
 	virtual ~SCalyxSocialOverlay() override
 	{
 		CancelDeferredFocus();
@@ -59,7 +61,65 @@ public:
 	{
 		Owner = InArgs._Owner;
 
-		const CalyxSocialUI::FPalette& P = Style.Colors;
+		const CalyxInk::FPalette& P = Style.Colors;
+
+		auto MakeText = [](const TCHAR* Text, const FSlateFontInfo& Font, const FLinearColor& Color) -> TSharedRef<STextBlock>
+		{
+			return SNew(STextBlock)
+				.Text(FText::FromString(Text))
+				.Font(Font)
+				.ColorAndOpacity(Color);
+		};
+
+		using FClickHandler = FReply (SCalyxSocialOverlay::*)();
+		auto MakeTextButton = [&](const TCHAR* Label, FClickHandler Handler, const FLinearColor& TextColor, bool bRule = true) -> TSharedRef<SWidget>
+		{
+			return SNew(SInkButton)
+				.Accent(P.Gold)
+				.Padding(FMargin(9.0f, 5.0f, 9.0f, 6.0f))
+				.bRule(bRule)
+				.OnClicked(this, Handler)
+				[
+					MakeText(Label, Style.FontLabel, TextColor)
+				];
+		};
+
+		auto MakeInviteActions = [&](const TSharedRef<STextBlock>& Hint) -> TSharedRef<SWidget>
+		{
+			return SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot()
+				.AutoWidth()
+				.VAlign(VAlign_Center)
+				.Padding(FMargin(0.0f, 0.0f, 10.0f, 0.0f))
+				[
+					MakeTextButton(TEXT("Accept"), &SCalyxSocialOverlay::OnAcceptInviteClicked, P.GoldBright)
+				]
+				+ SHorizontalBox::Slot()
+				.AutoWidth()
+				.VAlign(VAlign_Center)
+				[
+					MakeTextButton(TEXT("Decline"), &SCalyxSocialOverlay::OnDeclineInviteClicked, P.IvorySoft)
+				]
+				+ SHorizontalBox::Slot()
+				.FillWidth(1.0f)
+				[
+					SNew(SSpacer)
+				]
+				+ SHorizontalBox::Slot()
+				.AutoWidth()
+				.VAlign(VAlign_Center)
+				[
+					Hint
+				];
+		};
+
+		auto MakeHair = [&](EInkMark Mark, double Height, float Opacity) -> TSharedRef<SWidget>
+		{
+			return SNew(SInkMark)
+				.Mark(Mark)
+				.Size(FVector2D(10.0, Height))
+				.Color(CalyxInk::WithAlpha(P.Gold, Opacity));
+		};
 
 		ChildSlot
 		[
@@ -69,131 +129,80 @@ public:
 				SNew(SOverlay)
 
 				// ---------------------------------------------------------------- Lower-left Chat Panel / Passive Feed
-				// Clears HuntHUD bottom-left Vitality + Mantle chip (Padding 28,124; width 392) across 960x540..1440p+.
+				// Clears HuntHUD bottom-left Vitality + Mantle chip across 960x540..1440p+.
 				+ SOverlay::Slot()
 				.HAlign(HAlign_Left)
 				.VAlign(VAlign_Bottom)
 				.Padding(FMargin(28.0f, 0.0f, 0.0f, 124.0f))
 				[
 					SAssignNew(ChatRootBox, SBox)
-					.WidthOverride(392.0f)
+					.WidthOverride(CalyxSocialUI::ChatWidth)
 					.Visibility(EVisibility::Collapsed)
 					[
-						SAssignNew(ChatFrameBorder, SBorder)
-						.BorderImage(&Style.PanelBrush)
-						.Padding(0.0f)
+						SAssignNew(ChatFrameBorder, SInkSurface)
+						.Kind(EInkSurface::SlabLeft)
 						[
 							SNew(SVerticalBox)
 
-							// Fine top brass accent trim (visible when open)
-							+ SVerticalBox::Slot()
-							.AutoHeight()
-							[
-								SAssignNew(ChatTopTrim, SBox)
-								.HeightOverride(2.0f)
-								[
-									SNew(SBorder)
-									.BorderImage(&Style.BrassRuleBrush)
-									.Padding(0.0f)
-								]
-							]
-
-							// Chat Header (visible when open)
+							// Chat header (visible when open)
 							+ SVerticalBox::Slot()
 							.AutoHeight()
 							[
 								SAssignNew(ChatHeaderBox, SBox)
-								.Padding(FMargin(10.0f, 6.0f, 8.0f, 5.0f))
+								.Padding(FMargin(4.0f, 2.0f, 0.0f, 0.0f))
 								[
 									SNew(SHorizontalBox)
 									+ SHorizontalBox::Slot()
 									.AutoWidth()
 									.VAlign(VAlign_Center)
-									.Padding(FMargin(0.0f, 0.0f, 6.0f, 0.0f))
 									[
-										SNew(STextBlock)
-										.Text(FText::FromString(TEXT("\u25C6")))
-										.Font(Style.FontSmallBold)
-										.ColorAndOpacity(P.Brass)
-									]
-									+ SHorizontalBox::Slot()
-									.AutoWidth()
-									.VAlign(VAlign_Center)
-									[
-										SNew(STextBlock)
-										.Text(FText::FromString(TEXT("CHAT")))
-										.Font(Style.FontTitle)
-										.ColorAndOpacity(P.Ivory)
-									]
-									+ SHorizontalBox::Slot()
-									.AutoWidth()
-									.VAlign(VAlign_Center)
-									.Padding(FMargin(8.0f, 0.0f, 0.0f, 0.0f))
-									[
-										SAssignNew(ChatHeaderContextText, STextBlock)
-										.Text(FText::FromString(TEXT("SAY")))
-										.Font(Style.FontLabel)
-										.ColorAndOpacity(P.IvoryMuted)
+										MakeText(TEXT("Chat"), Style.FontTitle, P.Ivory)
 									]
 									+ SHorizontalBox::Slot()
 									.FillWidth(1.0f)
-									[
-										SNew(SSpacer)
-									]
-									+ SHorizontalBox::Slot()
-									.AutoWidth()
 									.VAlign(VAlign_Center)
-									.Padding(FMargin(0.0f, 0.0f, 4.0f, 0.0f))
+									.Padding(FMargin(12.0f, 4.0f, 8.0f, 0.0f))
 									[
-										SNew(SButton)
-										.ButtonStyle(&Style.SubtleButtonStyle)
-										.IsFocusable(false)
-										.OnClicked(this, &SCalyxSocialOverlay::OnTogglePlayersClicked)
+										SNew(SBox)
+										.Clipping(EWidgetClipping::ClipToBounds)
 										[
-											SNew(STextBlock)
-											.Text(FText::FromString(TEXT("P  PLAYERS")))
-											.Font(Style.FontLabel)
-											.ColorAndOpacity(P.IvorySoft)
-										]
-									]
-									+ SHorizontalBox::Slot()
-									.AutoWidth()
-									.VAlign(VAlign_Center)
-									[
-										SNew(SButton)
-										.ButtonStyle(&Style.SubtleButtonStyle)
-										.IsFocusable(false)
-										.OnClicked(this, &SCalyxSocialOverlay::OnDismissClicked)
-										[
-											SNew(STextBlock)
-											.Text(FText::FromString(TEXT("ESC")))
-											.Font(Style.FontLabel)
+											SAssignNew(ChatHeaderContextText, STextBlock)
+											.Text(FText::FromString(TEXT("To everyone")))
+											.Font(Style.FontSmall)
 											.ColorAndOpacity(P.IvoryMuted)
 										]
+									]
+									+ SHorizontalBox::Slot()
+									.AutoWidth()
+									.VAlign(VAlign_Center)
+									[
+										MakeTextButton(TEXT("Players"), &SCalyxSocialOverlay::OnTogglePlayersClicked, P.IvorySoft)
+									]
+									+ SHorizontalBox::Slot()
+									.AutoWidth()
+									.VAlign(VAlign_Center)
+									[
+										MakeTextButton(TEXT("Esc"), &SCalyxSocialOverlay::OnDismissClicked, P.IvoryMuted, false)
 									]
 								]
 							]
 
-							// Header hairline divider
 							+ SVerticalBox::Slot()
 							.AutoHeight()
 							[
 								SAssignNew(ChatHeaderDivider, SBox)
-								.HeightOverride(1.0f)
 								[
-									SNew(SBorder)
-									.BorderImage(&Style.HairlineRuleBrush)
-									.Padding(0.0f)
+									MakeHair(EInkMark::RuleLeft, 16.0, 0.75f)
 								]
 							]
 
-							// Message History / Passive Fade Area (max 60)
+							// Message history / passive fade area (max 60)
 							+ SVerticalBox::Slot()
 							.AutoHeight()
-							.Padding(FMargin(8.0f, 5.0f, 6.0f, 5.0f))
+							.Padding(FMargin(0.0f, 3.0f, 0.0f, 5.0f))
 							[
 								SAssignNew(ChatScrollContainer, SBox)
-								.MaxDesiredHeight(152.0f)
+								.MaxDesiredHeight(160.0f)
 								[
 									SAssignNew(ChatScrollBox, SScrollBox)
 									.Style(&Style.ScrollBoxStyle)
@@ -204,40 +213,30 @@ public:
 								]
 							]
 
-							// Empty state hint (shown only when chat is open and history is empty)
+							// Empty state (shown only when chat is open and history is empty)
 							+ SVerticalBox::Slot()
 							.AutoHeight()
-							.Padding(FMargin(12.0f, 2.0f, 12.0f, 6.0f))
+							.Padding(FMargin(4.0f, 2.0f, 12.0f, 8.0f))
 							[
 								SAssignNew(ChatEmptyHintText, STextBlock)
-								.Text(FText::FromString(TEXT("No messages yet. Type plain text, /say, /party, or /invite <name>.")))
+								.Text(FText::FromString(TEXT("No messages yet.")))
 								.Font(Style.FontSmall)
 								.ColorAndOpacity(P.IvoryMuted)
 								.AutoWrapText(true)
 								.Visibility(EVisibility::Collapsed)
 							]
 
-							// Private Notice Strip (shared for chat / party / profile errors, rate limits, notices)
+							// Private notice (chat, party and profile errors, rate limits, replies)
 							+ SVerticalBox::Slot()
 							.AutoHeight()
-							.Padding(FMargin(8.0f, 0.0f, 8.0f, 6.0f))
+							.Padding(FMargin(0.0f, 0.0f, 0.0f, 6.0f))
 							[
-								SAssignNew(NoticeBorder, SBorder)
-								.BorderImage(&Style.NoticeInfoBrush)
-								.Padding(FMargin(8.0f, 5.0f))
+								SAssignNew(NoticeBorder, SInkSurface)
+								.Kind(EInkSurface::NoticeInfo)
+								.Padding(FMargin(12.0f, 6.0f, 4.0f, 6.0f))
 								.Visibility(EVisibility::Collapsed)
 								[
 									SNew(SHorizontalBox)
-									+ SHorizontalBox::Slot()
-									.AutoWidth()
-									.VAlign(VAlign_Top)
-									.Padding(FMargin(0.0f, 1.0f, 6.0f, 0.0f))
-									[
-										SAssignNew(NoticeIconText, STextBlock)
-										.Text(FText::FromString(TEXT("\u25C6")))
-										.Font(Style.FontSmallBold)
-										.ColorAndOpacity(P.TealBright)
-									]
 									+ SHorizontalBox::Slot()
 									.FillWidth(1.0f)
 									.VAlign(VAlign_Center)
@@ -254,26 +253,25 @@ public:
 									.VAlign(VAlign_Center)
 									.Padding(FMargin(6.0f, 0.0f, 0.0f, 0.0f))
 									[
-										SAssignNew(NoticeCloseButton, SButton)
-										.ButtonStyle(&Style.SubtleButtonStyle)
-										.IsFocusable(false)
+										SAssignNew(NoticeCloseButton, SInkButton)
+										.Padding(FMargin(8.0f, 7.0f))
+										.bRule(false)
 										.OnClicked(this, &SCalyxSocialOverlay::OnDismissNoticeClicked)
 										[
-											SNew(STextBlock)
-											.Text(FText::FromString(TEXT("\u00D7")))
-											.Font(Style.FontLabel)
-											.ColorAndOpacity(P.IvoryMuted)
+											SNew(SInkMark)
+											.Mark(EInkMark::Cross)
+											.Size(FVector2D(8.0, 8.0))
+											.Color(P.IvorySoft)
 										]
 									]
 								]
 							]
 
-							// Chat Composer Bar + Discoverable Slash-Command Hint (visible when chat is open)
+							// Composer and slash-command reference (visible when chat is open)
 							+ SVerticalBox::Slot()
 							.AutoHeight()
 							[
 								SAssignNew(ChatComposerBox, SBox)
-								.Padding(FMargin(8.0f, 0.0f, 8.0f, 7.0f))
 								[
 									SNew(SVerticalBox)
 									+ SVerticalBox::Slot()
@@ -285,19 +283,18 @@ public:
 										.VAlign(VAlign_Center)
 										.Padding(FMargin(0.0f, 0.0f, 6.0f, 0.0f))
 										[
-											SAssignNew(ChannelButton, SButton)
-											.ButtonStyle(&Style.BrassButtonStyle)
-											.IsFocusable(false)
+											SAssignNew(ChannelButton, SInkButton)
+											.Padding(FMargin(6.0f, 5.0f, 6.0f, 6.0f))
 											.OnClicked(this, &SCalyxSocialOverlay::OnChannelToggleClicked)
 											[
 												SNew(SBox)
-												.MinDesiredWidth(44.0f)
+												.MinDesiredWidth(38.0f)
 												.HAlign(HAlign_Center)
 												[
 													SAssignNew(ChannelButtonText, STextBlock)
-													.Text(FText::FromString(TEXT("SAY")))
+													.Text(FText::FromString(TEXT("Say")))
 													.Font(Style.FontLabel)
-													.ColorAndOpacity(P.BrassBright)
+													.ColorAndOpacity(P.GoldBright)
 												]
 											]
 										]
@@ -318,21 +315,12 @@ public:
 										.VAlign(VAlign_Center)
 										.Padding(FMargin(6.0f, 0.0f, 0.0f, 0.0f))
 										[
-											SNew(SButton)
-											.ButtonStyle(&Style.BrassButtonStyle)
-											.IsFocusable(false)
-											.OnClicked(this, &SCalyxSocialOverlay::OnSendButtonClicked)
-											[
-												SNew(STextBlock)
-												.Text(FText::FromString(TEXT("SEND")))
-												.Font(Style.FontLabel)
-												.ColorAndOpacity(P.Ivory)
-											]
+											MakeTextButton(TEXT("Send"), &SCalyxSocialOverlay::OnSendButtonClicked, P.GoldBright)
 										]
 									]
 									+ SVerticalBox::Slot()
 									.AutoHeight()
-									.Padding(FMargin(2.0f, 4.0f, 2.0f, 0.0f))
+									.Padding(FMargin(4.0f, 5.0f, 2.0f, 0.0f))
 									[
 										SAssignNew(ChatCommandHintText, STextBlock)
 										.Text(FText::FromString(TEXT("Commands: /say  /party  /invite <name>  /accept  /decline")))
@@ -354,129 +342,52 @@ public:
 				.Padding(FMargin(0.0f, 22.0f, 28.0f, 0.0f))
 				[
 					SAssignNew(StandaloneInviteRootBox, SBox)
-					.WidthOverride(336.0f)
+					.WidthOverride(CalyxSocialUI::InviteWidth)
 					.Visibility(EVisibility::Collapsed)
 					[
-						SNew(SBorder)
-						.BorderImage(&Style.InviteCardBrush)
-						.Padding(0.0f)
+						SNew(SInkSurface)
+						.Kind(EInkSurface::SlabRight)
 						[
 							SNew(SVerticalBox)
 							+ SVerticalBox::Slot()
 							.AutoHeight()
 							[
-								SNew(SBox)
-								.HeightOverride(2.0f)
+								SNew(SHorizontalBox)
+								+ SHorizontalBox::Slot()
+								.FillWidth(1.0f)
+								.VAlign(VAlign_Center)
 								[
-									SNew(SBorder)
-									.BorderImage(&Style.TealRuleBrush)
-									.Padding(0.0f)
+									MakeText(TEXT("Party Invite"), Style.FontSection, P.Gold)
+								]
+								+ SHorizontalBox::Slot()
+								.AutoWidth()
+								.VAlign(VAlign_Center)
+								[
+									SAssignNew(StandaloneInviteTimerText, STextBlock)
+									.Text(FText::FromString(TEXT("30s")))
+									.Font(Style.FontLabel)
+									.ColorAndOpacity(P.GoldBright)
 								]
 							]
 							+ SVerticalBox::Slot()
 							.AutoHeight()
-							.Padding(FMargin(10.0f, 7.0f, 10.0f, 8.0f))
+							.Padding(FMargin(0.0f, 1.0f, 0.0f, 3.0f))
 							[
-								SNew(SVerticalBox)
-								+ SVerticalBox::Slot()
-								.AutoHeight()
-								[
-									SNew(SHorizontalBox)
-									+ SHorizontalBox::Slot()
-									.AutoWidth()
-									.VAlign(VAlign_Center)
-									.Padding(FMargin(0.0f, 0.0f, 6.0f, 0.0f))
-									[
-										SNew(STextBlock)
-										.Text(FText::FromString(TEXT("\u25C6")))
-										.Font(Style.FontSmallBold)
-										.ColorAndOpacity(P.TealBright)
-									]
-									+ SHorizontalBox::Slot()
-									.AutoWidth()
-									.VAlign(VAlign_Center)
-									[
-										SNew(STextBlock)
-										.Text(FText::FromString(TEXT("PARTY INVITE")))
-										.Font(Style.FontTitle)
-										.ColorAndOpacity(P.Ivory)
-									]
-									+ SHorizontalBox::Slot()
-									.FillWidth(1.0f)
-									[
-										SNew(SSpacer)
-									]
-									+ SHorizontalBox::Slot()
-									.AutoWidth()
-									.VAlign(VAlign_Center)
-									[
-										SAssignNew(StandaloneInviteTimerText, STextBlock)
-										.Text(FText::FromString(TEXT("30s")))
-										.Font(Style.FontLabel)
-										.ColorAndOpacity(P.BrassBright)
-									]
-								]
-								+ SVerticalBox::Slot()
-								.AutoHeight()
-								.Padding(FMargin(0.0f, 4.0f, 0.0f, 6.0f))
-								[
-									SAssignNew(StandaloneInviteMessageText, STextBlock)
-									.Font(Style.FontSmall)
-									.ColorAndOpacity(P.IvorySoft)
-									.AutoWrapText(true)
-									.ShadowOffset(FVector2D(1.0f, 1.0f))
-									.ShadowColorAndOpacity(P.Shadow)
-								]
-								+ SVerticalBox::Slot()
-								.AutoHeight()
-								[
-									SNew(SHorizontalBox)
-									+ SHorizontalBox::Slot()
-									.AutoWidth()
-									.VAlign(VAlign_Center)
-									.Padding(FMargin(0.0f, 0.0f, 6.0f, 0.0f))
-									[
-										SNew(SButton)
-										.ButtonStyle(&Style.TealButtonStyle)
-										.IsFocusable(false)
-										.OnClicked(this, &SCalyxSocialOverlay::OnAcceptInviteClicked)
-										[
-											SNew(STextBlock)
-											.Text(FText::FromString(TEXT("ACCEPT")))
-											.Font(Style.FontLabel)
-											.ColorAndOpacity(P.Ivory)
-										]
-									]
-									+ SHorizontalBox::Slot()
-									.AutoWidth()
-									.VAlign(VAlign_Center)
-									[
-										SNew(SButton)
-										.ButtonStyle(&Style.SubtleButtonStyle)
-										.IsFocusable(false)
-										.OnClicked(this, &SCalyxSocialOverlay::OnDeclineInviteClicked)
-										[
-											SNew(STextBlock)
-											.Text(FText::FromString(TEXT("DECLINE")))
-											.Font(Style.FontLabel)
-											.ColorAndOpacity(P.IvorySoft)
-										]
-									]
-									+ SHorizontalBox::Slot()
-									.FillWidth(1.0f)
-									[
-										SNew(SSpacer)
-									]
-									+ SHorizontalBox::Slot()
-									.AutoWidth()
-									.VAlign(VAlign_Center)
-									[
-										SAssignNew(StandaloneInviteHintText, STextBlock)
-										.Text(FText::FromString(TEXT("P or /accept")))
-										.Font(Style.FontMicro)
-										.ColorAndOpacity(P.IvoryMuted)
-									]
-								]
+								SAssignNew(StandaloneInviteMessageText, STextBlock)
+								.Font(Style.FontSmall)
+								.ColorAndOpacity(P.Ivory)
+								.AutoWrapText(true)
+								.ShadowOffset(FVector2D(1.0f, 1.0f))
+								.ShadowColorAndOpacity(P.Shadow)
+							]
+							+ SVerticalBox::Slot()
+							.AutoHeight()
+							[
+								MakeInviteActions(
+									SAssignNew(StandaloneInviteHintText, STextBlock)
+									.Text(FText::FromString(TEXT("P to respond")))
+									.Font(Style.FontMicro)
+									.ColorAndOpacity(P.IvoryMuted))
 							]
 						]
 					]
@@ -490,62 +401,34 @@ public:
 				.Padding(FMargin(0.0f, 22.0f, 28.0f, 0.0f))
 				[
 					SAssignNew(PlayersRootBox, SBox)
-					.WidthOverride(354.0f)
+					.WidthOverride(CalyxSocialUI::PlayersWidth)
 					.Visibility(EVisibility::Collapsed)
 					[
-						SAssignNew(PlayersFrameBorder, SBorder)
-						.BorderImage(&Style.PanelBrush)
-						.Padding(0.0f)
+						SNew(SInkSurface)
+						.Kind(EInkSurface::SlabRight)
 						[
 							SNew(SVerticalBox)
 
-							// Fine top brass trim
+							// Header
 							+ SVerticalBox::Slot()
 							.AutoHeight()
-							[
-								SNew(SBox)
-								.HeightOverride(2.0f)
-								[
-									SNew(SBorder)
-									.BorderImage(&Style.BrassRuleBrush)
-									.Padding(0.0f)
-								]
-							]
-
-							// Players Header
-							+ SVerticalBox::Slot()
-							.AutoHeight()
-							.Padding(FMargin(10.0f, 6.0f, 8.0f, 5.0f))
 							[
 								SNew(SHorizontalBox)
 								+ SHorizontalBox::Slot()
 								.AutoWidth()
 								.VAlign(VAlign_Center)
-								.Padding(FMargin(0.0f, 0.0f, 6.0f, 0.0f))
 								[
-									SNew(STextBlock)
-									.Text(FText::FromString(TEXT("\u25C6")))
-									.Font(Style.FontSmallBold)
-									.ColorAndOpacity(P.Brass)
+									MakeText(TEXT("Players"), Style.FontTitle, P.Ivory)
 								]
 								+ SHorizontalBox::Slot()
 								.AutoWidth()
 								.VAlign(VAlign_Center)
-								[
-									SNew(STextBlock)
-									.Text(FText::FromString(TEXT("PLAYERS")))
-									.Font(Style.FontTitle)
-									.ColorAndOpacity(P.Ivory)
-								]
-								+ SHorizontalBox::Slot()
-								.AutoWidth()
-								.VAlign(VAlign_Center)
-								.Padding(FMargin(8.0f, 0.0f, 0.0f, 0.0f))
+								.Padding(FMargin(12.0f, 4.0f, 0.0f, 0.0f))
 								[
 									SAssignNew(RosterCountText, STextBlock)
-									.Text(FText::FromString(TEXT("0 ONLINE")))
-									.Font(Style.FontLabel)
-									.ColorAndOpacity(P.TealBright)
+									.Text(FText::FromString(TEXT("0 online")))
+									.Font(Style.FontSmall)
+									.ColorAndOpacity(P.Verdigris)
 								]
 								+ SHorizontalBox::Slot()
 								.FillWidth(1.0f)
@@ -555,57 +438,30 @@ public:
 								+ SHorizontalBox::Slot()
 								.AutoWidth()
 								.VAlign(VAlign_Center)
-								.Padding(FMargin(0.0f, 0.0f, 4.0f, 0.0f))
 								[
-									SNew(SButton)
-									.ButtonStyle(&Style.SubtleButtonStyle)
-									.IsFocusable(false)
-									.OnClicked(this, &SCalyxSocialOverlay::OnToggleChatClicked)
-									[
-										SNew(STextBlock)
-										.Text(FText::FromString(TEXT("CHAT")))
-										.Font(Style.FontLabel)
-										.ColorAndOpacity(P.IvorySoft)
-									]
+									MakeTextButton(TEXT("Chat"), &SCalyxSocialOverlay::OnToggleChatClicked, P.IvorySoft)
 								]
 								+ SHorizontalBox::Slot()
 								.AutoWidth()
 								.VAlign(VAlign_Center)
 								[
-									SNew(SButton)
-									.ButtonStyle(&Style.SubtleButtonStyle)
-									.IsFocusable(false)
-									.OnClicked(this, &SCalyxSocialOverlay::OnDismissClicked)
-									[
-										SNew(STextBlock)
-										.Text(FText::FromString(TEXT("ESC")))
-										.Font(Style.FontLabel)
-										.ColorAndOpacity(P.IvoryMuted)
-									]
+									MakeTextButton(TEXT("Esc"), &SCalyxSocialOverlay::OnDismissClicked, P.IvoryMuted, false)
 								]
 							]
-
-							// Divider
 							+ SVerticalBox::Slot()
 							.AutoHeight()
 							[
-								SNew(SBox)
-								.HeightOverride(1.0f)
-								[
-									SNew(SBorder)
-									.BorderImage(&Style.HairlineRuleBrush)
-									.Padding(0.0f)
-								]
+								MakeHair(EInkMark::RuleLeft, 16.0, 0.75f)
 							]
 
-							// Pinned Incoming Party Invite Card inside Players Panel
+							// Incoming party invite
 							+ SVerticalBox::Slot()
 							.AutoHeight()
-							.Padding(FMargin(10.0f, 8.0f, 10.0f, 0.0f))
+							.Padding(FMargin(0.0f, 6.0f, 0.0f, 0.0f))
 							[
-								SAssignNew(PlayersInviteCardBorder, SBorder)
-								.BorderImage(&Style.InviteCardBrush)
-								.Padding(FMargin(9.0f, 7.0f))
+								SAssignNew(PlayersInviteCardBorder, SInkSurface)
+								.Kind(EInkSurface::NoticeWarn)
+								.Padding(FMargin(14.0f, 7.0f, 6.0f, 8.0f))
 								.Visibility(EVisibility::Collapsed)
 								[
 									SNew(SVerticalBox)
@@ -614,28 +470,10 @@ public:
 									[
 										SNew(SHorizontalBox)
 										+ SHorizontalBox::Slot()
-										.AutoWidth()
-										.VAlign(VAlign_Center)
-										.Padding(FMargin(0.0f, 0.0f, 5.0f, 0.0f))
-										[
-											SNew(STextBlock)
-											.Text(FText::FromString(TEXT("\u25C6")))
-											.Font(Style.FontSmallBold)
-											.ColorAndOpacity(P.TealBright)
-										]
-										+ SHorizontalBox::Slot()
-										.AutoWidth()
-										.VAlign(VAlign_Center)
-										[
-											SNew(STextBlock)
-											.Text(FText::FromString(TEXT("PENDING PARTY INVITE")))
-											.Font(Style.FontLabel)
-											.ColorAndOpacity(P.TealBright)
-										]
-										+ SHorizontalBox::Slot()
 										.FillWidth(1.0f)
+										.VAlign(VAlign_Center)
 										[
-											SNew(SSpacer)
+											MakeText(TEXT("Party Invite"), Style.FontSection, P.Gold)
 										]
 										+ SHorizontalBox::Slot()
 										.AutoWidth()
@@ -644,12 +482,12 @@ public:
 											SAssignNew(PlayersInviteTimerText, STextBlock)
 											.Text(FText::FromString(TEXT("30s")))
 											.Font(Style.FontLabel)
-											.ColorAndOpacity(P.BrassBright)
+											.ColorAndOpacity(P.GoldBright)
 										]
 									]
 									+ SVerticalBox::Slot()
 									.AutoHeight()
-									.Padding(FMargin(0.0f, 3.0f, 0.0f, 6.0f))
+									.Padding(FMargin(0.0f, 2.0f, 0.0f, 4.0f))
 									[
 										SAssignNew(PlayersInviteMessageText, STextBlock)
 										.Font(Style.FontSmall)
@@ -659,310 +497,212 @@ public:
 									+ SVerticalBox::Slot()
 									.AutoHeight()
 									[
-										SNew(SHorizontalBox)
-										+ SHorizontalBox::Slot()
-										.AutoWidth()
-										.VAlign(VAlign_Center)
-										.Padding(FMargin(0.0f, 0.0f, 6.0f, 0.0f))
-										[
-											SNew(SButton)
-											.ButtonStyle(&Style.TealButtonStyle)
-											.IsFocusable(false)
-											.OnClicked(this, &SCalyxSocialOverlay::OnAcceptInviteClicked)
-											[
-												SNew(STextBlock)
-												.Text(FText::FromString(TEXT("ACCEPT")))
-												.Font(Style.FontLabel)
-												.ColorAndOpacity(P.Ivory)
-											]
-										]
-										+ SHorizontalBox::Slot()
-										.AutoWidth()
-										.VAlign(VAlign_Center)
-										[
-											SNew(SButton)
-											.ButtonStyle(&Style.SubtleButtonStyle)
-											.IsFocusable(false)
-											.OnClicked(this, &SCalyxSocialOverlay::OnDeclineInviteClicked)
-											[
-												SNew(STextBlock)
-												.Text(FText::FromString(TEXT("DECLINE")))
-												.Font(Style.FontLabel)
-												.ColorAndOpacity(P.IvorySoft)
-											]
-										]
-										+ SHorizontalBox::Slot()
-										.FillWidth(1.0f)
-										[
-											SNew(SSpacer)
-										]
-										+ SHorizontalBox::Slot()
-										.AutoWidth()
-										.VAlign(VAlign_Center)
-										[
-											SNew(STextBlock)
-											.Text(FText::FromString(TEXT("/accept  /decline")))
-											.Font(Style.FontMicro)
-											.ColorAndOpacity(P.IvoryMuted)
-										]
+										MakeInviteActions(MakeText(TEXT("/accept  /decline"), Style.FontMicro, P.IvoryMuted))
 									]
 								]
 							]
 
-							// Active Party Membership Summary Card (visible whenever in Private Party or Open Tag)
+							// Current party (visible whenever in a private party or open tag)
 							+ SVerticalBox::Slot()
 							.AutoHeight()
-							.Padding(FMargin(10.0f, 8.0f, 10.0f, 0.0f))
+							.Padding(FMargin(0.0f, 8.0f, 0.0f, 0.0f))
 							[
-								SAssignNew(PartySummaryBorder, SBorder)
-								.BorderImage(&Style.PartySummaryPrivateBrush)
-								.Padding(FMargin(9.0f, 6.0f))
+								SAssignNew(PartySummaryBorder, SVerticalBox)
 								.Visibility(EVisibility::Collapsed)
+								+ SVerticalBox::Slot()
+								.AutoHeight()
 								[
-									SNew(SVerticalBox)
-									+ SVerticalBox::Slot()
-									.AutoHeight()
+									SNew(SHorizontalBox)
+									+ SHorizontalBox::Slot()
+									.AutoWidth()
+									.VAlign(VAlign_Center)
+									.Padding(FMargin(2.0f, 0.0f, 8.0f, 0.0f))
 									[
-										SNew(SHorizontalBox)
-										+ SHorizontalBox::Slot()
-										.AutoWidth()
-										.VAlign(VAlign_Center)
-										.Padding(FMargin(0.0f, 0.0f, 5.0f, 0.0f))
+										SAssignNew(PartySummaryMark, SInkMark)
+										.Size(FVector2D(13.0, 13.0))
+										.Color(P.Verdigris)
+									]
+									+ SHorizontalBox::Slot()
+									.FillWidth(1.0f)
+									.VAlign(VAlign_Center)
+									[
+										SAssignNew(PartySummaryTitleText, STextBlock)
+										.Font(Style.FontSection)
+										.ColorAndOpacity(P.Verdigris)
+									]
+									+ SHorizontalBox::Slot()
+									.AutoWidth()
+									.VAlign(VAlign_Center)
+									.Padding(FMargin(6.0f, 0.0f, 0.0f, 0.0f))
+									[
+										SNew(SInkButton)
+										.Accent(P.Ember)
+										.Padding(FMargin(9.0f, 5.0f, 9.0f, 6.0f))
+										.OnClicked(this, &SCalyxSocialOverlay::OnLeavePartyClicked)
 										[
-											SAssignNew(PartySummaryIconText, STextBlock)
-											.Text(FText::FromString(TEXT("\u25C6")))
-											.Font(Style.FontSmallBold)
-											.ColorAndOpacity(P.TealBright)
-										]
-										+ SHorizontalBox::Slot()
-										.FillWidth(1.0f)
-										.VAlign(VAlign_Center)
-										[
-											SAssignNew(PartySummaryTitleText, STextBlock)
-											.Font(Style.FontLabel)
-											.ColorAndOpacity(P.TealBright)
-										]
-										+ SHorizontalBox::Slot()
-										.AutoWidth()
-										.VAlign(VAlign_Center)
-										.Padding(FMargin(6.0f, 0.0f, 0.0f, 0.0f))
-										[
-											SNew(SButton)
-											.ButtonStyle(&Style.CompactEmberButtonStyle)
-											.IsFocusable(false)
-											.OnClicked(this, &SCalyxSocialOverlay::OnLeavePartyClicked)
-											[
-												SNew(STextBlock)
-												.Text(FText::FromString(TEXT("LEAVE PARTY")))
-												.Font(Style.FontLabel)
-												.ColorAndOpacity(P.EmberBright)
-											]
+											MakeText(TEXT("Leave Party"), Style.FontLabel, P.EmberBright)
 										]
 									]
-									+ SVerticalBox::Slot()
-									.AutoHeight()
-									.Padding(FMargin(0.0f, 3.0f, 0.0f, 0.0f))
-									[
-										SAssignNew(PartySummaryMembersText, STextBlock)
-										.Font(Style.FontSmall)
-										.ColorAndOpacity(P.IvorySoft)
-										.AutoWrapText(true)
-									]
+								]
+								+ SVerticalBox::Slot()
+								.AutoHeight()
+								.Padding(FMargin(23.0f, 1.0f, 0.0f, 0.0f))
+								[
+									SAssignNew(PartySummaryMembersText, STextBlock)
+									.Font(Style.FontSmall)
+									.ColorAndOpacity(P.IvorySoft)
+									.AutoWrapText(true)
 								]
 							]
 
-							// Editable Identity & Open-Tag Section
+							// Your name and open tag
 							+ SVerticalBox::Slot()
 							.AutoHeight()
-							.Padding(FMargin(10.0f, 8.0f, 10.0f, 7.0f))
+							.Padding(FMargin(0.0f, 10.0f, 0.0f, 8.0f))
 							[
-								SNew(SBorder)
-								.BorderImage(&Style.WellBrush)
-								.Padding(FMargin(9.0f, 7.0f))
+								SNew(SVerticalBox)
+								+ SVerticalBox::Slot()
+								.AutoHeight()
+								.Padding(FMargin(0.0f, 0.0f, 0.0f, 6.0f))
 								[
-									SNew(SVerticalBox)
+									SNew(SHorizontalBox)
+									+ SHorizontalBox::Slot()
+									.AutoWidth()
+									.VAlign(VAlign_Center)
+									.Padding(FMargin(2.0f, 0.0f, 8.0f, 0.0f))
+									[
+										SNew(SBox)
+										.WidthOverride(62.0f)
+										[
+											MakeText(TEXT("Name"), Style.FontLabel, P.IvoryMuted)
+										]
+									]
+									+ SHorizontalBox::Slot()
+									.FillWidth(1.0f)
+									.VAlign(VAlign_Center)
+									[
+										SAssignNew(NameInputBox, SEditableTextBox)
+										.Style(&Style.InputStyle)
+										.HintText(FText::FromString(TEXT("Display name (1-20 chars)")))
+										.ClearKeyboardFocusOnCommit(true)
+										.RevertTextOnEscape(false)
+										.MaximumLength(CalyxSocialUI::ProfileInputSoftMaxLength)
+										.OnTextCommitted(this, &SCalyxSocialOverlay::OnProfileTextCommitted)
+									]
+								]
 
-									// Display Name Row
-									+ SVerticalBox::Slot()
-									.AutoHeight()
+								// Manual open tag (collapsed while in a private invited party so renaming never drops the party)
+								+ SVerticalBox::Slot()
+								.AutoHeight()
+								[
+									SAssignNew(OpenTagRowBox, SBox)
 									.Padding(FMargin(0.0f, 0.0f, 0.0f, 6.0f))
 									[
 										SNew(SHorizontalBox)
 										+ SHorizontalBox::Slot()
 										.AutoWidth()
 										.VAlign(VAlign_Center)
-										.Padding(FMargin(0.0f, 0.0f, 8.0f, 0.0f))
+										.Padding(FMargin(2.0f, 0.0f, 8.0f, 0.0f))
 										[
 											SNew(SBox)
-											.WidthOverride(56.0f)
+											.WidthOverride(62.0f)
 											[
-												SNew(STextBlock)
-												.Text(FText::FromString(TEXT("NAME")))
-												.Font(Style.FontLabel)
-												.ColorAndOpacity(P.IvoryMuted)
+												MakeText(TEXT("Open tag"), Style.FontLabel, P.IvoryMuted)
 											]
 										]
 										+ SHorizontalBox::Slot()
 										.FillWidth(1.0f)
 										.VAlign(VAlign_Center)
 										[
-											SAssignNew(NameInputBox, SEditableTextBox)
+											SAssignNew(PartyInputBox, SEditableTextBox)
 											.Style(&Style.InputStyle)
-											.HintText(FText::FromString(TEXT("Display name (1-20 chars)")))
+											.HintText(FText::FromString(TEXT("Optional shared tag")))
 											.ClearKeyboardFocusOnCommit(true)
 											.RevertTextOnEscape(false)
 											.MaximumLength(CalyxSocialUI::ProfileInputSoftMaxLength)
 											.OnTextCommitted(this, &SCalyxSocialOverlay::OnProfileTextCommitted)
 										]
 									]
-
-									// Manual Open Tag Row (collapsed while in a private invited party so renaming never drops party)
-									+ SVerticalBox::Slot()
-									.AutoHeight()
-									[
-										SAssignNew(OpenTagRowBox, SBox)
-										.Padding(FMargin(0.0f, 0.0f, 0.0f, 6.0f))
-										[
-											SNew(SHorizontalBox)
-											+ SHorizontalBox::Slot()
-											.AutoWidth()
-											.VAlign(VAlign_Center)
-											.Padding(FMargin(0.0f, 0.0f, 8.0f, 0.0f))
-											[
-												SNew(SBox)
-												.WidthOverride(56.0f)
-												[
-													SNew(STextBlock)
-													.Text(FText::FromString(TEXT("OPEN TAG")))
-													.Font(Style.FontLabel)
-													.ColorAndOpacity(P.IvoryMuted)
-												]
-											]
-											+ SHorizontalBox::Slot()
-											.FillWidth(1.0f)
-											.VAlign(VAlign_Center)
-											[
-												SAssignNew(PartyInputBox, SEditableTextBox)
-												.Style(&Style.InputStyle)
-												.HintText(FText::FromString(TEXT("Optional shared tag (or invite below)")))
-												.ClearKeyboardFocusOnCommit(true)
-												.RevertTextOnEscape(false)
-												.MaximumLength(CalyxSocialUI::ProfileInputSoftMaxLength)
-												.OnTextCommitted(this, &SCalyxSocialOverlay::OnProfileTextCommitted)
-											]
-										]
-									]
-
-									// Action Row: Apply + Self Status
-									+ SVerticalBox::Slot()
-									.AutoHeight()
-									[
-										SNew(SHorizontalBox)
-										+ SHorizontalBox::Slot()
-										.AutoWidth()
-										.VAlign(VAlign_Center)
-										.Padding(FMargin(0.0f, 0.0f, 6.0f, 0.0f))
-										[
-											SNew(SButton)
-											.ButtonStyle(&Style.TealButtonStyle)
-											.IsFocusable(false)
-											.OnClicked(this, &SCalyxSocialOverlay::OnApplyProfileClicked)
-											[
-												SNew(STextBlock)
-												.Text(FText::FromString(TEXT("APPLY")))
-												.Font(Style.FontLabel)
-												.ColorAndOpacity(P.Ivory)
-											]
-										]
-										+ SHorizontalBox::Slot()
-										.FillWidth(1.0f)
-										[
-											SNew(SSpacer)
-										]
-										+ SHorizontalBox::Slot()
-										.AutoWidth()
-										.VAlign(VAlign_Center)
-										[
-											SAssignNew(SelfStatusText, STextBlock)
-											.Text(FText::FromString(TEXT("\u25C6 ONLINE")))
-											.Font(Style.FontLabel)
-											.ColorAndOpacity(P.TealBright)
-										]
-									]
 								]
-							]
 
-							// Players-panel inline Notice Mirror (when Players is open and Chat is closed)
-							+ SVerticalBox::Slot()
-							.AutoHeight()
-							.Padding(FMargin(10.0f, 0.0f, 10.0f, 6.0f))
-							[
-								SAssignNew(PlayersNoticeBorder, SBorder)
-								.BorderImage(&Style.NoticeInfoBrush)
-								.Padding(FMargin(8.0f, 5.0f))
-								.Visibility(EVisibility::Collapsed)
+								+ SVerticalBox::Slot()
+								.AutoHeight()
 								[
 									SNew(SHorizontalBox)
 									+ SHorizontalBox::Slot()
 									.AutoWidth()
-									.VAlign(VAlign_Top)
-									.Padding(FMargin(0.0f, 1.0f, 6.0f, 0.0f))
+									.VAlign(VAlign_Center)
+									.Padding(FMargin(2.0f, 0.0f, 7.0f, 0.0f))
 									[
-										SAssignNew(PlayersNoticeIconText, STextBlock)
-										.Text(FText::FromString(TEXT("\u25C6")))
-										.Font(Style.FontSmallBold)
-										.ColorAndOpacity(P.TealBright)
+										SAssignNew(SelfStatusMark, SInkMark)
+										.Size(FVector2D(11.0, 11.0))
+										.Color(P.Verdigris)
 									]
 									+ SHorizontalBox::Slot()
 									.FillWidth(1.0f)
 									.VAlign(VAlign_Center)
 									[
-										SAssignNew(PlayersNoticeBodyText, STextBlock)
+										SAssignNew(SelfStatusText, STextBlock)
+										.Text(FText::FromString(TEXT("Online")))
 										.Font(Style.FontSmall)
-										.ColorAndOpacity(P.Ivory)
-										.AutoWrapText(true)
+										.ColorAndOpacity(P.Verdigris)
+									]
+									+ SHorizontalBox::Slot()
+									.AutoWidth()
+									.VAlign(VAlign_Center)
+									[
+										MakeTextButton(TEXT("Apply"), &SCalyxSocialOverlay::OnApplyProfileClicked, P.GoldBright)
 									]
 								]
 							]
 
-							// Roster Sub-header
+							// Notice mirror (when Players is open and Chat is closed)
 							+ SVerticalBox::Slot()
 							.AutoHeight()
-							.Padding(FMargin(10.0f, 0.0f, 10.0f, 4.0f))
+							.Padding(FMargin(0.0f, 0.0f, 0.0f, 6.0f))
+							[
+								SAssignNew(PlayersNoticeBorder, SInkSurface)
+								.Kind(EInkSurface::NoticeInfo)
+								.Padding(FMargin(14.0f, 6.0f, 8.0f, 6.0f))
+								.Visibility(EVisibility::Collapsed)
+								[
+									SAssignNew(PlayersNoticeBodyText, STextBlock)
+									.Font(Style.FontSmall)
+									.ColorAndOpacity(P.Ivory)
+									.AutoWrapText(true)
+								]
+							]
+
+							// Roster
+							+ SVerticalBox::Slot()
+							.AutoHeight()
+							.Padding(FMargin(2.0f, 2.0f, 4.0f, 2.0f))
 							[
 								SNew(SHorizontalBox)
 								+ SHorizontalBox::Slot()
-								.AutoWidth()
+								.FillWidth(1.0f)
 								.VAlign(VAlign_Center)
 								[
-									SNew(STextBlock)
-									.Text(FText::FromString(TEXT("SESSION ROSTER")))
-									.Font(Style.FontLabel)
-									.ColorAndOpacity(P.IvoryMuted)
-								]
-								+ SHorizontalBox::Slot()
-								.FillWidth(1.0f)
-								[
-									SNew(SSpacer)
+									MakeText(TEXT("In This World"), Style.FontSection, P.Gold)
 								]
 								+ SHorizontalBox::Slot()
 								.AutoWidth()
 								.VAlign(VAlign_Center)
 								[
 									SAssignNew(RosterPartyHintText, STextBlock)
-									.Text(FText::FromString(TEXT("NO PARTY")))
-									.Font(Style.FontLabel)
+									.Text(FText::FromString(TEXT("No party")))
+									.Font(Style.FontSmall)
 									.ColorAndOpacity(P.IvoryMuted)
 								]
 							]
 
-							// Roster Scroll List (compact max height so 960x540 & 1152x720 never clip combat dock)
+							// Compact max height so 960x540 and 1152x720 never clip the combat dock
 							+ SVerticalBox::Slot()
 							.AutoHeight()
-							.Padding(FMargin(10.0f, 0.0f, 8.0f, 6.0f))
+							.Padding(FMargin(0.0f, 0.0f, 0.0f, 6.0f))
 							[
 								SNew(SBox)
-								.MaxDesiredHeight(184.0f)
+								.MaxDesiredHeight(196.0f)
 								[
 									SAssignNew(RosterScrollBox, SScrollBox)
 									.Style(&Style.ScrollBoxStyle)
@@ -973,15 +713,11 @@ public:
 								]
 							]
 
-							// Discoverable Slash Command Footer in Players Panel
 							+ SVerticalBox::Slot()
 							.AutoHeight()
-							.Padding(FMargin(10.0f, 0.0f, 10.0f, 8.0f))
+							.Padding(FMargin(2.0f, 0.0f, 0.0f, 0.0f))
 							[
-								SNew(STextBlock)
-								.Text(FText::FromString(TEXT("Chat: /invite <name>  /accept  /decline  /leave  /party")))
-								.Font(Style.FontMicro)
-								.ColorAndOpacity(P.IvoryMuted)
+								MakeText(TEXT("Chat: /invite <name>  /accept  /decline  /leave  /party"), Style.FontMicro, P.IvoryMuted)
 							]
 						]
 					]
@@ -1133,8 +869,11 @@ public:
 		}
 		if (SelfStatusText.IsValid())
 		{
-			SelfStatusText->SetText(FText::FromString(bSelfAway ? TEXT("\u25C7 AWAY") : TEXT("\u25C6 ONLINE")));
-			SelfStatusText->SetColorAndOpacity(bSelfAway ? Style.Colors.Brass : Style.Colors.TealBright);
+			SelfStatusText->SetText(FText::FromString(bSelfAway ? TEXT("Away") : TEXT("Online")));
+			SelfStatusText->SetColorAndOpacity(bSelfAway ? Style.Colors.IvoryMuted : Style.Colors.Verdigris);
+			SelfStatusMark->Set(
+				bSelfAway ? EInkMark::ReceiverOpen : EInkMark::Receiver,
+				bSelfAway ? Style.Colors.IvoryMuted : Style.Colors.Verdigris);
 		}
 	}
 
@@ -1155,16 +894,13 @@ public:
 			else
 			{
 				PartySummaryBorder->SetVisibility(EVisibility::Visible);
-				PartySummaryBorder->SetBorderImage(Membership.bInInvitedParty
-					? static_cast<const FSlateBrush*>(&Style.PartySummaryPrivateBrush)
-					: static_cast<const FSlateBrush*>(&Style.PartySummaryOpenBrush));
 
-				const FLinearColor Accent = Membership.bInInvitedParty ? Style.Colors.TealBright : Style.Colors.BrassBright;
+				const FLinearColor Accent = Membership.bInInvitedParty ? Style.Colors.Verdigris : Style.Colors.GoldBright;
 				const FString Title = Membership.bInInvitedParty
-					? FString::Printf(TEXT("PRIVATE PARTY \u00B7 %d/%d"), Membership.MemberCount, CalyxParty::MaxPartySize)
-					: FString::Printf(TEXT("OPEN TAG \u00B7 %s (%d)"), *Membership.PartyLabel, Membership.MemberCount);
+					? FString::Printf(TEXT("Private Party \u00B7 %d/%d"), Membership.MemberCount, CalyxParty::MaxPartySize)
+					: FString::Printf(TEXT("Open Tag \u00B7 %s (%d)"), *Membership.PartyLabel, Membership.MemberCount);
 
-				PartySummaryIconText->SetColorAndOpacity(Accent);
+				PartySummaryMark->SetColor(Accent);
 				PartySummaryTitleText->SetText(FText::FromString(Title));
 				PartySummaryTitleText->SetColorAndOpacity(Accent);
 				PartySummaryMembersText->SetText(FText::FromString(Membership.MemberSummary));
@@ -1175,20 +911,20 @@ public:
 		{
 			if (!Membership.bInParty)
 			{
-				RosterPartyHintText->SetText(FText::FromString(TEXT("NO PARTY")));
+				RosterPartyHintText->SetText(FText::FromString(TEXT("No party")));
 				RosterPartyHintText->SetColorAndOpacity(Style.Colors.IvoryMuted);
 			}
 			else if (Membership.bInInvitedParty)
 			{
 				RosterPartyHintText->SetText(FText::FromString(
-					FString::Printf(TEXT("PRIVATE \u00B7 %d/%d"), Membership.MemberCount, CalyxParty::MaxPartySize)));
-				RosterPartyHintText->SetColorAndOpacity(Style.Colors.TealBright);
+					FString::Printf(TEXT("Private \u00B7 %d/%d"), Membership.MemberCount, CalyxParty::MaxPartySize)));
+				RosterPartyHintText->SetColorAndOpacity(Style.Colors.Verdigris);
 			}
 			else
 			{
 				RosterPartyHintText->SetText(FText::FromString(
-					FString::Printf(TEXT("OPEN: %s"), *Membership.PartyLabel)));
-				RosterPartyHintText->SetColorAndOpacity(Style.Colors.BrassBright);
+					FString::Printf(TEXT("Open tag: %s"), *Membership.PartyLabel)));
+				RosterPartyHintText->SetColorAndOpacity(Style.Colors.GoldBright);
 			}
 		}
 	}
@@ -1253,12 +989,12 @@ public:
 		const bool bParty = (Channel == ECalyxChatChannel::Party);
 		if (ChannelButton.IsValid())
 		{
-			ChannelButton->SetButtonStyle(bParty ? &Style.TealButtonStyle : &Style.BrassButtonStyle);
+			ChannelButton->SetAccent(bParty ? Style.Colors.Verdigris : Style.Colors.Gold);
 		}
 		if (ChannelButtonText.IsValid())
 		{
-			ChannelButtonText->SetText(FText::FromString(bParty ? TEXT("PARTY") : TEXT("SAY")));
-			ChannelButtonText->SetColorAndOpacity(bParty ? Style.Colors.TealBright : Style.Colors.BrassBright);
+			ChannelButtonText->SetText(FText::FromString(bParty ? TEXT("Party") : TEXT("Say")));
+			ChannelButtonText->SetColorAndOpacity(bParty ? Style.Colors.Verdigris : Style.Colors.GoldBright);
 		}
 		if (ChatHeaderContextText.IsValid())
 		{
@@ -1266,23 +1002,23 @@ public:
 			if (bParty)
 			{
 				Label = bInInvitedParty
-					? TEXT("PRIVATE PARTY")
-					: FString::Printf(TEXT("OPEN PARTY \u00B7 %s"), *PartyLabel);
+					? TEXT("To your private party")
+					: FString::Printf(TEXT("To open tag %s"), *PartyLabel);
 			}
 			else if (bInInvitedParty)
 			{
-				Label = TEXT("SAY \u00B7 Private Party");
+				Label = TEXT("To everyone \u00B7 in a private party");
 			}
 			else if (bInParty && !PartyLabel.IsEmpty())
 			{
-				Label = FString::Printf(TEXT("SAY \u00B7 Open: %s"), *PartyLabel);
+				Label = FString::Printf(TEXT("To everyone \u00B7 open tag %s"), *PartyLabel);
 			}
 			else
 			{
-				Label = TEXT("SAY");
+				Label = TEXT("To everyone");
 			}
 			ChatHeaderContextText->SetText(FText::FromString(Label));
-			ChatHeaderContextText->SetColorAndOpacity(bParty ? Style.Colors.TealBright : Style.Colors.IvoryMuted);
+			ChatHeaderContextText->SetColorAndOpacity(bParty ? Style.Colors.Verdigris : Style.Colors.IvoryMuted);
 		}
 		if (ChatInputBox.IsValid())
 		{
@@ -1293,7 +1029,7 @@ public:
 		{
 			ChatCommandHintText->SetText(FText::FromString(
 				CalyxSocialUI::BuildCommandReferenceLine(bInParty, bHasPendingInvite)));
-			ChatCommandHintText->SetColorAndOpacity(bHasPendingInvite ? Style.Colors.TealBright : Style.Colors.IvoryMuted);
+			ChatCommandHintText->SetColorAndOpacity(bHasPendingInvite ? Style.Colors.Verdigris : Style.Colors.IvoryMuted);
 		}
 	}
 
@@ -1374,13 +1110,13 @@ public:
 			Row.Text = Msg.Text;
 			Row.LocalReceivedTime = ReceivedAt;
 
-			Row.AccentBorder->SetBorderImage(bIsParty ? &Style.TealRuleBrush : &Style.BrassRuleBrush);
-			Row.ChannelText->SetText(FText::FromString(bIsParty ? TEXT("PARTY") : TEXT("SAY")));
-			Row.ChannelText->SetColorAndOpacity(bIsParty ? Style.Colors.TealBright : Style.Colors.Brass);
+			Row.AccentMark->SetColor(bIsParty ? Style.Colors.Verdigris : Style.Colors.Gold);
+			Row.ChannelText->SetText(FText::FromString(bIsParty ? TEXT("Party") : TEXT("Say")));
+			Row.ChannelText->SetColorAndOpacity(bIsParty ? Style.Colors.Verdigris : Style.Colors.Gold);
 
 			Row.SenderText->SetText(FText::FromString(Msg.SenderDisplayName + TEXT(":")));
 			Row.SenderText->SetColorAndOpacity(
-				bIsParty ? Style.Colors.TealBright : (bIsSelf ? Style.Colors.BrassBright : Style.Colors.Ivory));
+				bIsParty ? Style.Colors.Verdigris : (bIsSelf ? Style.Colors.GoldBright : Style.Colors.Ivory));
 
 			Row.BodyText->SetText(FText::FromString(Msg.Text));
 			Row.BodyText->SetColorAndOpacity(bIsParty ? Style.Colors.Ivory : Style.Colors.IvorySoft);
@@ -1425,8 +1161,8 @@ public:
 		if (RosterCountText.IsValid())
 		{
 			const FString Summary = AwayCount > 0
-				? FString::Printf(TEXT("%d ONLINE \u00B7 %d AWAY"), Entries.Num() - AwayCount, AwayCount)
-				: FString::Printf(TEXT("%d ONLINE"), Entries.Num());
+				? FString::Printf(TEXT("%d online \u00B7 %d away"), Entries.Num() - AwayCount, AwayCount)
+				: FString::Printf(TEXT("%d online"), Entries.Num());
 			RosterCountText->SetText(FText::FromString(Summary));
 		}
 
@@ -1441,75 +1177,59 @@ public:
 			const bool bIsPendingInviter = !Entry.bIsSelf && !PendingSenderGuestId.IsEmpty() && Entry.GuestId == PendingSenderGuestId;
 
 			Row.RootBorder->SetVisibility(EVisibility::Visible);
-			if (Entry.bIsSelf)
-			{
-				Row.RootBorder->SetBorderImage(&Style.RosterSelfRowBrush);
-			}
-			else if (Entry.bSameParty && Entry.bInInvitedParty)
-			{
-				Row.RootBorder->SetBorderImage(&Style.RosterPartyRowBrush);
-			}
-			else
-			{
-				Row.RootBorder->SetBorderImage(&Style.RosterRowBrush);
-			}
 			Row.RootBorder->SetRenderOpacity(Entry.bAway ? 0.72f : 1.0f);
 
-			Row.StatusIconText->SetText(FText::FromString(Entry.bAway ? TEXT("\u25C7") : TEXT("\u25C6")));
-			Row.StatusIconText->SetColorAndOpacity(Entry.bAway ? Style.Colors.Brass : Style.Colors.TealBright);
+			Row.StatusMark->Set(
+				Entry.bAway ? EInkMark::ReceiverOpen : EInkMark::Receiver,
+				Entry.bAway ? Style.Colors.IvoryMuted : Style.Colors.Verdigris);
 
 			Row.NameText->SetText(FText::FromString(Entry.DisplayName));
 			Row.NameText->SetColorAndOpacity(
 				Entry.bIsSelf
-					? Style.Colors.BrassBright
-					: (Entry.bAway ? Style.Colors.IvoryMuted : (Entry.bSameParty ? Style.Colors.TealBright : Style.Colors.Ivory)));
+					? Style.Colors.GoldBright
+					: (Entry.bAway ? Style.Colors.IvoryMuted : (Entry.bSameParty ? Style.Colors.Verdigris : Style.Colors.Ivory)));
 
-			Row.AwayBadgeBorder->SetVisibility(Entry.bAway ? EVisibility::Visible : EVisibility::Collapsed);
+			Row.AwayText->SetVisibility(Entry.bAway ? EVisibility::Visible : EVisibility::Collapsed);
 
 			// Accurate membership badge: Private Party (own vs other) vs Open Tag (own vs other) vs Pending Inviter.
 			if (bIsPendingInviter)
 			{
-				Row.PartyBadgeBorder->SetVisibility(EVisibility::Visible);
-				Row.PartyBadgeBorder->SetBorderImage(&Style.BadgePartyPrivateBrush);
-				Row.PartyBadgeText->SetText(FText::FromString(TEXT("INVITED YOU")));
-				Row.PartyBadgeText->SetColorAndOpacity(Style.Colors.TealBright);
+				Row.PartyBadgeText->SetVisibility(EVisibility::Visible);
+				Row.PartyBadgeText->SetText(FText::FromString(TEXT("Invited you")));
+				Row.PartyBadgeText->SetColorAndOpacity(Style.Colors.Verdigris);
 			}
 			else if (Entry.bInInvitedParty)
 			{
-				Row.PartyBadgeBorder->SetVisibility(EVisibility::Visible);
+				Row.PartyBadgeText->SetVisibility(EVisibility::Visible);
 				if (Entry.bSameParty)
 				{
-					Row.PartyBadgeBorder->SetBorderImage(&Style.BadgePartyPrivateBrush);
-					Row.PartyBadgeText->SetText(FText::FromString(Entry.bIsSelf ? TEXT("PRIVATE PARTY") : TEXT("YOUR PARTY")));
-					Row.PartyBadgeText->SetColorAndOpacity(Style.Colors.TealBright);
+					Row.PartyBadgeText->SetText(FText::FromString(Entry.bIsSelf ? TEXT("Private party") : TEXT("In your party")));
+					Row.PartyBadgeText->SetColorAndOpacity(Style.Colors.Verdigris);
 				}
 				else
 				{
 					// Do not leak another private party's internal identity or members.
-					Row.PartyBadgeBorder->SetBorderImage(&Style.BadgePartyOtherBrush);
-					Row.PartyBadgeText->SetText(FText::FromString(TEXT("IN PARTY")));
+					Row.PartyBadgeText->SetText(FText::FromString(TEXT("In another party")));
 					Row.PartyBadgeText->SetColorAndOpacity(Style.Colors.IvoryMuted);
 				}
 			}
 			else if (!Entry.PartyLabel.IsEmpty())
 			{
-				Row.PartyBadgeBorder->SetVisibility(EVisibility::Visible);
+				Row.PartyBadgeText->SetVisibility(EVisibility::Visible);
 				if (Entry.bSameParty)
 				{
-					Row.PartyBadgeBorder->SetBorderImage(&Style.BadgePartyOpenBrush);
-					Row.PartyBadgeText->SetText(FText::FromString(FString::Printf(TEXT("OPEN \u00B7 %s"), *Entry.PartyLabel)));
-					Row.PartyBadgeText->SetColorAndOpacity(Style.Colors.BrassBright);
+					Row.PartyBadgeText->SetText(FText::FromString(FString::Printf(TEXT("Your tag \u00B7 %s"), *Entry.PartyLabel)));
+					Row.PartyBadgeText->SetColorAndOpacity(Style.Colors.GoldBright);
 				}
 				else
 				{
-					Row.PartyBadgeBorder->SetBorderImage(&Style.BadgePartyOtherBrush);
-					Row.PartyBadgeText->SetText(FText::FromString(FString::Printf(TEXT("TAG \u00B7 %s"), *Entry.PartyLabel)));
+					Row.PartyBadgeText->SetText(FText::FromString(FString::Printf(TEXT("Tag \u00B7 %s"), *Entry.PartyLabel)));
 					Row.PartyBadgeText->SetColorAndOpacity(Style.Colors.IvoryMuted);
 				}
 			}
 			else
 			{
-				Row.PartyBadgeBorder->SetVisibility(EVisibility::Collapsed);
+				Row.PartyBadgeText->SetVisibility(EVisibility::Collapsed);
 			}
 
 			if (Entry.bIsSelf)
@@ -1528,9 +1248,9 @@ public:
 					Row.bInviteButtonAccepts = true;
 					Row.InviteButton->SetVisibility(EVisibility::Visible);
 					Row.InviteButton->SetEnabled(true);
-					Row.InviteButton->SetButtonStyle(&Style.CompactTealButtonStyle);
-					Row.InviteButtonText->SetText(FText::FromString(TEXT("ACCEPT")));
-					Row.InviteButtonText->SetColorAndOpacity(Style.Colors.Ivory);
+					Row.InviteButton->SetSelected(true);
+					Row.InviteButtonText->SetText(FText::FromString(TEXT("Accept")));
+					Row.InviteButtonText->SetColorAndOpacity(Style.Colors.GoldBright);
 					Row.InviteButton->SetToolTipText(FText::FromString(TEXT("Accept private party invite")));
 				}
 				else if (Entry.bSameParty && Entry.bInInvitedParty)
@@ -1544,9 +1264,9 @@ public:
 					const bool bCanInvite = !Entry.bAway && !Entry.bInInvitedParty && !bSelfPartyFull;
 					Row.InviteButton->SetVisibility(EVisibility::Visible);
 					Row.InviteButton->SetEnabled(bCanInvite);
-					Row.InviteButton->SetButtonStyle(bCanInvite ? &Style.CompactTealButtonStyle : &Style.CompactSubtleButtonStyle);
-					Row.InviteButtonText->SetText(FText::FromString(TEXT("INVITE")));
-					Row.InviteButtonText->SetColorAndOpacity(bCanInvite ? Style.Colors.TealBright : Style.Colors.IvoryMuted);
+					Row.InviteButton->SetSelected(false);
+					Row.InviteButtonText->SetText(FText::FromString(TEXT("Invite")));
+					Row.InviteButtonText->SetColorAndOpacity(bCanInvite ? Style.Colors.GoldBright : Style.Colors.IvoryMuted);
 
 					if (Entry.bAway)
 					{
@@ -1567,8 +1287,8 @@ public:
 				}
 
 				Row.MuteButton->SetVisibility(EVisibility::Visible);
-				Row.MuteButton->SetButtonStyle(Entry.bIsMuted ? &Style.CompactEmberButtonStyle : &Style.CompactSubtleButtonStyle);
-				Row.MuteButtonText->SetText(FText::FromString(Entry.bIsMuted ? TEXT("UNMUTE") : TEXT("MUTE")));
+				Row.MuteButton->SetAccent(Entry.bIsMuted ? Style.Colors.Ember : Style.Colors.Gold);
+				Row.MuteButtonText->SetText(FText::FromString(Entry.bIsMuted ? TEXT("Unmute") : TEXT("Mute")));
 				Row.MuteButtonText->SetColorAndOpacity(Entry.bIsMuted ? Style.Colors.EmberBright : Style.Colors.IvorySoft);
 			}
 		}
@@ -1596,29 +1316,24 @@ public:
 			return;
 		}
 
-		const FSlateBrush* Brush = &Style.NoticeInfoBrush;
-		FLinearColor IconColor = Style.Colors.TealBright;
+		EInkSurface Surface = EInkSurface::NoticeInfo;
 		if (Kind == ECalyxSocialNoticeKind::PartyRequired)
 		{
-			Brush = &Style.NoticeWarnBrush;
-			IconColor = Style.Colors.BrassBright;
+			Surface = EInkSurface::NoticeWarn;
 		}
 		else if (Kind == ECalyxSocialNoticeKind::ValidationError || Kind == ECalyxSocialNoticeKind::RateLimited)
 		{
-			Brush = &Style.NoticeErrorBrush;
-			IconColor = Style.Colors.EmberBright;
+			Surface = EInkSurface::NoticeError;
 		}
 
 		if (NoticeBorder.IsValid())
 		{
-			NoticeBorder->SetBorderImage(Brush);
-			NoticeIconText->SetColorAndOpacity(IconColor);
+			NoticeBorder->SetKind(Surface);
 			NoticeBodyText->SetText(FText::FromString(Message));
 		}
 		if (PlayersNoticeBorder.IsValid())
 		{
-			PlayersNoticeBorder->SetBorderImage(Brush);
-			PlayersNoticeIconText->SetColorAndOpacity(IconColor);
+			PlayersNoticeBorder->SetKind(Surface);
 			PlayersNoticeBodyText->SetText(FText::FromString(Message));
 		}
 	}
@@ -1676,7 +1391,7 @@ public:
 			if (bChatVisualOpen)
 			{
 				Row.RootBorder->SetVisibility(EVisibility::Visible);
-				Row.RootBorder->SetBorderImage(&Style.TransparentBrush);
+				Row.RootBorder->SetKind(EInkSurface::None);
 				Row.RootBorder->SetRenderOpacity(1.0f);
 			}
 			else if (bAllowPassiveFeed && i >= PassiveFirstEligible)
@@ -1688,7 +1403,7 @@ public:
 						? 1.0f
 						: static_cast<float>(FMath::Clamp(1.0 - (Age - CalyxSocialUI::PassiveMessageHoldSeconds) / CalyxSocialUI::PassiveMessageFadeSeconds, 0.0, 1.0));
 					Row.RootBorder->SetVisibility(EVisibility::HitTestInvisible);
-					Row.RootBorder->SetBorderImage(&Style.PassiveLineBrush);
+					Row.RootBorder->SetKind(EInkSurface::Passive);
 					Row.RootBorder->SetRenderOpacity(Alpha);
 					++VisiblePassiveCount;
 				}
@@ -1730,13 +1445,7 @@ public:
 		}
 		if (ChatFrameBorder.IsValid())
 		{
-			ChatFrameBorder->SetBorderImage(bChatVisualOpen
-				? static_cast<const FSlateBrush*>(&Style.PanelBrush)
-				: static_cast<const FSlateBrush*>(&Style.NoBrush));
-		}
-		if (ChatTopTrim.IsValid())
-		{
-			ChatTopTrim->SetVisibility(bChatVisualOpen ? EVisibility::Visible : EVisibility::Collapsed);
+			ChatFrameBorder->SetKind(bChatVisualOpen ? EInkSurface::SlabLeft : EInkSurface::None);
 		}
 		if (ChatHeaderBox.IsValid())
 		{
@@ -1786,7 +1495,7 @@ public:
 		if (StandaloneInviteHintText.IsValid())
 		{
 			StandaloneInviteHintText->SetText(FText::FromString(
-				bStandaloneInviteInteractive ? TEXT("/accept  /decline") : TEXT("P to respond  \u00B7  /accept")));
+				bStandaloneInviteInteractive ? TEXT("/accept  /decline") : TEXT("P to respond")));
 		}
 
 		// Players panel & pinned invite card visibility
@@ -1815,8 +1524,8 @@ public:
 private:
 	struct FChatRow
 	{
-		TSharedPtr<SBorder> RootBorder;
-		TSharedPtr<SBorder> AccentBorder;
+		TSharedPtr<SInkSurface> RootBorder;
+		TSharedPtr<SInkMark> AccentMark;
 		TSharedPtr<STextBlock> ChannelText;
 		TSharedPtr<STextBlock> SenderText;
 		TSharedPtr<STextBlock> BodyText;
@@ -1829,16 +1538,15 @@ private:
 
 	struct FRosterRow
 	{
-		TSharedPtr<SBorder> RootBorder;
-		TSharedPtr<STextBlock> StatusIconText;
+		TSharedPtr<SInkSurface> RootBorder;
+		TSharedPtr<SInkMark> StatusMark;
 		TSharedPtr<STextBlock> NameText;
-		TSharedPtr<SBorder> AwayBadgeBorder;
-		TSharedPtr<SBorder> PartyBadgeBorder;
+		TSharedPtr<STextBlock> AwayText;
 		TSharedPtr<STextBlock> PartyBadgeText;
 		TSharedPtr<STextBlock> SelfTagText;
-		TSharedPtr<SButton> InviteButton;
+		TSharedPtr<SInkButton> InviteButton;
 		TSharedPtr<STextBlock> InviteButtonText;
-		TSharedPtr<SButton> MuteButton;
+		TSharedPtr<SInkButton> MuteButton;
 		TSharedPtr<STextBlock> MuteButtonText;
 		FString GuestId;
 		bool bInviteButtonAccepts = false;
@@ -1846,26 +1554,22 @@ private:
 
 	void EnsureChatRowPoolSize(int32 Needed)
 	{
-		const CalyxSocialUI::FPalette& P = Style.Colors;
+		const CalyxInk::FPalette& P = Style.Colors;
 		while (ChatRows.Num() < Needed)
 		{
 			FChatRow Row;
-			SAssignNew(Row.RootBorder, SBorder)
-				.BorderImage(&Style.TransparentBrush)
-				.Padding(FMargin(4.0f, 3.0f))
+			SAssignNew(Row.RootBorder, SInkSurface)
+				.Padding(FMargin(2.0f, 2.0f))
 				[
 					SNew(SHorizontalBox)
 					+ SHorizontalBox::Slot()
 					.AutoWidth()
 					.Padding(FMargin(0.0f, 2.0f, 6.0f, 2.0f))
 					[
-						SNew(SBox)
-						.WidthOverride(2.0f)
-						[
-							SAssignNew(Row.AccentBorder, SBorder)
-							.BorderImage(&Style.BrassRuleBrush)
-							.Padding(0.0f)
-						]
+						SAssignNew(Row.AccentMark, SInkMark)
+						.Mark(EInkMark::Stem)
+						.Size(FVector2D(4.0, 12.0))
+						.Color(P.Gold)
 					]
 					+ SHorizontalBox::Slot()
 					.AutoWidth()
@@ -1874,7 +1578,7 @@ private:
 					[
 						SAssignNew(Row.ChannelText, STextBlock)
 						.Font(Style.FontLabel)
-						.ColorAndOpacity(P.Brass)
+						.ColorAndOpacity(P.Gold)
 						.ShadowOffset(FVector2D(1.0f, 1.0f))
 						.ShadowColorAndOpacity(P.Shadow)
 					]
@@ -1918,25 +1622,24 @@ private:
 
 	void EnsureRosterRowPoolSize(int32 Needed)
 	{
-		const CalyxSocialUI::FPalette& P = Style.Colors;
+		const CalyxInk::FPalette& P = Style.Colors;
 		while (RosterRows.Num() < Needed)
 		{
 			const int32 RowIndex = RosterRows.Num();
 			FRosterRow Row;
-			SAssignNew(Row.RootBorder, SBorder)
-				.BorderImage(&Style.RosterRowBrush)
-				.Padding(FMargin(7.0f, 5.0f))
+			SAssignNew(Row.RootBorder, SInkSurface)
+				.Kind(EInkSurface::Row)
+				.Padding(FMargin(2.0f, 5.0f, 2.0f, 6.0f))
 				[
 					SNew(SHorizontalBox)
 					+ SHorizontalBox::Slot()
 					.AutoWidth()
 					.VAlign(VAlign_Center)
-					.Padding(FMargin(0.0f, 0.0f, 6.0f, 0.0f))
+					.Padding(FMargin(0.0f, 0.0f, 9.0f, 0.0f))
 					[
-						SAssignNew(Row.StatusIconText, STextBlock)
-						.Text(FText::FromString(TEXT("\u25C6")))
-						.Font(Style.FontSmallBold)
-						.ColorAndOpacity(P.TealBright)
+						SAssignNew(Row.StatusMark, SInkMark)
+						.Size(FVector2D(11.0, 11.0))
+						.Color(P.Verdigris)
 					]
 					+ SHorizontalBox::Slot()
 					.FillWidth(1.0f)
@@ -1964,16 +1667,11 @@ private:
 							.VAlign(VAlign_Center)
 							.Padding(FMargin(4.0f, 0.0f, 0.0f, 0.0f))
 							[
-								SAssignNew(Row.AwayBadgeBorder, SBorder)
-								.BorderImage(&Style.BadgeAwayBrush)
-								.Padding(FMargin(4.0f, 1.0f))
+								SAssignNew(Row.AwayText, STextBlock)
+								.Text(FText::FromString(TEXT("Away")))
+								.Font(Style.FontSmall)
+								.ColorAndOpacity(P.IvoryMuted)
 								.Visibility(EVisibility::Collapsed)
-								[
-									SNew(STextBlock)
-									.Text(FText::FromString(TEXT("AWAY")))
-									.Font(Style.FontLabel)
-									.ColorAndOpacity(P.BrassBright)
-								]
 							]
 						]
 						+ SVerticalBox::Slot()
@@ -1984,15 +1682,10 @@ private:
 							+ SHorizontalBox::Slot()
 							.AutoWidth()
 							[
-								SAssignNew(Row.PartyBadgeBorder, SBorder)
-								.BorderImage(&Style.BadgePartyOtherBrush)
-								.Padding(FMargin(5.0f, 1.0f))
+								SAssignNew(Row.PartyBadgeText, STextBlock)
+								.Font(Style.FontSmall)
+								.ColorAndOpacity(P.IvoryMuted)
 								.Visibility(EVisibility::Collapsed)
-								[
-									SAssignNew(Row.PartyBadgeText, STextBlock)
-									.Font(Style.FontLabel)
-									.ColorAndOpacity(P.IvoryMuted)
-								]
 							]
 						]
 					]
@@ -2007,9 +1700,9 @@ private:
 						.VAlign(VAlign_Center)
 						[
 							SAssignNew(Row.SelfTagText, STextBlock)
-							.Text(FText::FromString(TEXT("YOU")))
+							.Text(FText::FromString(TEXT("You")))
 							.Font(Style.FontLabel)
-							.ColorAndOpacity(P.Brass)
+							.ColorAndOpacity(P.Gold)
 							.Visibility(EVisibility::Collapsed)
 						]
 						+ SHorizontalBox::Slot()
@@ -2017,9 +1710,8 @@ private:
 						.VAlign(VAlign_Center)
 						.Padding(FMargin(0.0f, 0.0f, 4.0f, 0.0f))
 						[
-							SAssignNew(Row.InviteButton, SButton)
-							.ButtonStyle(&Style.CompactTealButtonStyle)
-							.IsFocusable(false)
+							SAssignNew(Row.InviteButton, SInkButton)
+							.Padding(FMargin(7.0f, 4.0f, 7.0f, 5.0f))
 							.Visibility(EVisibility::Collapsed)
 							.OnClicked_Lambda([this, RowIndex]() -> FReply
 							{
@@ -2041,18 +1733,18 @@ private:
 							})
 							[
 								SAssignNew(Row.InviteButtonText, STextBlock)
-								.Text(FText::FromString(TEXT("INVITE")))
+								.Text(FText::FromString(TEXT("Invite")))
 								.Font(Style.FontLabel)
-								.ColorAndOpacity(P.TealBright)
+								.ColorAndOpacity(P.GoldBright)
 							]
 						]
 						+ SHorizontalBox::Slot()
 						.AutoWidth()
 						.VAlign(VAlign_Center)
 						[
-							SAssignNew(Row.MuteButton, SButton)
-							.ButtonStyle(&Style.CompactSubtleButtonStyle)
-							.IsFocusable(false)
+							SAssignNew(Row.MuteButton, SInkButton)
+							.Padding(FMargin(7.0f, 4.0f, 7.0f, 5.0f))
+							.bRule(false)
 							.OnClicked_Lambda([this, RowIndex]() -> FReply
 							{
 								if (RosterRows.IsValidIndex(RowIndex))
@@ -2066,7 +1758,7 @@ private:
 							})
 							[
 								SAssignNew(Row.MuteButtonText, STextBlock)
-								.Text(FText::FromString(TEXT("MUTE")))
+								.Text(FText::FromString(TEXT("Mute")))
 								.Font(Style.FontLabel)
 								.ColorAndOpacity(P.IvorySoft)
 							]
@@ -2254,20 +1946,18 @@ private:
 
 	// Chat widgets
 	TSharedPtr<SBox> ChatRootBox;
-	TSharedPtr<SBorder> ChatFrameBorder;
-	TSharedPtr<SBox> ChatTopTrim;
+	TSharedPtr<SInkSurface> ChatFrameBorder;
 	TSharedPtr<SBox> ChatHeaderBox;
 	TSharedPtr<SBox> ChatHeaderDivider;
 	TSharedPtr<STextBlock> ChatHeaderContextText;
 	TSharedPtr<SBox> ChatScrollContainer;
 	TSharedPtr<SScrollBox> ChatScrollBox;
 	TSharedPtr<STextBlock> ChatEmptyHintText;
-	TSharedPtr<SBorder> NoticeBorder;
-	TSharedPtr<STextBlock> NoticeIconText;
+	TSharedPtr<SInkSurface> NoticeBorder;
 	TSharedPtr<STextBlock> NoticeBodyText;
-	TSharedPtr<SButton> NoticeCloseButton;
+	TSharedPtr<SInkButton> NoticeCloseButton;
 	TSharedPtr<SBox> ChatComposerBox;
-	TSharedPtr<SButton> ChannelButton;
+	TSharedPtr<SInkButton> ChannelButton;
 	TSharedPtr<STextBlock> ChannelButtonText;
 	TSharedPtr<SEditableTextBox> ChatInputBox;
 	TSharedPtr<STextBlock> ChatCommandHintText;
@@ -2280,22 +1970,21 @@ private:
 
 	// Players panel widgets
 	TSharedPtr<SBox> PlayersRootBox;
-	TSharedPtr<SBorder> PlayersFrameBorder;
 	TSharedPtr<STextBlock> RosterCountText;
 	TSharedPtr<STextBlock> RosterPartyHintText;
-	TSharedPtr<SBorder> PlayersInviteCardBorder;
+	TSharedPtr<SInkSurface> PlayersInviteCardBorder;
 	TSharedPtr<STextBlock> PlayersInviteTimerText;
 	TSharedPtr<STextBlock> PlayersInviteMessageText;
-	TSharedPtr<SBorder> PartySummaryBorder;
-	TSharedPtr<STextBlock> PartySummaryIconText;
+	TSharedPtr<SVerticalBox> PartySummaryBorder;
+	TSharedPtr<SInkMark> PartySummaryMark;
 	TSharedPtr<STextBlock> PartySummaryTitleText;
 	TSharedPtr<STextBlock> PartySummaryMembersText;
 	TSharedPtr<SEditableTextBox> NameInputBox;
 	TSharedPtr<SBox> OpenTagRowBox;
 	TSharedPtr<SEditableTextBox> PartyInputBox;
+	TSharedPtr<SInkMark> SelfStatusMark;
 	TSharedPtr<STextBlock> SelfStatusText;
-	TSharedPtr<SBorder> PlayersNoticeBorder;
-	TSharedPtr<STextBlock> PlayersNoticeIconText;
+	TSharedPtr<SInkSurface> PlayersNoticeBorder;
 	TSharedPtr<STextBlock> PlayersNoticeBodyText;
 	TSharedPtr<SScrollBox> RosterScrollBox;
 
@@ -2538,7 +2227,7 @@ float FCalyxSocialPanel::ComputePanelScale(const ACalyxController& Controller) c
 	// Sub-linear desktop scale across 960x540, 1152x720, 1080p, and 1440p+ (respects both width and height).
 	const float ScaleH = FMath::Lerp(static_cast<float>(ViewportSize.Y) / 1080.0f, 1.0f, 0.28f);
 	const float ScaleW = FMath::Lerp(static_cast<float>(ViewportSize.X) / 1920.0f, 1.0f, 0.28f);
-	return FMath::Clamp(FMath::Min(ScaleH, ScaleW), 0.66f, 1.45f);
+	return FMath::Clamp(FMath::Min(ScaleH, ScaleW), 0.70f, 1.45f);
 }
 
 void FCalyxSocialPanel::ApplyCursorOnOpen(ACalyxController& Controller)
