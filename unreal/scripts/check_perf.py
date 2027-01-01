@@ -91,12 +91,12 @@ def playing(others=True):
                for p in processes({"Calyx-Win64-Shipping.exe", "Calyx.exe"}))
 
 
-def patiently(action, minutes, measuring=True):
+def patiently(action, minutes, measuring=True, alongside=False):
     """One Unreal process, one import and one game at a time on this PC. Ask again once a minute."""
     deadline = time.monotonic() + minutes * 60
     while True:
         try:
-            if playing(measuring):
+            if not alongside and playing(measuring):
                 raise RuntimeError("The player has Calyx or another game open.")
             return action()
         except RuntimeError as busy:
@@ -179,7 +179,7 @@ def build():
         kept.replace(ship)
 
 
-def run(places, sets, size, seconds, shots, read, extra, kept=""):
+def run(places, sets, size, seconds, shots, read, extra, kept="", alongside=False):
     out = ROOT / "results" / time.strftime("perf-%Y%m%d-%H%M%S")
     steps = (places.count(";") + 1) * (sets.count(";") + 1)
     with LocalRuntime(out) as rt:
@@ -194,16 +194,20 @@ def run(places, sets, size, seconds, shots, read, extra, kept=""):
             *([f"-CalyxPerfRead={read}"] if read else []), *extra,
         ], cwd=exe.parent, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         rt.started = time.monotonic()
-        others = Neighbours(game.pid)
+        others, shared = Neighbours(game.pid), set()
 
         def done():
             others.sample()
             if len(others.samples) % 5 == 0 and playing():  # both games share the graphics card, so the numbers would mean nothing
+                shared.add(len(others.samples))
+            if shared and not alongside:
                 raise SystemExit("The player opened Calyx or another game during the measurement. Nothing was recorded. Measure again later.")
             return game.poll() is not None
         rt.until(done, 150 + steps * (seconds + 7), f"Timed out. See {out / 'perf.log'}")
     print("Peak", rt.peak_private_mib, "MiB, least commit free", rt.min_commit_mib)
     others.report()
+    if shared:
+        print("ANOTHER GAME WAS OPEN. Compare only with runs taken right before or after this one.")
     summary((out / "perf.log").read_text(encoding="utf-8", errors="replace"))
     print(out)
 
@@ -352,14 +356,15 @@ if __name__ == "__main__":
     a.add_argument("--no-run", action="store_true")
     a.add_argument("--start", choices=("player", "again", "fresh"), help="instead: open the game once and show what it does to saved graphics settings")
     a.add_argument("--quiet", action="store_true", help="start only once other programs are calm, for p99 and hitches")
+    a.add_argument("--alongside", action="store_true", help="work even while the player has a game open, and say so in the output")
     a.add_argument("--wait", type=float, default=30, help="minutes to wait for the editor, the player or memory")
     a.add_argument("extra", nargs="*")
     o = a.parse_args()
     if o.build:
-        patiently(build, o.wait, measuring=False)
+        patiently(build, o.wait, False, o.alongside)
     if o.cook:
-        patiently(cook, o.wait, measuring=False)
+        patiently(cook, o.wait, False, o.alongside)
     if o.start:
-        patiently(lambda: start_settings(o.start), o.wait)
+        patiently(lambda: start_settings(o.start), o.wait, True, o.alongside)
     elif not o.no_run:
-        patiently(lambda: (o.quiet and quiet(), run(views(o.views), o.sets, o.size, o.seconds, o.shots, o.read, o.extra, o.kept)), o.wait)
+        patiently(lambda: (o.quiet and quiet(), run(views(o.views), o.sets, o.size, o.seconds, o.shots, o.read, o.extra, o.kept, o.alongside)), o.wait, True, o.alongside)
