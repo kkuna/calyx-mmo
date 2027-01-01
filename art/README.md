@@ -68,7 +68,9 @@ The FBXs lack smoothing groups. In the Reach, enable instanced static mesh usage
 
 Six listings by Quixel Megascans, offered free under the [Fab Standard License](https://www.fab.com/eula).
 
-**How we got our copy.** The files were downloaded on 1 January 2027 through the install call of the editor's Fab toolset (`InstallFabListing`), together with [DZ Sample Trees](#tree-trial). None of the seven listings was in the library of the Epic account signed in to that editor at the time. That was a mistake: the download should have waited. Only the account holder can accept a license, and a download link that works is not a claim. The owner has been asked to add the listings to that account. Until that is confirmed here, nothing more is downloaded from Fab.
+**How we got our copy.** The files were downloaded on 1 January 2027 through the install call of the editor's Fab toolset (`InstallFabListing`), together with [DZ Sample Trees](#tree-trial). The toolset's library search (`SearchFabMyLibrary`) listed none of the seven at the time. Downloading anyway was a mistake: it should have waited for the owner. Only the account holder can accept a license, and a download link that works is not a claim. Later that day the owner's library on Fab's website showed all seven, along with the Medieval Village sample, Forest Strip and Sandstorm FX. We do not know whether they were there before the download. On the evening of 1 January 2027 the owner reported an unexplained problem with the accounts, and new downloads are paused until it is sorted.
+
+**Do not trust that search alone.** It still listed only one of the 15 items the owner saw on the website, though both appeared to use the same account. We do not know why. When it says a listing is missing, stop and have the account holder look at their library on the website.
 
 Add each listing to your own library first, then save its file to `unreal/cache/fab-world/`:
 
@@ -78,8 +80,8 @@ Add each listing to your own library first, then save its file to `unreal/cache/
 | Forest Floor | `forest_floor_sfjmafua_2k_ue_mid.zip` | 26 MB | Ground under trees |
 | Forest Path | `forest_path_ugsnfawlw_2k_ue_mid.zip` | 26 MB | Roads, and the grain of brown tracks in the valley |
 | Pebble Ground | `pebble_ground_uk1medslw_2k_ue_mid.zip` | 25 MB | The creek bed, and old cobbles in the road |
-| Mossy Forest Boulder | `mossy_forest_boulder_wfstcdnaw_ue_high.zip` | 95 MB | All 145 boulders |
-| Nordic Forest Cliff Large | `nordic_forest_cliff_large_xibsff1_ue_high.zip` | 107 MB | 18 cliffs in the banks that close the valley |
+| Mossy Forest Boulder | `mossy_forest_boulder_wfstcdnaw_ue_high.zip` | 95 MB | All 145 boulders and the 21 kerb blocks of the western road |
+| Nordic Forest Cliff Large | `nordic_forest_cliff_large_xibsff1_ue_high.zip` | 107 MB | 17 cliffs in the banks that close the valley |
 
 - **Getting the files.** Once the listing is in the library of the account your editor is signed in to, choose glTF on its page, at 2K for the four surfaces and at the High tier for the two rocks. These names come from the editor's plugin. We have not compared them with a download from the website. A zip with another name works as long as the short code in it is there, such as `sfjmafua`.
 - **Nothing else to set.** The import needs no plugin, no network and no step in the Fab window. It takes about 25 seconds and can be run again at any time. Build the editor first.
@@ -92,7 +94,7 @@ Add each listing to your own library first, then save its file to `unreal/cache/
 
 ### Tree trial
 
-On 1 January 2027 we tried [DZ Sample Trees](https://www.fab.com/listings/7c95ac5f-246e-42fb-9d2a-4807db87f69d) by DropZone Studios, offered under the same license, in the inspection project and then in the game. It was downloaded the same way and was [not in the account's library either](#scanned-ground-and-rocks). Its pine, aspen and cork oak took the places of 11 trees beside the western road, at the same heights. They are not in the game now, and nobody needs to download them yet.
+On 1 January 2027 we tried [DZ Sample Trees](https://www.fab.com/listings/7c95ac5f-246e-42fb-9d2a-4807db87f69d) by DropZone Studios, offered under the same license, in the inspection project and then in the game. It was [downloaded the same way](#scanned-ground-and-rocks). Its pine, aspen and cork oak took the places of 11 trees beside the western road, at the same heights. They are not in the game now, and nobody needs to download them yet.
 
 | | Today's trees | DropZone's |
 | --- | --- | --- |
@@ -112,7 +114,7 @@ So 11 trees cost about 0.6 ms more, and nearly half of that is their shadows. Th
 
 ### Medieval village sample
 
-[Medieval Village Megascans Sample](https://www.fab.com/listings/2e11a225-a6ea-4781-a3e1-fe975b461894) is a complete project. The Fab tools inside the Unreal editor cannot download one, so it has not been looked at yet. Create the project from the Epic Games Launcher, next to this repository and not inside it, before comparing its buildings with Sunreach.
+[Medieval Village Megascans Sample](https://www.fab.com/listings/2e11a225-a6ea-4781-a3e1-fe975b461894) is a complete project. The Fab tools inside the Unreal editor cannot download one, so it has not been looked at yet. That comparison is not done and waits until the [account problem](#scanned-ground-and-rocks) is sorted. Then create the project from the Epic Games Launcher, next to this repository and not inside it, before comparing its buildings with Sunreach.
 
 ### Sound effects
 

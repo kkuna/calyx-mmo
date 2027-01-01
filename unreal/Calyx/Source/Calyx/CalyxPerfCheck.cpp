@@ -3,6 +3,7 @@
 //   -CalyxPerfSets="name@r.A=1,sg.ShadowQuality=2;..."    the first may be "base@". sg.All sets every group.
 //   -CalyxPerfSeconds=8    the measuring window
 //   -CalyxPerfShots=<dir>  also keep one picture of each still view and set
+//   -CalyxPerfPitch=-6    where the camera looks, in degrees over level. For pictures only: keep the default when measuring
 //   -CalyxPerfRead=r.A,r.B report what these are under each set
 //   -CalyxPerfOut=<file>   results, one line each
 // scripts/check_perf.py drives it. It measures a Shipping build, whose engine opens no trace port: it turns
@@ -68,11 +69,13 @@ namespace
 
 	class FPerfRun
 	{
+		float Pitch = -6.f;
 	public:
 		FPerfRun()
 		{
 			FString Raw;
 			TArray<FString> Parts;
+			FParse::Value(FCommandLine::Get(), TEXT("-CalyxPerfPitch="), Pitch);
 			FParse::Value(FCommandLine::Get(), TEXT("-CalyxPerfViews="), Raw, false);
 			Raw.ParseIntoArray(Parts, TEXT(";"));
 			for (const FString& Part : Parts)
@@ -151,7 +154,7 @@ namespace
 			const FPerfView& View = Views[Step / Sets.Num()];
 			if (bShooting)
 			{
-				PC->SetControlRotation(FRotator(-6.f, View.Yaw, 0.f));
+				PC->SetControlRotation(FRotator(Pitch, View.Yaw, 0.f));
 				if (FScreenshotRequest::IsScreenshotRequested() || Now < Until) return true;
 				return Next(*PC, *Pawn, Now);
 			}
@@ -200,7 +203,7 @@ namespace
 		{
 			float Yaw = View.Yaw;
 			if (Time >= 0.0 && View.bTurn) Yaw += 80.f * FMath::Sin(float(Time * UE_TWO_PI / 4.0));
-			PC.SetControlRotation(FRotator(-6.f, Yaw, 0.f));
+			PC.SetControlRotation(FRotator(Pitch, Yaw, 0.f));
 			if (Time >= 0.0 && View.bWalk)
 				Pawn.AddMovementInput(FRotator(0.f, View.Yaw, 0.f).Vector(), FMath::Fmod(Time, 4.0) < 2.0 ? 1.f : -1.f, true);
 		}
@@ -274,7 +277,7 @@ namespace
 				Pawn.SetActorLocation(FVector(View.At, ReachTraversal::SurfaceZ(View.At) + 100.0), false, nullptr, ETeleportType::TeleportPhysics);
 				Pawn.SetCanBeDamaged(false);
 			}
-			PC.SetControlRotation(FRotator(-6.f, View.Yaw, 0.f));
+			PC.SetControlRotation(FRotator(Pitch, View.Yaw, 0.f));
 			Until = Now + (bArrived ? 5.0 : bGroups ? 3.0 : 2.0) + Measure;
 			LastTick = Now;
 			Frames.Reset(); Gpu.Reset(); GpuAt.Reset(); Draws.Reset();

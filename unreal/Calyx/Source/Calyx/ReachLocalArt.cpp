@@ -26,19 +26,19 @@ struct FSwap
 TArray<FSwap> Swaps;
 
 /**
- * Cliffs in the steep banks that close the valley. X and Y in cm, how far the top is over the ground there, which way each looks out, its pitch and its size.
- * The scan is 13.3 m wide, 3.9 deep and 5.4 high. Each was fitted to its bank: half the face shows, and the foot and the open back are in the hill.
+ * Cliffs in the steep banks that close the valley. X and Y in cm, how far the top is over the ground there, which way each looks out, its pitch, its size and which of the two cuts it is (1 is the mirror image).
+ * The scan is 13.3 m wide, 3.9 deep and 5.4 high. Each was fitted to its bank: about half the face shows, its lower edge lies close to the bank, and the foot and the open back are in the hill.
  */
-struct FCliff { double X, Y; float Lift, Yaw, Pitch, Size; };
+struct FCliff { double X, Y; float Lift, Yaw, Pitch, Size; int32 Cut; };
 const FCliff Cliffs[] = {
-	{ -15838, -17443, 176, 104, -10, 1.91f }, { -14852, -17060, 635, 104, -30, 1.30f }, { -6546, -16387, 383, 75, -10, 1.79f },
-	{ -7517, -15966, 498, 75, -30, 1.11f }, { -13439, -16875, 154, 113, 0, 1.59f }, { -12533, -16384, 268, 114, 0, 1.15f },
-	{ -1162, -18732, 224, 68, 0, 1.74f }, { -2028, -18126, 383, 59, -30, 1.01f }, { -10418, -15634, 492, 90, -20, 1.59f },
-	{ -9361, -15782, 300, 90, -10, 1.38f }, { 13270, -17540, 375, 116, -10, 1.85f }, { 12306, -18011, 321, 123, -10, 1.09f },
-	{ 15730, -16810, 483, 96, -10, 1.75f }, { 16652, -16545, 394, 111, -10, 1.36f }, { 11161, -18661, 500, 108, 0, 1.95f },
-	{ 10164, -18902, 268, 97, 0, 1.31f }, { -3959, -17291, 241, 68, 0, 1.74f }, { -4916, -16793, 400, 75, -20, 1.19f },
+	{ -15838, -17443, 200, 104, -10, 1.70f, 0 }, { -14718, -17593, 415, 104, 0, 1.70f, 1 }, { -6687, -16917, 269, 75, 15, 1.70f, 1 },
+	{ -7593, -16254, 389, 75, -10, 1.60f, 0 }, { -13340, -17105, 247, 113, 8, 1.70f, 0 }, { -12471, -16520, 456, 114, 0, 1.66f, 1 },
+	{ -1367, -19241, 203, 68, 15, 1.70f, 1 }, { -2079, -18211, 418, 59, -20, 1.45f, 0 }, { -10418, -16134, 279, 90, 0, 1.70f, 0 },
+	{ -9361, -16432, 359, 90, 15, 1.70f, 1 }, { 13444, -17898, 296, 116, 0, 1.70f, 1 }, { 12631, -18513, 336, 123, 15, 1.56f, 0 },
+	{ 15776, -17257, 399, 96, 0, 1.70f, 0 }, { 11330, -19183, 477, 108, 15, 1.70f, 1 }, { 10163, -18901, 321, 97, 0, 1.70f, 0 },
+	{ -4239, -17985, 328, 68, 15, 1.70f, 0 }, { -4941, -16888, 374, 75, -10, 1.70f, 1 },
 };
-/** At least 3 m outside the walkable ground, up a bank too steep to stand on. So nobody can reach one, and none of them has to be solid. */
+/** At least 2.5 m outside the walkable ground, up a bank too steep to stand on. So nobody can reach one, and none of them has to be solid. */
 bool StandCliff(const FCliff& C, FTransform& Out)
 {
 	const FVector2D At(C.X, C.Y);
@@ -109,6 +109,7 @@ void ReachLocalArt::Apply(AActor* Owner)
 			H->SetGenerateOverlapEvents(false);
 			H->SetCanEverAffectNavigation(false);
 			H->SetCastShadow(bShadow);
+			if (const UInstancedStaticMeshComponent* Like = Cast<UInstancedStaticMeshComponent>(Made)) H->SetCullDistances(Like->InstanceStartCullDistance, Like->InstanceEndCullDistance);
 			H->RegisterComponent();
 			H->AddInstances(Places[I], false);
 			S.Rocks.Add(H);
@@ -132,7 +133,10 @@ void ReachLocalArt::Apply(AActor* Owner)
 			++Pieces;
 		}
 		const UInstancedStaticMeshComponent* Made = Cast<UInstancedStaticMeshComponent>(C);
-		const FRock* Rock = bRocks && Made ? Algo::FindByPredicate(Rocks, [Mesh](const FRock& R) { return R.Made && Mesh->GetName() == R.Made; }) : nullptr;
+		// The low blocks along the western road are drawn far smaller than any block of the ruins, and a stone suits them better.
+		FTransform First;
+		const bool bKerb = bRocks && Made && Mesh->GetName() == TEXT("SM_ReachBlock") && Made->GetInstanceTransform(0, First) && First.GetScale3D().Y < .35;
+		const FRock* Rock = bKerb ? &Rocks[1] : bRocks && Made ? Algo::FindByPredicate(Rocks, [Mesh](const FRock& R) { return R.Made && Mesh->GetName() == R.Made; }) : nullptr;
 		if (!Rock) continue;
 		TArray<TArray<FTransform>> Places;
 		Places.SetNum(Rock->Looks);
@@ -141,7 +145,13 @@ void ReachLocalArt::Apply(AActor* Owner)
 			FTransform At;
 			if (!Made->GetInstanceTransform(I, At)) continue;
 			const FVector P = At.GetLocation(); // the place picks the look, so a rock keeps it in every session
-			Places[FMath::Abs(FMath::FloorToInt32(P.X * 0.37 + P.Y * 0.73)) % Rock->Looks].Add(At);
+			FTransform& Stone = Places[FMath::Abs(FMath::FloorToInt32(P.X * 0.37 + P.Y * 0.73)) % Rock->Looks].Add_GetRef(At);
+			if (bKerb) // a boulder of the same size, with its top where the block's was
+			{
+				const FVector Size = At.GetScale3D();
+				Stone.SetScale3D(Size * FVector(0.62, 0.7, 0.95));
+				Stone.AddToTranslation(FVector(0, 0, Size.Z * (41 - 67 * 0.95)));
+			}
 			++Stones;
 		}
 		Draw(C, *Rock, Places, C->CastShadow);
@@ -152,7 +162,7 @@ void ReachLocalArt::Apply(AActor* Owner)
 	for (int32 I = 0; bRocks && I < UE_ARRAY_COUNT(Cliffs); ++I)
 	{
 		FTransform At;
-		if (StandCliff(Cliffs[I], At)) Banks[(I + I / 2) % 2].Add(At); // neighbours differ
+		if (StandCliff(Cliffs[I], At)) Banks[Cliffs[I].Cut].Add(At);
 	}
 	if (bRocks) Draw(nullptr, Rocks[2], Banks, true);
 	Show();

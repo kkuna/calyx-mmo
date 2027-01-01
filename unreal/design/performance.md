@@ -34,6 +34,10 @@ Nothing that can be measured. The same build ran twice each way, on Epic at full
 
 "Without" puts the old painted ranges back, so the two roughly swap places. The new regions themselves have no views here yet.
 
+## What the scanned ground costs
+
+Nothing that can be measured either, on Epic or on the new default. See [the scanned ground](scanned-ground.md#what-it-costs). To repeat it: `--sets "plain@calyx.ScannedGround=0,calyx.ScannedRocks=0;scans@calyx.ScannedGround=1,calyx.ScannedRocks=1"`.
+
 ## What was decided
 
 | Change | Where | GPU time saved on Epic |
