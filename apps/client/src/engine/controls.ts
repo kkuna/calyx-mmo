@@ -66,9 +66,13 @@ export class Controls {
     return this.input
   }
 
+  clearActions() {
+    this.jump = this.dodge = false
+  }
+
   clear() {
     this.keys.clear()
-    this.jump = this.dodge = false
+    this.clearActions()
   }
 
   reset() {

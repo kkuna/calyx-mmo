@@ -340,6 +340,49 @@ test('session lifecycle: ready -> self, delayed 100ms RTT gameplay, chat, party,
   }
 })
 
+test('a manual retry after a short outage still uses the remaining reservation', async () => {
+  await initPhysics()
+  const player = createPlayer()
+  const clock = new FakeClock()
+  const original = new FakeRoom('seat', 'local-1')
+  const restored = new FakeRoom('seat', 'local-2')
+  let joins = 0
+  let retries = 0
+  const session = createSession(player, {
+    status() {}, chat() {}, outfit() {}, snap() {},
+  }, {
+    config: { name: 'Ada', party: '', url: DEFAULT_WORLD_URL, lagMs: 0 },
+    clock,
+    reconnectDelaysMs: [100],
+    transport: {
+      async joinOrCreate() { joins++; return original },
+      async reconnect() {
+        if (++retries === 1) throw new Error('Offline')
+        return restored
+      },
+    },
+  })
+  try {
+    await flushMicrotasks()
+    const sync = { id: 'seat', tick: 1, epoch: 1, ack: 0, state: player.save(), outfit: { crown: true, guards: false } }
+    original.emitSelf(sync)
+    original.drop(1006)
+    clock.advance(100)
+    await flushMicrotasks()
+    assert.equal(session.phase, 'disconnected')
+    clock.advance(10_000)
+    session.retry()
+    await flushMicrotasks()
+    restored.emitSelf({ ...sync, tick: 203, epoch: 2 })
+    assert.equal(session.phase, 'online')
+    assert.equal(joins, 1)
+    assert.equal(retries, 2)
+  } finally {
+    session.dispose()
+    player.dispose()
+  }
+})
+
 test('controlled drop triggers automatic reconnect without duplicates, and expired token falls back cleanly on retry()', async () => {
   await initPhysics()
   const player = createPlayer()

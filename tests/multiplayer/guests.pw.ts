@@ -455,6 +455,7 @@ test('three guests sync movement, sprint, roll, nameplates, chat, leave, and rec
     await alice.page.keyboard.press('Escape')
     // Returning to play unmounts the composer when pointer capture succeeds.
     await expect(alice.page.locator('input[aria-label="Chat message"]:focus')).toHaveCount(0)
+    await expect(alice.page.getByRole('button', { name: 'Click to resume playing' })).toBeVisible()
     const afterEsc = await snapshot(alice.page)
     expect(Math.hypot(afterEsc.x - beforeTyping.x, afterEsc.z - beforeTyping.z)).toBeLessThan(0.05)
 

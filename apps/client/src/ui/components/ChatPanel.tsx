@@ -127,7 +127,8 @@ export function ChatPanel() {
 
     if (event.key === 'Escape') {
       event.preventDefault();
-      closeChat(true);
+      // Escape leaves a free cursor. Only an explicit play gesture recaptures it.
+      closeChat(false);
       inputRef.current?.blur();
       return;
     }

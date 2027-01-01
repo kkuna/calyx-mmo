@@ -84,7 +84,7 @@ export function bindInput(
     if (document.pointerLockElement === canvas) {
       if (!active) document.exitPointerLock()
       pending = false
-    } else if (active && hint.hidden) {
+    } else if (active && !pending && hint.hidden) {
       release()
     }
   }, { signal })

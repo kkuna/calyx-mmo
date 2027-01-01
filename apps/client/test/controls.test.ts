@@ -5,6 +5,18 @@ import { normalizeSettings } from '../src/ui/types'
 
 const dt = 1 / 60
 
+test('server correction discards pending jumps and rolls while held movement continues', () => {
+  const controls = new Controls()
+  for (const key of ['KeyW', 'ShiftLeft', 'KeyE', 'Space']) controls.down(key)
+  controls.clearActions()
+  const motion = controls.read(dt)
+  assert.equal(motion.z, -1)
+  assert.equal(motion.sprint, true)
+  assert.equal(motion.jump || motion.dodge, false)
+  controls.clear()
+  assert.equal(Math.abs(controls.read(dt).z), 0)
+})
+
 test('camera-relative forward, right and diagonal inputs use a unit speed cap', () => {
   const controls = new Controls()
   controls.down('KeyW')

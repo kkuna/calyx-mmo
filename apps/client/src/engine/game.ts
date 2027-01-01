@@ -250,7 +250,8 @@ export async function createGame(
     )
 
     function syncInputEnabled() {
-      input.setEnabled(!contextLost && !typing && !fitting.preview)
+      const waiting = sessionView?.phase === 'connecting' || sessionView?.phase === 'disconnected'
+      input.setEnabled(!waiting && !contextLost && !typing && !fitting.preview)
     }
 
     function closeFitting(keep: boolean, resume = true) {
@@ -312,7 +313,18 @@ export async function createGame(
     const sessionEvents: SessionEvents = {
       status(nextView) {
         if (disposed) return
+        const lost = sessionView?.phase === 'online' && nextView.phase !== 'online'
         sessionView = nextView
+        if (lost) {
+          if (fitting.preview) closeFitting(false, false)
+          // Prediction is paused. Rest while waiting for an authoritative rejoin.
+          state.speed = state.verticalSpeed = 0
+          state.roll = -1
+          Object.assign(previous, state)
+          effects.reset()
+          audio.reset()
+        }
+        syncInputEnabled()
         hud.update({ session: sessionView })
       },
       chat(line) {
@@ -331,7 +343,8 @@ export async function createGame(
       snap() {
         if (disposed) return
         if (fitting.preview) closeFitting(false, false)
-        controls.clear()
+        // Corrections can arrive halfway through a continuous run.
+        controls.clearActions()
         onStone = false
         onPath = 0
         if (state.grounded) sampleGround(state.y < arena.layout.waterLevel - 0.03)
@@ -368,6 +381,7 @@ export async function createGame(
         notice: '',
       }
       sessionView = connectingView
+      syncInputEnabled()
       hud.update({ session: sessionView })
       try {
         const [{ connectSession }, { createGuests }] = await (
@@ -411,6 +425,7 @@ export async function createGame(
         hud.update({ session: sessionView })
       } finally {
         onlineStarting = false
+        if (!disposed) syncInputEnabled()
       }
     }
 

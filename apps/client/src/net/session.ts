@@ -144,6 +144,7 @@ export function createSession(
 
   let activeRoom: WorldRoomHandle | null = null
   let reconnectionToken = ''
+  let rejoinUntil = 0
   let generation = 0
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
   let disposed = false
@@ -306,6 +307,7 @@ export function createSession(
         }
 
         phase = 'reconnecting'
+        rejoinUntil = clock.now() + 12_000
         notice = 'Connection lost — reconnecting...'
         emitStatus()
         scheduleReconnect(gen, 0)
@@ -321,7 +323,8 @@ export function createSession(
     clearReconnectTimer()
 
     if (!reconnectionToken || attempt >= reconnectDelays.length) {
-      reconnectionToken = ''
+      // A manual retry can still recover the same seat after automatic retries run out.
+      if (clock.now() >= rejoinUntil) reconnectionToken = ''
       phase = 'disconnected'
       notice = 'Could not reconnect to world.'
       emitStatus()
@@ -475,7 +478,7 @@ export function createSession(
       interpolator.clear()
       members = []
 
-      if (reconnectionToken) {
+      if (reconnectionToken && clock.now() < rejoinUntil) {
         phase = 'reconnecting'
         notice = 'Reconnecting...'
         emitStatus()
@@ -483,6 +486,7 @@ export function createSession(
         return
       }
 
+      reconnectionToken = ''
       phase = 'connecting'
       notice = ''
       emitStatus()
