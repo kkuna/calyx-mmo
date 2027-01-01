@@ -6,8 +6,12 @@ import math
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 import check_twenty_bull as checker
+
+# The Bellow-Bull's health when the two recorded runs that are replayed here and in test_check_bull_save.py were fought.
+RECORDED_HEALTH = {"SOLO_HP": 1400, "HP_PER_EXTRA_PLAYER": 750, "HP_PER_GROUP_PLAYER": 150}
 
 
 def seat_to_bull_tag(seat_idx: int) -> str:
@@ -343,7 +347,7 @@ class TestCheckTwentyBull(unittest.TestCase):
             self.assertTrue(res["ok"], res["checks"])
             self.assertEqual(res["passed"], 14)
             self.assertEqual(res["total"], 14)
-            self.assertEqual(res["metrics"]["bull_scaling"]["server_max_hp"], 18050)
+            self.assertEqual(res["metrics"]["bull_scaling"]["server_max_hp"], checker.scale_max_hp(20))
             self.assertEqual(res["metrics"]["server_attack_tally"]["seats_with_hits"], 20)
             self.assertEqual(res["metrics"]["boss_defeat"]["participants"], 20)
             salv = res["metrics"]["salvage_claims"]
@@ -528,6 +532,7 @@ class TestCheckTwentyBull(unittest.TestCase):
             self.assertIn("runtime_logs_clean", failed)
             self.assertIn("all_players_individually_attacking", failed)
 
+    @mock.patch.multiple(checker, **RECORDED_HEALTH)
     def test_original_redrock_group20_a_passes_prior_12_and_fails_only_claims(self):
         run_dir = find_repo_redrock_run()
         if run_dir is None:

@@ -100,9 +100,9 @@ namespace BellowBullRules
 	// ---- Scaling & non-lethal base damages (player MaxHp = 100) ----
 	inline constexpr int32 BossLevel = 6;
 	inline constexpr int32 MaxPlayers = 20;
-	inline constexpr int32 SoloHp = 1400;
-	inline constexpr int32 HpPerExtraPlayer = 750;
-	inline constexpr int32 HpPerGroupPlayer = 150; // extra per player past 4
+	inline constexpr int32 SoloHp = 6000;
+	inline constexpr int32 HpPerExtraPlayer = 3800;
+	inline constexpr int32 HpPerGroupPlayer = 1400; // extra per player past 4
 	inline constexpr float ValveHpRatio = 0.22f;
 	inline constexpr int32 ValveMinHp = 260;
 

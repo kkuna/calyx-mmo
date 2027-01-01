@@ -12,6 +12,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from unittest import mock
 import uuid
 
 import check_bull_save as save_checker
@@ -854,6 +855,7 @@ class TestCheckBullSave(unittest.TestCase):
             failed2 = {c["name"] for c in res2["checks"] if not c["ok"]}
             self.assertIn("sqlite_backup_and_integrity", failed2)
 
+    @mock.patch.multiple(bull_checker, **bull_fixtures.RECORDED_HEALTH)
     def test_pre_fix_redrock_saved20_a_exposes_missing_async_and_track_telemetry(self):
         run_dir = find_repo_saved_run()
         if run_dir is None:

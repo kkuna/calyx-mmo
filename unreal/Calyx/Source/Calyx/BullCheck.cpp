@@ -31,10 +31,10 @@ namespace
 {
 	// Safety timeouts (generous enough for 50 ms lag + optional 1280x720 offscreen render).
 	constexpr double StartupWaitLimitSec = 85.0;
-	constexpr double SoloActiveLimitSec = 135.0;
-	constexpr double GroupActiveLimitSec = 185.0;
+	constexpr double SoloActiveLimitSec = 330.0;
+	constexpr double GroupActiveLimitSec = 420.0;
 	constexpr double WipeActiveLimitSec = 95.0;
-	constexpr double ServerMaxDurationSec = 220.0;
+	constexpr double ServerMaxDurationSec = 480.0;
 
 	// Safe combat floor clamp (inside 2350 cm pursuit disk and outside the safe arrival alcove).
 	constexpr float CombatFloorRadiusCm = 2150.f;

@@ -737,6 +737,7 @@ def run_live(players: int = 5, lag: int = 0, test_id: str | None = None) -> int:
         "-CalyxLocalGuests",
         f"-CalyxProfileTest={test_id}",
         f"-CalyxRolePlayers={players}",
+        "-CalyxSeekerLevels=" + ",".join(["6"] * players),  # New characters, on the Bellow-Bull's own level.
     ]
     if lag:
         common.append(f"-PktLag={lag}")
@@ -789,7 +790,7 @@ def run_live(players: int = 5, lag: int = 0, test_id: str | None = None) -> int:
                 return group.poll() is not None or server.returncode != 0
             return group.poll() is not None
 
-        rt.until(done, 230, f"Part 8 role check timed out; see {out}")
+        rt.until(done, 440, f"Part 8 role check timed out; see {out}")
         if server.poll() is None:
             rt.until(lambda: server.poll() is not None, 35, f"Server shutdown timed out; see {out}")
 

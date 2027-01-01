@@ -1658,9 +1658,7 @@
 		const FVector2D HpSz = Text.Draw(FStringView(HpBuf), InnerX + InnerW, HeaderMidY, HpPt,
 			bDead ? P.AmberBright : P.IvorySoft, EWeight::Bold, 1.f, 0.5f, 0.2f * S, 0.82f);
 
-		TCHAR LvBuf[16];
-		FCString::Snprintf(LvBuf, UE_ARRAY_COUNT(LvBuf), TEXT("LV %d"), Bull->Level());
-		const FVector2D LvSz = Text.Draw(FStringView(LvBuf), InnerX, HeaderMidY, LvPt, P.Amber, EWeight::Bold, 0.f, 0.5f, 0.4f * S, 0.82f);
+		const float LevelW = DrawLevelTag(B, Text, Bull, Me, InnerX, HeaderMidY, LvPt, S, 1.f);
 
 		TCHAR ScaleBuf[20] = {};
 		float ScaleW = 0.f;
@@ -1669,7 +1667,7 @@
 			FCString::Snprintf(ScaleBuf, UE_ARRAY_COUNT(ScaleBuf), TEXT(" \u00B7 %dP"), Bull->ScaledPlayers());
 			ScaleW = static_cast<float>(Text.Measure(FStringView(ScaleBuf), LvPt, EWeight::Bold, 0.3f * S).X);
 		}
-		const float NameStartX = InnerX + static_cast<float>(LvSz.X) + 6.5f * S;
+		const float NameStartX = InnerX + LevelW + 6.5f * S;
 		const float MaxNameW = FMath::Max(48.f * S, (InnerX + InnerW - static_cast<float>(HpSz.X) - 10.f * S - ScaleW) - NameStartX);
 
 		const FString BossNameUpper = FitTextToWidth(Text, FString(Bull->DisplayName()).ToUpper(),

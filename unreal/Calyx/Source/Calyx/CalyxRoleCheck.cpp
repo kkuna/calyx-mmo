@@ -52,7 +52,7 @@ namespace
 
 	constexpr double OnboardingTimeoutSec = 60.0;
 	constexpr double ArmorySetupTimeoutSec = 75.0;
-	constexpr double FightTimeoutSec = 145.0;
+	constexpr double FightTimeoutSec = 300.0;
 	constexpr double ServerMaxDurationSec = 205.0;
 	constexpr double PostKillClaimMaxWaitSec = 19.0; // Strictly < BellowBullRules::ResetDelaySec (25.0s)
 	constexpr double RpcRetryIntervalSec = 1.25;

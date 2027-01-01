@@ -218,6 +218,7 @@ def run(args):
             "-CalyxLocalGuests",
             f"-CalyxProfileTest={profile_test_id}",
             "-CalyxBullSaveCheck",
+            "-CalyxSeekerLevels=" + ",".join(["6"] * args.players),  # New characters, on the Bellow-Bull's own level.
         ])
         if args.plain_loot:
             common.append("-CalyxPlainLoot")

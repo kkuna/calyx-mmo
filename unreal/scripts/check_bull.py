@@ -200,7 +200,7 @@ def run_scenario(scenario, lag=50, render=False):
 
             rt.until(
                 ready_for_late_join,
-                125 if render else 85,
+                220 if render else 180,
                 f"Group roles 1-2 did not reach late-join valve-break milestone in time, check {out}",
             )
 
@@ -230,8 +230,8 @@ def run_scenario(scenario, lag=50, render=False):
             return False
 
         limit_sec = {
-            "solo": 160 if render else 125,
-            "group": 210 if render else 175,
+            "solo": 380 if render else 340,
+            "group": 460 if render else 430,
             "wipe": 115 if render else 95,
         }[scenario]
         rt.until(done, limit_sec, f"Bull check ({scenario}) did not finish in time, check {out}")
@@ -314,7 +314,7 @@ def capture_solo():
             "-RenderOffscreen", "-windowed", "-ForceRes", "-ResX=1600", "-ResY=900",
             "-notracethreading", "-ExecCmds=t.MaxFPS 60,t.IdleWhenNotForeground 0,DisableAllScreenMessages",
         ], render=True)
-        rt.until(lambda: game.poll() is not None, 185, f"Solo capture timed out. See {out}")
+        rt.until(lambda: game.poll() is not None, 400, f"Solo capture timed out. See {out}")
     log = _read_text(out / "solo.log")
     failures = _verify_telemetry("solo", _parse_telemetry(telemetry))
     for marker in ("BULLCHECK PASS scenario=solo role=1", "BULLCHECK SERVER PASS scenario=solo"):

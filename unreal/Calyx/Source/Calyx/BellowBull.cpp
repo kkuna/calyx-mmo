@@ -5,6 +5,7 @@
 #include "CalyxCombatStats.h"
 #include "CalyxJobWorld.h"
 #include "CalyxMachineData.h"
+#include "CalyxMachineLevels.h"
 #include "CalyxSocial.h"
 #include "CalyxWorld.h"
 #include "HuntPlayerComponent.h"
@@ -1111,6 +1112,9 @@ int32 ABellowBull::ServerHit(
 		? FMath::Max(1, FMath::RoundToInt(static_cast<float>(Damage) * EffectiveCrit))
 		: Damage;
 
+	// Their own level against the Bull's, and nobody else's. Equal or above changes nothing.
+	const FCalLevelGap& Gap = CalyxMachines::GapFor(Level(), CalyxMachines::SeekerLevel(By));
+
 	// Capped Exposed / Brittle vulnerability multiplier (matches ReachMachine: never double-dips).
 	const float ExposedMult = IsExposed() ? CalyxWeapons::Target().ExposedMultiplier : 1.0f;
 	const float BrittleMult = Elements.DamageMultiplier(Now);
@@ -1120,7 +1124,7 @@ int32 ABellowBull::ServerHit(
 	const int32 PostVulnDamage = VulnMult > 1.0f
 		? FMath::Max(1, FMath::RoundToInt(static_cast<float>(DirectDamage) * VulnMult))
 		: DirectDamage;
-	const int32 FinalDamage = CalyxThreat::ApplyMarkedWeakDamage(PostVulnDamage, bValidWeakHit, MarkedFor(By));
+	const int32 FinalDamage = CalyxMachines::ScaleByGap(CalyxThreat::ApplyMarkedWeakDamage(PostVulnDamage, bValidWeakHit, MarkedFor(By)), Gap.PlayerDamage);
 	const int32 AppliedDamage = FMath::Min(CurrentHp, FinalDamage);
 	if (AppliedDamage <= 0)
 	{
@@ -1161,7 +1165,11 @@ int32 ABellowBull::ServerHit(
 
 	int32 TearTargetIndex = INDEX_NONE;
 	int32 PartDamage = 0;
-	if (SafeAction == ECalAction::Tear || SafeAction == ECalAction::Leap)
+	if (!Gap.bBreaksParts)
+	{
+		// Too far below the Bull to loosen anything on it.
+	}
+	else if (SafeAction == ECalAction::Tear || SafeAction == ECalAction::Leap)
 	{
 		TearTargetIndex = ResolveTearPartIndex(By, PartIndex);
 		if (TearTargetIndex != INDEX_NONE)
@@ -1215,9 +1223,9 @@ int32 ABellowBull::ServerHit(
 
 	const FString ByTag = PlayerTag(By);
 	FCalyxTelemetry::Event(GetWorld(), TEXT("hit"), FString::Printf(
-		TEXT("\"target\":\"bellow_bull\",\"by\":\"%s\",\"action\":\"%s\",\"dmg\":%d,\"raw\":%d,\"part\":%d,\"weak\":%d,\"hp\":%d,\"maxHp\":%d,\"broken\":%u,\"epoch\":%u"),
+		TEXT("\"target\":\"bellow_bull\",\"by\":\"%s\",\"action\":\"%s\",\"dmg\":%d,\"raw\":%d,\"part\":%d,\"weak\":%d,\"hp\":%d,\"maxHp\":%d,\"broken\":%u,\"epoch\":%u,\"gap\":%d"),
 		*ByTag, Move.Name, AppliedDamage, Damage, ResolvedPartIndex,
-		bValidWeakHit ? 1 : 0, CurrentHp, CurrentMaxHp, static_cast<uint32>(RepBrokenMask), EncounterEpoch));
+		bValidWeakHit ? 1 : 0, CurrentHp, CurrentMaxHp, static_cast<uint32>(RepBrokenMask), EncounterEpoch, Gap.Gap));
 
 	if (bJustBrokeValve)
 	{
@@ -1251,7 +1259,7 @@ int32 ABellowBull::ServerHit(
 	FCalElementResult ElemRes;
 	if (SafeAction != ECalAction::None)
 	{
-		ElemRes = Elements.Apply(SafeAction, Now, false, false, bEmpowered || bOverdriveMaul, AttackerStats.FrostScale);
+		ElemRes = Elements.Apply(SafeAction, Now, false, false, bEmpowered || bOverdriveMaul, AttackerStats.FrostScale, Gap.Status);
 		if (ElemRes.bFrostTriggered)
 		{
 			UE_LOG(LogCalyx, Display, TEXT("BellowBull status=Brittle dur=%.1fs"), CalyxMachines::Status().FrostDurationSec);
@@ -1590,7 +1598,7 @@ bool ABellowBull::ServerTryClaimLoot(ACalyxCharacter* Player)
 	}
 	const uint8 SalvagedParts = SalvagePartMask();
 	return Player->Hunt && Player->Hunt->ServerGrant(*this, Participants,
-		{TEXT("bellow_bull"), SalvagedParts, SalvagedParts, EncounterEpoch});
+		{TEXT("bellow_bull"), SalvagedParts, SalvagedParts, EncounterEpoch, false, Level()});
 }
 
 // ============================================================================

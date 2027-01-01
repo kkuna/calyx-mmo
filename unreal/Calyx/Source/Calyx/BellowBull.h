@@ -447,22 +447,22 @@ private:
 
 	// ---- Compact replicated state (no player actor refs; zero per-tick net mutations) ----
 	UPROPERTY(ReplicatedUsing = OnRep_Hp)
-	int32 CurrentHp = 1400;
+	int32 CurrentHp = 6000;
 
 	UPROPERTY(Replicated)
-	int32 CurrentMaxHp = 1400;
+	int32 CurrentMaxHp = 6000;
 
 	UPROPERTY(Replicated)
-	int32 LeftValveHp = 308;
+	int32 LeftValveHp = 1320;
 
 	UPROPERTY(Replicated)
-	int32 LeftValveMaxHp = 308;
+	int32 LeftValveMaxHp = 1320;
 
 	UPROPERTY(Replicated)
-	int32 RightValveHp = 308;
+	int32 RightValveHp = 1320;
 
 	UPROPERTY(Replicated)
-	int32 RightValveMaxHp = 308;
+	int32 RightValveMaxHp = 1320;
 
 	UPROPERTY(ReplicatedUsing = OnRep_BrokenMask)
 	uint8 RepBrokenMask = 0;
