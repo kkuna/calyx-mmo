@@ -1,5 +1,8 @@
 import { BEACONS } from '@calyx/shared/arena';
+import type { ChatChannel, ChatLine, Member, Phase, SessionView } from '@calyx/shared/protocol';
 import type { FittingView, Outfit } from '../engine/fitting';
+
+export type { ChatChannel, ChatLine, Member, Phase, SessionView };
 
 export type QualityLevel = 'low' | 'medium' | 'high';
 
@@ -24,6 +27,8 @@ export interface HudData {
   fitting: Outfit | null;
   fittingView: FittingView;
   nearLoom: boolean;
+  session: SessionView | null;
+  chat: readonly ChatLine[];
 }
 
 export interface HudActions {
@@ -35,6 +40,9 @@ export interface HudActions {
   turn(direction: -1 | 1): void;
   inspect?(view: FittingView): void;
   closeFitting(keep: boolean): void;
+  sendChat?(channel: ChatChannel, text: string): void;
+  retryConnection?(): void;
+  setTyping?(typing: boolean): void;
 }
 
 export interface HudHandle {

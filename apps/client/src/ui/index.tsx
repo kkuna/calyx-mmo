@@ -3,9 +3,31 @@ import { createRoot, type Root } from 'react-dom/client';
 import './hud.css';
 import { HudApp } from './HudApp';
 import { HudRuntimeContext, createHudStore } from './store';
-import type { HudActions, HudData, HudHandle, QualityLevel, Settings } from './types';
+import type {
+  ChatChannel,
+  ChatLine,
+  HudActions,
+  HudData,
+  HudHandle,
+  Member,
+  Phase,
+  QualityLevel,
+  SessionView,
+  Settings,
+} from './types';
 
-export type { HudActions, HudData, HudHandle, QualityLevel, Settings };
+export type {
+  ChatChannel,
+  ChatLine,
+  HudActions,
+  HudData,
+  HudHandle,
+  Member,
+  Phase,
+  QualityLevel,
+  SessionView,
+  Settings,
+};
 
 export function mountHud(
   container: HTMLElement,

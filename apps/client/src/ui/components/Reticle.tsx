@@ -5,8 +5,9 @@ export function Reticle() {
   const error = useHudStore((s) => s.error);
   const locked = useHudStore((s) => s.locked);
   const settingsOpen = useHudStore((s) => s.settingsOpen);
+  const joinOpen = useHudStore((s) => s.joinOpen);
 
-  if (!ready || error || settingsOpen) return null;
+  if (!ready || error || settingsOpen || joinOpen) return null;
 
   return (
     <div

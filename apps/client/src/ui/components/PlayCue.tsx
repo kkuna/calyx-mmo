@@ -2,10 +2,18 @@ import { useHudActions, useHudStore } from '../store'
 import { MousePlayIcon } from '../icons'
 
 export function PlayCue() {
-  const playing = useHudStore(s => s.locked || s.settingsOpen)
+  const hidden = useHudStore(
+    s =>
+      s.locked ||
+      s.settingsOpen ||
+      s.joinOpen ||
+      s.chatOpen ||
+      s.session?.phase === 'connecting' ||
+      s.session?.phase === 'disconnected',
+  )
   const hasPlayed = useHudStore(s => s.hasPlayed)
   const actions = useHudActions()
-  if (playing) return null
+  if (hidden) return null
 
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-24 z-20 flex justify-center lg:bottom-7">

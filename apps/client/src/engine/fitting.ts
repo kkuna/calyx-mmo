@@ -64,7 +64,7 @@ export class Fitting {
   }
 
   available(state: MovementState) {
-    if (!state.grounded || state.roll >= 0 || Math.abs(state.y - this.workshop.y) > 0.12) return false
+    if (!state.grounded || state.roll >= 0 || state.speed >= 0.35 || Math.abs(state.y - this.workshop.y) > 0.12) return false
     const dx = state.x - this.workshop.x, dz = state.z - this.workshop.z
     const u = this.c * dx - this.s * dz, v = this.s * dx + this.c * dz
     return u > -1.65 && u < 0.9 && v > -1.25 && v < 0.93
@@ -77,7 +77,7 @@ export class Fitting {
    */
   open(state: MovementState, camera: ViewPose, clear: (yaw: number, pitch: number) => boolean) {
     if (this.preview || !this.available(state)) return false
-    this.preview = this.worn
+    this.preview = { ...this.worn }
     this.view = 'outfit'
     // Look in through the open side of the shade. Account for the shoulder offset
     // so neither entrance post comes between the camera and the outfit.
@@ -119,7 +119,7 @@ export class Fitting {
   }
 
   close(keep: boolean) {
-    if (keep && this.preview) this.worn = this.preview
+    if (keep && this.preview) this.worn = { crown: this.preview.crown, guards: this.preview.guards }
     // Drop whole turns, so closing never unwinds them.
     if (this.preview) {
       this.turn.shift(-Math.round(this.turn.value / TURN) * TURN)
@@ -127,6 +127,12 @@ export class Fitting {
     }
     this.preview = null
     return this.worn
+  }
+
+  /** Updates the authoritative worn outfit without clobbering an active local preview. */
+  sync(outfit: Outfit) {
+    this.worn = { crown: outfit.crown, guards: outfit.guards }
+    return this.preview ?? this.worn
   }
 
   reset() {

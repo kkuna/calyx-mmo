@@ -1,6 +1,20 @@
 import { Controls } from './controls'
 import type { Settings } from '../ui/types'
 
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!target || typeof target !== 'object') return false
+  const element = target as {
+    tagName?: unknown
+    isContentEditable?: unknown
+    getAttribute?: (name: string) => string | null
+  }
+  if (element.isContentEditable === true) return true
+  const tag = typeof element.tagName === 'string' ? element.tagName.toUpperCase() : ''
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'IFRAME') return true
+  const editable = typeof element.getAttribute === 'function' ? element.getAttribute('contenteditable') : null
+  return editable === '' || editable === 'true' || editable === 'plaintext-only'
+}
+
 /** The cursor is free until an explicit player gesture. A restricted embed can still
  * use click-and-drag or the arrow keys when the browser denies pointer lock. */
 export function bindInput(
@@ -9,6 +23,7 @@ export function bindInput(
   settings: Settings,
   onPlay: (active: boolean) => void,
   onFitting: () => void,
+  isOnline: () => boolean = () => false,
 ) {
   const listeners = new AbortController()
   const { signal } = listeners
@@ -99,8 +114,21 @@ export function bindInput(
   }, { signal })
   canvas.addEventListener('lostpointercapture', () => { dragging = false }, { signal })
 
+  document.addEventListener('focusin', event => {
+    if (active && isTypingTarget(event.target)) release()
+  }, { signal })
+
   window.addEventListener('keydown', event => {
-    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return
+    if (
+      !enabled ||
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
+      isTypingTarget(event.target) ||
+      isTypingTarget(document.activeElement)
+    ) return
     if (!active) {
       if (event.repeat || (event.target !== canvas && event.target !== document.body)) return
       // Once the cursor is free, let Tab move focus through the HUD.
@@ -114,8 +142,11 @@ export function bindInput(
       event.preventDefault()
       if (!event.repeat) release()
     } else if (event.code === 'Enter') {
-      event.preventDefault()
-      if (!event.repeat) play()
+      // Online: HUD owns Enter during active play to open chat.
+      if (!isOnline()) {
+        event.preventDefault()
+        if (!event.repeat) play()
+      }
     } else if (event.code === 'KeyC' && !event.repeat) {
       event.preventDefault()
       onFitting()

@@ -1,9 +1,12 @@
 import {
-  BEACONS, Movement, REEDBINDER_SITE, RelayTrail, SPAWN, STEP, buildArena, groundHeight, initPhysics,
-  trailDistance,
+  BEACONS, Movement, REEDBINDER_SITE, RelayTrail, SPAWN, STEP, buildArena, groundHeight, guestName,
+  initPhysics, partyName, trailDistance,
+  type ChatChannel, type ChatLine, type OutfitBits, type Peer, type SessionView,
 } from '@calyx/shared'
+import type { Guests } from '../entities/Guests'
 import { createReedbinder } from '../entities/Reedbinder'
 import { createSeeker, loadSeekerHead, type SeekerPose } from '../entities/Seeker'
+import type { Session, SessionEvents } from '../net/session'
 import type { HudHandle, Settings } from '../ui'
 import { createWorld } from '../world'
 import { loadWaystation } from '../world/waystation'
@@ -14,21 +17,49 @@ import { bindInput } from './input'
 import { createTraversalFx } from './traversalFx'
 import { createView, type ViewPose } from './view'
 
-export type Game = Awaited<ReturnType<typeof createGame>>
+const MAX_CHAT_LINES = 60
+
+export interface Game {
+  play(): void
+  release(): void
+  fit(crown: boolean, guards: boolean): void
+  turn(direction: -1 | 1): void
+  inspect(next: FittingView): void
+  closeFitting(keep: boolean, resume?: boolean): void
+  reset(): void
+  configure(qualityChanged: boolean): void
+  sendChat(channel: ChatChannel, text: string): void
+  retryConnection(): void
+  setTyping(typing: boolean): void
+  dispose(): void
+}
 
 export async function createGame(
   canvas: HTMLCanvasElement,
   settings: Settings,
   hud: HudHandle,
   fail: (reason: unknown) => void,
-) {
+): Promise<Game> {
   const cleanup: (() => void)[] = []
+  let disposed = false
   function dispose() {
+    if (disposed) return
+    disposed = true
     for (const release of cleanup.reverse()) release()
     cleanup.length = 0
   }
 
   try {
+    const params = new URLSearchParams(location.search)
+    const onlineRequested = guestName(params.get('guest')).length > 0
+    const initialParty = partyName(params.get('party'))
+
+    // Only fetch multiplayer/Colyseus/Guests chunks when ?guest=Name is active.
+    const onlinePreload = onlineRequested
+      ? Promise.all([import('../net/session'), import('../entities/Guests')])
+      : null
+    onlinePreload?.catch(() => {})
+
     const arena = buildArena()
     const loading = Promise.all([initPhysics(), loadWaystation(arena.layout.waystation), loadSeekerHead()])
     const spawn = { ...SPAWN, y: groundHeight(SPAWN.x, SPAWN.z) + 0.05 }
@@ -63,39 +94,71 @@ export async function createGame(
     let lastFrame = 0
     let frameId = 0
     let onStone = false
+    let onPath = 0
+    let snapCamera = false
+
+    let session: Session | null = null
+    let guests: Guests | null = null
+    let sessionView: SessionView | null = null
+    let chatLines: readonly ChatLine[] = []
+    let onlineStarting = false
+
+    let typing = false
+    let contextLost = false
+
+    function sampleGround(wet: boolean) {
+      const ground = groundHeight(state.x, state.z)
+      const hit = player.cast(state.x, state.y + 0.25, state.z, 0, -1, 0, 0.7, 0)
+      onStone = hit < 0.7 ? state.y + 0.25 - hit - ground > 0.05 : state.y - ground > 0.09
+      onPath = wet || onStone ? 0 : Math.max(0, Math.min(1, 0.5 - trailDistance(state.x, state.z) * 1.6))
+    }
 
     function resize() {
       view.resize()
       fitting.resize(canvas.clientWidth, canvas.clientHeight)
     }
 
-    function reset() {
+    function resetLocal() {
       fitting.reset()
       hero.fit(false, false)
       controls.reset()
       player.reset(spawn)
       trail.reset()
       effects.reset()
+      audio.reset()
       onStone = false
+      onPath = 0
       // Settle the capsule before the first frame, including after a manual reset.
       for (let i = 0; i < 30 && !state.grounded; i++) player.step(controls.read(STEP))
+      if (state.grounded) sampleGround(state.y < arena.layout.waterLevel - 0.03)
       Object.assign(previous, state)
       trail.visit(state.x, state.z)
       remaining = 0
       lastFrame = 0
+      snapCamera = true
     }
 
     function tick() {
       Object.assign(previous, state)
-      player.step(controls.read(STEP))
-      if (!Number.isFinite(state.y) || state.y < spawn.y - 30) {
-        player.reset(spawn)
-        Object.assign(previous, state)
+      const moveInput = controls.read(STEP)
+      if (session) {
+        session.step(moveInput)
+      } else if (!onlineRequested) {
+        player.step(moveInput)
+        if (!Number.isFinite(state.y) || state.y < spawn.y - 30) {
+          player.reset(spawn)
+          Object.assign(previous, state)
+          onStone = false
+          onPath = 0
+          effects.reset()
+          audio.reset()
+          snapCamera = true
+        }
       }
-      // Retain the takeoff surface while airborne so jumps use the right sound.
-      if (state.grounded) onStone = state.y - groundHeight(state.x, state.z) > 0.09
       const wet = state.grounded && state.y < arena.layout.waterLevel - 0.03
-      audio.update(STEP, state.speed, state.grounded, state.roll, state.verticalSpeed, onStone, wet)
+      // Retain the takeoff surface while airborne so jumps and landings use the right sound.
+      if (state.grounded) sampleGround(wet)
+      audio.update(STEP, state.speed, state.grounded, state.roll, state.verticalSpeed, onStone, wet, onPath)
       if (trail.visit(state.x, state.z)) audio.relay(trail.complete, trail.collected - 1)
     }
 
@@ -111,6 +174,10 @@ export async function createGame(
       const turn = state.yaw - previous.yaw
       fitting.update(camera, controls.yaw, controls.pitch,
         previous.yaw + Math.atan2(Math.sin(turn), Math.cos(turn)) * t, dt)
+      if (snapCamera) {
+        camera.cut = true
+        snapCamera = false
+      }
       pose.visibility = view.update(camera, dt, elapsed)
       pose.yaw = fitting.facing
       pose.verticalSpeed = state.verticalSpeed
@@ -121,12 +188,13 @@ export async function createGame(
       effects.update(dt, pose, onStone, footfall)
       if (footfall !== 0) {
         const wet = pose.y < arena.layout.waterLevel - 0.03
-        // Only sample the path at a real foot plant. Blend across the worn grassy edge.
-        const path = wet || onStone ? 0 : Math.max(0, Math.min(1, 0.5 - trailDistance(pose.x, pose.z) * 1.6))
-        audio.footstep(footfall, pose.speed, onStone, wet, path)
+        audio.footstep(footfall, pose.speed, onStone, wet, wet ? 0 : onPath)
       }
       reedbinder.update(elapsed, dt, pose.x, pose.z)
       world.update(elapsed, dt, trail.mask)
+      if (guests && session) {
+        guests.update(session.sample(performance.now()), dt)
+      }
     }
 
     function syncHud() {
@@ -135,6 +203,7 @@ export async function createGame(
         yaw: controls.yaw, targetBearing: trail.bearing, distance: Math.round(trail.distance),
         collected: trail.collected, target: trail.target, stamina: Math.floor(state.stamina),
         nearLoom: fitting.available(state), fitting: fitting.preview, fittingView: fitting.view,
+        session: sessionView, chat: chatLines,
       })
     }
 
@@ -157,30 +226,48 @@ export async function createGame(
       }
     }
 
-    reset()
+    resetLocal()
     resize()
     updateScene(STEP)
     await view.warmup()
     view.render()
 
-    const input = bindInput(canvas, controls, settings, active => {
-      audio.setActive(active && settings.audio)
-      hud.update({ locked: active })
-    }, () => {
-      if (!fitting.open(state, camera, (yaw, pitch) => view.canOrbit(camera, yaw, pitch))) return
-      input.setEnabled(false)
-      syncHud()
-    })
+    const input = bindInput(
+      canvas,
+      controls,
+      settings,
+      active => {
+        audio.setActive(active && settings.audio)
+        hud.update({ locked: active })
+      },
+      () => {
+        if (typing || contextLost) return
+        if (!fitting.open(state, camera, (yaw, pitch) => view.canOrbit(camera, yaw, pitch))) return
+        syncInputEnabled()
+        syncHud()
+      },
+      () => Boolean(session || sessionView),
+    )
+
+    function syncInputEnabled() {
+      input.setEnabled(!contextLost && !typing && !fitting.preview)
+    }
+
     function closeFitting(keep: boolean, resume = true) {
       if (!fitting.preview) return
-      const outfit = fitting.close(keep)
+      const commit = keep && (!session || session.phase === 'online')
+      const outfit = fitting.close(commit)
       hero.fit(outfit.crown, outfit.guards)
+      if (commit && session) {
+        session.wear({ crown: outfit.crown, guards: outfit.guards })
+      }
+      syncInputEnabled()
       syncHud()
-      if (resume) {
-        input.setEnabled(true)
+      if (resume && !contextLost && !typing) {
         input.play()
       }
     }
+
     cleanup.push(() => input.dispose())
     const events = new AbortController()
     const { signal } = events
@@ -193,9 +280,10 @@ export async function createGame(
     canvas.addEventListener('webglcontextlost', event => {
       event.preventDefault()
       lossCount++
+      contextLost = true
       cancelAnimationFrame(frameId)
-      input.setEnabled(false)
       closeFitting(false, false)
+      syncInputEnabled()
       hud.update({ ready: false })
       clearTimeout(recoveryTimer)
       recoveryTimer = window.setTimeout(() => fail(new Error('Graphics did not recover')), 15_000)
@@ -208,7 +296,8 @@ export async function createGame(
         if (signal.aborted || generation !== lossCount) return
         clearTimeout(recoveryTimer)
         lastFrame = remaining = 0
-        input.setEnabled(true)
+        contextLost = false
+        syncInputEnabled()
         hud.update({ ready: true })
         frameId = requestAnimationFrame(frame)
       } catch (reason) {
@@ -220,6 +309,115 @@ export async function createGame(
       clearTimeout(recoveryTimer)
     })
 
+    const sessionEvents: SessionEvents = {
+      status(nextView) {
+        if (disposed) return
+        sessionView = nextView
+        hud.update({ session: sessionView })
+      },
+      chat(line) {
+        if (disposed) return
+        chatLines = chatLines.length >= MAX_CHAT_LINES
+          ? [...chatLines.slice(chatLines.length - MAX_CHAT_LINES + 1), line]
+          : [...chatLines, line]
+        hud.update({ chat: chatLines })
+      },
+      outfit(gear: OutfitBits) {
+        if (disposed) return
+        const shown = fitting.sync(gear)
+        hero.fit(shown.crown, shown.guards)
+        syncHud()
+      },
+      snap() {
+        if (disposed) return
+        if (fitting.preview) closeFitting(false, false)
+        controls.clear()
+        onStone = false
+        onPath = 0
+        if (state.grounded) sampleGround(state.y < arena.layout.waterLevel - 0.03)
+        Object.assign(previous, state)
+        effects.reset()
+        audio.reset()
+        trail.visit(state.x, state.z)
+        remaining = 0
+        lastFrame = 0
+        snapCamera = true
+        syncHud()
+      },
+    }
+
+    cleanup.push(() => {
+      session?.dispose()
+      session = null
+    })
+    cleanup.push(() => {
+      guests?.dispose()
+      guests = null
+    })
+
+    async function startOnline(
+      preload?: Promise<[typeof import('../net/session'), typeof import('../entities/Guests')]>,
+    ) {
+      if (disposed || session || onlineStarting) return
+      onlineStarting = true
+      const connectingView: SessionView = {
+        phase: 'connecting',
+        selfId: '',
+        members: [],
+        party: initialParty,
+        notice: '',
+      }
+      sessionView = connectingView
+      hud.update({ session: sessionView })
+      try {
+        const [{ connectSession }, { createGuests }] = await (
+          preload ?? Promise.all([import('../net/session'), import('../entities/Guests')])
+        )
+        if (disposed) return
+        const nextSession = connectSession(player, sessionEvents)
+        if (!nextSession) {
+          sessionView = null
+          hud.update({ session: null })
+          return
+        }
+        session = nextSession
+        try {
+          guests = createGuests(view.scene, view.camera, canvas, hero)
+        } catch (error) {
+          session.dispose()
+          session = null
+          throw error
+        }
+        if (sessionView === connectingView) {
+          sessionView = {
+            phase: session.phase,
+            selfId: session.selfId,
+            members: [],
+            party: initialParty,
+            notice: '',
+          }
+          hud.update({ session: sessionView })
+        }
+      } catch (reason) {
+        if (disposed) return
+        console.error('Calyx could not start the multiplayer session.', reason)
+        sessionView = {
+          phase: 'disconnected',
+          selfId: '',
+          members: [],
+          party: initialParty,
+          notice: 'Could not start multiplayer session. Click Reconnect to try again.',
+        }
+        hud.update({ session: sessionView })
+      } finally {
+        onlineStarting = false
+      }
+    }
+
+    if (onlineRequested) {
+      await startOnline(onlinePreload ?? undefined)
+    }
+
     // Sample HUD data outside the render loop. React only sees changes that affect the UI.
     syncHud()
     hud.update({ ready: true })
@@ -230,7 +428,7 @@ export async function createGame(
       cancelAnimationFrame(frameId)
     })
 
-    if (import.meta.env.MODE === 'test' && new URLSearchParams(location.search).has('inspect')) {
+    if (import.meta.env.MODE === 'test' && params.has('inspect')) {
       // Read-only snapshots for browser tests. No teleport or input hooks.
       Object.defineProperty(window, 'calyxSnapshot', {
         configurable: true,
@@ -240,6 +438,12 @@ export async function createGame(
           visited: trail.mask, bearing: trail.bearing, distance: trail.distance,
           outfit: fitting.worn, preview: fitting.preview, facing: pose.yaw,
           fittingView: fitting.view, fov: view.camera.fov,
+          network: session || sessionView ? {
+            phase: sessionView?.phase ?? session?.phase ?? 'disconnected',
+            selfId: sessionView?.selfId ?? session?.selfId ?? '',
+            peers: (session ? Array.from(session.sample(performance.now())) : []) as Peer[],
+            party: sessionView?.party ?? initialParty,
+          } : null,
         }),
       })
       cleanup.push(() => { Reflect.deleteProperty(window, 'calyxSnapshot') })
@@ -261,7 +465,27 @@ export async function createGame(
       },
       closeFitting,
       reset() {
-        reset()
+        if (session) {
+          if (fitting.preview) closeFitting(false, false)
+          controls.reset()
+          trail.reset()
+          effects.reset()
+          audio.reset()
+          session.reset()
+          syncHud()
+          return
+        }
+        if (onlineRequested) {
+          if (fitting.preview) closeFitting(false, false)
+          controls.reset()
+          trail.reset()
+          effects.reset()
+          audio.reset()
+          syncHud()
+          return
+        }
+        resetLocal()
+        syncInputEnabled()
         syncHud()
       },
       configure(qualityChanged: boolean) {
@@ -270,6 +494,21 @@ export async function createGame(
           view.setQuality(settings.quality)
           world.setQuality(settings.quality)
         }
+      },
+      sendChat(channel: ChatChannel, text: string) {
+        session?.send(channel, text)
+      },
+      retryConnection() {
+        if (session) {
+          session.retry()
+        } else if (onlineRequested) {
+          void startOnline()
+        }
+      },
+      setTyping(next: boolean) {
+        if (typing === next) return
+        typing = next
+        syncInputEnabled()
       },
       dispose,
     }

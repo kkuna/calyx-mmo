@@ -4,6 +4,10 @@ import { FittingPrompt, Wardrobe } from './components/Wardrobe';
 import { BrandWordmark, ObjectiveTracker } from './components/BrandAndObjective';
 import { CompassRibbon } from './components/CompassRibbon';
 import { TopRightControls } from './components/TopRightControls';
+import { ConnectionBadge } from './components/ConnectionBadge';
+import { PlayersRoster } from './components/PlayersRoster';
+import { ChatPanel } from './components/ChatPanel';
+import { JoinFriendsModal } from './components/JoinFriendsModal';
 import { StaminaGauge } from './components/StaminaGauge';
 import { ControlsHint } from './components/ControlsHint';
 import { PlayCue } from './components/PlayCue';
@@ -20,6 +24,8 @@ export function HudApp() {
   const showPrompt = useHudStore((s) => s.nearLoom && s.locked);
   const actions = useHudActions();
   const gearButtonRef = useRef<HTMLButtonElement | null>(null);
+  const playersButtonRef = useRef<HTMLButtonElement | null>(null);
+  const joinButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const showPlayHud = ready && !error;
 
@@ -54,8 +60,17 @@ export function HudApp() {
                 <CompassRibbon />
               </div>
 
-              <div className="calyx-hud-idle col-start-3 row-start-1 justify-self-end">
-                <TopRightControls gearButtonRef={gearButtonRef} />
+              <div className="calyx-hud-top-right col-start-3 row-start-1 justify-self-end">
+                <div className="calyx-hud-idle">
+                  <TopRightControls
+                    gearButtonRef={gearButtonRef}
+                    playersButtonRef={playersButtonRef}
+                    joinButtonRef={joinButtonRef}
+                  />
+                </div>
+                <div className="calyx-hud-connection">
+                  <ConnectionBadge />
+                </div>
               </div>
             </div>
           </header>
@@ -65,6 +80,12 @@ export function HudApp() {
 
           {/* Brief Tasteful Relay Activation & Completion Notices */}
           <RelayNotice />
+
+          {/* Contextual Multiplayer Chat Feed & Composer (online guest sessions only) */}
+          <ChatPanel />
+
+          {/* Players Roster Popover (online guest sessions only) */}
+          <PlayersRoster triggerRef={playersButtonRef} />
 
           {/* Bottom-Center Click-to-Play / Resume Cue (unlocked only) */}
           <PlayCue />
@@ -79,6 +100,9 @@ export function HudApp() {
 
           {/* Settings Dialog — opens strictly on explicit gear activation */}
           <SettingsModal gearButtonRef={gearButtonRef} />
+
+          {/* Optional Local Multiplayer Entry (offline solo only) */}
+          <JoinFriendsModal triggerRef={joinButtonRef} />
         </>
       )}
 

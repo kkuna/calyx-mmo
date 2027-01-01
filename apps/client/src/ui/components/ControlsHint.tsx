@@ -18,6 +18,11 @@ const SECONDARY_ROW: ControlBinding[] = [
   { key: 'Tab', label: 'Cursor' },
 ];
 
+const ONLINE_SECONDARY_ROW: ControlBinding[] = [
+  ...SECONDARY_ROW,
+  { key: 'Enter', label: 'Chat' },
+];
+
 function KeyHint({ binding }: { binding: ControlBinding }) {
   return (
     <span className="inline-flex items-center gap-1 sm:gap-1.5">
@@ -34,6 +39,8 @@ function KeyHint({ binding }: { binding: ControlBinding }) {
 export function ControlsHint() {
   const locked = useHudStore((s) => s.locked);
   const settingsOpen = useHudStore((s) => s.settingsOpen);
+  const online = useHudStore((s) => s.session !== null);
+  const secondaryRow = online ? ONLINE_SECONDARY_ROW : SECONDARY_ROW;
 
   return (
     <aside
@@ -52,7 +59,7 @@ export function ControlsHint() {
         ))}
       </div>
       <div className="flex flex-wrap items-center justify-end gap-x-2.5 gap-y-1 sm:gap-x-3.5">
-        {SECONDARY_ROW.map((binding) => (
+        {secondaryRow.map((binding) => (
           <KeyHint key={binding.key} binding={binding} />
         ))}
       </div>

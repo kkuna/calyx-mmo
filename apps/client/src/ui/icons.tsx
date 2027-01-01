@@ -427,3 +427,136 @@ export function DiamondPip({
     </svg>
   );
 }
+
+/**
+ * Compact seekers / party roster icon for the online players control.
+ */
+export function PlayersIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+      className={className}
+      {...props}
+    >
+      <circle cx="9.2" cy="8.5" r="2.7" stroke="#F5EFE4" strokeWidth="1.35" />
+      <path
+        d="M4.2 18.2C4.6 15.1 6.6 13.5 9.2 13.5C11.8 13.5 13.8 15.1 14.2 18.2"
+        stroke="#F5EFE4"
+        strokeWidth="1.35"
+        strokeLinecap="round"
+      />
+      <circle cx="16.2" cy="9.4" r="2.1" stroke="#D9B26F" strokeWidth="1.25" />
+      <path
+        d="M14.7 13.9C16.9 14.1 18.8 15.5 19.3 18.2"
+        stroke="#D9B26F"
+        strokeWidth="1.25"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+/**
+ * Compact peer chat mute / unmute icon for the players roster.
+ */
+export function MuteIcon({
+  muted,
+  className,
+  ...props
+}: IconProps & { muted: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 18 18"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+      className={className}
+      {...props}
+    >
+      <path
+        d="M3.2 4.4H14.8C15.35 4.4 15.8 4.85 15.8 5.4V11.6C15.8 12.15 15.35 12.6 14.8 12.6H7.4L4.2 15V12.6H3.2C2.65 12.6 2.2 12.15 2.2 11.6V5.4C2.2 4.85 2.65 4.4 3.2 4.4Z"
+        stroke="currentColor"
+        strokeWidth="1.25"
+        strokeLinejoin="round"
+      />
+      {muted ? (
+        <path
+          d="M3.2 3L14.8 14.6"
+          stroke="#F0816B"
+          strokeWidth="1.45"
+          strokeLinecap="round"
+        />
+      ) : (
+        <path
+          d="M6.1 8.5H11.9"
+          stroke="#4FD1C5"
+          strokeWidth="1.25"
+          strokeLinecap="round"
+        />
+      )}
+    </svg>
+  );
+}
+
+/**
+ * Compact retry / reconnect circular arrow icon.
+ */
+export function ReconnectIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+      className={className}
+      {...props}
+    >
+      <path
+        d="M3.6 5.6A5 5 0 1 1 3.3 9.7"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+      />
+      <path
+        d="M3.1 2.9V5.9H6.1"
+        stroke="#84EFE5"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+/**
+ * Geometric lantern-link crest for the optional offline Join Friends trigger.
+ */
+export function LinkFriendsIcon({ className, ...props }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 22 22"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+      className={className}
+      {...props}
+    >
+      <path
+        d="M7.2 5.4L11.6 11L7.2 16.6L2.8 11L7.2 5.4Z"
+        stroke="#D9B26F"
+        strokeWidth="1.25"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M14.8 5.4L19.2 11L14.8 16.6L10.4 11L14.8 5.4Z"
+        stroke="#4FD1C5"
+        strokeWidth="1.25"
+        strokeLinejoin="round"
+      />
+      <circle cx="11" cy="11" r="1.4" fill="#F5EFE4" />
+    </svg>
+  );
+}

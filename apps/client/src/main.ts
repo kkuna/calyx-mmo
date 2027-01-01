@@ -17,6 +17,7 @@ const canvas = document.querySelector<HTMLCanvasElement>('#game')!
 const settings = loadPreferences()
 let game: Game | undefined
 let disposed = false
+let pendingTyping = false
 const hud = mountHud(document.querySelector<HTMLElement>('#hud')!, {
   play: () => game?.play(),
   release: () => game?.release(),
@@ -25,6 +26,12 @@ const hud = mountHud(document.querySelector<HTMLElement>('#hud')!, {
   turn: direction => game?.turn(direction),
   inspect: view => game?.inspect(view),
   closeFitting: keep => game?.closeFitting(keep),
+  sendChat: (channel, text) => game?.sendChat(channel, text),
+  retryConnection: () => game?.retryConnection(),
+  setTyping(typing) {
+    pendingTyping = typing
+    game?.setTyping(typing)
+  },
   configure(patch) {
     const previousQuality = settings.quality
     Object.assign(settings, normalizeSettings(patch, settings))
@@ -42,8 +49,9 @@ function fail(reason: unknown) {
   console.error('Calyx could not run the scene.', reason)
   game?.dispose()
   game = undefined
+  pendingTyping = false
   hud.update({
-    ready: false, locked: false,
+    ready: false, locked: false, fitting: null, session: null, chat: [],
     error: reason instanceof SceneLoadError ? reason.message :
       'The clearing could not load. Check that hardware acceleration and WebGL 2 are available, then reload.',
   })
@@ -53,14 +61,20 @@ async function start() {
   // Paint the light HUD while Three and Rapier load in their own cached chunks.
   const { createGame } = await import('./engine/game')
   if (disposed) return
-  game = await createGame(canvas, settings, hud, fail)
-  if (disposed) game.dispose()
+  const created = await createGame(canvas, settings, hud, fail)
+  if (disposed) {
+    created.dispose()
+    return
+  }
+  game = created
+  if (pendingTyping) game.setTyping(true)
 }
 
 function dispose() {
   if (disposed) return
   disposed = true
   game?.dispose()
+  game = undefined
   hud.dispose()
 }
 

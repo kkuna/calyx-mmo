@@ -42,6 +42,16 @@
   grid-area: 1 / 1;
 }
 
+.calyx-hud-top-right {
+  display: grid;
+  align-items: start;
+  justify-items: end;
+}
+
+.calyx-hud-top-right > * {
+  grid-area: 1 / 1;
+}
+
 .calyx-hud-idle {
   opacity: 1;
   transition: opacity 180ms ease-out, transform 180ms ease-out;
@@ -49,6 +59,11 @@
 
 .calyx-hud-objective {
   transform: translateY(3.5rem);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.calyx-hud-connection {
+  transform: translateY(2.75rem);
   transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -123,6 +138,11 @@
 }
 
 #game[data-active] ~ #hud .calyx-hud-objective {
+  transform: translateY(0);
+  transition-duration: 260ms;
+}
+
+#game[data-active] ~ #hud .calyx-hud-connection {
   transform: translateY(0);
   transition-duration: 260ms;
 }
@@ -340,6 +360,48 @@
   animation: calyx-low-stamina 1.1s ease-in-out infinite;
 }
 
+/* Part 2 contextual social HUD — restrained glass, readable chat, clean fade on idle */
+.calyx-chat-ambient {
+  background: linear-gradient(90deg, rgba(8, 17, 23, 0.54) 0%, rgba(8, 17, 23, 0.34) 76%, transparent 100%);
+  border-left: 2px solid rgba(217, 178, 111, 0.45);
+}
+
+.calyx-chat-faded {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 420ms ease-out, visibility 0s linear 420ms;
+}
+
+.calyx-chat-input {
+  user-select: text;
+}
+
+.calyx-field {
+  user-select: text;
+}
+
+.calyx-chat-feed,
+.calyx-roster-list {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(217, 178, 111, 0.42) transparent;
+}
+
+.calyx-chat-feed::-webkit-scrollbar,
+.calyx-roster-list::-webkit-scrollbar {
+  width: 5px;
+}
+
+.calyx-chat-feed::-webkit-scrollbar-thumb,
+.calyx-roster-list::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background: rgba(217, 178, 111, 0.42);
+}
+
+.calyx-chat-feed::-webkit-scrollbar-track,
+.calyx-roster-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .calyx-animate-notice,
   .calyx-animate-modal,
@@ -354,9 +416,11 @@
   .calyx-hud-idle,
   #game[data-active] ~ #hud .calyx-hud-idle,
   .calyx-hud-objective,
+  .calyx-hud-connection,
   .calyx-objective,
   .calyx-compass,
-  .calyx-hud footer .calyx-scrim {
+  .calyx-hud footer .calyx-scrim,
+  .calyx-chat-faded {
     transition: none;
   }
 
