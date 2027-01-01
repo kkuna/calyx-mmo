@@ -9,7 +9,12 @@ Last updated: 1 January 2027
 ## Waiting on a decision
 
 - [ ] **Page file.** Raise it to 32–64 GB so more than one Unreal run fits in memory at a time. It needs administrator rights, so it's yours to do: System > About > Advanced system settings > Performance > Advanced > Virtual memory, custom size 32768 to 65536 MB on C:, then restart.
-- [ ] **New enemies.** Start the enemy roster plan now, while the valley ground is being built? Recommended: yes. Plan first, then tougher variants of today's machines to guard the passes, then the Veil Lynx as the first new machine.
+- [ ] **Enemy roster.** The [plan](10-enemy-roster.md) is written. Five choices in it are yours; all have a recommendation:
+  - [ ] Add the Lantern Crane, a machine that calls others and is not in the world bible? Recommended: yes
+  - [ ] A beaten Raider drops their weapon and runs? Recommended: yes
+  - [ ] Level gaps are numbers only, with no hidden penalty? Recommended: yes
+  - [ ] Machines are shorter-tempered nearer the Crater, and calm down after the finale? Recommended: yes
+  - [ ] Rename "Ravager-Walker" and the "Alpha Stalker" bounty, which borrow Horizon machine names? Recommended: yes
 
 ## Decided
 
@@ -131,7 +136,11 @@ Five helpers are working in parallel. Each line below is marked **(now)** furthe
 - [ ] **(now)** World stage 2: rough ground for the whole valley, walkable and mostly bare, with a 20-player server check
 - [ ] World stage 3: the Reach (dish, overpass, lake, hill, Sower Fields, Aqueduct Gate)
 - [ ] World stage 4: Redrock (Sunk Street, tower, Raider Yard, Foundry at the end of the road)
-- [ ] Alpha encounter
+- [ ] Enemies, following the [roster plan](10-enemy-roster.md):
+  - [ ] Step A: placement table, levels and tiers as data, sleep and distance, groups. Fill the Reach with herds, packs and pairs. Part rows for Nell. No new art
+  - [ ] Step B: Alpha Scrap-Hound at the West Depot, and the pass guard at the Aqueduct Gate
+  - [ ] Step C: projectiles and call for help, Shatter-Raiders, Lantern Crane, ordinary Bellow-Bulls
+  - [ ] Step D: Veil Lynx
 - [ ] Valley event schedule
 - [ ] Alpha Playtest #1 with 5–20 friends
 
@@ -139,11 +148,13 @@ Five helpers are working in parallel. Each line below is marked **(now)** furthe
 
 **Part 12 — Dungeons and sparring.** Planned.
 - [ ] Party-isolated dungeon spaces on the shared server
-- [ ] Forge-Vault Alpha and the Forge-Warden
+- [ ] Forge-Vault Alpha, Blank Hounds and the Forge-Warden (roster step E)
 - [ ] Sparring ring duels
 
 **Part 13 — Zones 3 and 4, Bunker 09 and the raid.** Planned.
 - [ ] World stage 5: Frostveil Ridge
+- [ ] Corrupted tier, Icebreaker and Storm-Gull (roster step F)
+- [ ] Sentinel Prime, Apex tier and the Walker (roster step G)
 - [ ] World stage 6: the Signal Crater and the finale
 - [ ] Cradle Bunker 09
 - [ ] Aegis-Zero raid for 8–20 players
