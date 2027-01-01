@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {
-  BEACONS, buildArena, groundHeight, initPhysics, Movement, RelayTrail, SPAWN, STEP,
+  BEACONS, buildArena, groundHeight, initPhysics, JOG_SPEED, Movement, RelayTrail, SPAWN, STEP, WALK_SPEED,
   type ArenaPoint, type MoveInput,
 } from '@calyx/shared'
 
@@ -13,6 +13,7 @@ const player = new Movement(arena, at(SPAWN))
 const { state } = player
 const input: MoveInput = { x: 0, z: 0, cameraYaw: 0, sprint: false, jump: false, dodge: false }
 const trail = new RelayTrail(BEACONS)
+let pace = 1
 
 function start(point: ArenaPoint) {
   player.reset(at(point))
@@ -23,14 +24,14 @@ function start(point: ArenaPoint) {
 
 function walk(to: ArenaPoint, radius = 1) {
   const distance = Math.hypot(to.x - state.x, to.z - state.z)
-  const budget = Math.ceil((distance / 2.2 + 0.65) / STEP)
+  const budget = Math.ceil((distance / (2.2 * pace) + 0.65) / STEP)
   for (let i = 0; i < budget; i++) {
     const dx = to.x - state.x
     const dz = to.z - state.z
     const d = Math.hypot(dx, dz)
     if (d <= radius) return
-    input.x = dx / d
-    input.z = dz / d
+    input.x = dx * pace / d
+    input.z = dz * pace / d
     player.step(input)
     trail.visit(state.x, state.z)
     assert.ok(state.y >= groundHeight(state.x, state.z) - 0.08, 'Fell through the mesh')
@@ -39,8 +40,9 @@ function walk(to: ArenaPoint, radius = 1) {
 }
 
 try {
-  for (const sprint of [false, true]) {
-    input.sprint = sprint
+  for (const gait of ['Walk', 'Jog', 'Sprint']) {
+    input.sprint = gait === 'Sprint'
+    pace = gait === 'Walk' ? WALK_SPEED / JOG_SPEED : 1
     start(SPAWN)
     trail.reset()
     walk(BEACONS[0], 1.45)
@@ -60,7 +62,7 @@ try {
     start({ x: -31.8, z: -2.85 })
     walk({ x: -27.4, z: -9.7 }, 0.4)
     assert.ok(state.y > 8.15, 'Missed the aqueduct landing')
-    console.log(`${sprint ? 'Sprint' : 'Walk'} reached every relay, the waystation and the aqueduct.`)
+    console.log(`${gait} reached every relay, the waystation and the aqueduct.`)
   }
   console.log(`World verified with ${arena.indices.length / 3} terrain triangles and ${arena.obstacles.length} solid props.`)
 } finally {

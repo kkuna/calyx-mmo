@@ -309,9 +309,22 @@ function joinTreads(count: number, landingY?: number): void {
       points.push(x, top, z, x, bottom, z)
     }
   }
+  // Continue the first riser into the ground at a walkable angle. A vertical lip
+  // here catches a slow capsule before Rapier can find the top of the incline.
+  // The two sides can meet the creek bank at different heights.
+  let approach = 0
+  for (const i of [0, 6]) {
+    const x = points[i], y = points[i + 1], z = points[i + 2]
+    let run = 0
+    while (run < 1.5 && y - run * 0.9 > groundHeight(x - dx * run, z - dz * run) - 0.04) run += 0.1
+    if (run > 0) {
+      points.push(x - dx * run, y - 0.9 * run, z - dz * run)
+      approach = Math.max(approach, run)
+    }
+  }
   obstacles.splice(-count, count, {
     kind: 'stairs', x: (low.x + high.x) / 2, z: (low.z + high.z) / 2,
-    radius: Math.hypot(length / 2 + low.hx, low.hz), points: new Float32Array(points),
+    radius: Math.hypot(length / 2 + low.hx + approach, low.hz), points: new Float32Array(points),
   })
 }
 
@@ -555,7 +568,8 @@ function clearOfStonework(x: number, z: number, margin: number): boolean {
   }
   return true
 }
-function trailDistance(x: number, z: number): number {
+/** Signed distance in metres to the edge of the nearest path. Negative on packed ground. */
+export function trailDistance(x: number, z: number): number {
   let d = Infinity
   for (const t of TRAILS) d = Math.min(d, distanceTo(t.points, x, z) - t.halfWidth)
   return d
