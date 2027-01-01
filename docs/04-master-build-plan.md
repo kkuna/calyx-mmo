@@ -27,6 +27,7 @@ flowchart LR
   - `@dimforge/rapier3d-compat` integrated in `packages/shared` + client `KinematicCharacterController`.
   - Third-person over-the-shoulder **Pointer-Lock Camera** with smooth **wall-collision spring-arm** and `Tab`/`Esc` cursor toggle.
   - A short, replayable trail through three relay beacons for testing traversal. Trail progress lasts for the current run and has no effect on future quest saves.
+  - A peaceful Reedbinder at the creek as the first visual test of [machine anatomy and behavior](01-vision-world-and-zones.md#4-machine-bestiary). Approach it from the bank, walk around it and watch it resume work. The first combat encounters come in Part 4.
 - **Playable Exit Gate:** Run around, jump/slide cleanly off walls and rocks, spin the camera near obstacles without clipping, and hold 60+ FPS in the browser.
 - **Verification** · The [run guide](../README.md#verify-the-build) covers both browsers, the headless walk and sprint routes, full camera orbits near obstacles, and a repeatable frame-time test. Record the browser, GPU, resolution and graphics preset with each performance result.
 
@@ -57,19 +58,19 @@ flowchart LR
 - **Goal:** Prove the signature *Horizon* combat magic (weakpoints + elemental blasts + part breaking).
 - **Deliverables:**
   - `recast-navigation-js` server-side navmesh loading & machine AI state machine (`Graze/Patrol → Aggro → Attack/Telegraph → Stunned → Leash`).
-  - First 2 machines from `content/machines.json`: **Watcher-Scout** (glowing eye weakpoint + laser lunge) and **Strider-Stag** (glowing back **Blaze Canister**).
+  - First two hostile encounters from `content/machines.json`. A **Fanear** surveys the terrain with paired folding fans. A herd of **Sowers** lays seed in visible rows. Give each a working routine, alert posture, attack cue and damaged state from the [bestiary](01-vision-world-and-zones.md#4-machine-bestiary).
   - Server-authoritative weakpoint hit spheres (2× crit), **Fire / Shock / Frost** elemental buildup meters (Fire + Blaze Canister = AoE explosion; Shock = 4s stun; Frost = Brittle +50% damage), and visual **Part Breaking**.
   - Enemy nameplates show level, health, alert state, and status icons on target or in combat. Give damaged parts separate feedback. Fade labels at range, hide them behind terrain, and prioritize the current target in a crowd.
-- **Playable Exit Gate:** Hunt a herd in two tabs. Ignite a canister, stun a Watcher, and compare damage numbers, remaining HP, effects, and part breaks on both clients. Watch the target bar clear on death and reacquire the next enemy.
+- **Playable Exit Gate** · Identify both machines from a distance with the HUD off. In two tabs, knock off a fan, verify the focused pulse stops and dodge the remaining lunge. Remove a Sower's plow, observe its retreat and ignite the exposed canister. Compare HP, hit feedback, missing parts and changed attacks on both clients and after reconnect. Verify the target bar clears on death.
 
 ### Part 5 — First Mini-Boss Encounter with Telegraphs & Party Scaling
 - **Goal:** Validate the group boss-fight fantasy (the exact scene from our concept mockup!).
 - **Deliverables:**
   - Standardized ground telegraph shader system (Red Circle smash, Red Cone sweep, Red Line laser, Gold Stack/Soak ring) driven by server `castEndTick`.
-  - **Alpha Bellow-Bull / Ruin Colossus** mini-boss with 2 breakable parts (disables its beam attack when broken!) and dynamic HP scaling for 1–20 players.
+  - An **Alpha Bellow-Bull** with two breakable pressure valves and dynamic HP scaling for 1–20 players. Breaking a valve opens a safe side. Losing both disables the vapor sweep and forces a charge.
   - Party system (`/invite`, accept/decline, shared party frames, downed 20s revive window, soft Relay respawn).
   - Show a shared boss health bar, phase and cast timer, threat indicator, party health, downed countdown, and revive progress. Let the party recover from a wipe and retry.
-- **Playable Exit Gate:** Fight the boss solo and with 3–4 browser tabs in a party — dodge red cones/circles, break its cannon part, revive a downed teammate, and kill it cleanly.
+- **Playable Exit Gate** · Fight the boss solo and with a party in 3–4 browser tabs. Dodge the sweep, break one valve, use the safe side to revive a teammate and finish the fight.
 
 ### Part 6 — Accounts, Character Creation, Persistence & Equipment
 - **Goal:** Real persistent MMO progression that survives server restarts with zero dupe bugs.
@@ -125,7 +126,7 @@ flowchart LR
 - **Goal:** Turn the test clearing into a real, gorgeous, explorable world worth inviting friends into for Alpha Playtest #1!
 - **Deliverables:**
   - Toggleable **In-Browser GM Placement Editor (`F9`)** for placing spawners, NPCs, gathering nodes, ruins, and landmarks directly into `content/zones/*.json`.
-  - Build **Sunreach Outpost**, **Zone 1 (*The Emerald Reach*, Lv 1–6)**, and **Zone 2 (*Redrock Ruins*, Lv 6–12)** with distinct palettes, landmarks, machine rosters (*Watcher, Strider, Scrap-Hound, Bellow-Bull, Stalker-Lynx, Raiders*), Acts 1–3 of the Main Story, and 2 Relay Towers.
+  - Build **Sunreach Outpost**, **Zone 1 (*The Emerald Reach*, Lv 1–6)**, and **Zone 2 (*Redrock Ruins*, Lv 6–12)** with distinct palettes, landmarks, local inhabitants (*Reedbinder, Fanear, Sower, Scrap-Hound, Bellow-Bull, Veil Lynx, Raiders*), Acts 1–3 of the Main Story, and 2 Relay Towers.
   - **Dynamic Valley Event Scheduler** (every ~25 min: sky-flare + server announcement for *Orbital Supply Pod* or *Corrupted Herd Stampede*).
 - **Playable Exit Gate:** **First Real Friend Playtest (5–20 friends)!** Explore Sunreach + 2 full zones, quest from Lv 1 → 12, upgrade Sunreach to Tier 2, and chase dynamic valley events together.
 
@@ -144,8 +145,8 @@ flowchart LR
 ### Part 13 — Zones 3 & 4, Cradle Bunker 09 & The 8–20 Player Apex Titan Raid
 - **Goal:** Complete the full Level 1–20 arc and Friday-night endgame raid!
 - **Deliverables:**
-  - **Zone 3 (*Frostveil Ridge*, Lv 12–17)** with the iconic frozen ancient Titan silhouette on the mountain ridge, *Frost-Claws* & *Storm-Gulls*, Relay Tower 3, and **Dungeon 2: Cradle Bunker 09 (5p)** with Old-World lore holograms.
-  - **Zone 4 (*The Signal Crater*, Lv 17–20)** with Relay Tower 4, Acts 4–6 of the Main Story, and **The Apex Corrupted Titan** (8–20 player multi-phase raid boss with tearable shoulder cannons, laser sweeps, group soak rings, and Epic loot + Sunreach Tier 3 unlock).
+  - **Zone 3 (*Frostveil Ridge*, Lv 12–17)** with the frozen ancient Titan silhouette on the ridge, *Icebreakers* and *Storm-Gulls*, Relay Tower 3, and **Dungeon 2: Cradle Bunker 09 (5p)** with Old-World lore holograms.
+  - **Zone 4 (*The Signal Crater*, Lv 17–20)** with Relay Tower 4, Acts 4–6 of the Main Story, and **Aegis-Zero, the Apex Titan** (8–20 player multi-phase raid boss with breakable pylons, laser sweeps, group soak rings, Epic loot and the Sunreach Tier 3 unlock).
 - **Playable Exit Gate:** Full Lv 1 → 20 playthrough possible with both dungeons and a full-guild raid night boss kill.
 
 ### Part 14 — Audio/Feel Polish, 20-Bot Soak Test & Production VPS Launch

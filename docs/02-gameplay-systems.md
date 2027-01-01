@@ -83,7 +83,7 @@ The character screen, inventory preview and live player use the same outfit. Rot
    - **Shock (Cyan):** Filling the Shock meter **stuns** the machine for 3–4 seconds (cancels casts, exposes cores). Hitting a **Shock Cell** triggers an instant shockwave stun!
    - **Frost (Ice Blue):** Filling the Frost meter applies **Brittle** for 8 seconds → **+50% damage from all weapons** (huge team synergy in boss fights!).
 3. **Part Breaking (Tear):**  
-   Dealing enough damage/Tear to a tagged boss component (e.g., shoulder laser turret or stealth generator) **physically detaches it** — disabling that boss ability for the rest of the fight and dropping a guaranteed bonus salvage orb!
+   Tagged components on ordinary machines and bosses can detach. Remove the working part, expose its socket and disable the associated move for the rest of the encounter. A broken valve changes a Bellow-Bull's attack cone. A broken jaw spring shortens a Scrap-Hound's combo. Keep the visual cue, hit volume, animation and sound in sync. Award bonus salvage once per detached part.
 4. **Standardized Boss Telegraph Visual Language:**
    - **Red Circle** → Smash / explosion (dodge out or i-frame).
    - **Red Cone** → Frontal sweep / breath (side-step or tank-face away).

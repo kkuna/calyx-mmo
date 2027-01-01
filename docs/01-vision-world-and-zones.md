@@ -73,17 +73,17 @@ Built around a massive tilted Old-World satellite dish overlooking the Emerald R
 
 #### Zone 1 (Lv 1–6) — The Emerald Reach
 - **Palette & Vibe:** Warm golden sunlight, emerald pine forest, wildflower meadows, turquoise creek, collapsed mossy concrete highway arches.
-- **Enemies:** *Strider-Stags* (skittish herds with Blaze canisters), *Scrap-Hounds* (melee pack scavengers), *Watcher-Scouts* (blinding flash/laser eye), plus wild boars/deer for campfire cooking.
+- The creek is home to peaceful Reedbinders. Sowers travel in skittish herds through the meadows. Fanears survey the valley, and Scrap-Hounds gather at wrecks. Boar and deer share their range.
 - **Activities:** Intro solo/duo story quests, first **Relay Tower** (short climb + clear guards to unfog zone & unlock fast-travel), basic ore/wreck/herb gathering, mini-boss *Alpha Scrap-Hound* in the ruined highway depot.
 
 #### Zone 2 (Lv 6–12) — Redrock Ruins
 - **Palette & Vibe:** Sun-baked terracotta red sandstone mesas meeting a half-sunken, vine-draped Old-World city skyline (classic *Meridian / Devil's Grief* contrast).
-- **Enemies:** *Stalker-Lynxes* (stealth cloak + dart gun), *Bellow-Bulls* (giant elemental Blaze/Frost cargo sacs on their backs), *Shatter-Raiders* (human scavengers with salvaged shock-spears & crossbows).
+- Veil Lynxes ambush travelers in the ruins. Bellow-Bulls work the old foundry roads. Shatter-Raiders use salvaged shock spears and crossbows.
 - **Dungeon 1 — Forge-Vault Alpha (3–5 players):** Hidden inside a redrock canyon seam. Dark triangular corridors, conveyor lines of half-built machines, laser-grid timing rooms, and the **Forge-Warden** boss (multi-canister elemental mechanics).
 
 #### Zone 3 (Lv 12–17) — Frostveil Ridge
 - **Palette & Vibe:** Crisp alpine snowfields, dark slate cliffs, frozen waterfalls — crowned by the **silhouette of a colossal ancient war-machine husk** draped across the mountain ridge (visible from everywhere in the valley!).
-- **Enemies:** *Frost-Claws* (heavy armored bear-mechs), *Storm-Gulls* (swooping shock drones), *Corrupted Chargers*, Raider elite outposts.
+- Icebreakers patrol the frozen channels. Storm-Gulls circle overhead. Corrupted Sowers and elite Raider outposts guard the passes.
 - **Dungeon 2 — Cradle Bunker 09 (5 players):** A buried Old-World command facility beneath the snow. Clean white-and-cyan laboratories, holographic lore logs revealing the origin of the Signal, security turret gauntlets, and the **Sentinel Prime** boss.
 
 #### Zone 4 (Lv 17–20) — The Signal Crater
@@ -93,20 +93,31 @@ Built around a massive tilted Old-World satellite dish overlooking the Emerald R
 
 ---
 
-## 4. Machine Bestiary Archetypes
+## 4. Machine bestiary
 
-Every machine is designed around **clear silhouette + 1–2 glowing weakpoints + 1 signature telegraph**:
+A Seeker should be able to watch a machine from a hillside and make three guesses. What does it do here? What will it do if I approach? Which part would I want to knock off first?
 
-| Machine | Zone | Role | Glowing Weakpoint / Element | Signature Attack Telegraph |
-| :--- | :--- | :--- | :--- | :--- |
-| **Watcher-Scout** | Z1+ | Skirmisher | Glowing cyan **Eye Lens** (2× crit) | Narrow red laser line → lunge bite |
-| **Strider-Stag** | Z1 | Herd / Runner | Back **Blaze Canister** (Fire = AoE blast!) | Red charge lane → horn dash |
-| **Scrap-Hound** | Z1–Z2 | Melee Pack | Rear **Power Cell** (Shock = stun) | Short red cone → double swipe |
-| **Bellow-Bull** | Z2 | Heavy / Elemental | Giant glowing **Cargo Sac** (Fire/Frost burst) | Wide red cone → flame/frost spray |
-| **Stalker-Lynx** | Z2–Z3 | Ambush | Shoulder **Cloak Generator** (Tear = disables stealth) | Sniper laser sight → high-speed dart |
-| **Storm-Gull** | Z3 | Flying Ranged | Chest **Shock Core** (Shock = grounds it!) | Red ground circles → dive bomb / lightning |
-| **Frost-Claw** | Z3–Z4 | Elite Bruiser | Shoulder **Freeze Sacs** (Frost = brittle!) | Huge red circle → seismic ground slam |
-| **Apex Titan** | Z4 Raid | Raid Boss | **2 Shoulder Cannons** (Tearable!) + **Chest Core** | Sweeping laser cone + group soak rings + slam |
+The [Game8 machine index](https://game8.co/games/Horizon-Zero-Dawn/archives/353272) is a visual reference for variety at a glance. The [Grazer](https://game8.co/games/Horizon-Zero-Dawn/archives/353493) illustrates how an animal can flee or defend itself. The [Shell-Walker](https://game8.co/games/Horizon-Zero-Dawn/archives/353757), [Rockbreaker](https://game8.co/games/Horizon-Zero-Dawn/archives/353781) and [Stormbird](https://game8.co/games/Horizon-Zero-Dawn/archives/353783) show how removing equipment can change cargo, mobility or an attack. Calyx uses its own silhouettes, mechanisms and terrain-restoration jobs.
+
+| Machine | What it does when left alone | What the player can read in motion | What changes when a part breaks |
+| --- | --- | --- | --- |
+| **Reedbinder** · Reach | Four stilt legs hold a copper spool above the creek. A folding neck lowers paired tines to weave reed mats over eroding banks. | The spool winds down. The head rises to inspect a visitor, then returns to work. | Peaceful wildlife. No target bar, salvage or attack. |
+| **Fanear** · Valley | A low, wide surveyor presses three feet into the soil. Two pleated acoustic fans open independently to map avalanches and rockfalls. | Both fans swivel toward a sound, flatten, then snap forward to focus a blinding pulse. The animal lunges down the same line. | Tear a fan off and it turns to put the remaining sensor toward the player. The focused pulse fails. A close lunge remains. |
+| **Sower** · Reach | A long, spring-legged herd animal scatters seed through a trailing comb. Its ribbed seed drum leaves stripes in the grass. | The herd parts around noise. A cornered Sower lowers its shoulder plow and paws the ground before charging. | Remove the plow to stop the charge. The animal turns to flee, exposing a small fuel cartridge underneath the drum. |
+| **Scrap-Hound** · Reach and Redrock | A nose-heavy pack scavenger anchors itself by its rear feet and shears wrecks apart. | Its jaws ratchet twice before a double swipe. Packmates spread out to collect fragments. | Snap the jaw spring to shorten its reach and remove the second swipe. A shock to the rear cell stuns it. |
+| **Bellow-Bull** · Redrock | A squat foundry tender pumps air through paired accordion chambers. Its copper throat heats as it clears blocked vents. | The chambers expand out to either side before it sweeps the road with hot or freezing vapor. | Each broken valve narrows the sweep on that side. With both gone it vents harmlessly and switches to ramming. |
+| **Veil Lynx** · Redrock and Frostveil | A narrow climbing frame unfolds a segmented silver mantle to inspect reflective solar collectors. | Panels ripple from tail to head before the animal disappears. A slit opens above its wrist before a dart launches. | Tear off the mantle motor to leave the panels splayed and the hunter visible. |
+| **Storm-Gull** · Frostveil | A broad glider trails two weighted grounding wires through charged clouds. | The wires draw together and arc before a plunging strike. | Sever one reel to ground the discharge. The glider banks away from the damaged side and must land to recharge. |
+| **Icebreaker** · Frostveil and Crater | A heavy, bear-like machine tests ice with one small probe, then drives two forearm wedges into frozen channels. | Both wedges retract with an audible clunk before a ground slam. Cracks spread in the strike direction. | Remove a wedge and only the intact side sends out a shockwave. Frost on exposed hydraulics makes the frame brittle. |
+| **Aegis-Zero** · Crater raid | The Apex Titan braces against the rim with buttress legs and reroutes the Signal through twin movable pylons. | Each pylon follows its own sweep. A rising central iris warns the group to gather before the discharge. | Destroying a pylon ends its sweep on that side. Removing both exposes the chest core for the raid. |
+
+### How to judge a machine
+
+At **30 metres**, identify it by stance, proportion and gait with the HUD off. At **10 metres**, see which moving assembly is doing the work and which way it will strike. Up close, follow the load from a scuffed working edge through its hinge, hydraulic line and anchor to the frame. Leave open space between the parts so the player can see them move.
+
+Use dark load-bearing frames, pale layered guards, copper around wear points and a few recessed instrument lights. Show the difference between idle, alert and committed motion in posture and sound as well as light. A damaged socket stays empty. A removed device stops animating, sounding and attacking for everyone in the encounter.
+
+When a salvaged part becomes wearable, keep a familiar detail. For example, use a Fanear's pleated bronze ribs as a folding guard on the player's forearm. The equipment should tell a friend where the player has been.
 
 ---
 

@@ -82,7 +82,7 @@ Reserve the Gemini budget for offline assets, especially original music and dire
 - **Bulk generation** should use [Gemini Batch](https://ai.google.dev/gemini-api/docs/batch-api) wherever the selected model supports it. [Gemini 3.8 Flash TTS](https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash-tts) supports batch requests for spoken dialogue and audio logs. [Lyria 4](https://ai.google.dev/gemini-api/docs/models/lyria-4) currently requires individual generation and edit requests. Check the model's supported methods before submitting a new asset set.
 
 ### 4.2 Runtime Web Audio Craft
-- **Spatial 3D Audio (`PannerNode` / HRTF):** Hear a Stalker-Lynx chittering behind your left shoulder or a distant Forge-Vault humming underground.
+- **Spatial 3D audio** · A player should hear the whirr of a Reedbinder's spool by the bank, the click of a Veil Lynx behind their left shoulder or the hum of a distant Forge-Vault. A broken part falls silent.
 - **Randomized Pitch & Volume Variation (`±8%`):** Every sword swing, arrow twang, and footstep slightly varies pitch/volume so it never sounds like a repetitive robotic loop.
 - **Footstep Surface Detection:** Distinct soft crunch on grass, tap on stone ruins, crunch on Frostveil snow, and metallic clang inside Forge-Vaults.
 - **Ambient Soundscapes & Adaptive Crossfading:** Wind/birds/river ambience above ground → low sub-bass synth hum inside vaults; calm exploration tracks smoothly crossfade into combat/boss stems on aggro.
