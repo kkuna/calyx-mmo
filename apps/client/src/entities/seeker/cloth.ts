@@ -406,12 +406,34 @@ export class SeekerCloth {
     this.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 2.4);
   }
 
+  /** The same garments on someone else: the pattern is shared, and only what moves is their own. */
+  twin(): SeekerCloth {
+    const twin = Object.create(SeekerCloth.prototype) as SeekerCloth;
+    const position = new Float32Array(this.position.length), normal = new Float32Array(this.normal.length);
+    const positionAttribute = new THREE.BufferAttribute(position, 3).setUsage(THREE.DynamicDrawUsage);
+    const normalAttribute = new THREE.BufferAttribute(normal, 3).setUsage(THREE.DynamicDrawUsage);
+    // Attributes wrap the shared arrays afresh, so disposing one wearer's buffers leaves the others alone.
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', positionAttribute);
+    geometry.setAttribute('normal', normalAttribute);
+    geometry.setAttribute('uv', new THREE.BufferAttribute(this.geometry.getAttribute('uv').array, 2));
+    geometry.setIndex(new THREE.BufferAttribute(this.geometry.index!.array, 1));
+    geometry.boundingSphere = this.geometry.boundingSphere!.clone();
+    Object.assign(twin, this, {
+      geometry, position, normal, positionAttribute, normalAttribute,
+      p: new Float64Array(this.p.length), q: new Float64Array(this.q.length), goal: new Float64Array(this.goal.length),
+      ready: false,
+    });
+    return twin;
+  }
+
   /** Drop all momentum and snap to the drape (spawn, teleport). */
   reset(): void {
     this.ready = false;
   }
 
-  update(bones: readonly THREE.Bone[], frame: ClothFrame, dt: number): void {
+  /** @param rate solver steps a second. Half the usual holds up for anyone not seen close to. */
+  update(bones: readonly THREE.Bone[], frame: ClothFrame, dt: number, rate = 110): void {
     this.writeGoals(bones);
     if (!this.ready) {
       this.p.set(this.goal);
@@ -419,7 +441,7 @@ export class SeekerCloth {
       this.ready = true;
     }
     if (dt > 0) {
-      const steps = clamp(Math.ceil(dt * 110), 1, 5);
+      const steps = clamp(Math.ceil(dt * rate), 1, 5);
       const h = dt / steps;
       for (let s = 1; s <= steps; s++) this.step(bones, frame, h, 1 / (steps - s + 1));
     }

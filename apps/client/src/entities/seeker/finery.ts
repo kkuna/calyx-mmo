@@ -16,6 +16,10 @@ const CROWN = 1, GUARDS = 2;
  */
 export interface Finery {
   geometry: THREE.BufferGeometry;
+  /** Where the guards begin in the index. */
+  split: number;
+  /** Roll supports for an outfit. */
+  supports(crown: boolean, guards: boolean): Float32Array;
   /** Selects what is drawn and returns the roll supports for that outfit. */
   wear(crown: boolean, guards: boolean): Float32Array;
 }
@@ -45,14 +49,17 @@ export function buildFinery(body: Float32Array): Finery {
   const worn = collectSupports(geometry, bindPosition);
   const pick = (bones: readonly number[]): Float32Array => worn.filter((_, i) => bones.includes(worn[i - (i % 4)]!));
   const crown = pick([B.head]), guards = pick([B.foreL, B.foreR]);
-  const supports = [body, join(body, crown), join(body, guards), join(body, crown, guards)] as const;
+  const sets = [body, join(body, crown), join(body, guards), join(body, crown, guards)] as const;
+  const supports = (hasCrown: boolean, hasGuards: boolean): Float32Array => sets[(hasCrown ? CROWN : 0) | (hasGuards ? GUARDS : 0)]!;
 
   return {
     geometry,
+    split,
+    supports,
     wear(hasCrown, hasGuards) {
       const start = hasCrown ? 0 : split, end = hasGuards ? total : split;
       geometry.setDrawRange(start, Math.max(0, end - start));
-      return supports[(hasCrown ? CROWN : 0) | (hasGuards ? GUARDS : 0)]!;
+      return supports(hasCrown, hasGuards);
     },
   };
 }

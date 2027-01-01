@@ -10,6 +10,8 @@ export interface SeekerUniforms {
   uFill: { value: number };
   uPulse: { value: number };
   uDetail: { value: THREE.Texture };
+  /** Linear colour the oxblood wool is redyed to, and how far. */
+  uDye: { value: THREE.Vector4 };
 }
 
 export function createUniforms(detail: THREE.Texture): SeekerUniforms {
@@ -20,6 +22,7 @@ export function createUniforms(detail: THREE.Texture): SeekerUniforms {
     uRimStrength: { value: 0.34 },
     uFill: { value: 0.27 },
     uPulse: { value: 1 },
+    uDye: { value: new THREE.Vector4(0, 0, 0, 0) },
   };
 }
 
@@ -30,6 +33,13 @@ uniform float uRimStrength;
 uniform float uFill;
 uniform float uPulse;
 uniform sampler2D uDetail;
+uniform vec4 uDye;
+
+/** Redyes oxblood alone: it is the only wool with so little green in its red. Light and dark stay as woven. */
+vec3 redye( vec3 c ) {
+	float ox = smoothstep( 0.7, 0.8, 1.0 - c.g / max( c.r, 1e-4 ) );
+	return mix( c, uDye.rgb * ( c.r / 0.216 ), ox * uDye.a );
+}
 
 /** Tilt the normal by a height field given in metres, without tangents. */
 vec3 reliefNormal( vec3 n, vec3 at, float h, float facing ) {
@@ -50,6 +60,7 @@ const GRAIN = /* glsl */ `
 	float wear = vColor.a;
 	diffuseColor.a = opacity;
 	float kind = floor( vSurf.w + 0.5 );
+	if ( uDye.a > 0.0 && ( kind == 1.0 || kind == 2.0 ) ) diffuseColor.rgb = redye( diffuseColor.rgb );
 	float rough = vSurf.y / 255.0;
 	float metal = vSurf.x / 255.0;
 	float relief = 0.0;
@@ -210,6 +221,7 @@ export function createClothMaterial(uniforms: SeekerUniforms, map: THREE.Texture
       .replace('#include <map_fragment>', `#include <map_fragment>
 	float thread = diffuseColor.a;
 	diffuseColor.a = 1.0;
+	if ( uDye.a > 0.0 ) diffuseColor.rgb = redye( diffuseColor.rgb );
 	// Linings sit one tile to the right: the same weave seen from its faded reverse.
 	float lining = step( 1.0, vMapUv.x );
 	diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * 0.45 + vec3( 0.012, 0.007, 0.005 ), lining );

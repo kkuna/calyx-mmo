@@ -174,6 +174,11 @@ export class SeekerAnimator {
    */
   constructor(private readonly bones: readonly THREE.Bone[], public supports: Float32Array) {}
 
+  /** Takes the next pose as a fresh start, as after a teleport. */
+  restart(): void {
+    this.started = false;
+  }
+
   update(pose: SeekerPose, dt: number, root: THREE.Object3D): void {
     this.sense(pose, dt);
     this.time += dt;
@@ -374,6 +379,13 @@ export class SeekerAnimator {
       this.running = pose.speed > 2.2 ? 1 : 0;
       this.lastSpeed = pose.speed;
       this.slopeX = this.slopeZ = 0;
+      // Whatever the body was in the middle of stays behind: no landing, bank or roll carries over.
+      this.airTime = this.airSpeed = this.lastFall = this.air = 0;
+      this.rolling = false;
+      this.rollAngle = this.rollEntry = this.tuck = 0;
+      this.accel = this.turn = this.bank = 0;
+      this.move = smooth(0.15, 1.3, pose.speed);
+      this.crouch.fill(0);
       this.started = true;
     } else if (dt > 0) {
       if (step > 0.25 * dt) {
