@@ -8,13 +8,28 @@ Last updated: 1 January 2027
 
 ## Waiting on a decision
 
-- [ ] **Page file.** Raise it to 32–64 GB so more than one Unreal run fits in memory at a time.
-- [ ] **Tempering cap.** Keep item level 30 or cap at 22? Recommended: keep it, and tie the last levels to late town upgrades.
-- [ ] **Repair fee on death.** Recommended: drop it.
-- [ ] **Town upgrades.** Unlock crafting power, or mainly looks and convenience? Recommended: unlock recipes, but keep them cheap.
-- [ ] **Valley size.** Recommended: 1.4 km across.
-- [ ] **Passes between regions.** Recommended: open, with tougher machines as the barrier.
-- [ ] **Redrock Foundry.** Recommended: move it to the end of the road in world stage 4.
+- [ ] **Page file.** Raise it to 32–64 GB so more than one Unreal run fits in memory at a time. It needs administrator rights, so it's yours to do: System > About > Advanced system settings > Performance > Advanced > Virtual memory, custom size 32768 to 65536 MB on C:, then restart.
+
+## Decided
+
+Settled on 1 January 2027, all as recommended.
+
+- **Tempering cap:** stays at item level 30. The last levels will be tied to late town upgrades.
+- **Repair fee on death:** dropped.
+- **Town upgrades:** they unlock recipes, and stay cheap.
+- **Valley size:** 1.4 km across.
+- **Passes between regions:** open, with tougher machines as the barrier. Only the Ash stair waits for the finale.
+- **Redrock Foundry:** moves to the end of the road in world stage 4.
+- **Gear looks:** Tripo for hard pieces (weapons, helms, plate). Soft pieces (cloth, leather, capes) stay on the existing wardrobe route.
+
+## In progress
+
+Four helpers are working in parallel. Each line below is marked **(now)** further down.
+
+1. **Economy:** shard income log, loot follow-ups, first town project
+2. **World stage 2:** rough ground for the whole valley
+3. **Gear looks:** shoulder rules, and quality shown on the spear, helm and pauldrons in real play
+4. **Screens and small fixes:** painted map, relay cleanup, gear-screen checks, frame-limit setting
 
 ## The plan, part by part
 
@@ -39,7 +54,7 @@ Last updated: 1 January 2027
 - [x] Randomized loot: four qualities, item levels, up to three bonus stats
 - [x] Save upgrade to the new item format, with an automatic backup
 - [x] Gear screen: World of Warcraft-style character sheet with equipped slots, a 24-cell pack, tooltips with comparison, and scrap, temper and retune controls. Wardrobe and play-loop checks pass
-- [ ] Gear screen follow-ups:
+- [ ] **(now)** Gear screen follow-ups:
   - [ ] Carry a temper and a retune through to a save from the screen
   - [ ] Check double-click and right-click equipping
   - [ ] Check against a dedicated server, in the packaged game and at larger UI scales
@@ -53,12 +68,12 @@ Last updated: 1 January 2027
   - [x] The armory picks the stronger weapon
   - [x] The backup checker rejects damaged rolls
 - [x] Combined build and tests of loot fixes and gear screen together: build succeeded, rules 122 of 122, Python 26 of 26
-- [ ] Loot follow-ups:
+- [ ] **(now)** Loot follow-ups:
   - [ ] Try the 120-second wreck hold and the field weapon swap in live play
   - [ ] While a Bull wreck is held, the countdown shows 0s and the group waits up to two minutes
   - [ ] Job rewards go to the weakest armor slot, so taking gear off changes the piece
 - [ ] In-game check of loot notices
-- [ ] Save and multiplayer checks with rolled gear
+- [ ] **(now)** Save and multiplayer checks with rolled gear
 - [ ] Outfit checks in motion, seen by a second player and a late joiner
 - [ ] Hosted sign-in with Discord and an allowlist
 - [ ] Remote playtest
@@ -86,9 +101,9 @@ Last updated: 1 January 2027
 - [x] Spending at Nell's forge: temper, retune, her shelf, and scrapping
 - [x] Nell's shelf restocks on a new level or every 1,000 Salvaging XP, and stays sold after scrapping
 - [ ] In-game check of Nell's shelf
-- [ ] Temper preview: show before and after values ahead of payment
-- [ ] Shard income log, so prices rest on real numbers
-- [ ] First town project: one board, one shared bill, one visible change to Sunreach
+- [ ] **(now)** Temper preview: show before and after values ahead of payment
+- [ ] **(now)** Shard income log, so prices rest on real numbers
+- [ ] **(now)** First town project: one board, one shared bill, one visible change to Sunreach
 - [ ] Bellow-Bull valve commissions: a broken valve gives a named part, and Nell makes a chosen piece from it
 - [ ] Better retuning: lock one stat, or choose between the old and new roll
 - [ ] Forged weapons
@@ -101,13 +116,13 @@ Last updated: 1 January 2027
 - [x] World plan for the whole valley, with a map
 - [x] World stage 1: Sunreach as a real settlement with a lodge, bunkhouse, well, stalls, watchtower and two gates. New Seekers arrive inside the west gate. Navigation 19 of 19, walking routes, first job and save-restore all pass
 - [ ] Sunreach follow-ups:
-  - [ ] Move the Sower that grazes right beside the west gate
-  - [ ] Show the lane and buildings on the painted map
-  - [ ] Tidy the relay pennants and beacon shafts at their source
-  - [ ] Tall seed heads can fill the camera on the slope behind the Lodge
-  - [ ] Run the connected and Foundry routes on the new layout
-  - [ ] `reach_check.py` and `meadow_check.py` fail; both also failed before this round
-- [ ] World stage 2: rough ground for the whole valley, walkable and mostly bare, with a 20-player server check
+  - [ ] **(now)** Move the Sower that grazes right beside the west gate
+  - [ ] **(now)** Show the lane and buildings on the painted map
+  - [ ] **(now)** Tidy the relay pennants and beacon shafts at their source
+  - [ ] **(now)** Tall seed heads can fill the camera on the slope behind the Lodge
+  - [ ] **(now)** Run the connected and Foundry routes on the new layout
+  - [ ] **(now)** `reach_check.py` and `meadow_check.py` fail; both also failed before this round
+- [ ] **(now)** World stage 2: rough ground for the whole valley, walkable and mostly bare, with a 20-player server check
 - [ ] World stage 3: the Reach (dish, overpass, lake, hill, Sower Fields, Aqueduct Gate)
 - [ ] World stage 4: Redrock (Sunk Street, tower, Raider Yard, Foundry at the end of the road)
 - [ ] Alpha encounter
@@ -147,7 +162,7 @@ The game lagged at 2560×1440 on Epic. Measured cause: the graphics card is the 
 - [x] Oak shadows cached, and Epic's shadow detail, fog grid and upscaler history trimmed ([DefaultScalability.ini](../unreal/Calyx/Config/DefaultScalability.ini))
 - [x] Measured at 2560×1440 ([results and method](../unreal/design/performance.md)): the western road went from 48 fps to 108 on Epic and 183 on the new default; the town from 92 to 110 and 181. No hitches over 25 ms
 - [x] Screenshots compared: new Epic looks the same; High is slightly softer in grass and pines
-- [ ] Frame-limit choice in the settings screen
+- [ ] **(now)** Frame-limit choice in the settings screen
 - [ ] Check how Medium and Low look and run (they now draw 58% and 50% of the screen)
 - [ ] Check shimmer and ghosting while moving on High, not only stills
 - [ ] Measure during a fight, with several players and over a long session
@@ -157,11 +172,12 @@ The game lagged at 2560×1440 on Epic. Measured cause: the graphics card is the 
 ### Gear art and asset packs
 
 - [x] Tripo test: Arc-Spear in common, rare and epic looks. About 230 credits. Quality reads well on the back, weakly in hand from behind. Not wired into loot
-- [ ] Decide whether to roll spear looks out: wire quality to the look, and move the quality cues to the upper shaft, collar and butt, where the camera sees them
+- [ ] **(now)** Roll the spear looks out: wire quality to the look, and move the quality cues to the upper shaft, collar and butt, where the camera sees them
 - [x] Tripo test: helm and pauldrons from a single design ([notes](../art/armor-looks.md)). About 115 credits. Fits the Seeker's look and reads at play distance. The helm doesn't clip. Not wired into gear
-- [ ] Shoulder rules before pauldrons ship: they hide the cape, and come off under the mantle. The cape cuts through the left pauldron, worst with the bow drawn
+- [ ] **(now)** Shoulder rules before pauldrons ship: they hide the cape, and come off under the mantle. The cape cuts through the left pauldron, worst with the bow drawn
 - [ ] Next plate shoulders: split each between collarbone and upper arm, so the shoulder isn't bared on a backswing
-- [ ] Decide whether to roll Tripo looks out: hard pieces (weapons, helms, plate) from Tripo, soft pieces (cloth, leather, capes) on the existing wardrobe route
+- [ ] **(now)** Make the helm and pauldrons wearable gear that other players see
+- [ ] Looks for the other four weapons, once the spear is wired in and the naming is settled
 - [ ] Gear models per quality for the full set, if the tests hold up
 - [ ] Looks: dyes, appearance over gear, trophies
 - [ ] Look on Fab for Nanite pines and oaks (trees are most of the remaining shadow cost), a timber village kit, sandstone cliffs for Redrock, and snow and ice rocks for Frostveil
