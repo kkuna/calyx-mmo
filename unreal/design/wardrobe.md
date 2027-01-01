@@ -12,6 +12,12 @@ Five slots, two designs in each, mixed freely. The woven set is soft, bright and
 
 0 is the clothed base in every slot. The chest's shoulder pieces, yoke and back plate are a separate mesh, left off under the mantle, which covers the same place.
 
+**Better quality changes two pieces.** A Forge Visor of rare or epic quality shows the salvor's helm, and a Foundry Cuirass of rare or epic quality shows the salvor's pauldrons in place of the spaulders. Epic adds violet glaze and cord and gilded copper to the same meshes. Common and uncommon keep the pieces above. The chest itself stays the same. `CalyxGearLooks.cpp` holds the rule, [armor-looks.md](../../art/armor-looks.md) the reasons.
+
+Any shoulder piece leaves the cape off. The mantle leaves every shoulder piece off. A hidden helmet stays hidden at every quality.
+
+`USeekerWardrobe` loads the salvor pieces at startup, but not in a commandlet. Unreal refuses to rewrite a material that a class already holds, and the import would crash.
+
 ## Where it lives
 
 | Path | Purpose |

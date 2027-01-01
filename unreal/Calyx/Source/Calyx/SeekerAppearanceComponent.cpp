@@ -1,4 +1,5 @@
 #include "SeekerAppearanceComponent.h"
+#include "CalyxGearLooks.h"
 #include "SeekerKin.h"
 #include "SeekerWardrobe.h"
 #include "Misc/App.h"
@@ -11,7 +12,10 @@
 #include "WeaverKitComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/AssetManager.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/StreamableManager.h"
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -74,7 +78,7 @@ void USeekerAppearanceComponent::BeginPlay()
 	Body = Wear(SeekerMesh, TEXT("SeekerBody"));
 	Kin = NewObject<USeekerKin>(this, NAME_None, RF_Transient);
 	// The character adds its trial gear right after this, in its own BeginPlay.
-	GetWorld()->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateUObject(this, &USeekerAppearanceComponent::HidePlaceholderArmour));
+	GetWorld()->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this] { HidePlaceholderArmour(); WearWeapons(); }));
 	WearDrape();
 	ShowMantle();
 	if (Profile.bActive) WearProfile(); // it can arrive before there is a body
@@ -83,6 +87,7 @@ void USeekerAppearanceComponent::BeginPlay()
 void USeekerAppearanceComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
 	SetComponentTickEnabled(false);
+	WeaponLoad.Reset();
 	if (Wardrobe) { Wardrobe->Release(); Wardrobe = nullptr; }
 	if (Kin) { Kin->Release(); Kin = nullptr; }
 	if (Mantle) Mantle->DestroyComponent();
@@ -119,6 +124,7 @@ void USeekerAppearanceComponent::ApplyProfile(const FCalOutfit& Outfit)
 	Profile = Outfit;
 	if (!Body) return; // BeginPlay dresses whatever was asked for last
 	HidePlaceholderArmour();
+	WearWeapons();
 	if (Profile.bActive) { WearProfile(); return; }
 	if (!bWas) return;
 	if (Wardrobe) Wardrobe->Release();
@@ -136,11 +142,54 @@ void USeekerAppearanceComponent::WearProfile()
 	Tint(Cloth, Profile.Look.Dye);
 	FitGuestKit();
 	ShowMantle();
-	if (Drape) Drape->SetVisibility(Profile.Chest == 0); // a coat or a cuirass takes the cape's place
+	if (Drape) Drape->SetVisibility(CalyxGearLooks::Dress(Profile).bCape); // a coat, a cuirass or pauldrons take the cape's place
 	if (!Wardrobe) Wardrobe = NewObject<USeekerWardrobe>(this, NAME_None, RF_Transient);
 	FCalOutfit Shown = Profile;
 	if (Shown.Look.bHideHelmet) Shown.Head = 0;
 	Wardrobe->Dress(Body, Shown);
+}
+
+/**
+ * The character hangs the spear and the bow itself and moves them. Here they only get the look of their quality, which comes with the outfit:
+ * a confirmed one, a draft on the gear sheet or a guest's plain kit. USeekerImplementsComponent asks the same table for the other weapons.
+ */
+void USeekerAppearanceComponent::WearWeapons()
+{
+	if (!Body) return;
+	struct FWorn { ECalyxWeapon Weapon; ECalItem Kind; const TCHAR* Part; };
+	static const FWorn Carried[] = { { ECalyxWeapon::Spear, ECalItem::ArcSpear, TEXT("Spear") }, { ECalyxWeapon::Bow, ECalItem::HunterBow, TEXT("Bow") } };
+	CalyxGearLooks::FLook Looks[UE_ARRAY_COUNT(Carried)];
+	TArray<FSoftObjectPath> Needed;
+	for (int32 I = 0; I < UE_ARRAY_COUNT(Carried); ++I)
+	{
+		Looks[I] = CalyxGearLooks::Of(Carried[I].Kind, CalyxGearLooks::QualityOf(Profile, Carried[I].Weapon));
+		Needed.Add(Looks[I].Mesh);
+		if (!Looks[I].Material.IsNull()) Needed.Add(Looks[I].Material);
+	}
+	const auto Show = [this, Looks]
+	{
+		TInlineComponentArray<UStaticMeshComponent*> Gear(GetOwner());
+		for (UStaticMeshComponent* Piece : Gear)
+			for (int32 I = 0; I < UE_ARRAY_COUNT(Carried); ++I)
+			{
+				if (Piece->GetFName() != Carried[I].Part) continue;
+				UStaticMesh* Mesh = Cast<UStaticMesh>(Looks[I].Mesh.ResolveObject());
+				if (!Mesh)
+				{
+					UE_LOG(LogCalyx, Warning, TEXT("%s is missing. The Seeker keeps the weapon as it was."), *Looks[I].Mesh.ToString());
+					continue;
+				}
+				Piece->EmptyOverrideMaterials();
+				Piece->SetStaticMesh(Mesh);
+				if (UMaterialInterface* Finish = Cast<UMaterialInterface>(Looks[I].Material.ResolveObject())) Piece->SetMaterial(0, Finish);
+			}
+	};
+	// The old look stays in her hand until the new one is here. A newer request replaces this one.
+	TSharedPtr<FStreamableHandle> Before = WeaponLoad;
+	WeaponLoad = UAssetManager::GetStreamableManager().RequestAsyncLoad(Needed);
+	if (!WeaponLoad.IsValid()) return;
+	if (WeaponLoad->HasLoadCompleted()) { Show(); return; }
+	WeaponLoad->BindCompleteDelegate(FStreamableDelegate::CreateWeakLambda(this, [Show, Before] { Show(); }));
 }
 
 /** The loom's crown and guards belong to guests. A profile wears its own, and the guest's come back afterwards. */

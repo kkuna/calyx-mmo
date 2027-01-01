@@ -1,5 +1,8 @@
 #include "SeekerImplementsComponent.h"
 #include "Calyx.h"
+#include "CalyxGear.h"
+#include "CalyxGearLooks.h"
+#include "SeekerAppearanceComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/AssetManager.h"
@@ -67,6 +70,7 @@ bool USeekerImplementsComponent::Ready()
 		}
 	Meshes.SetNum(Num);
 	Driver = Body;
+	Outfit = GetOwner()->FindComponentByClass<USeekerAppearanceComponent>();
 	return true;
 }
 
@@ -86,21 +90,36 @@ bool USeekerImplementsComponent::Carry(int32 Index, uint8 Place)
 	using namespace SeekerImplements;
 	FPart& Part = Parts[Index];
 	const FFacts& Fact = Table[Index];
+	const ECalyxWeapon Weapon = ECalyxWeapon(First + Index);
+	if (const ECalRarity Quality = Outfit ? CalyxGearLooks::QualityOf(Outfit->AppliedProfile(), Weapon) : ECalRarity::Common; Part.Quality != Quality)
+	{
+		const CalyxGearLooks::FLook Look = CalyxGearLooks::Of(CalyxGear::WeaponKind(Weapon), Quality);
+		if (Part.Mesh != Look.Mesh || Part.Material != Look.Material) Drop(Index); // another copy of the same weapon, with a look of its own
+		Part.bMissing = false;
+		Part.Quality = Quality;
+		Part.Mesh = Look.Mesh;
+		Part.Material = Look.Material;
+	}
 	if (Part.bMissing) return false;
 	if (!Meshes[Index])
 	{
 		if (!Part.Load.IsValid())
-			Part.Load = UAssetManager::GetStreamableManager().RequestAsyncLoad(TArray<FSoftObjectPath>{ FSoftObjectPath(FString::Printf(TEXT("/Game/Hunt/Implements/Meshes/SM_Implement_%s.SM_Implement_%s"), Fact.Name, Fact.Name)) });
+		{
+			TArray<FSoftObjectPath> Needed{ Part.Mesh };
+			if (!Part.Material.IsNull()) Needed.Add(Part.Material);
+			Part.Load = UAssetManager::GetStreamableManager().RequestAsyncLoad(Needed);
+		}
 		if (Part.Load.IsValid() && !Part.Load->HasLoadCompleted() && !Part.Load->WasCanceled()) return false;
-		UStaticMesh* Mesh = Part.Load.IsValid() ? Cast<UStaticMesh>(Part.Load->GetLoadedAsset()) : nullptr;
+		UStaticMesh* Mesh = Part.Load.IsValid() ? Cast<UStaticMesh>(Part.Mesh.ResolveObject()) : nullptr;
 		if (!Mesh)
 		{
 			Part.bMissing = true;
-			UE_LOG(LogCalyx, Warning, TEXT("SM_Implement_%s is missing. Run scripts/implements_import.py. The weapon stays invisible."), Fact.Name);
+			UE_LOG(LogCalyx, Warning, TEXT("%s is missing. Run its import script. The weapon stays invisible."), *Part.Mesh.ToString());
 			return false;
 		}
 		UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(GetOwner(), MakeUniqueObjectName(GetOwner(), UStaticMeshComponent::StaticClass(), FName(*FString::Printf(TEXT("Implement%s"), Fact.Name))), RF_Transient);
 		C->SetStaticMesh(Mesh);
+		if (UMaterialInterface* Finish = Cast<UMaterialInterface>(Part.Material.ResolveObject())) C->SetMaterial(0, Finish);
 		C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		C->SetGenerateOverlapEvents(false);
 		C->SetCanEverAffectNavigation(false);

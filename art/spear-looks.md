@@ -1,17 +1,19 @@
-# Three looks for the Arc-Spear
+# Looks for the Arc-Spear
 
-A test from 1 January 2027: can loot quality show on the weapon itself? Common and Epic come from Tripo Studio. Rare is the common mesh, refinished and dressed in Blender. The game does not use them yet.
+Loot quality shows on the weapon itself, in the hand, on the back and on the gear screen, for the owner and everyone else. Common and Epic come from Tripo Studio. Rare is the common mesh, refinished and dressed in Blender. Uncommon is the common mesh with a green finish. How the game picks one, and how to give another weapon its looks, is in [README.md](README.md#looks-for-gear-quality).
 
 | | Common | Rare | Epic |
 |---|---|---|---|
-| Reads as | Bare, rusty plate on a greyed shaft | Blackened blade with copper lines and teal triangles, teal and red wraps, one tassel | Long waisted blade with an open slot and a lit arc rod, copper prongs, cable, red tassels |
-| Triangles near, from 7 m, from 18 m | 4,224 / 1,553 / 674 | 5,768 / 2,149 / 864 | 8,205 / 4,229 / 1,388 |
+| Reads as | Bare, rusty plate on a plain shaft | Blackened blade with copper lines and blue triangles, blue wraps between copper bands at both ends, tassels | Long waisted blade with an open slot and a lit arc rod, copper prongs, violet tassels and grip, a lit glass ring at each end |
+| Triangles near, from 7 m, from 18 m | 4,224 / 1,553 / 674 | 8,484 / 3,211 / 1,188 | 9,301 / 4,933 / 1,684 |
 | Blade, length by width | 38 x 11 cm | 38 x 11 cm | 54 x 14 cm, 18 cm across the prongs |
 | Sheets | three at 1K | three at 1K | three at 1K |
 
-The present `SM_Spear` has 3,302 triangles, five materials and no lighter versions. Each look here is one material and one draw.
+Uncommon costs one material instance and nothing else: the cord and two bands of worn paint turn green under a mask in the alpha of the Surface sheet.
 
-**Why this budget.** The maul and staffs use 13,000 to 20,000 near and 4,600 to 6,400 from 7 m. A spear is thin and needs less. Twenty players with the epic spear cost about 85,000 triangles beyond 7 m and 28,000 beyond 18 m. One centimetre covers about three pixels at 4 m in a 1080p window. The sheets hold 10 to 11 texels to a centimetre, so 1K also holds up in close views. A look takes about 4 MB of texture memory.
+The earlier `SM_Spear` has 3,302 triangles, five materials and no lighter versions. Each look here is one material and one draw.
+
+**Why this budget.** The maul and staffs use 13,000 to 20,000 near and 4,600 to 6,400 from 7 m. A spear is thin and needs less. Twenty players with the epic spear cost about 99,000 triangles beyond 7 m and 34,000 beyond 18 m. One centimetre covers about three pixels at 4 m in a 1080p window. The sheets hold 10 to 11 texels to a centimetre, so 1K also holds up in close views. A look takes about 4 MB of texture memory.
 
 ## Generation
 
@@ -67,17 +69,24 @@ python scripts/local_runtime.py spearlooks_import.py
 python scripts/check_gear_looks.py
 ```
 
-Each build takes about half a minute, and the three can run side by side. The import replaces `/Game/Hunt/ArcSpear` only and ends with `SPEARLOOKS IMPORT OK`. In a development build, `Calyx.SpearLook Epic` in the console puts a look on your own spear, in the hand and on the back, until the next load. `Off` brings the present one back.
+Each build takes about half a minute, and the three can run side by side. The import replaces `/Game/Hunt/ArcSpear` only and ends with `SPEARLOOKS IMPORT OK`. In a development build, `Calyx.SpearLook Epic` in the console shows a quality on your own spear, in your own view. `Off` goes back to what you have equipped.
 
-Everything under `/Game/Hunt` is cooked, so these assets go into the next package even though only development builds can show them.
+## What the first version showed
 
-## What the game showed
-
-Captures are in `unreal/results/gearlooks-20270101-141551`, which is not in Git.
+Captures are in `unreal/results/gearlooks-20270101-141551`, which is not in Git. They led to the changes in the next section.
 
 - **On the back** the three looks are easy to tell apart in the player's own view. The blade stands clear above the shoulder.
 - **Standing with it in hand** only the tip shows past her shoulder. Epic is recognisable by its lit rod. Common and Rare differ by a few coloured pixels.
 - **Mid-thrust, from straight behind,** her body hides the whole spear. From the side the blade is edge-on, and the wraps and tassels do the work.
+
+## What changed for play
+
+No new generation. Everything below was done in Blender and the material.
+
+- **Cues at both ends.** With the spear in hand the player sees the tip and the shaft from the fist to the butt. On the back, the head, the collar and the upper shaft. Wraps, bands, tassels and lit rings now sit at 60 to 88 cm and at -43 to -68 cm.
+- **The gear screen's colours.** Green, blue and violet dyes replace the teal and red, so the wrap says the same as the item card.
+- **Darker dyes, dimmer glass.** The first try looked like plastic tape, and the lit rings burned out to white in daylight.
+- **Mid-thrust stays hidden.** From straight behind, her body still covers the spear at the longest reach. The blade shows in the wind-up and on the way back.
 
 ## Next time
 

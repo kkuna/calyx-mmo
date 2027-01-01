@@ -17,7 +17,8 @@ ART = ROOT / 'assets/salvor'; RAW = ART / 'work/salvor.glb'; OUT = ART / 'import
 # ---- the fit. Her skull and the mannequin's agree at 60 cm to one unit of the bust; the helm is a little larger to take hair
 HELM = dict(scale=63.5, tilt=-4., move=(0, 1.8, 155.85), round=.17)    # round: how much wider the crown gets, which was too narrow for cropped curls
 NAPE = [(-8.4, 140), (-8.4, 167), (-7.0, 170.6), (-4.2, 172.7), (0, 173.3), (4.2, 172.7), (7.0, 170.6), (8.4, 167), (8.4, 140)]  # opened for tied hair
-PAULDRON = dict(scale=70., roll=-18., pitch=0., joint=(-.33, .12, -.12), move=(-3., 0, 0.), bone='upperarm_r')  # joint: where her shoulder sits inside the shell, in the bust's units
+PAULDRON = dict(scale=70., roll=-18., pitch=0., joint=(-.33, .12, -.12), move=(-3., 0, 0.), bone='upperarm_r', share=.5, over=(-14, 2))  # joint: where her shoulder sits inside the shell, in the bust's units.
+# share: how much of the top edge follows the collarbone instead of the arm, fading out over these heights from the joint (cm). Measured on the game's poses, see art/armor-looks.md
 RELAXED = [('upperarm_l', (0, 1, 0), 25.), ('upperarm_r', (0, 1, 0), -25.)]  # placed in this stance, since she is mostly seen in it
 LEVELS = dict(SalvorHelm=(7000, 2600, 800), SalvorPauldrons=(4500, 1700, 560))  # triangles, before the cord; one shoulder for the pauldrons
 SMALL = (0, 1.6, 4.2)  # cm. Rivets and laces under this size are left off a level, where they would be less than a pixel
@@ -60,7 +61,14 @@ def on_head(q):
     return q @ spin((1, 0, 0), HELM['tilt']).T * HELM['scale'] + HELM['move']
 def on_arm(q):
     M = K.pose(RELAXED); up = M[J['upperarm_r']]; hub = up[:3, :3] @ at('upperarm_r') + up[:3, 3]; R = spin((0, 1, 0), PAULDRON['roll']) @ spin((1, 0, 0), PAULDRON['pitch']); q = (q - PAULDRON['joint']) @ R.T * PAULDRON['scale'] + hub + PAULDRON['move']
-    B = np.linalg.inv(M[J[PAULDRON['bone']]]); return q @ B[:3, :3].T + B[:3, 3]
+    T = blend(q, hub[2], M); return np.einsum('vij,vj->vi', np.linalg.inv(T[:, :3, :3]), q - T[:, :3, 3])  # back to the bind pose, through the same two bones that will carry it
+def collar(z): return PAULDRON['share'] * smooth(*PAULDRON['over'], z)
+def blend(q, joint, M): w = collar(q[:, 2] - joint)[:, None, None]; return w * M[J['clavicle_r']] + (1 - w) * M[J['upperarm_r']]
+def on_bones(p):
+    """Weights for points of the right pauldron in the bind pose: the height they have in the relaxed stance decides."""
+    M = K.pose(RELAXED); up = M[J['upperarm_r']]; joint = (up[:3, :3] @ at('upperarm_r') + up[:3, 3])[2]; z = p @ up[2, :3] + up[2, 3]
+    for _ in range(20): w = collar(z - joint); z = w * (p @ M[J['clavicle_r']][2, :3] + M[J['clavicle_r']][2, 3]) + (1 - w) * (p @ up[2, :3] + up[2, 3])
+    return collar(z - joint)
 
 def mesh(name, P, F, uv, N=None):
     me = bpy.data.meshes.new(name); me.from_pydata(P.tolist(), [], F.tolist()); me.uv_layers.new(name='UV').data.foreach_set('uv', uv.astype(np.float32).ravel())
@@ -193,9 +201,9 @@ def main():
         for lod, count in enumerate(LEVELS[name]):
             c = shells(p, f); lo, hi = np.full((c.max() + 1, 3), 1e9), np.full((c.max() + 1, 3), -1e9); np.minimum.at(lo, np.repeat(c, 3), p[f].reshape(-1, 3)); np.maximum.at(hi, np.repeat(c, 3), p[f].reshape(-1, 3)); big = (np.linalg.norm(hi - lo, axis=1) >= SMALL[lod])[c]; q, t, v, m, bad = thin(name, p, f[big], u[big], n[big], count)
             if name == 'SalvorHelm': V, e, U, M = lay_cord(on_head(P[np.unique(F[cord])]), *CORDS[lod]); t, v, m, q = np.vstack([t, e + len(q)]), np.vstack([v, U]), np.vstack([m, M]), np.vstack([q, V])
-            W = np.zeros((len(q), len(NAMES)), np.float32); W[:, J['head' if name == 'SalvorHelm' else PAULDRON['bone']]] = 1
+            W = np.zeros((len(q), len(NAMES)), np.float32); W[:, J['head' if name == 'SalvorHelm' else 'upperarm_r']] = 1
             if name == 'SalvorPauldrons':  # the other shoulder is this one seen in a mirror
-                L = np.zeros_like(W); L[:, J[PAULDRON['bone'][:-1] + 'l']] = 1; t = np.vstack([t, t[:, ::-1] + len(q)]); v = np.vstack([v, v[:, ::-1]]); m = np.vstack([m, (m * (-1, 1, 1))[:, ::-1]]); q = np.vstack([q, q * (-1, 1, 1)]); W = np.vstack([W, L])
+                w = on_bones(q); L = np.zeros_like(W); W[:, J['upperarm_r']] = 1 - w; W[:, J['clavicle_r']] = w; L[:, J['upperarm_l']] = 1 - w; L[:, J['clavicle_l']] = w; t = np.vstack([t, t[:, ::-1] + len(q)]); v = np.vstack([v, v[:, ::-1]]); m = np.vstack([m, (m * (-1, 1, 1))[:, ::-1]]); q = np.vstack([q, q * (-1, 1, 1)]); W = np.vstack([W, L])
             file = f'SKM_{name}' + (f'_LOD{lod}' if lod else ''); K.write_fbx(OUT / f'{file}.fbx', file, dict(P=q, F=t, UV={'UV': v}, N=m, S=np.zeros(len(t), int), slots=['M_Salvor'], W=W)); table[file] = dict(triangles=len(t), box=[q.min(0).round(4).tolist(), q.max(0).round(4).tolist()], slots=['M_Salvor']); print(file, len(t), 'triangles', len(q), 'points, normals reset', round(100 * float(bad), 1), '%')
     (OUT / 'salvor.json').write_text(json.dumps(dict(fit=dict(helm=HELM, pauldron=PAULDRON), meshes=table), indent=1))
 if __name__ == '__main__': main()

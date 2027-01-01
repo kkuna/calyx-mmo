@@ -7,6 +7,7 @@
 class UMaterialInstanceDynamic;
 class USkeletalMesh;
 class USkeletalMeshComponent;
+struct FStreamableHandle;
 
 /**
  * Dresses a mannequin-driven character as the Seeker. The character's own mesh keeps its animation instance, weapons and sockets
@@ -50,6 +51,7 @@ private:
 	void WearDrape();
 	void Dye(uint8 Seat);
 	void WearProfile();
+	void WearWeapons();
 	void FitGuestKit() const;
 
 	UPROPERTY() TObjectPtr<USkeletalMesh> SeekerMesh;
@@ -63,6 +65,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<USkeletalMeshComponent> Drape;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> Cloth;
 	FVector Swing = FVector::ZeroVector, SwingSpeed = FVector::ZeroVector; // how far loose hems trail, in world centimetres
+	TSharedPtr<FStreamableHandle> WeaponLoad; // the spear's and the bow's looks, held while she carries them
 	FCalOutfit Profile;
 	int32 DyedSeat = INDEX_NONE;
 	uint8 SizedBuild = 1; // the build the slung gear was last adjusted for

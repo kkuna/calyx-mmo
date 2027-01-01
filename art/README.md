@@ -95,6 +95,53 @@ Use the [playable Seeker](../unreal/design/seeker.md) for scale and the [Scrap-H
 
 Make cuts on a working copy in Blender. Fill hidden surfaces under an outfit. Split rigid plates, tools and equipment at their real joints and straps. Reuse the same base for the next variation. A broken spool, for example, needs a local cut, an exposed socket and a changed animation. It can keep the surrounding machine.
 
+### Looks for gear quality
+
+Loot quality shows on the piece itself. One small table in the game, [CalyxGearLooks.cpp](../unreal/Calyx/Source/Calyx/CalyxGearLooks.cpp), turns an item and its quality into a mesh and a finish. The server tells every player the quality of what a Seeker wears, so friends and late joiners see the same. Looks never change stats, reach or timing.
+
+| Quality | Mesh | Finish | What it should say |
+|---|---|---|---|
+| Common | `SM_<Name>_Common` | the mesh's own | Plain, worn, no dye |
+| Uncommon | `SM_<Name>_Common` | `MI_<Name>_Uncommon` | The same weapon with green dye |
+| Rare | `SM_<Name>_Rare` | the mesh's own | The common mesh refinished: blue wraps, copper bands, tassels |
+| Epic | `SM_<Name>_Epic` | the mesh's own | Its own silhouette, violet wraps, a little turquoise light |
+
+Green, blue and violet are the colours the gear screen uses for the same qualities.
+
+**To give another weapon its looks**
+
+1. Make the three meshes and import them with this layout. `<Name>` is one word: `HunterBow`, `ShockMaul`, `PulseStaff` or `MenderStaff`.
+
+   ```
+   /Game/Hunt/<Name>/Meshes/SM_<Name>_Common, SM_<Name>_Rare, SM_<Name>_Epic
+   /Game/Hunt/<Name>/Materials/M_<Name>, MI_<Name>_Common, MI_<Name>_Uncommon, MI_<Name>_Rare, MI_<Name>_Epic
+   /Game/Hunt/<Name>/Textures/T_<Name>_<Look>_Color, _Surface, _Normal
+   ```
+
+2. In `CalyxGearLooks.cpp`, in the table `Weapons`, replace that weapon's `nullptr` with `TEXT("<Name>")`. That is the only code change.
+3. Run the automation tests `Calyx.GearLooks`. They load every mesh and finish in the table and fail on a missing one.
+4. Copy the spear's scenes in `CalyxGearLookCheck.cpp` for the new weapon and look at the pictures.
+
+Everything under `/Game/Hunt` ships. Import only what the table uses, and keep raw files outside `Content`.
+
+**Keep these, or the animations and effects will miss**
+
+- One material slot, so a look is one draw and the Uncommon finish can replace the whole surface. Three levels, switching at 7 m and 18 m. No collision.
+- The pivot, axes, length and striking point of the present mesh. Use `SM_Spear`, `SM_Bow` or the `SM_Implement_*` mesh as the scale reference.
+- **Bow:** the limb tips sit 66 cm above and below the grip, 15.5 cm behind it. The game draws the string between those two points, so leave the string out of the mesh. The bow mesh does not bend.
+- **Maul and staffs:** the block, drum and fan move inside the material. A new mesh needs the same UV3 channel and a material that reads the same custom data slots as `M_Implements`, listed in [implements.md](../unreal/design/implements.md). Start from that material instead of the spear's.
+- Budget: stay at or below the present mesh. The spear looks use 4,200 to 9,300 triangles near, 1,600 to 4,900 from 7 m and 700 to 1,700 from 18 m, with three 1K sheets each. A maul or staff now uses 13,000 to 20,000 near.
+
+**Put the cues where the camera looks**
+
+- The player sees their own weapon from behind and above. With a spear in hand, her body hides the shaft from the fist up to the collar: the butt and the very tip show. On the back, the head, collar and upper shaft show. Mark both ends.
+- A cue needs about 7 cm of shaft in one flat colour to read at play distance. Engraving and inlay only read on the gear screen.
+- Common and Rare need different colour, and Epic also a different outline. Check all four side by side in `sheet_held_play.png` and `sheet_back_play.png`.
+- Paint a dye mask into the alpha of the Surface sheet, white where nothing changes and dark where the Uncommon finish turns green.
+- Keep dyes dark, near a third of full brightness. Saturated ones look like plastic tape in sunlight. Keep lit glass dim enough to stay turquoise. Ours burned out to white at first.
+
+**Armour** uses the same table. A set lives in `/Game/Hunt/<Set>` with `SKM_<Set><Piece>` meshes on Manny's skeleton, one shared `M_<Set>`, and `MI_<Set>_Epic` for the better finish. `Armours` in the same file says which item wears which piece and from which quality. The reasons for the salvor's helm and pauldrons are in [armor-looks.md](armor-looks.md), those for the spear in [spear-looks.md](spear-looks.md).
+
 ## What the first model taught us
 
 The first Seeker head was a repair to an existing rig. Its original export had **4,468,926 triangles** and occupied **116.75 MB**. Meshopt brought the file to **29.86 MB** while keeping all 4,468,926 triangles. Check the triangle count as well as the download size before bringing any reference into the game.

@@ -1,12 +1,29 @@
 # A helm and pauldrons from Tripo
 
-A test from 1 January 2027: can Tripo supply wearable armour? It covers the rigid half only. The salvor's helm follows the head and each pauldron follows one bone. Both came from one generation and were cut apart in Blender. The game does not use them yet.
+A test from 1 January 2027: can Tripo supply wearable armour? It covers the rigid half only. The salvor's helm follows the head and each pauldron follows one bone. Both came from one generation and were cut apart in Blender. They are now real wearables.
+
+## Who wears them
+
+| Equipped | Common, uncommon | Rare | Epic |
+|---|---|---|---|
+| Forge Visor | Wardrobe visor | Helm, gunmetal with teal cord | Helm, violet cord and gilded copper |
+| Foundry Cuirass | Wardrobe spaulders | Pauldrons, cream ceramic | Pauldrons, violet ceramic and gilded copper |
+
+- There is no shoulder slot. The heavy cuirass already brings shoulder pieces, so the pauldrons take their place on a better one.
+- Reed Crown and Weaver Coat are woven light gear and keep their own look at every quality.
+- The common pieces keep the wardrobe meshes, so nothing already made goes unused. The better quality changes the outline first and the colour second.
+- Rare and epic share meshes and sheets. `MI_Salvor_Epic` only sets three colours in `M_Salvor`: `Cord`, `Glaze` and `Gilt`. Add another finish the same way, with no new mesh.
+- Pauldrons leave the cape off. The mantle leaves the pauldrons off. Hiding the helmet hides this one too.
+- The player's dye does not reach them. It still colours the kilt and other cloth.
+- The metal sheet calls the brightest ceramic half metal. The finish finds ceramic by brightness and hue instead, and copper by what is left.
+
+The rule is in `CalyxGearLooks.cpp`. Looks never change armour values.
 
 | | Helm | Pauldrons, both |
 |---|---|---|
 | Reads as | Gunmetal bowl with a riveted ridge, brow louvre, copper bearing hubs over the ears, teal and cream cord | Three overlapping plates, gunmetal, chipped ceramic, gunmetal, on laced leather |
 | Triangles near, below 0.2 and below 0.07 of the screen | 8,728 / 3,175 / 959 | 9,000 / 3,400 / 1,120 |
-| Worn by | `head` | `upperarm_l`, `upperarm_r` |
+| Worn by | `head` | `upperarm_l`, `upperarm_r`, with the inner edge shared with `clavicle_l`, `clavicle_r` |
 
 **Why this budget.** The Forge Visor uses 10,732 and 3,518, the two sets of shoulder pieces 15,484 to 22,536 and 4,264 to 6,216. This set stays under them and adds a third level. Twenty players in both pieces cost about 131,000 triangles at the second level and 42,000 at the third. Each piece is one mesh and one material, so a set is two draws. They share three 1K sheets, about 4 MB.
 
@@ -61,16 +78,27 @@ The upper arm. Poses recorded from the running game decided it, measured on the 
 | Dodge | 9.8%, 100% | 5.8%, 100% | 12.6%, 56% |
 | Sprint | 11.2%, 100% | 8.3%, 100% | 12.0%, 56% |
 
-On the collarbone the plates stay tidy at the neck, but the arm comes out through them. `upperarm_twist_01` removes up to 28 degrees of roll in a thrust and next to none elsewhere, so it was not worth the risk at low detail. Halfway between collarbone and upper arm would suit best and needs a helper bone or a small pose step in code.
+On the collarbone the plates stay tidy at the neck, but the arm comes out through them. `upperarm_twist_01` removes up to 28 degrees of roll in a thrust and next to none elsewhere, so it was not worth the risk at low detail.
+
+**Shared weights.** With all weight on the arm, a backswing rolled the plate forward and bared the back of the shoulder. Now the inner edge, next to the neck, follows the collarbone by half. The share fades to nothing over 16 cm, so the lower plates still follow the arm alone. Measured on recorded poses, as the share of the shoulder covered at rest that is still covered in the worst frame:
+
+| | Arm only | Shared |
+|---|---|---|
+| Bow drawn | 77% | 79% |
+| Thrust | 77% | 82% |
+| Sprint, from the side | 79% | 83% |
+| Sprint, from behind | 85% | 90% |
+
+The plates bend by up to 1.4 cm in those frames, and the cloth swallows slightly less of them. More collarbone than this brings the arm out through the plates.
 
 ## In the game
 
 Seen in `results/armorlook-20270101-142000` and, without the cape, `armorlook-20270101-142839`.
 
 - **Helm.** No clipping in any picture, on the first Seeker or with knot, crop, puff, coil and plait. Cropped hair leaves the nape opening looking large and the back wall standing off her head.
-- **Cape.** It cuts through the lower plates of the left pauldron, worst with the bow drawn. Chest pieces already leave the cape off, and with one on the fault is gone. Pauldrons should do the same.
-- **Mantle.** Its frame and cables run through the top plates. Shoulder pieces are already left off under it. Keep that rule.
-- **Backswing.** When an arm goes back in a sprint or before a thrust, its plate rolls forward with it and the back of that shoulder is bare for a few frames.
+- **Cape.** It cut through the lower plates of the left pauldron, worst with the bow drawn. Pauldrons now leave it off.
+- **Mantle.** Its frame and cables ran through the top plates. Pauldrons are now left off under it.
+- **Backswing.** When an arm goes back in a sprint or before a thrust, its plate rolls forward with it and the back of that shoulder is bare for a few frames. Less since the weights are shared, see above, but the left shoulder still opens at the furthest swing of a sprint. Closing that needs plates that move separately, so a new split of the model or an extra bone.
 - **Quiver.** The fletching touches the right pauldron from behind, standing and sprinting.
 - **Far level.** At 1,120 triangles the plate edges are ragged. It only shows below 0.07 of the screen.
 
@@ -95,4 +123,4 @@ python scripts/local_runtime.py salvor_import.py
 python scripts/check_armor_look.py
 ```
 
-`scripts/salvor_check.py look` draws previews without Unreal. `check_armor_look.py --bones` records poses for `salvor_check.py fit`. In a development game the console command `Calyx.ArmorLook both` puts the pieces on your own Seeker, in your own view only. It is compiled out of Shipping. The assets are not: `/Game/Hunt` is always cooked, so a package made now carries about 9 MB of unused files.
+`scripts/salvor_check.py look` draws previews without Unreal. `check_armor_look.py --bones` records poses for `salvor_check.py fit`. In a development game the console command `Calyx.ArmorLook epic` shows a quality on your own Seeker, in your own view only. `off` goes back. It is compiled out of Shipping.

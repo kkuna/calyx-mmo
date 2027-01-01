@@ -1,9 +1,12 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "CalyxProfileTypes.h"
 #include "CalyxWeaponKind.h"
 #include "Components/ActorComponent.h"
+#include "UObject/SoftObjectPath.h"
 #include "SeekerImplementsComponent.generated.h"
 
+class USeekerAppearanceComponent;
 class USkeletalMeshComponent;
 class UStaticMeshComponent;
 struct FStreamableHandle;
@@ -52,6 +55,8 @@ private:
 	struct FPart
 	{
 		TSharedPtr<FStreamableHandle> Load;
+		FSoftObjectPath Mesh, Material; // the look for Quality, from CalyxGearLooks
+		ECalRarity Quality = ECalRarity::Count; // none asked for yet
 		float Move = 0, Speed = 0; // the joint, and how fast it moves or turns
 		float Sent[NumSlots] = {};
 		uint8 Place = 0;           // 0 nowhere yet, 1 in hand, 2 on her back, 3 on her back beside the quiver
@@ -67,6 +72,7 @@ private:
 
 	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> Meshes;
 	UPROPERTY(Transient) TObjectPtr<USkeletalMeshComponent> Driver;
+	UPROPERTY(Transient) TObjectPtr<USeekerAppearanceComponent> Outfit;
 	FPart Parts[Num];
 	float Charge = 0, Work = 0, Pulse = 0;
 	int32 Held = INDEX_NONE;

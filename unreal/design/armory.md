@@ -2,6 +2,8 @@
 
 The Arc-Spear's folding shield and the bow's quiver, worn by every Seeker. `USeekerArmoryComponent` draws them on clients. It does not tick, collide or replicate.
 
+Both look the same at every quality. The weapons themselves do not: see [Looks for gear quality](../../art/README.md#looks-for-gear-quality).
+
 - **Spear in hand:** the shield rides folded along the left forearm, about 12 by 43 cm, on a strapped bracket.
 - **Guarding:** it swivels upright on a sprung post, then the leaves and tips unfold to 40 by 43 cm. Her fist closes on a bar behind the hub.
 - **Bow in hand:** it folds, swings round her side in 0.3 s and hangs beside the quiver, over the slung spear.

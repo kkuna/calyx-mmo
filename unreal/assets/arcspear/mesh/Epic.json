@@ -4,52 +4,52 @@
  "sheet": 1024,
  "levels": [
   {
-   "triangles": 8205,
-   "vertices": 8055,
+   "triangles": 9301,
+   "vertices": 9443,
    "min": [
     -78.0,
     -9.002,
-    -2.995
+    -4.419
    ],
    "max": [
     149.889,
     9.002,
-    4.403
+    4.649
    ],
    "facing": 1.0,
-   "sha256": "7862c3e2e08476b2b05f10a3dcc0b5ea9609cafc2bd1ea3b2cdb4ea002cf9d2f"
+   "sha256": "244d8b1c3479fc3e4b8e1462b0ad7349f8cf709551757d0532169889c3664350"
   },
   {
-   "triangles": 4229,
-   "vertices": 4806,
+   "triangles": 4933,
+   "vertices": 5738,
    "min": [
     -78.0,
     -9.011,
-    -2.995
+    -4.203
    ],
    "max": [
     149.889,
     9.011,
-    4.587
+    4.876
    ],
    "facing": 1.0,
-   "sha256": "251813165d3f90c0f8fae8a3da4d63adfd957345eb1fae3f6868efdc907f352d"
+   "sha256": "f1124069de3ffac4cf7b5970d26726b5a41680cbe5fa8ff01d546d64524a7653"
   },
   {
-   "triangles": 1388,
-   "vertices": 1883,
+   "triangles": 1684,
+   "vertices": 2247,
    "min": [
     -77.439,
     -8.994,
-    -2.864
+    -4.715
    ],
    "max": [
     149.894,
     8.993,
-    4.375
+    4.618
    ],
    "facing": 1.0,
-   "sha256": "8f13a41cb5b2fd41070068ce9643e2663f5f7c24928da61c9b26d049aaa9fb5b"
+   "sha256": "f516f708ae0183076926e761d27bdd7a096c61f590046f279bf90f51a637fdb5"
   }
  ],
  "texelsPerCm": 10.5

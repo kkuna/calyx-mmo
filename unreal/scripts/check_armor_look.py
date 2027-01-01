@@ -1,12 +1,12 @@
-"""Photograph the salvor's helm and pauldrons on the Seeker: standing, drawing a bow, thrusting, rolling, sprinting, and over other clothes.
+"""Photograph the heavy helm and shoulders of each quality on the Seeker: standing, drawing a bow, thrusting, rolling, sprinting, with cape, mantle and coat.
 
-python scripts/check_armor_look.py                     every part, a few minutes
+python scripts/check_armor_look.py                     every part, about two minutes
 python scripts/check_armor_look.py --only front,close  just these, as named in CalyxArmorLookCheck.cpp
 python scripts/check_armor_look.py --bones             no pictures: writes the poses to bones.csv for scripts/salvor_check.py
 
-Needs salvor_import.py for the pictures. Uses a private game on this PC, no profile and no network. Waits its turn once a minute while
+At every picture her body has to show what CalyxGearLooks names, and no cape or mantle where pauldrons are. Needs salvor_import.py. Uses a private game on this PC, no profile and no network. Asks for its turn every ten seconds while
 another Unreal job runs or memory is short. Pictures, poses and the log go to results/armorlook-<time>. In an editor build the console
-command Calyx.ArmorLook both puts the pieces on your own Seeker.
+command Calyx.ArmorLook epic puts the pieces on your own Seeker. check_look_peers.py covers what friends see.
 """
 import argparse
 import struct
@@ -53,8 +53,8 @@ def run(only, bones, patience):
             for empty in (ROOT / "results").glob("armorlook-*"):
                 if not any(empty.iterdir()):
                     empty.rmdir()
-            print(time.strftime("%H:%M:%S"), busy, "Waiting a minute.", flush=True)
-            time.sleep(60)
+            print(time.strftime("%H:%M:%S"), busy, "Waiting ten seconds.", flush=True)
+            time.sleep(10)
     log = out / "armorlook.log"
     lines = log.read_text(encoding="utf-8", errors="replace").splitlines() if log.is_file() else []
     said = [s for s in lines if "ARMORLOOK " in s]

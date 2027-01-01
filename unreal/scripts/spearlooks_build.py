@@ -1,4 +1,6 @@
 # Turns two Tripo Arc-Spears into three game looks: Common, Rare (the common mesh, refinished and dressed here) and Epic.
+# Uncommon is the common look with the parts under its dye mask turned green by the material. The cues sit on both ends of the shaft: the play camera
+# sees the butt of a spear in hand and the head of one on the back. Her body hides everything from the fist to the collar.
 # From game/unreal. Without names it makes all three; named looks can run side by side:
 #   blender -b --factory-startup --python scripts/spearlooks_build.py -- Common
 # Reads ../.artifacts/arcspear/<common|epic>-raw (not in Git). Writes assets/arcspear/mesh and tex, which spearlooks_import.py reads,
@@ -11,6 +13,7 @@ from mathutils.bvhtree import BVHTree
 T0 = time.time(); HERE = os.path.dirname(os.path.abspath(__file__)); OUT = os.path.normpath(os.path.join(HERE, '..', 'assets', 'arcspear')); RAW = os.path.normpath(os.path.join(HERE, '..', '..', '.artifacts', 'arcspear'))
 for d in ('mesh', 'tex', 'work'): os.makedirs(os.path.join(OUT, d), exist_ok=True)
 SIZE, OVER = 1024, 2     # sheet, and samples each way in a texel
+PAINT = ((-66, -46), (-43, -40), (64, 86))  # cm along the shaft
 STRIP = .125             # bottom of each sheet, kept for the pieces made here
 LONG = 228.              # cm, foot to tip. The present spear runs from -78 to 150 with the right fist at 0
 
@@ -23,6 +26,8 @@ PARTS = dict(
     Epic={0: ('cable', .67, .7, .3, 0), 12: ('cable', .67, .7, .3, .12), 66: ('shaft', .65, .6, .3, .1), 72: ('collar', .74, .75, .35, .14), 90: ('prong', 1, 1, .5, .25), 91: ('prong', 1, 1, .5, .25),
           104: ('emitter', .82, .8, .35, .12), 114: ('blade', 1, 1, .6, .25)})
 # Left out: 1477, 2952 and 2954 of the common spear (a stub and two rivets inside the flattened blade), and the epic spear's four moulded bells of cloth.
+
+CLOTH = dict(Common=(.3, .2, .1), Rare=(.016, .072, .22), Epic=(.105, .028, .20))  # linear. The dye of each quality: blue and violet, as on the gear screen
 
 lin = lambda c: np.where(c <= .04045, c / 12.92, ((c + .055) / 1.055) ** 2.4)
 srgb = lambda c: np.where(c <= .0031308, c * 12.92, 1.055 * np.clip(c, 0, None) ** (1 / 2.4) - .055)
@@ -64,7 +69,7 @@ def fit(look, P, lab, part, name, across):
     return np.stack([x, y * w, z * w], 1)
 
 # ------------------------------------------------------------------ pieces made here. Their sheet is a strip of four small swatches.
-SWATCH = dict(wool=(0., .46), cordage=(.47, .69), band=(.70, .84), knot=(.85, .99))
+SWATCH = dict(wool=(0., .46), cordage=(.47, .69), band=(.70, .84), knot=(.85, .915), light=(.93, .99))
 class Extra:
     def __init__(s): s.P, s.T, s.UV, s.N = [], [], [], []
     def tube(s, name, path, radii, sides, across=(0, 1), along=(0, 1), cap=False, squash=1.):
@@ -92,6 +97,9 @@ def tassel(e, at, angle, length, rng, strands, size=1.):
         for f in (0, .3, .68, 1): g = (.42 + .58 * f ** .8) * r * spread; path.append(p(at - 3.7 - L * f, 2.9 + .25 * f + math.cos(t) * g, math.sin(t) * g + bend * f * f))
         v = rng.uniform(0, .8); e.tube('wool', path, [.27 * size * bulk, .34 * size * bulk, .3 * size * bulk, .05], 3, (v, v + .2))
 def band(e, x0, x1, r, sides=16): e.tube('band', [(x0, 0, 0), (x0 + .15, 0, 0), (x1 - .15, 0, 0), (x1, 0, 0)], [r - .25, r, r, r - .25], sides)
+def lamp(e, x0, x1, r, sides=12):
+    """A lit glass sleeve between two metal rings. It is round, so it reads from every side."""
+    e.tube('light', [(x0, 0, 0), (x0 + .3, 0, 0), (x1 - .3, 0, 0), (x1, 0, 0)], [r - .3, r, r, r - .3], sides); band(e, x0 - 1.3, x0 + .2, r + .28, sides); band(e, x1 - .2, x1 + 1.3, r + .28, sides)
 def wrapping(e, x0, x1, r, turns, sides=14):
     """Cord wound round the shaft: a ridged sleeve, one ridge to a turn."""
     n = turns * 3; e.tube('cordage', [(x0 + (x1 - x0) * i / n, 0, 0) for i in range(n + 1)], [r + (.16 if i % 3 == 1 else .1 if i % 3 == 2 else 0) for i in range(n + 1)], sides)
@@ -141,11 +149,11 @@ def finish(look, name, c, metal, rough, p, half):
             w = np.maximum(half(x), .3); r = y / w; edge = step(.84, .95, r); field = step(110, 113, x) * (1 - step(140.2, 140.6, x)) * (1 - step(.60, .64, r)); line = np.clip(1 - np.abs(y - .70 * w) / .34, 0, 1) ** .5 * step(109, 112, x) * (1 - step(140.9, 141.1, x))
             line = np.maximum(line, np.clip(1 - np.abs(x - 140.5) / .5, 0, 1) * (r < .7)); c = np.array([.46, .48, .50]) * (.82 + .25 * n)[:, None]; c = c * (1 + .35 * edge)[:, None]; metal = np.full(len(c), 1.); rough = .3 - .1 * edge + .08 * fine
             c = c * (1 - field)[:, None] + np.array([.055, .062, .07]) * field[:, None]; rough = rough + .14 * field
-            f = (x - 117.4) / 4.2; k = f - np.floor(f); tri = (y > .95) & (y < .95 + (1 - k) * np.minimum(.52 * w - .95, 2.4)) & (k < .86) & (x > 117.4) & (x < 134.1); c = np.where(tri[:, None], np.array([.012, .33, .33]), c); metal = np.where(tri, 0, metal); rough = np.where(tri, .22, rough)
+            f = (x - 117.4) / 4.2; k = f - np.floor(f); tri = (y > .95) & (y < .95 + (1 - k) * np.minimum(.52 * w - .95, 2.4)) & (k < .86) & (x > 117.4) & (x < 134.1); c = np.where(tri[:, None], np.array([.014, .16, .48]), c); metal = np.where(tri, 0, metal); rough = np.where(tri, .22, rough)
             c = c * (1 - line)[:, None] + np.array([.66, .25, .10]) * line[:, None]; rough = rough * (1 - line) + .26 * line; relief = .08
         elif name in ('collar', 'socket'): c = np.array([.62, .24, .10]) * (.75 + .4 * n)[:, None]; metal = np.full(len(c), 1.); rough = .3 + .12 * fine; relief = .3
         elif name in ('cap', 'rivet'): c = np.array([.62, .40, .15]) * (.7 + .4 * n)[:, None]; metal = np.full(len(c), 1.); rough = .34 + .1 * fine; relief = .2
-        elif name == 'cord': c = np.array([.012, .125, .125]) * (.45 + 1.5 * np.clip(lum / .4, 0, 1))[:, None]; rough = np.full(len(c), .85); metal = metal * 0
+        elif name == 'cord': c = np.array(CLOTH[look]) * (.45 + 1.5 * np.clip(lum / .4, 0, 1))[:, None]; rough = np.full(len(c), .85); metal = metal * 0
         else: c = np.array([.15, .027, .02]) * (.5 + 1.6 * np.clip(lum / .05, 0, 1.2) * .6)[:, None]; rough = np.full(len(c), .62); metal = metal * 0
     else:
         teal = np.clip((np.minimum(c[:, 1], c[:, 2]) - c[:, 0] * 1.6) * 3, 0, 1)
@@ -157,21 +165,28 @@ def finish(look, name, c, metal, rough, p, half):
         elif name == 'cable': c = np.array([.60, .24, .11]) * (.35 + 1.1 * np.clip(lum / .2, 0, 1))[:, None]; metal = np.full(len(c), .9); rough = .42 + .1 * fine; relief = .6
         elif name == 'shaft':
             green = (c[:, 1] > c[:, 0] * 1.4); gold = ~green & (np.abs(x) < 19) & (lum > .12); foot = ~green & (x < -52); wood = ~(green | gold | foot); c = np.where(wood[:, None], np.array([.085, .034, .02]) * (.75 + .4 * fine + .3 * n)[:, None], c)
-            c = np.where(gold[:, None], np.array([.66, .42, .15]) * (.8 + .3 * n)[:, None], c); c = np.where(green[:, None], c * np.array([1, .8, 1.1]), c); metal = np.where(gold, 1, np.where(wood | green, 0, np.where(foot, .95, metal))); rough = np.where(wood, .36 + .1 * fine, np.where(green, .85, np.where(gold, .3, np.clip(rough, .3, .6)))); relief = np.where(wood | gold, .2, .8)
+            c = np.where(gold[:, None], np.array([.66, .42, .15]) * (.8 + .3 * n)[:, None], c); c = np.where(green[:, None], np.array(CLOTH[look]) * (.4 + 2.2 * np.clip(c[:, 1] / .3, 0, 1))[:, None], c); metal = np.where(gold, 1, np.where(wood | green, 0, np.where(foot, .95, metal))); rough = np.where(wood, .36 + .1 * fine, np.where(green, .85, np.where(gold, .3, np.clip(rough, .3, .6)))); relief = np.where(wood | gold, .2, .8)
         elif name == 'collar': ivory = step(.28, .5, c.min(1)); metal = metal * (1 - ivory); c = c * (1 - .25 * ivory)[:, None]; rough = np.clip(rough, .35, .6) * (1 - ivory) + .42 * ivory; relief = .5
     return c, metal, rough, glow, relief
+
+def dyed(look, name, p):
+    """What the uncommon finish turns green: the cord, and worn paint on the plain shaft at both ends."""
+    if look != 'Common' or name not in ('wood', 'cord'): return np.zeros(len(p))
+    if name == 'cord': return np.ones(len(p))
+    x = p[:, 0] + 1.6 * (noise(p * (.5, 2.2, 2.2), 31) - .5); chips = step(.24, .36, noise(p * (.7, 2.6, 2.6), 33)); return sum(step(a, a + .5, x) * (1 - step(b - .5, b, x)) for a, b in PAINT) * chips
 
 def swatch(look, u, v):
     """The strip at the foot of the sheet. u runs along a strand or a winding, v across."""
     k = v / STRIP; f = .62 + .38 * np.abs(np.sin(k * 40 + np.sin(u * 60) * .6)); n = noise(np.stack([u * 90, v * 300, u * 0], 1), 11); c = np.zeros((len(u), 3)); metal = np.zeros(len(u)); rough = np.full(len(u), .9); t = np.clip(u / .46, 0, 1)
-    red, ochre, teal = np.array([.30, .028, .022]), np.array([.50, .235, .05]), np.array([.012, .135, .13]); a, b = (red, ochre) if look == 'Epic' else (teal, ochre)
+    ochre = np.array([.50, .235, .05]); a, b = np.array(CLOTH[look]), ochre
     dip = step(.60, .66, t + .05 * n)[:, None]; w = u < .465; c[w] = ((a * (1 - dip) + b * dip) * (f * (.7 + .5 * n))[:, None])[w]
-    w = (u >= .465) & (u < .695); g = (u - .47) / .22; ridge = .5 + .5 * np.cos((g * 14 + k * .9) * 2 * math.pi); c[w] = (teal * (.35 + .85 * ridge * (.7 + .5 * n))[:, None])[w]
+    w = (u >= .465) & (u < .695); g = (u - .47) / .22; ridge = .5 + .5 * np.cos((g * 14 + k * .9) * 2 * math.pi); c[w] = (a * (.35 + .85 * ridge * (.7 + .5 * n))[:, None])[w]
     w = (u >= .695) & (u < .845); c[w] = (np.array([.66, .42, .15]) * (.8 + .3 * n)[:, None])[w]; metal[w] = 1; rough[w] = .3
-    w = u >= .845; c[w] = (b * (f * .9)[:, None])[w]; return c, metal, rough
+    w = (u >= .845) & (u < .922); c[w] = (b * (f * .9)[:, None])[w]
+    w = u >= .922; c[w] = np.array([.012, .26, .30]); rough[w] = .3; return c, metal, rough, w * 1.
 
 def bake(look, o, tex):
-    P, T, N, uv, G = arrays(o); new, old = uv['new'].astype(float), uv['old'].astype(float); R = SIZE * OVER; hi = np.zeros((R, R, 9)); hit = np.zeros((R, R), bool); made = np.array([g in SWATCH for g in G])
+    P, T, N, uv, G = arrays(o); new, old = uv['new'].astype(float), uv['old'].astype(float); R = SIZE * OVER; hi = np.zeros((R, R, 10)); hit = np.zeros((R, R), bool); made = np.array([g in SWATCH for g in G])
     # Shade in the corners: how much of the sky above each vertex is open within 7 cm.
     tree = BVHTree.FromPolygons(P.tolist(), T.tolist()); VN = np.zeros_like(P); np.add.at(VN, T.reshape(-1), N.reshape(-1, 3)); VN = unit(VN); k = np.arange(28) + .5; cz = np.sqrt(1 - k / 28 * .97); ang = k * 2.39996; rays = np.stack([np.cos(ang) * np.sqrt(1 - cz ** 2), np.sin(ang) * np.sqrt(1 - cz ** 2), cz], 1); ao = np.ones(len(P))
     for i, (p, n) in enumerate(zip(P, VN)):
@@ -189,25 +204,25 @@ def bake(look, o, tex):
     frame = lambda s, i: (lambda e1, e2, a, b: (unit(e1 * b[:, 1:2] - e2 * a[:, 1:2]) * np.sign(a[:, :1] * b[:, 1:2] - a[:, 1:2] * b[:, :1] + 1e-20), unit(e2 * a[:, :1] - e1 * b[:, :1]) * np.sign(a[:, :1] * b[:, 1:2] - a[:, 1:2] * b[:, :1] + 1e-20)))(P[T[i, 1]] - P[T[i, 0]], P[T[i, 2]] - P[T[i, 0]], s[i, 1] - s[i, 0], s[i, 2] - s[i, 0])
     for name, got in parts.items():
         yy, xx, i, W = (np.concatenate(a) for a in zip(*got)); at = lambda A: (A[i] * W[..., None]).sum(1); p = (P[T[i]] * W[..., None]).sum(1); n = unit(at(N)); shade = (ao[T[i]] * W).sum(1); glow = np.zeros(len(i)); bump = np.tile([0., 0, 1], (len(i), 1))
-        if name in SWATCH: c, metal, rough = swatch(look, (xx + .5) / R, (yy + .5) / R)
+        if name in SWATCH: c, metal, rough, glow = swatch(look, (xx + .5) / R, (yy + .5) / R)
         else:
             s = at(old); h, wd = tex['basecolor'].shape[:2]; fx, fy = np.clip(s[:, 0] * wd - .5, 0, wd - 1.001), np.clip(s[:, 1] * h - .5, 0, h - 1.001); ix, iy = fx.astype(int), fy.astype(int); u, v = (fx - ix)[:, None], (fy - iy)[:, None]
             pick = lambda t: (t[iy, ix] * (1 - u) + t[iy, ix + 1] * u) * (1 - v) + (t[iy + 1, ix] * (1 - u) + t[iy + 1, ix + 1] * u) * v
             c, metal, rough, glow, relief = finish(look, name, lin(pick(tex['basecolor'])), pick(tex['metallic'])[:, 0], pick(tex['roughness'])[:, 0], p, half)
             m = pick(tex['normal']) * 2 - 1; m[:, :2] *= np.broadcast_to(relief, len(i))[:, None]; a, b = frame(old, i); world = unit(a * m[:, :1] + b * m[:, 1:2] + n * np.maximum(m[:, 2:], .2)); a, b = frame(new, i); a = unit(a - n * (a * n).sum(1, keepdims=True)); b = unit(b - n * (b * n).sum(1, keepdims=True)); bump = unit(np.stack([(world * a).sum(1), (world * b).sum(1), np.maximum((world * n).sum(1), .2)], 1))
-        hi[yy, xx] = np.concatenate([np.clip(c, 0, 1), glow[:, None], shade[:, None], np.clip(rough, .05, 1)[:, None], np.clip(metal, 0, 1)[:, None], bump[:, :2]], 1); hit[yy, xx] = True
-    yy, xx = np.nonzero(~hit[:int(R * STRIP)]); c, metal, rough = swatch(look, (xx + .5) / R, (yy + .5) / R) # the far tassels may land anywhere on their strip
-    hi[yy, xx] = np.concatenate([np.clip(c, 0, 1), np.stack([c[:, 0] * 0, c[:, 0] * 0 + .8, rough, metal, metal * 0, metal * 0], 1)], 1); hit[yy, xx] = True
-    wgt = hit.astype(float).reshape(SIZE, OVER, SIZE, OVER).sum((1, 3)); low = (hi * hit[..., None]).reshape(SIZE, OVER, SIZE, OVER, 9).sum((1, 3)) / np.maximum(wgt, 1)[..., None]; full = wgt > 0; used = full.mean()
+        hi[yy, xx] = np.concatenate([np.clip(c, 0, 1), glow[:, None], shade[:, None], np.clip(rough, .05, 1)[:, None], np.clip(metal, 0, 1)[:, None], bump[:, :2], dyed(look, name, p)[:, None]], 1); hit[yy, xx] = True
+    yy, xx = np.nonzero(~hit[:int(R * STRIP)]); c, metal, rough, glow = swatch(look, (xx + .5) / R, (yy + .5) / R) # the far tassels may land anywhere on their strip
+    hi[yy, xx] = np.concatenate([np.clip(c, 0, 1), np.stack([glow, c[:, 0] * 0 + .8, rough, metal, metal * 0, metal * 0, metal * 0], 1)], 1); hit[yy, xx] = True
+    wgt = hit.astype(float).reshape(SIZE, OVER, SIZE, OVER).sum((1, 3)); low = (hi * hit[..., None]).reshape(SIZE, OVER, SIZE, OVER, 10).sum((1, 3)) / np.maximum(wgt, 1)[..., None]; full = wgt > 0; used = full.mean()
     for _ in range(20): # bleed outwards, so smaller mips never pick up the background
         pad, cnt = np.zeros_like(low), np.zeros(full.shape)
         for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0), (1, 1), (-1, -1), (1, -1), (-1, 1)): f = np.roll(full, (dy, dx), (0, 1)); pad += np.roll(low, (dy, dx), (0, 1)) * f[..., None]; cnt += f
         go = ~full & (cnt > 0); low[go] = pad[go] / cnt[go][:, None]; full |= go
-    low[~full] = low[full].mean(0) * (1, 1, 1, 0, 1, 1, 1, 0, 0)
+    low[~full] = low[full].mean(0) * (1, 1, 1, 0, 1, 1, 1, 0, 0, 0)
     def save(kind, rgba):
         im = bpy.data.images.new(kind, SIZE, SIZE, alpha=True); im.alpha_mode = 'CHANNEL_PACKED'; im.colorspace_settings.name = 'sRGB' if kind == 'Color' else 'Non-Color'; im.pixels.foreach_set(rgba.astype('f4').ravel()); im.filepath_raw = os.path.join(OUT, 'tex', f'T_ArcSpear_{look}_{kind}.png'); im.file_format = 'PNG'; im.save(); return im
     one = np.ones((SIZE, SIZE, 1)); xy = low[..., 7:9]; z = np.sqrt(np.clip(1 - (xy ** 2).sum(-1, keepdims=True), .01, 1))
-    pics = dict(Color=save('Color', np.concatenate([srgb(low[..., :3]), low[..., 3:4]], -1)), Surface=save('Surface', np.concatenate([low[..., 4:7], one], -1)), Normal=save('Normal', np.concatenate([xy[..., :1] * .5 + .5, .5 - xy[..., 1:] * .5, z * .5 + .5, one], -1)))
+    pics = dict(Color=save('Color', np.concatenate([srgb(low[..., :3]), low[..., 3:4]], -1)), Surface=save('Surface', np.concatenate([low[..., 4:7], 1 - low[..., 9:]], -1)), Normal=save('Normal', np.concatenate([xy[..., :1] * .5 + .5, .5 - xy[..., 1:] * .5, z * .5 + .5, one], -1)))
     return pics, used
 
 def write(look, level, o):
@@ -239,9 +254,12 @@ def make(look):
     def add(name, mid, away):
         o = obj(name, np.array(e.P), np.array(e.T), np.array(e.UV), np.array([names.index(n) for n in e.N]), names); n = o.data.uv_layers.new(name='new'); n.data.foreach_set('uv', np.array(e.UV, 'f4').ravel()); obs.append(o); far[name] = (mid, away); e.__init__()
     if look == 'Rare':
-        wrapping(e, 39, 58, 1.72, 11); band(e, 37.2, 39.2, 2.02); band(e, 57.8, 59.8, 2.02); add('foregrip', .3, .12); band(e, 89.6, 91.2, 2.25); add('ring', .4, .2); own('tassel', lambda n: tassel(e, 90, 1.1, 11.5, rng, n, .95))
+        wrapping(e, 39, 58, 1.72, 11); band(e, 37.2, 39.2, 2.02); band(e, 57.8, 59.8, 2.02); add('foregrip', .3, .12); band(e, 89.6, 91.2, 2.25); add('ring', .4, .2)
+        wrapping(e, 68, 88, 1.8, 11); band(e, 66.2, 68.2, 2.1); add('neck', .3, .12); wrapping(e, -62, -44, 1.85, 10); band(e, -44.2, -42.2, 2.2); band(e, -64, -61.8, 2.2); add('heel', .3, .12)
+        for i, (at_, a, long) in enumerate(((90, 1.1, 14), (90, -2.0, 12), (-42.5, 1.6, 15))): own(f'tassel{i}', lambda n: tassel(e, at_, a, long, rng, n, 1.15))
     if look == 'Epic':
-        for i, a in enumerate((-.15, 1.57, 3.3)): own(f'tassel{i}', lambda n: tassel(e, 86.4, a, (14, 15.5, 13)[i], rng, n, 1.05))
+        lamp(e, -50, -43, 2.25); add('heel', .6, .5); lamp(e, 60, 65, 2.5); add('neck', .6, .5)
+        for i, (at_, a, long) in enumerate(((86.4, -.15, 16), (86.4, 1.57, 18), (86.4, 3.3, 15), (-40.6, 1.2, 17), (-40.6, 4.3, 15))): own(f'tassel{i}', lambda n: tassel(e, at_, a, long, rng, n, 1.25))
     levels = []
     for level in range(3):
         copies = []

@@ -1,5 +1,5 @@
 # Imports the salvor's helm and pauldrons into /Game/Hunt/Salvor, beside the wardrobe. Runs inside the Unreal 5.9 editor or its Python commandlet.
-# Safe to run again: it updates the same assets. Needs assets/salvor/import/ from salvor_build.py and Epic's Manny mesh. Nothing in the game refers to these yet.
+# Safe to run again: it updates the same assets. Needs assets/salvor/import/ from salvor_build.py and Epic's Manny mesh. CalyxGearLooks.cpp puts them on for a Rare or Epic visor and cuirass.
 import json, os, unreal
 try: HERE = os.path.dirname(os.path.abspath(__file__))
 except NameError: HERE = os.path.join(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()), '..', 'scripts')
@@ -26,19 +26,45 @@ def texture(name, colour, compression, group):
     EAL.save_loaded_asset(t, False); return t
 
 def metal():
-    """One plain surface for both pieces: colour, occlusion with roughness and metal, slopes."""
-    sheets = (texture('T_Salvor_BaseColor', True, 'TC_DEFAULT', 'TEXTUREGROUP_CHARACTER'), ST.SAMPLERTYPE_COLOR), (texture('T_Salvor_ORM', False, 'TC_MASKS', 'TEXTUREGROUP_CHARACTER_SPECULAR'), ST.SAMPLERTYPE_MASKS), (texture('T_Salvor_Normal', False, 'TC_NORMALMAP', 'TEXTUREGROUP_CHARACTER_NORMAL_MAP'), ST.SAMPLERTYPE_NORMAL)
+    """One surface for both pieces: colour, occlusion with roughness and metal, slopes. Parameters recolour the cord, the glaze and the copper for a better finish; at rest they change nothing."""
     path = f'{ROOT}/M_Salvor'
     if EAL.does_asset_exist(path): m = unreal.load_asset(path); MEL.delete_all_material_expressions(m)
     else: m = tools.create_asset('M_Salvor', ROOT, unreal.Material, unreal.MaterialFactoryNew())
+    sheets = (texture('T_Salvor_BaseColor', True, 'TC_DEFAULT', 'TEXTUREGROUP_CHARACTER'), ST.SAMPLERTYPE_COLOR), (texture('T_Salvor_ORM', False, 'TC_MASKS', 'TEXTUREGROUP_CHARACTER_SPECULAR'), ST.SAMPLERTYPE_MASKS), (texture('T_Salvor_Normal', False, 'TC_NORMALMAP', 'TEXTUREGROUP_CHARACTER_NORMAL_MAP'), ST.SAMPLERTYPE_NORMAL)
     m.set_editor_property('used_with_skeletal_mesh', True); m.set_editor_property('shading_model', unreal.MaterialShadingModel.MSM_DEFAULT_LIT); nodes = []
     for i, (t, kind) in enumerate(sheets):
         e = MEL.create_material_expression(m, unreal.MaterialExpressionTextureSample, -500, i * 280); e.set_editor_property('texture', t); e.set_editor_property('sampler_type', kind); nodes.append(e)
     c, o, n = nodes
-    for e, pin, prop in ((c, 'RGB', MP.MP_BASE_COLOR), (o, 'R', MP.MP_AMBIENT_OCCLUSION), (o, 'G', MP.MP_ROUGHNESS), (o, 'B', MP.MP_METALLIC), (n, 'RGB', MP.MP_NORMAL)):
+    def node(kind, x, y, **props):
+        e = MEL.create_material_expression(m, getattr(unreal, 'MaterialExpression' + kind), x, y)
+        for k, v in props.items(): e.set_editor_property(k, v)
+        return e
+    def code(text, out, y, **pins):
+        ins = []
+        for k in pins: i = unreal.CustomInput(); i.set_editor_property('input_name', k); ins.append(i)
+        e = node('Custom', 300, y, code=text, output_type=out, inputs=ins)
+        for k, (src, pin) in pins.items():
+            if not MEL.connect_material_expressions(src, pin, e, k): raise RuntimeError(f'M_Salvor: {k} does not fit')
+        return e
+    F3, F1 = unreal.CustomMaterialOutputType.CMOT_FLOAT3, unreal.CustomMaterialOutputType.CMOT_FLOAT1; uv = node('TextureCoordinate', -500, 900)
+    dye, glaze, gilt = (node('VectorParameter', -500, 1000 + 180 * i, parameter_name=k, default_value=unreal.LinearColor(0, 0, 0, 0)) for i, k in enumerate(('Cord', 'Glaze', 'Gilt')))
+    # Which part a texel belongs to, from what is painted there. The cord has a strip of the sheet to itself (salvor_build.py, CORD). x cord, y glazed ceramic, z copper. The metal sheet calls the brightest ceramic half metal, so brightness and hue decide
+    part = code("""float cord = step(UV.y, 0.0672) * step(0.0345, UV.y); float light = dot(C, float3(.2126, .7152, .0722));
+float glaze = (1 - cord) * smoothstep(.30, .42, light) * (1 - smoothstep(.50, .65, (C.r - C.b) / max(C.r, .01))); float copper = (1 - cord - glaze) * S.b * smoothstep(.06, .18, C.r - C.b);
+return float3(cord, glaze, copper);""", F3, 900, UV=(uv, ''), C=(c, 'RGB'), S=(o, 'RGB'))
+    colour = code("""float light = dot(C, float3(.2126, .7152, .0722));
+float3 x = lerp(C, Cord.rgb * (.3 + 2.6 * light), P.x * Cord.a); x = lerp(x, Glaze.rgb * (.15 + 1.6 * light * light), P.y * Glaze.a); return lerp(x, Gilt.rgb * (.55 + 1.2 * light), P.z * Gilt.a);""", F3, 0, C=(c, 'RGB'), P=(part, ''), Cord=(dye, 'RGBA'), Glaze=(glaze, 'RGBA'), Gilt=(gilt, 'RGBA'))
+    rough = code('return lerp(S.g, max(.22, S.g * .6), saturate(P.y * Glaze.a + P.z * Gilt.a));', F1, 300, S=(o, 'RGB'), P=(part, ''), Glaze=(glaze, 'RGBA'), Gilt=(gilt, 'RGBA'))
+    steel = code('return S.b * (1 - P.y * Glaze.a);', F1, 450, S=(o, 'RGB'), P=(part, ''), Glaze=(glaze, 'RGBA'))
+    for e, pin, prop in ((colour, '', MP.MP_BASE_COLOR), (o, 'R', MP.MP_AMBIENT_OCCLUSION), (rough, '', MP.MP_ROUGHNESS), (steel, '', MP.MP_METALLIC), (n, 'RGB', MP.MP_NORMAL)):
         if not MEL.connect_material_property(e, pin, prop): raise RuntimeError(f'M_Salvor: could not connect {prop}')
     for e in (MEL.recompile_material(m) or []): raise RuntimeError(f'M_Salvor: {e}')
-    EAL.save_loaded_asset(m, False); return m
+    EAL.save_loaded_asset(m, False); path = f'{ROOT}/MI_Salvor_Epic'; mi = unreal.load_asset(path) if EAL.does_asset_exist(path) else tools.create_asset('MI_Salvor_Epic', ROOT, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+    MEL.set_material_instance_parent(mi, m)  # violet glaze and cord, gilded copper: the same mesh and sheets
+    for k, v in dict(Cord=(.085, .024, .16, 1), Glaze=(.066, .018, .125, 1), Gilt=(.80, .47, .14, 1)).items():
+        MEL.set_material_instance_vector_parameter_value(mi, k, unreal.LinearColor(*v))
+        if MEL.get_material_instance_vector_parameter_value(mi, k).a != 1: raise RuntimeError('MI_Salvor_Epic: could not set ' + k)
+    MEL.update_material_instance(mi); EAL.save_loaded_asset(mi, False); return m
 
 def skeletal(name, asset, manny, material):
     def options(target, props):

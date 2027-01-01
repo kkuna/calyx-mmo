@@ -35,7 +35,13 @@ namespace SeekerWardrobe // named, since a unity build shares short names betwee
 	static_assert(UE_ARRAY_COUNT(Paths) == NumMeshes, "One path for each mesh");
 
 	/** 0 is the clothed base. An unknown design from a newer server shows that too. */
-	int32 Pick(uint8 Design, int32 First, int32 Second) { return Design == 1 ? First : Design == 2 ? Second : int32(Bare); }
+	CalyxGearLooks::FLook Pick(uint8 Design, int32 First, int32 Second)
+	{
+		const int32 Mesh = Design == 1 ? First : Design == 2 ? Second : int32(Bare);
+		return Mesh == Bare ? CalyxGearLooks::FLook() : CalyxGearLooks::FLook{ FSoftObjectPath(Paths[Mesh]), {} };
+	}
+	/** The look of a good piece where it has one, the wardrobe's own otherwise. */
+	CalyxGearLooks::FLook Better(const CalyxGearLooks::FLook& Look, const CalyxGearLooks::FLook& Own) { return Look.Mesh.IsNull() ? Own : Look; }
 
 	constexpr float ReedShare = 0.1f; // reeds and cords are stiffer than cloth. WeaverKitComponent moves the crown about as far
 }
@@ -46,7 +52,15 @@ USeekerWardrobe::USeekerWardrobe()
 	for (const TCHAR* Path : SeekerWardrobe::Paths)
 	{
 		ConstructorHelpers::FObjectFinderOptional<USkeletalMesh> Found(Path, LOAD_Quiet | LOAD_NoWarn);
-		Meshes.Add(Found.Get());
+		Kept.Add(Found.Get());
+	}
+	// Ready before the first look, so putting a piece on never waits for the disk. A server shows nothing, and an import could not rewrite what its own class holds.
+	if (IsRunningCommandlet() || IsRunningDedicatedServer()) return;
+	for (const FSoftObjectPath& Path : CalyxGearLooks::Armour())
+	{
+		const FString Name = Path.ToString(); // the finder keeps only a pointer to it
+		ConstructorHelpers::FObjectFinderOptional<UObject> Found(*Name, LOAD_Quiet | LOAD_NoWarn);
+		Kept.Add(Found.Get());
 	}
 }
 
@@ -71,11 +85,12 @@ void USeekerWardrobe::Dress(USkeletalMeshComponent* Body, const FCalOutfit& Outf
 		Worn.SetNum(NumPlaces);
 		Cloth.SetNum(NumPlaces);
 		Loose.SetNum(NumPlaces);
-		Shown.Init(Bare, NumPlaces);
+		Shown.Init(CalyxGearLooks::FLook(), NumPlaces);
 	}
-	Fit(Head, Outfit.Look.bHideHelmet ? int32(Bare) : Pick(Outfit.Head, ReedCrown, ForgeVisor), Outfit.Look.Dye);
+	const CalyxGearLooks::FDress Top = CalyxGearLooks::Dress(Outfit);
+	Fit(Head, Outfit.Look.bHideHelmet ? CalyxGearLooks::FLook() : Better(Top.Head, Pick(Outfit.Head, ReedCrown, ForgeVisor)), Outfit.Look.Dye);
 	Fit(Chest, Pick(Outfit.Chest, WeaverCoat, FoundryCuirass), Outfit.Look.Dye);
-	Fit(Shoulders, Outfit.Back == 2 ? int32(Bare) : Pick(Outfit.Chest, WeaverEpaulettes, FoundrySpaulders), Outfit.Look.Dye);
+	Fit(Shoulders, Top.bShoulders ? Better(Top.Shoulders, Pick(Outfit.Chest, WeaverEpaulettes, FoundrySpaulders)) : CalyxGearLooks::FLook(), Outfit.Look.Dye);
 	Fit(Arms, Pick(Outfit.Gloves, CopperGuards, BullGauntlets), Outfit.Look.Dye);
 	Fit(Legs, Pick(Outfit.Legs, ReedGaiters, FurnaceGreaves), Outfit.Look.Dye);
 	Fit(Back, Pick(Outfit.Back, ReedCharm, Bare), Outfit.Look.Dye);
@@ -83,10 +98,11 @@ void USeekerWardrobe::Dress(USkeletalMeshComponent* Body, const FCalOutfit& Outf
 	for (USkeletalMeshComponent* Piece : Worn) if (Piece) Piece->SetVisibility(Body->IsVisible());
 }
 
-void USeekerWardrobe::Fit(int32 Place, int32 Mesh, uint8 Dye)
+void USeekerWardrobe::Fit(int32 Place, const CalyxGearLooks::FLook& Look, uint8 Dye)
 {
 	using namespace SeekerWardrobe;
-	if (Shown[Place] == Mesh && (Mesh == Bare || Worn[Place]))
+	const bool bBare = Look.Mesh.IsNull(), bAskedBefore = Shown[Place] == Look;
+	if (bAskedBefore && (bBare || Worn[Place]))
 	{
 		if (Dye != Dyed) USeekerAppearanceComponent::Tint(Cloth[Place], Dye);
 		return;
@@ -94,22 +110,22 @@ void USeekerWardrobe::Fit(int32 Place, int32 Mesh, uint8 Dye)
 	if (Worn[Place]) Worn[Place]->DestroyComponent();
 	Worn[Place] = nullptr;
 	Cloth[Place] = Loose[Place] = nullptr;
-	const bool bAskedBefore = Shown[Place] == Mesh;
-	Shown[Place] = Mesh;
-	if (Mesh == Bare) return;
+	Shown[Place] = Look;
+	if (bBare) return;
 
-	// Assets imported after this editor session started are missing from the class defaults.
-	if (!Meshes.IsValidIndex(Mesh)) Meshes.SetNum(NumMeshes);
-	if (!Meshes[Mesh]) Meshes[Mesh] = LoadObject<USkeletalMesh>(nullptr, Paths[Mesh], nullptr, LOAD_Quiet | LOAD_NoWarn);
-	if (!Meshes[Mesh])
+	// Already in memory, except for assets imported after this editor session started.
+	USkeletalMesh* Mesh = LoadObject<USkeletalMesh>(nullptr, *Look.Mesh.ToString(), nullptr, LOAD_Quiet | LOAD_NoWarn);
+	if (!Mesh)
 	{
-		if (!bAskedBefore) UE_LOG(LogCalyx, Warning, TEXT("%s is missing. Run scripts/wardrobe_import.py. The Seeker goes without it."), Paths[Mesh]);
+		if (!bAskedBefore) UE_LOG(LogCalyx, Warning, TEXT("%s is missing. Run scripts/wardrobe_import.py or salvor_import.py. The Seeker goes without it."), *Look.Mesh.ToString());
 		return;
 	}
 	AActor* Owner = Leader->GetOwner();
 	// A removed piece keeps its name until it is collected, so each new one takes a fresh name.
 	USkeletalMeshComponent* Piece = NewObject<USkeletalMeshComponent>(Owner, MakeUniqueObjectName(Owner, USkeletalMeshComponent::StaticClass(), TEXT("WardrobePiece")), RF_Transient);
-	Piece->SetSkeletalMeshAsset(Meshes[Mesh]);
+	Piece->SetSkeletalMeshAsset(Mesh);
+	if (!Look.Material.IsNull())
+		if (UMaterialInterface* Finish = LoadObject<UMaterialInterface>(nullptr, *Look.Material.ToString(), nullptr, LOAD_Quiet | LOAD_NoWarn)) Piece->SetMaterial(0, Finish);
 	Piece->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Piece->SetGenerateOverlapEvents(false);
 	Piece->SetCanEverAffectNavigation(false);
@@ -127,7 +143,7 @@ void USeekerWardrobe::Fit(int32 Place, int32 Mesh, uint8 Dye)
 		if (Cloth[Place]) Cloth[Place]->SetVectorParameterValue(TEXT("Swing"), FLinearColor(Trail));
 	}
 	// The copper guards are rigid and keep the one material everybody draws with.
-	if (const int32 Slot = Mesh == CopperGuards ? INDEX_NONE : Piece->GetMaterialIndex(TEXT("M_Fitting")); Slot != INDEX_NONE)
+	if (const int32 Slot = Look.Mesh == FSoftObjectPath(Paths[CopperGuards]) ? INDEX_NONE : Piece->GetMaterialIndex(TEXT("M_Fitting")); Slot != INDEX_NONE)
 	{
 		Loose[Place] = Piece->CreateDynamicMaterialInstance(Slot);
 		if (Loose[Place]) Loose[Place]->SetVectorParameterValue(TEXT("Swing"), FLinearColor(Trail * ReedShare));
