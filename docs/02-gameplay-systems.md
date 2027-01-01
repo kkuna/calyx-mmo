@@ -114,6 +114,10 @@ The character screen, inventory preview and live player use the same outfit. Rot
 
 ## 5. Quests (Solo + Party Shared Progress)
 
+**A living valley.** Give people and machines visible daily work even when nobody has accepted a quest. A supply cart leaves the gate, loads at a wreck and returns to the same market. Trouble can change its route. Players can intervene halfway, help a friend at a different stage, or watch the patrol handle it. Keep ordinary life going between major events.
+
+**Keep the story easy to follow.** Each region needs one problem a group can see and tackle together. Let a hunt, a change in machine behavior or a newly working forge tell the story. Keep dialogue short and extra lore optional. Friends should never wait on another player's conversation choice or miss a signature fight because someone cleared it yesterday. [The Rescue Call](06-story-and-quests-draft.md) is a working example for discussion.
+
 All quests are **data-driven JSON definitions** supporting objective types (`kill`, `break_part`, `collect`, `interact`, `reach_zone`, `clear_vault`, `activate_relay`). When in a party, kills, part breaks, and relay activations count for **everyone nearby**.
 
 1. **Main Story Arc (6 Acts, Lv 1–20):**  
