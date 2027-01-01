@@ -422,6 +422,7 @@
 		const bool bSwapping = Combat ? Combat->IsSwapping() : (Me->PoseInput.SwapTime >= 0.f && Me->PoseInput.SwapTime < 0.45f);
 		const float SwapFrac = Combat ? Combat->SwapProgress01() : (bSwapping ? FMath::Clamp(Me->PoseInput.SwapTime / 0.40f, 0.f, 1.f) : 0.f);
 		const float DrawFrac = Combat ? Combat->Draw01() : (bBow ? FMath::Clamp(Me->PoseInput.Draw, 0.f, 1.f) : 0.f);
+		const bool bFullDraw = DrawFrac >= CalyxPacing::Get().FullDrawAt;
 		const bool bZoomAim = Combat ? Combat->IsZoomAiming() : (bBow && Me->bAiming);
 		const bool bGuarding = Combat ? Combat->IsGuarding() : false;
 		const bool bSecCharging = Combat ? Combat->IsSecondaryCharging() : false;
@@ -472,7 +473,7 @@
 		}
 		else if (bBow)
 		{
-			ActiveAccent = DrawFrac >= 0.96f ? P.TealBright : (bZoomAim ? P.AmberBright : P.Amber);
+			ActiveAccent = bFullDraw ? P.TealBright : (bZoomAim ? P.AmberBright : P.Amber);
 		}
 		else if (bMaul)
 		{
@@ -538,7 +539,7 @@
 				B.AddRect(BarX, BarY, BarW, BarH, WithAlpha(P.Well, Vis));
 				if (Fill > 0.004f)
 				{
-					const bool bFull = DrawFrac >= 0.96f;
+					const bool bFull = bFullDraw;
 					B.AddRectGradH(BarX, BarY, BarW * Fill, BarH,
 						WithAlpha(bFull ? P.Teal : P.Copper, Vis),
 						WithAlpha(bFull ? P.TealBright : P.AmberBright, Vis));
@@ -650,13 +651,16 @@
 			bool bEmpReady = false;
 		};
 		FSkillTileDraw Tiles[CalyxWeapons::SkillSlotCount];
+		// The second all four share after any skill or swap. A skill's own, longer cooldown keeps its number.
+		const float SharedLeft = Combat ? Combat->SharedCooldownLeft() : 0.f;
+		const float SharedFrac = FMath::Clamp(SharedLeft / FMath::Max(CalyxPacing::Get().SharedCooldownSec, 0.05f), 0.f, 1.f);
 
 		for (int32 Slot = 0; Slot < CalyxWeapons::SkillSlotCount; ++Slot)
 		{
 			FSkillTileDraw& T = Tiles[Slot];
 			T.Action = CalyxWeapons::Skill(Weapon, Slot);
 			T.X = SkillsX + Slot * (TileSize + TileGap);
-			T.CdLeft = Combat ? Combat->CooldownLeftForSlot(Slot) : 0.f;
+			T.CdLeft = Combat ? Combat->OwnCooldownLeft(T.Action) : 0.f;
 			T.CdFrac = Combat ? Combat->CooldownFractionForSlot(Slot) : 0.f;
 			T.bActive = (ActiveAct != ECalAction::None && ActiveAct == T.Action)
 				|| (T.Action == ECalAction::Overdrive && bOverdrive)
@@ -665,6 +669,7 @@
 			T.bEmpReady = (T.Action == ECalAction::Slam && bEmpowered && T.CdLeft <= 0.05f);
 
 			const bool bOnCd = (T.CdLeft > 0.05f);
+			const bool bShared = !bOnCd && SharedLeft > 0.02f;
 			const FLinearColor Accent = SkillAccentColor(T.Action);
 			const FLinearColor FillL = T.bActive ? P.TealTint
 				: (T.bEmpReady ? P.AmberTint : WithAlpha(P.Well, bOnCd ? 0.78f : 0.88f));
@@ -676,7 +681,7 @@
 				WithAlpha(FillL, Vis), WithAlpha(FillR, Vis), WithAlpha(Border, Vis),
 				FMath::Max(1.f, (T.bActive || T.bEmpReady ? 1.3f : 1.0f) * S));
 
-			const float IconAlpha = bOnCd ? (0.30f * Vis) : (0.96f * Vis);
+			const float IconAlpha = bOnCd ? (0.30f * Vis) : (bShared ? 0.46f : 0.96f) * Vis;
 			DrawSkillGlyph(B, T.Action, FVector2D(T.X + TileSize * 0.5f, RowY + TileSize * 0.45f),
 				TileSize * 0.27f, WithAlpha(P.Ivory, IconAlpha), WithAlpha(Accent, IconAlpha));
 
@@ -690,6 +695,18 @@
 			{
 				const float CurtainH = (TileSize - 2.f) * FMath::Clamp(T.CdFrac, 0.f, 1.f);
 				B.AddRect(T.X + 1.f, RowY + TileSize - 1.f - CurtainH, TileSize - 2.f, CurtainH, SRGB(5, 10, 11, 0.68f * Vis));
+			}
+			if (SharedLeft > 0.02f)
+			{
+				// Ready but for the shared second: a curtain with a bright edge. On every tile a bar along the foot runs out with it.
+				const float Inner = TileSize - 2.f, Edge = FMath::Max(1.5f, 1.8f * S);
+				if (bShared)
+				{
+					const float Top = RowY + TileSize - 1.f - Inner * SharedFrac;
+					B.AddRect(T.X + 1.f, Top, Inner, Inner * SharedFrac, SRGB(5, 10, 11, 0.52f * Vis));
+					B.AddRect(T.X + 1.f, Top, Inner, Edge, WithAlpha(P.Ivory, 0.60f * Vis));
+				}
+				B.AddRect(T.X + 1.f, RowY + TileSize - 1.f - Edge, Inner * SharedFrac, Edge, WithAlpha(P.AmberBright, 0.92f * Vis));
 			}
 		}
 
@@ -754,9 +771,9 @@
 			}
 			else if (bBow)
 			{
-				const TCHAR* BowState = (DrawFrac >= 0.96f) ? TEXT("FULL DRAW")
+				const TCHAR* BowState = bFullDraw ? (Combat && Combat->IsSteadyDraw() ? TEXT("STEADY") : TEXT("FULL DRAW"))
 					: (DrawFrac > 0.04f ? TEXT("DRAW") : (bZoomAim ? TEXT("ZOOM 2\u00D7") : TEXT("FOCUS")));
-				const FLinearColor BowCol = (DrawFrac >= 0.96f) ? P.TealBright : (bZoomAim ? P.AmberBright : P.IvorySoft);
+				const FLinearColor BowCol = bFullDraw ? P.TealBright : (bZoomAim ? P.AmberBright : P.IvorySoft);
 				Text.Draw(BowState, SkillsX, ResMidY, 8.4f * S, WithAlpha(BowCol, Vis), EWeight::Bold, 0.f, 0.5f, 0.70f * S, 0.72f);
 
 				if (DrawFrac > 0.04f)
@@ -1211,11 +1228,13 @@
 	 * (Fuel Fuse, Hunter's Mark, Aggro/High Threat, Shock Stun, Brittle, Exposed, Burn)
 	 * and active buildup mini-meters directly above an enemy nameplate or below the boss bar.
 	 * Shared by ABellowBull, AReachMachine, and AScrapHound. Returns the top Y coordinate used.
+	 * With bPips, as on the name plates of the open world, there are no words or figures: one small pip for each status,
+	 * always in the same order, filled as far as its time or build-up goes. The boss bar keeps its labels.
 	 */
 	static float DrawElementalStatusChips(FTriBatch& B, const FTextDrawer& Text,
 		const FCalElements& Elem, double ServerNow, bool bExposed, float ExposedLeftSec,
 		float CenterX, float BottomY, float MaxRowW, float S, float Alpha, float Now,
-		bool bMarked = false, bool bHasAggro = false, float ThreatRatio01 = 0.f)
+		bool bMarked = false, bool bHasAggro = false, float ThreatRatio01 = 0.f, bool bPips = false)
 	{
 		if (Alpha <= 0.03f)
 		{
@@ -1235,7 +1254,8 @@
 
 		const FPalette& P = Colors();
 		const FCalStatusTuning& StatusTune = CalyxMachines::Status();
-		TArray<FChip, TInlineAllocator<6>> Chips;
+		TArray<FChip, TInlineAllocator<8>> Chips;
+		const int32 MaxChips = bPips ? 8 : 4;
 
 		const bool bFuse = Elem.IsFuelFuseLit(ServerNow);
 		const bool bShocked = Elem.IsShocked(ServerNow);
@@ -1254,7 +1274,7 @@
 			C.IconKind = 0;
 			C.bUrgent = true;
 		}
-		if (bMarked && Chips.Num() < 4)
+		if (bMarked && Chips.Num() < MaxChips)
 		{
 			FChip& C = Chips.AddDefaulted_GetRef();
 			C.Label = TEXT("MARK +20%");
@@ -1263,7 +1283,7 @@
 			C.Meter01 = -1.f;
 			C.IconKind = 6;
 		}
-		if (bHasAggro && Chips.Num() < 4)
+		if (bHasAggro && Chips.Num() < MaxChips)
 		{
 			FChip& C = Chips.AddDefaulted_GetRef();
 			C.Label = TEXT("AGGRO");
@@ -1273,7 +1293,7 @@
 			C.IconKind = 7;
 			C.bUrgent = true;
 		}
-		else if (!bHasAggro && ThreatRatio01 >= 0.75f && Chips.Num() < 4)
+		else if (!bHasAggro && ThreatRatio01 >= 0.75f && Chips.Num() < MaxChips)
 		{
 			FChip& C = Chips.AddDefaulted_GetRef();
 			C.Label = FString::Printf(TEXT("THREAT %d%%"), FMath::RoundToInt(FMath::Clamp(ThreatRatio01, 0.f, 1.f) * 100.f));
@@ -1282,7 +1302,7 @@
 			C.Meter01 = FMath::Clamp(ThreatRatio01, 0.f, 1.f);
 			C.IconKind = 7;
 		}
-		if (bShocked && Chips.Num() < 4)
+		if (bShocked && Chips.Num() < MaxChips)
 		{
 			const float Rem = Elem.ShockRemainingSec(ServerNow);
 			FChip& C = Chips.AddDefaulted_GetRef();
@@ -1292,7 +1312,7 @@
 			C.Meter01 = FMath::Clamp(Rem / FMath::Max(0.1f, StatusTune.ShockStunSec), 0.f, 1.f);
 			C.IconKind = 1;
 		}
-		if (bBrittle && Chips.Num() < 4)
+		if (bBrittle && Chips.Num() < MaxChips)
 		{
 			const float Rem = Elem.FrostRemainingSec(ServerNow);
 			FChip& C = Chips.AddDefaulted_GetRef();
@@ -1302,7 +1322,7 @@
 			C.Meter01 = FMath::Clamp(Rem / FMath::Max(0.1f, StatusTune.FrostDurationSec), 0.f, 1.f);
 			C.IconKind = 2;
 		}
-		else if (bExposed && Chips.Num() < 4)
+		else if (bExposed && Chips.Num() < MaxChips)
 		{
 			FChip& C = Chips.AddDefaulted_GetRef();
 			C.Label = ExposedLeftSec > 0.05f
@@ -1310,10 +1330,10 @@
 				: FString(TEXT("EXPOSED"));
 			C.Accent = P.Frost;
 			C.Fill = SRGB(14, 42, 54, 0.88f);
-			C.Meter01 = -1.f;
+			C.Meter01 = bPips && ExposedLeftSec > 0.05f ? FMath::Min(1.f, ExposedLeftSec / CalyxThreat::DefaultCleaveExposeSec) : -1.f;
 			C.IconKind = 4;
 		}
-		if (bBurning && Chips.Num() < 4)
+		if (bBurning && Chips.Num() < MaxChips)
 		{
 			const float Rem = Elem.FireRemainingSec(ServerNow);
 			FChip& C = Chips.AddDefaulted_GetRef();
@@ -1325,7 +1345,7 @@
 		}
 
 		// Show compact buildup meters only for elements not currently active (capped so row stays quiet)
-		if (Chips.Num() < 4 && !bShocked)
+		if (Chips.Num() < MaxChips && !bShocked)
 		{
 			const float Shock01 = Elem.ShockBuildup01(ServerNow);
 			if (Shock01 > 0.04f)
@@ -1338,7 +1358,7 @@
 				C.IconKind = 1;
 			}
 		}
-		if (Chips.Num() < 4 && !bBrittle)
+		if (Chips.Num() < MaxChips && !bBrittle)
 		{
 			const float Frost01 = Elem.FrostBuildup01(ServerNow);
 			if (Frost01 > 0.04f)
@@ -1351,7 +1371,7 @@
 				C.IconKind = 2;
 			}
 		}
-		if (Chips.Num() < 4 && !bBurning)
+		if (Chips.Num() < MaxChips && !bBurning)
 		{
 			const float Fire01 = Elem.FireBuildup01(ServerNow);
 			if (Fire01 > 0.04f)
@@ -1368,6 +1388,27 @@
 		if (Chips.Num() == 0)
 		{
 			return BottomY;
+		}
+
+		if (bPips)
+		{
+			// Fuse, Mark, threat, shock, frost, exposed, fire. The index is the icon.
+			static constexpr int32 Order[] = { 0, 3, 4, 6, 5, 0, 1, 2 };
+			Chips.StableSort([](const FChip& A, const FChip& C) { return Order[A.IconKind] < Order[C.IconKind]; });
+			const float Side = 12.5f * S, Step = Side + 3.f * S, Top = BottomY - Side;
+			float X = CenterX - (Step * Chips.Num() - 3.f * S) * 0.5f;
+			for (const FChip& C : Chips)
+			{
+				const float Full = C.Meter01 < 0.f ? 1.f : FMath::Clamp(C.Meter01, 0.f, 1.f);
+				B.AddRect(X, Top, Side, Side, WithAlpha(P.Well, Alpha * 0.94f));
+				B.AddRect(X, Top + Side * (1.f - Full), Side, Side * Full, WithAlpha(C.Accent, Alpha * 0.42f));
+				B.AddChamferPanel(X, Top, Side, Side, 2.f * S, 2.f * S, 2.f * S, 2.f * S, FLinearColor::Transparent, FLinearColor::Transparent,
+					WithAlpha(C.Accent, Alpha * (C.bUrgent ? 0.95f : 0.6f)), FMath::Max(1.f, 0.95f * S));
+				DrawStatusIconGlyph(B, C.IconKind, FVector2D(X + Side * 0.5f, Top + Side * 0.5f), 4.1f * S, WithAlpha(C.Accent, Alpha));
+				X += Step;
+			}
+			B.Flush(Text.Canvas);
+			return Top - 3.5f * S;
 		}
 
 		const float Pt = 7.9f * S;
@@ -1448,7 +1489,7 @@
 			OutFwd2D = FVector::ForwardVector;
 		}
 
-		const FCalMachine& Rules = CalyxMachines::Get(Machine->Kind());
+		const FCalMachine& Rules = Machine->Rules();
 		const EReachMachinePhase Phase = Machine->Phase();
 		const bool bPrimary = (Phase == EReachMachinePhase::Windup || Phase == EReachMachinePhase::PrimaryAttack);
 		const FCalMachineAttack& Atk = bPrimary ? Rules.Primary : Rules.Secondary;
@@ -1679,8 +1720,6 @@
 		const bool bWindingUp = !bDead && Machine->IsWindingUp();
 		const bool bAttacking = !bDead && Machine->IsAttacking();
 		const bool bTelegraphing = bWindingUp || bAttacking;
-		const bool bStaggered = !bDead && Machine->IsStaggered();
-		const bool bRetreating = !bDead && Machine->IsRetreating();
 		const bool bAlert = !bDead && Machine->IsAlert();
 		const bool bEngaged = !bDead && Machine->IsEngaged();
 		const bool bDamaged = !bDead && (CurHp < MaxHp || Machine->BrokenMask() != 0);
@@ -1704,7 +1743,7 @@
 		const float CullMaxDist = (bUnderReticle || bPrimaryFocus || bTelegraphing || bFuseLit || bMarked || bHasAggro) ? 4200.f : 3600.f;
 		const float DistAlpha = 1.f - FMath::SmoothStep(CullMaxDist - 900.f, CullMaxDist, PlayerDist);
 		const bool bCombatRelevant = bUnderReticle || bPrimaryFocus || bEngaged || bAlert || bDamaged
-			|| bRecentlyHit || bHasActiveElem || PlayerDist < 1350.f;
+			|| bRecentlyHit || bHasActiveElem || PlayerDist < QuietPlateCm(Machine, Me, 1350.f);
 
 		const bool bNeedDeadFadePlate = bDead && (Now - Track.DeathTime) < 1.35f;
 
@@ -2078,50 +2117,12 @@
 
 					B.Flush(Text.Canvas);
 
-					// Header row text: LV N  NAME   (left)  |  HP or compact state (right)
+					// Level and name, and no other words
 					const float NameY = PY - 9.0f * S;
-					const FString LvStr = FString::Printf(TEXT("LV %d"), Machine->Level());
-					const float LvPt = 8.0f * S;
-					const FVector2D LvSz = Text.Draw(LvStr, LeftX, NameY, LvPt, WithAlpha(P.Amber, PlateAlpha * 0.94f),
-						EWeight::Bold, 0.f, 0.5f, 0.35f * S, 0.80f);
-
-					const FString UpperName = FString(Machine->DisplayName()).ToUpper();
-					Text.Draw(UpperName, LeftX + static_cast<float>(LvSz.X) + 5.5f * S, NameY, 9.2f * S,
+					const float LevelW = DrawLevelTag(B, Text, Machine, Me, LeftX, NameY, 8.0f * S, S, PlateAlpha);
+					const FString UpperName = BreedName(Machine->Tier(), Machine->DisplayName());
+					Text.Draw(UpperName, LeftX + LevelW + 5.5f * S, NameY, 9.2f * S,
 						WithAlpha(P.Ivory, PlateAlpha * 0.96f), EWeight::Bold, 0.f, 0.5f, 0.75f * S, 0.84f);
-
-					FString RightText;
-					FLinearColor RightCol = P.IvorySoft;
-					if (bDead)
-					{
-						RightText = TEXT("DOWN");
-						RightCol = P.AmberBright;
-					}
-					else if (bStaggered && !bShocked)
-					{
-						RightText = TEXT("STAGGER");
-						RightCol = P.TealBright;
-					}
-					else if (bRetreating && !bExpanded)
-					{
-						RightText = Machine->IsDegraded() ? TEXT("FLEEING") : TEXT("SCATTER");
-						RightCol = P.Amber;
-					}
-					else if (bAlert && !bDamaged && !bExpanded)
-					{
-						RightText = TEXT("ALERT");
-						RightCol = P.AmberBright;
-					}
-					else if (bExpanded || bDamaged)
-					{
-						RightText = FString::Printf(TEXT("%d/%d"), CurHp, MaxHp);
-						RightCol = P.IvorySoft;
-					}
-
-					if (!RightText.IsEmpty())
-					{
-						Text.Draw(RightText, LeftX + BW, NameY, 8.8f * S, WithAlpha(RightCol, PlateAlpha * 0.96f),
-							EWeight::Bold, 1.f, 0.5f, 0.25f * S, 0.84f);
-					}
 
 					// Elemental, Mark, and Threat status chips stacked cleanly above frame
 					float AboveY = FrameTopY - 3.5f * S;
@@ -2130,43 +2131,17 @@
 						AboveY = DrawElementalStatusChips(B, Text, Elem, ServerNow,
 							bExposed, Machine->RemainingExposedSec(),
 							PX, AboveY, BW + 54.f * S, S, PlateAlpha, Now,
-							bMarked, bHasAggro, bExpanded ? Threat01 : 0.f);
+							bMarked, bHasAggro, bExpanded ? Threat01 : 0.f, true);
 					}
 
-					// Attack telegraph banner with directional arrow above elemental chips
+					// Which way the coming attack points, and warmer when the player stands in it
 					if (bTelegraphing)
 					{
-						const TCHAR* AtkRaw = Machine->CurrentAttackName();
-						const FString AtkUpper = (AtkRaw && AtkRaw[0] != TEXT('\0'))
-							? FString(AtkRaw).ToUpper()
-							: FString(TEXT("ATTACK"));
-						const bool bLocked = bAttacking || (Windup01 >= TrackFrac);
-						const FString PillStr = bPlayerInLane
-							? FString::Printf(TEXT("%s \u00B7 DODGE"), *AtkUpper)
-							: (bLocked ? FString::Printf(TEXT("%s \u00B7 LOCKED"), *AtkUpper) : AtkUpper);
-
-						const float PillPt = 8.4f * S;
-						const FVector2D PillSz = Text.Measure(PillStr, PillPt, EWeight::Bold, 0.65f * S);
-						const float PillH = 17.5f * S;
-						const float PillW = static_cast<float>(PillSz.X) + 24.f * S;
-						const float PillCenterY = AboveY - PillH * 0.5f;
-						const FLinearColor PillAccent = bPlayerInLane ? P.EmberBright : P.AmberBright;
-
-						// Screen-space arrow showing attack direction relative to viewer camera
-						const FVector2D AtkBearing = HorizontalBearing2D(FVector::ZeroVector, AttackFwd2D, CamFwd);
-
-						B.AddChamferPanel(PX - PillW * 0.5f, PillCenterY - PillH * 0.5f, PillW, PillH,
-							4.f * S, 4.f * S, 4.f * S, 4.f * S,
-							WithAlpha(bPlayerInLane ? SRGB(48, 16, 13, 0.94f) : P.ScrimDark, PlateAlpha),
-							WithAlpha(P.ScrimSoft, PlateAlpha),
-							WithAlpha(PillAccent, PlateAlpha * 0.88f), FMath::Max(1.f, 1.1f * S));
-						B.AddBearingDart(FVector2D(PX - PillW * 0.5f + 9.5f * S, PillCenterY),
-							AtkBearing, 4.5f * S, WithAlpha(PillAccent, PlateAlpha), WithAlpha(P.Shadow, PlateAlpha * 0.8f));
+						const FLinearColor Accent = bPlayerInLane ? P.EmberBright : P.AmberBright;
+						const FVector2D At(PX, AboveY - 7.f * S);
+						B.AddBearingDart(At, HorizontalBearing2D(FVector::ZeroVector, AttackFwd2D, CamFwd), (bPlayerInLane ? 7.f : 5.5f) * S,
+							WithAlpha(Accent, PlateAlpha), WithAlpha(P.Shadow, PlateAlpha * 0.8f));
 						B.Flush(Text.Canvas);
-
-						Text.Draw(PillStr, PX + 5.5f * S, PillCenterY, PillPt,
-							WithAlpha(bPlayerInLane ? P.Ivory : PillAccent, PlateAlpha),
-							EWeight::Bold, 0.5f, 0.5f, 0.65f * S, 0.82f);
 					}
 				}
 			}

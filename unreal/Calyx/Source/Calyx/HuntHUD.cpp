@@ -10,11 +10,14 @@
 #include "CalyxElements.h"
 #include "CalyxFitting.h"
 #include "CalyxDesktop.h"
+#include "CalyxDebugRegistry.h"
 #include "CalyxJobPanel.h"
 #include "CalyxJobs.h"
 #include "CalyxJobWorld.h"
 #include "CalyxMachineData.h"
+#include "CalyxMachineLevels.h"
 #include "CalyxProfileComponent.h"
+#include "CalyxPopulationCheck.h"
 #include "CalyxPreferences.h"
 #include "CalyxSupportComponent.h"
 #include "CalyxTrainingDummy.h"
@@ -126,6 +129,7 @@ namespace CalyxHuntHUD
 		bool bSecondary = false;
 		bool bHeal = false;
 		bool bEventBanner = false;
+		bool bGlancing = false; // Cut down because the machine is above this Seeker
 		FString EventLabel;
 		FLinearColor EventColor = FLinearColor::White;
 		float SpawnTime = -1000.f;
@@ -1499,14 +1503,16 @@ namespace CalyxHuntHUD
 			const ACalyxTrainingDummy* TargetDummy = Cast<ACalyxTrainingDummy>(Target);
 			const ABellowBull* TargetBull = Cast<ABellowBull>(Target);
 
-			const bool bFireBurn = (Imp.Action == ECalAction::Fire && !Imp.bWeak && Imp.Amount < FireBaseDmg)
-				|| (Imp.Action == ECalAction::Blaze && !Imp.bWeak && Imp.Amount < BlazeBaseDmg)
+			const float GapScale = CalyxMachines::GapBetween(Target, Me).PlayerDamage;
+			const bool bFireBurn = (Imp.Action == ECalAction::Fire && !Imp.bWeak && Imp.Amount < CalyxMachines::ScaleByGap(FireBaseDmg, GapScale))
+				|| (Imp.Action == ECalAction::Blaze && !Imp.bWeak && Imp.Amount < CalyxMachines::ScaleByGap(BlazeBaseDmg, GapScale))
 				|| (Imp.Action == ECalAction::None && !Imp.bWeak);
 			const bool bExposed = (TargetHound && (TargetHound->IsExposed() || TargetHound->Status().IsBrittle(ServerNow)))
 				|| (TargetMachine && (TargetMachine->IsExposed() || TargetMachine->IsBrittle()))
 				|| (TargetBull && (TargetBull->IsExposed() || TargetBull->IsBrittle()))
 				|| (TargetDummy && TargetDummy->IsExposed());
-			const bool bEmpowered = (Imp.Action == ECalAction::Slam && Imp.Amount >= CalyxWeapons::Get(ECalAction::Slam).Damage + CalyxWeapons::Get(ECalAction::Slam).EmpoweredBonusDamage);
+			const bool bEmpowered = (Imp.Action == ECalAction::Slam && Imp.Amount
+				>= CalyxMachines::ScaleByGap(CalyxWeapons::Get(ECalAction::Slam).Damage + CalyxWeapons::Get(ECalAction::Slam).EmpoweredBonusDamage, GapScale));
 
 			// Record confirmed outgoing hit in bounded combat log (zero heap allocations)
 			{
@@ -1588,6 +1594,7 @@ namespace CalyxHuntHUD
 			Pop.bDot = bFireBurn;
 			Pop.bExposed = bExposed;
 			Pop.bEmpowered = bEmpowered;
+			Pop.bGlancing = GapScale < 1.f;
 			Pop.SpawnTime = Now;
 			Pop.WorldAnchor = Anchor + FVector(0.f, 0.f, Imp.bWeak ? 16.f : (bFireBurn ? 10.f : 22.f));
 			Pop.DriftX = Scatter[State.LocalPopSerial % UE_ARRAY_COUNT(Scatter)];
@@ -2562,7 +2569,7 @@ namespace CalyxHuntHUD
 		const bool bOverdrive = Combat ? Combat->IsOverdriveActive() : false;
 		const ECalAction ActiveAct = Combat ? Combat->Action() : ECalAction::None;
 		const bool bBeamConnected = Support && Support->IsBeamConnected();
-		const bool bFullDraw = bBow && DrawFrac >= 0.96f;
+		const bool bFullDraw = bBow && DrawFrac >= CalyxPacing::Get().FullDrawAt;
 		const float Dodge = State.DodgeAlpha;
 		const float Vis = FMath::Lerp(1.f, 0.45f, Dodge);
 
@@ -2589,7 +2596,7 @@ namespace CalyxHuntHUD
 		float BaseGap = FMath::Lerp(7.2f, 5.8f, Aim);
 		if (bBow)
 		{
-			BaseGap = FMath::Lerp(8.5f, 5.0f, Aim) - DrawFrac * 2.2f;
+			BaseGap = bFullDraw ? 3.6f : FMath::Lerp(8.5f, 5.8f, Aim) - DrawFrac * 1.2f; // it snaps tight the moment the arrow is worth loosing
 		}
 		else if (bMaul)
 		{
@@ -2621,6 +2628,13 @@ namespace CalyxHuntHUD
 			const FLinearColor ArcCol = WithAlpha(bFullDraw ? P.TealBright : P.AmberBright, FMath::Clamp(FMath::Max(DrawFrac, Aim * 0.55f), 0.f, 0.94f) * Vis);
 			B.AddArc(C, ArcR, -HalfSpan, HalfSpan, 10, FMath::Max(1.4f, 1.6f * S), ArcCol);
 			B.AddArc(C, ArcR, 180.f - HalfSpan, 180.f + HalfSpan, 10, FMath::Max(1.4f, 1.6f * S), ArcCol);
+			if (bFullDraw)
+			{
+				// The arcs close into a ring, which falls into place as the last of the draw comes in.
+				const float In = FMath::SmoothStep(CalyxPacing::Get().FullDrawAt, 1.f, DrawFrac);
+				const bool bSteady = Combat && Combat->IsSteadyDraw();
+				B.AddArc(C, FMath::Lerp(19.f, ArcR / S, In) * S, 0.f, 360.f, 24, FMath::Max(1.6f, (bSteady ? 2.5f : 1.9f) * S), WithAlpha(bSteady ? P.Ivory : P.TealBright, FMath::Lerp(0.5f, 0.96f, In) * Vis));
+			}
 			if (bZoomAim)
 			{
 				const float ZR = 21.f * S;
@@ -2838,9 +2852,59 @@ namespace CalyxHuntHUD
 			{
 				const FString Num = FString::Printf(TEXT("%d"), Pop.Amount);
 				const float Pt = (Pop.bExposed ? 15.5f : 14.5f) * S * PopPunch;
-				Text.Draw(Num, PX, PY, Pt, WithAlpha(Pop.bExposed ? P.Frost : P.Ivory, Fade), EWeight::Bold, 0.5f, 0.5f, 0.2f * S, 0.82f);
+				Text.Draw(Num, PX, PY, Pt, WithAlpha(Pop.bExposed ? P.Frost : (Pop.bGlancing ? P.IvoryMuted : P.Ivory), Fade), EWeight::Bold, 0.5f, 0.5f, 0.2f * S, 0.82f);
+			}
+
+			if (Pop.bGlancing && !Pop.bDot)
+			{
+				Text.Draw(TEXT("GLANCING"), PX, PY + (Pop.bWeak ? 23.f : 12.f) * S, 7.8f * S,
+					WithAlpha(P.IvoryMuted, Fade), EWeight::Bold, 0.5f, 0.5f, 1.0f * S, 0.82f);
 			}
 		}
+	}
+
+	/** A machine above this Seeker shows its plate this far out, so the colour warns before the machine wakes. */
+	static constexpr float DangerPlateCm = 2600.f;
+
+	static float QuietPlateCm(const AActor* Machine, const ACalyxCharacter* Me, float Usual)
+	{
+		return CalyxMachines::GapBetween(Machine, Me).Gap > 0 ? DangerPlateCm : Usual;
+	}
+
+	/** "LV 7" in the colour of the gap as this Seeker sees it, with a skull at the last step. Returns its width. */
+	static float DrawLevelTag(FTriBatch& B, const FTextDrawer& Text, const AActor* Machine, const ACalyxCharacter* Me,
+		float X, float Y, float Pt, float S, float Alpha)
+	{
+		static const FLinearColor Warning[] = { Colors().Amber, SRGB(250, 222, 92), SRGB(244, 146, 54), SRGB(232, 72, 56) };
+		const int32 Gap = CalyxMachines::GapBetween(Machine, Me).Gap;
+		CalyxPopulationCheck::NotePlate(Machine, Gap);
+		const FLinearColor Col = WithAlpha(Warning[FMath::Clamp(Gap, 0, 3)], Alpha * (Gap > 0 ? 1.f : 0.94f));
+		float Width = 0.f;
+		if (Gap >= 4)
+		{
+			const FLinearColor Hole = WithAlpha(Colors().Shadow, Alpha);
+			const float U = S * 1.05f;
+			const float CX = X + 4.5f * U;
+			const FVector2D Head[] = { { CX - 2.6f * U, Y - 5.f * U }, { CX + 2.6f * U, Y - 5.f * U }, { CX + 4.5f * U, Y - 3.f * U },
+				{ CX + 4.5f * U, Y + 0.6f * U }, { CX + 2.4f * U, Y + 2.2f * U }, { CX - 2.4f * U, Y + 2.2f * U }, { CX - 4.5f * U, Y + 0.6f * U }, { CX - 4.5f * U, Y - 3.f * U } };
+			B.AddConvexPoly(Head, UE_ARRAY_COUNT(Head), Col);
+			B.AddRect(CX - 2.4f * U, Y + 2.f * U, 4.8f * U, 2.8f * U, Col);
+			B.AddDiamond(FVector2D(CX - 2.f * U, Y - 1.2f * U), 1.5f * U, Hole);
+			B.AddDiamond(FVector2D(CX + 2.f * U, Y - 1.2f * U), 1.5f * U, Hole);
+			B.AddRect(CX - 1.2f * U, Y + 2.8f * U, 0.7f * U, 2.f * U, Hole);
+			B.AddRect(CX + 0.5f * U, Y + 2.8f * U, 0.7f * U, 2.f * U, Hole);
+			B.Flush(Text.Canvas);
+			Width = 12.f * U;
+		}
+		const FString Level = FString::Printf(TEXT("LV %d"), CalyxMachines::LevelOf(Machine));
+		return Width + static_cast<float>(Text.Draw(Level, X + Width, Y, Pt, Col, EWeight::Bold, 0.f, 0.5f, 0.35f * S, 0.80f).X);
+	}
+
+	/** "ALPHA SCRAP-HOUND": the tier's name before the species, and nothing before an ordinary one. */
+	static FString BreedName(ECalTier Tier, const TCHAR* Species)
+	{
+		const FString Name = Tier == ECalTier::Ordinary ? FString(Species) : FString::Printf(TEXT("%s %s"), CalyxMachines::Tier(Tier).Name, Species);
+		return Name.ToUpper();
 	}
 
 #include "HuntCombatHUD.inl"
@@ -2866,7 +2930,6 @@ namespace CalyxHuntHUD
 		const int32 MaxHp = FMath::Max(1, Hound->MaxHp);
 		const bool bHasJaw = (Hound->MaxJawHp > 0);
 		const bool bJawIntact = (!bDead && bHasJaw && Hound->JawHp > 0);
-		const bool bJawBroken = (bHasJaw && Hound->JawHp <= 0);
 		const bool bExposed = (!bDead && Hound->IsExposed());
 		const double ServerNow = (World && World->GetGameState())
 			? World->GetGameState()->GetServerWorldTimeSeconds()
@@ -2887,7 +2950,7 @@ namespace CalyxHuntHUD
 		const float PlayerDist = static_cast<float>(FVector::Dist(PlayerLoc, TorsoW));
 
 		// Stay quiet on peaceful distant spawn; reveal cleanly when close, aimed at, damaged, marked, aggroed, or engaged
-		const bool bCombatRelevant = bFocused || bEngaged || bDamaged || bRecentlyHit || bHoundMarked || bHoundAggro || Windup > 0.05f || PlayerDist < 1050.f;
+		const bool bCombatRelevant = bFocused || bEngaged || bDamaged || bRecentlyHit || bHoundMarked || bHoundAggro || Windup > 0.05f || PlayerDist < QuietPlateCm(Hound, Me, 1050.f);
 		const float DistAlpha = 1.f - FMath::SmoothStep(3200.f, 4200.f, PlayerDist);
 		const bool bOccluded = (bCombatRelevant || bDead) && DistAlpha > 0.02f
 			&& IsTargetOccluded(World, PC, Me, Hound, CamLoc, JawW, TorsoW);
@@ -2951,7 +3014,7 @@ namespace CalyxHuntHUD
 			const FProjPoint TopPr = ProjectSafe(Hud, CamLoc, CamFwd, TorsoW + FVector(0.f, 0.f, 78.f), ViewW, ViewH, 48.f * S);
 			if (TopPr.bValid)
 			{
-				const float BW = (bFocused ? 130.f : 110.f) * S;
+				const float BW = (Hound->Tier() != ECalTier::Ordinary ? 182.f : 144.f) * S;
 				const float BH = 5.5f * S;
 				const float SafeMarginX = BW * 0.5f + 22.f * S;
 				const float PX = FMath::Clamp(static_cast<float>(TopPr.Pos.X), SafeMarginX, ViewW - SafeMarginX);
@@ -3019,25 +3082,9 @@ namespace CalyxHuntHUD
 				B.Flush(Text.Canvas);
 
 				const float NameY = PY - 9.0f * S;
-				Text.Draw(TEXT("SCRAP-HOUND"), LeftX, NameY, 9.6f * S, WithAlpha(P.Ivory, PlateAlpha * 0.96f),
+				const float LevelW = DrawLevelTag(B, Text, Hound, Me, LeftX, NameY, 8.0f * S, S, PlateAlpha);
+				Text.Draw(BreedName(Hound->Tier(), TEXT("Scrap-Hound")), LeftX + LevelW + 5.5f * S, NameY, 9.2f * S, WithAlpha(P.Ivory, PlateAlpha * 0.96f),
 					EWeight::Bold, 0.f, 0.5f, 0.9f * S, 0.85f);
-
-				if (bDead)
-				{
-					Text.Draw(TEXT("DOWN"), LeftX + BW, NameY, 9.0f * S, WithAlpha(P.AmberBright, PlateAlpha),
-						EWeight::Bold, 1.f, 0.5f, 0.8f * S, 0.85f);
-				}
-				else if (Windup > 0.12f)
-				{
-					Text.Draw(PlayerDist < 780.f && Windup > 0.42f ? TEXT("DODGE") : TEXT("LUNGE"),
-						LeftX + BW, NameY, 9.0f * S, WithAlpha(P.EmberBright, PlateAlpha),
-						EWeight::Bold, 1.f, 0.5f, 0.9f * S, 0.85f);
-				}
-				else if (bJawBroken)
-				{
-					Text.Draw(TEXT("BROKEN"), LeftX + BW, NameY, 8.8f * S, WithAlpha(P.TealBright, PlateAlpha * 0.96f),
-						EWeight::Bold, 1.f, 0.5f, 0.8f * S, 0.85f);
-				}
 
 				// Shared elemental, Mark, and Threat chips above Scrap-Hound plate
 				if (!bDead && (bHoundMarked || bHoundAggro || (bFocused && HoundThreat >= 0.75f)
@@ -3046,9 +3093,9 @@ namespace CalyxHuntHUD
 					|| HoundElem.FrostBuildup01(ServerNow) > 0.04f
 					|| HoundElem.FireBuildup01(ServerNow) > 0.04f))
 				{
-					DrawElementalStatusChips(B, Text, HoundElem, ServerNow, bExposed, 0.f,
+					DrawElementalStatusChips(B, Text, HoundElem, ServerNow, bExposed, Hound->RemainingExposedSec(),
 						PX, FrameTopY - 3.5f * S, BW + 44.f * S, S, PlateAlpha, Now,
-						bHoundMarked, bHoundAggro, bFocused ? HoundThreat : 0.f);
+						bHoundMarked, bHoundAggro, bFocused ? HoundThreat : 0.f, true);
 				}
 			}
 		}
@@ -3969,7 +4016,7 @@ void ACalyxHUD::DrawHUD()
 	// Avoid cursor prompt collision with ESC/desktop menus, profile setup/sheet, pause, social panel, or workshop fitting view
 	const bool bJobsOpen = bProfileMode && !bProfileSetup && Guest && Guest->IsJobsOpen();
 	const bool bCursor = Guest && Guest->IsCursorFree() && !bSocialOpen && !bFittingPreview && !bJobsOpen
-		&& !bProfileSetup && !bProfileSheetOpen && !bDesktopOpen && !bGamePaused;
+		&& !bProfileSetup && !bProfileSheetOpen && !bDesktopOpen && !bGamePaused && !(Guest && CalyxDebug::IsMenuOpen(*Guest));
 	if (bWaiting || bRetry || !Me || bCursor)
 	{
 		const FString Status = bWaiting ? TEXT("Rejoining the Reach…")
