@@ -141,7 +141,7 @@ Two helpers are working: planting the Reach, on its last checks, and parallel Un
   - [x] Exposed lowered from 1.5 to 1.3. One Seeker keeps a Scrap-Hound Exposed for 45% to 70% of a fight
   - [x] The Scrap-Hound's second Jaw Swipe lands 0.64 s after the first, with a tell in between
   - [ ] The Arc-Spear takes 35 s against a lone Fanear, five past the range; the bow and the maul take 15 s
-  - [ ] **(now)** The server slowed in the last 20-player hunt with the valley full: 49 updates a second and 17.8 ms of work per update, against 60 updates and about 6 ms earlier the same evening. Another game was open, the run used three client processes instead of one, and planting and machine tuning were both new. Repeat it with planting on and off to find the cause
+  - [ ] The server slowed in a 20-player hunt with the valley full: 49 updates a second and 17.8 ms of work per update, against 60 and about 6 ms earlier the same evening. Planting is not the cause: four runs back to back gave 57.6 and 59.4 updates with planting, 55.7 and 59.2 without, and a headless server creates no plants. Another game was using about five cores in every run, and an empty valley with every machine asleep took 1.1 ms per update against 0.42 ms that afternoon, the same factor. Repeat once on a quiet PC to rule out machine tuning in a fight
   - [ ] Focused Pulse now counts as a heavy hit and breaks a bow draw. Decide after playing whether that is wanted
   - [ ] Skills add 35% to 38% to basic attacks, slightly over the intended third
 - [ ] Mixed-role balance in larger groups and on different PCs
