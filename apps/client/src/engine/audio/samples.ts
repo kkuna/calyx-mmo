@@ -1,5 +1,29 @@
 import type { LoadedSample, SampleLibrary, SampleSpec } from './types';
 
+/** Play every take before shuffling again. Never repeat across the seam of two shuffles. */
+export function stepSequence(size: number, random: () => number): () => number {
+  const order = Uint8Array.from({ length: size }, (_, i) => i);
+  let cursor = size;
+  let last = -1;
+  return () => {
+    if (cursor === size) {
+      for (let i = size - 1; i > 0; i--) {
+        const j = Math.floor(random() * (i + 1));
+        const swap = order[i];
+        order[i] = order[j];
+        order[j] = swap;
+      }
+      if (size > 1 && order[0] === last) {
+        order[0] = order[1];
+        order[1] = last;
+      }
+      cursor = 0;
+    }
+    last = order[cursor++];
+    return last;
+  };
+}
+
 export const STEP_GRASS_SPECS: readonly SampleSpec[] = [
   { file: 'step_grass_0.ogg', trim: 1.0 },
   { file: 'step_grass_1.ogg', trim: 0.96 },
@@ -30,16 +54,17 @@ export const LAND_WATER_SPECS: readonly SampleSpec[] = [
   { file: 'land_water_2.ogg', trim: 1.05 },
 ];
 
-export const IMPACT_SOFT_SPECS: readonly SampleSpec[] = [
-  { file: 'impact_soft_0.ogg', trim: 1.0 },
-  { file: 'impact_soft_1.ogg', trim: 1.04 },
-  { file: 'impact_soft_2.ogg', trim: 0.99 },
+// Loose grit at the edge of a path. Match the five recordings to roughly -25 dBFS.
+export const STEP_TRAIL_SPECS: readonly SampleSpec[] = [
+  { file: 'step_trail_0.ogg', trim: 1.22 },
+  { file: 'step_trail_1.ogg', trim: 0.85 },
+  { file: 'step_trail_2.ogg', trim: 1.02 },
+  { file: 'step_trail_3.ogg', trim: 1.12 },
+  { file: 'step_trail_4.ogg', trim: 1 },
 ];
 
-export const IMPACT_HEAVY_SPECS: readonly SampleSpec[] = [
-  { file: 'impact_heavy_0.ogg', trim: 1.0 },
-  { file: 'impact_heavy_1.ogg', trim: 1.0 },
-  { file: 'impact_heavy_2.ogg', trim: 0.98 },
+export const RELAY_CATCH_SPECS: readonly SampleSpec[] = [
+  { file: 'relay_catch.ogg', trim: 1 },
 ];
 
 // Kenney RPG cloth1..4 vary in peak loudness (-3.5 dB to -14.6 dB); trims equalize perceived level
@@ -49,6 +74,10 @@ export const CLOTH_SPECS: readonly SampleSpec[] = [
   { file: 'cloth_1.ogg', trim: 1.32 },
   { file: 'cloth_2.ogg', trim: 1.52 },
   { file: 'cloth_3.ogg', trim: 1.95 },
+];
+
+export const REEDBINDER_LIFT_SPECS: readonly SampleSpec[] = [
+  { file: 'reedbinder_lift.ogg', trim: 1 },
 ];
 
 export const AMBIENCE_FOREST_FILE = 'ambience_forest.ogg';
@@ -74,12 +103,13 @@ function createBankSlots(specs: readonly SampleSpec[]): LoadedSample[] {
 export function createEmptySampleLibrary(): SampleLibrary {
   return {
     stepGrass: createBankSlots(STEP_GRASS_SPECS),
+    stepTrail: createBankSlots(STEP_TRAIL_SPECS),
     stepStone: createBankSlots(STEP_STONE_SPECS),
     stepWater: createBankSlots(STEP_WATER_SPECS),
     landWater: createBankSlots(LAND_WATER_SPECS),
-    impactSoft: createBankSlots(IMPACT_SOFT_SPECS),
-    impactHeavy: createBankSlots(IMPACT_HEAVY_SPECS),
+    relayCatch: createBankSlots(RELAY_CATCH_SPECS),
     cloth: createBankSlots(CLOTH_SPECS),
+    lift: createBankSlots(REEDBINDER_LIFT_SPECS),
   };
 }
 
@@ -129,12 +159,13 @@ export function loadSampleLibrary(
   };
 
   loadBank(STEP_GRASS_SPECS, library.stepGrass);
+  loadBank(STEP_TRAIL_SPECS, library.stepTrail);
   loadBank(STEP_STONE_SPECS, library.stepStone);
   loadBank(STEP_WATER_SPECS, library.stepWater);
   loadBank(LAND_WATER_SPECS, library.landWater);
-  loadBank(IMPACT_SOFT_SPECS, library.impactSoft);
-  loadBank(IMPACT_HEAVY_SPECS, library.impactHeavy);
+  loadBank(RELAY_CATCH_SPECS, library.relayCatch);
   loadBank(CLOTH_SPECS, library.cloth);
+  loadBank(REEDBINDER_LIFT_SPECS, library.lift);
 
   void fetchAndDecode(ctx, baseUrl + AMBIENCE_FOREST_FILE, signal).then(buffer => {
     if (!signal.aborted && buffer) callbacks?.onAmbienceLoaded?.(buffer);

@@ -117,15 +117,16 @@ export class ReedbinderMix {
  * Uses a single pre-allocated Web Audio graph driven by the shared looping pink-noise buffer:
  * - Warm oil-damped bearing roll + slowly rotating copper-wire spool friction (no tonal drone)
  * - Subtle pawl ticks & occasional 2-tap linkage rattles paced by weaving `effort` and `attention`
- * - One soft hydraulic fluid/piston whirr as it notices a nearby visitor
+ * - One hydraulic sweep and an optional recorded lift as it notices a nearby visitor
  *
- * Zero timers, zero initial noise burst, zero per-frame allocations, and strict silence past 13 m.
+ * Only the one-shot recording needs a new source. The ambient graph stays connected.
  */
 export function playReedbinder(
   ctx: AudioContext,
   noiseBuffer: AudioBuffer,
   destination: AudioNode,
   site: ReedbinderSite,
+  onLift?: (spatialInput: AudioNode, rate: number, delay: number) => void,
 ): ReedbinderAudio {
   const mix = new ReedbinderMix(site)
   const initTime = ctx.currentTime
@@ -332,6 +333,8 @@ export function playReedbinder(
     const t0 = now + 0.015
     const end = t0 + WHIRR_DURATION_SEC
     const pitchJitter = 0.94 + nextRand() * 0.12
+    // Share the spatial bus so the servo moves with the head even through a camera turn.
+    onLift?.(highpass, pitchJitter, t0 - now)
 
     hydroFluidFilter.frequency.cancelScheduledValues(t0)
     hydroFluidFilter.frequency.setValueAtTime(310 * pitchJitter, t0)

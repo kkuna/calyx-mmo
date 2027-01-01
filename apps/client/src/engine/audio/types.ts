@@ -10,19 +10,10 @@ export interface CalyxAudio {
     onStone: boolean,
     inWater?: boolean,
   ): void;
-  footstep(side: -1 | 1, speed: number, onStone: boolean, inWater: boolean): void;
+  footstep(side: -1 | 1, speed: number, onStone: boolean, inWater: boolean, path?: number): void;
   relay(completed: boolean, step: number): void;
   dispose(): void;
 }
-
-export type SampleBankId =
-  | 'stepGrass'
-  | 'stepStone'
-  | 'stepWater'
-  | 'landWater'
-  | 'impactSoft'
-  | 'impactHeavy'
-  | 'cloth';
 
 export interface SampleSpec {
   readonly file: string;
@@ -36,10 +27,11 @@ export interface LoadedSample {
 
 export interface SampleLibrary {
   readonly stepGrass: readonly LoadedSample[];
+  readonly stepTrail: readonly LoadedSample[];
   readonly stepStone: readonly LoadedSample[];
   readonly stepWater: readonly LoadedSample[];
   readonly landWater: readonly LoadedSample[];
-  readonly impactSoft: readonly LoadedSample[];
-  readonly impactHeavy: readonly LoadedSample[];
+  readonly relayCatch: readonly LoadedSample[];
   readonly cloth: readonly LoadedSample[];
+  readonly lift: readonly LoadedSample[];
 }

@@ -66,7 +66,7 @@ This is the single biggest secret in game dev: **responsiveness is mostly micro-
 
 ## 4. Spatial Audio, Voiced World & Gemini API Audio Pipeline
 
-**Part 1** uses [29 local recordings](../apps/client/public/sfx/CREDITS.md) from Kenney, rubberduck and AustralWaves. Foot contacts in the animation trigger the matching ground or water sample and visual effect. The creek grows louder near the bank and shifts in stereo with the camera. Web Audio layers wind, jump and roll sounds, and the relay signal. Start audio on a play gesture and suspend it when the cursor is released. The browser never needs the Gemini key.
+**Part 1** uses [30 local recordings](../apps/client/public/sfx/CREDITS.md) from BigSoundBank, Kenney, rubberduck, AustralWaves and Freesound contributors (OwlStorm and peridactyloptrix). Foot contacts in the animation trigger the matching ground, trail or water sample and visual effect. The creek grows louder near the bank and shifts in stereo with the camera, and Web Audio positions the Reedbinder’s lift, spool, latch and bearing sounds at the machine. Web Audio also layers wind, jump and roll sounds, and the relay signal. Start audio on a play gesture and suspend it when the cursor is released. The browser never needs the Gemini key.
 
 Reserve the Gemini budget for offline assets, especially original music and directed voices. Audition each new sound in the game, including quiet exploration and repeated actions. Check the pitch variation, timing and how well the sound carries above wind and music.
 

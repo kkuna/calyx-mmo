@@ -459,7 +459,12 @@ test('hydraulic notice whirr fires once on notice (both 5-arg attention and 3-ar
   {
     const { ctx, rawCtx, destination, gains, filters } = createFakeAudioContext(true)
     const noiseBuffer = createLoopingPinkNoiseBuffer(ctx)
-    const rb = playReedbinder(ctx, noiseBuffer, destination, { x: 0, z: 0 })
+    let lifts = 0
+    const rb = playReedbinder(ctx, noiseBuffer, destination, { x: 0, z: 0 }, (input, rate, delay) => {
+      assert.equal(input, highpass)
+      assert.ok(rate >= 0.94 && rate <= 1.06 && Math.abs(delay - 0.015) < 1e-6)
+      lifts++
+    })
 
     // Identify hydroEnv: the gain node connected from two bandpass gains that sweeps to ~1.12
     const highpass = filters.find((f) => f.type === 'highpass')!
@@ -476,6 +481,7 @@ test('hydraulic notice whirr fires once on notice (both 5-arg attention and 3-ar
       rb.listen(4, 0, 0, 0, 0.8)
     }
     assert.equal(countWhirrs(), 0)
+    assert.equal(lifts, 0)
 
     // Machine lifts its boom to watch (attention rises and stays high): fires ONCE
     for (let i = 0; i < 40; i++) {
@@ -484,6 +490,7 @@ test('hydraulic notice whirr fires once on notice (both 5-arg attention and 3-ar
       rb.listen(4, 0, 0, att, 0)
     }
     assert.equal(countWhirrs(), 1)
+    assert.equal(lifts, 1)
     const lastWhirrEvent = hydroEnv.gain.events[hydroEnv.gain.events.length - 1]
     assert.ok(
       lastWhirrEvent?.kind === 'set' && lastWhirrEvent.value === 0,
@@ -498,6 +505,7 @@ test('hydraulic notice whirr fires once on notice (both 5-arg attention and 3-ar
     rawCtx.currentTime += 0.05
     rb.listen(4, 0, 0, 0.6, 0)
     assert.equal(countWhirrs(), 2)
+    assert.equal(lifts, 2)
     rb.dispose()
   }
 

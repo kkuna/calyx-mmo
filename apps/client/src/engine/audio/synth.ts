@@ -286,42 +286,6 @@ export function playJumpAir(
 }
 
 /**
- * Soft low-end physical body weight thump for medium/heavy landings.
- */
-export function playLandingThump(
-  ctx: AudioContext,
-  dest: AudioNode,
-  time: number,
-  intensity: number,
-  onStone: boolean,
-  onVoiceEnd: () => void,
-): void {
-  const osc = ctx.createOscillator();
-  osc.type = 'sine';
-  const startFreq = onStone ? 112 : 92;
-  const endFreq = onStone ? 48 : 38;
-  osc.frequency.setValueAtTime(startFreq, time);
-  osc.frequency.exponentialRampToValueAtTime(endFreq, time + 0.11);
-
-  const gain = ctx.createGain();
-  const peak = (0.045 + intensity * 0.095) * (onStone ? 0.9 : 1.0);
-  gain.gain.setValueAtTime(0.0001, time);
-  gain.gain.linearRampToValueAtTime(peak, time + 0.008);
-  gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.14);
-
-  osc.connect(gain);
-  gain.connect(dest);
-
-  osc.onended = () => {
-    osc.disconnect();
-    gain.disconnect();
-    onVoiceEnd();
-  };
-  osc.start(time);
-  osc.stop(time + 0.15);
-}
-
-/**
  * Lightweight procedural fallback footstep if an .ogg buffer is still loading or unavailable.
  */
 export function playFallbackStep(

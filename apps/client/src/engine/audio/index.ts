@@ -1,4 +1,5 @@
-import { createEmptySampleLibrary, loadSampleLibrary } from './samples';
+import { SPRINT_SPEED, WALK_SPEED } from '@calyx/shared';
+import { createEmptySampleLibrary, loadSampleLibrary, stepSequence } from './samples';
 import { REEDBINDER_SITE, type ArenaLayout } from '@calyx/shared/arena';
 import { playCreek } from './creek';
 import { playReedbinder } from './reedbinder';
@@ -8,7 +9,6 @@ import {
   playFallbackStep,
   playFallbackWaterSplash,
   playJumpAir,
-  playLandingThump,
   playRelaySignal,
   playRollWhoosh,
 } from './synth';
@@ -39,9 +39,8 @@ const MIN_ROLL_GAP = 0.24;
 const MIN_ROLL_MID_GAP = 0.25;
 const MIN_RELAY_GAP = 0.08;
 
-// Movement thresholds aligned with packages/shared (walk 4.5 m/s, sprint 8.0 m/s)
-const WALK_SPRINT_LOW = 3.2;
-const WALK_SPRINT_SPAN = 4.8;
+// Wind builds after walking speed. A boot contact has its own, gentler speed response.
+const WIND_START = 3.2;
 const JUMP_TAKEOFF_VY = 1.4;
 const LAND_MIN_AIR_TIME = 0.085;
 const LAND_MIN_IMPACT_SPEED = 2.2;
@@ -95,13 +94,11 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
   let activeVoices = 0;
   let rngState = 0x2f6e2b1;
 
-  // Last-used indices per sample bank (non-repeating selection)
-  let lastGrassIdx = -1;
-  let lastStoneIdx = -1;
+  const nextGrass = stepSequence(library.stepGrass.length, nextRand);
+  const nextStone = stepSequence(library.stepStone.length, nextRand);
+  const nextTrail = stepSequence(library.stepTrail.length, nextRand);
   let lastWaterStepIdx = -1;
   let lastWaterLandIdx = -1;
-  let lastSoftIdx = -1;
-  let lastHeavyIdx = -1;
   let lastClothIdx = -1;
 
   // Movement state & edge detectors (all primitives -> zero per-frame allocations)
@@ -295,9 +292,9 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
       relayBus = relay;
       noiseBuffer = noise;
       windRig = wind;
-      if (typeof audioCtx.createStereoPanner === 'function') {
-        machine = playReedbinder(audioCtx, noise, ambience, REEDBINDER_SITE);
-      }
+      machine = playReedbinder(audioCtx, noise, ambience, REEDBINDER_SITE, (spatialInput, rate, delay) => {
+        playSample(library.lift, 0, spatialInput, 0.96, rate, 0, delay, null, 0);
+      });
 
       if (!visibilityAttached && typeof document !== 'undefined') {
         document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -385,11 +382,28 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
     }
   }
 
+  // Keep the natural scrape before and after the plant. Only trim the bass rumble.
+  function dryContact(
+    onStone: boolean, gain: number, rate: number, pan: number, delay = 0, path = 0,
+  ): boolean {
+    if (!foleyBus) return false;
+    if (onStone) {
+      return playSample(library.stepStone, nextStone(), foleyBus, gain, rate, pan, delay, 'highpass', 115);
+    }
+    const boot = playSample(library.stepGrass, nextGrass(), foleyBus, gain * (1 - 0.42 * path), rate,
+      pan, delay, 'highpass', 125);
+    if (path < 0.04) return boot;
+    const grit = playSample(library.stepTrail, nextTrail(), foleyBus, gain * path * 0.87,
+      rate * jitter(0.05), pan, delay + 0.007, null, 0);
+    return boot || grit;
+  }
+
   function triggerFootstep(
     onStone: boolean,
     inWater: boolean,
     sprintT: number,
     side: number,
+    path: number,
   ): void {
     if (!ctx || !foleyBus || !noiseBuffer) return;
     if (simTime - lastStepTime < MIN_STEP_GAP) return;
@@ -397,12 +411,8 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
     stepCounter++;
 
     const pan = side * (inWater ? 0.08 : onStone ? 0.07 : 0.055);
-    const rate = (0.94 + sprintT * (inWater ? 0.14 : 0.11)) * jitter(0.065);
-    const gain = inWater
-      ? (0.15 + sprintT * 0.09) * jitter(0.08)
-      : onStone
-        ? (0.12 + sprintT * 0.065) * jitter(0.08)
-        : (0.2 + sprintT * 0.09) * jitter(0.08);
+    const rate = (0.965 + sprintT * (inWater ? 0.115 : 0.08)) * jitter(0.036);
+    const gain = (inWater ? 0.15 + sprintT * 0.09 : 0.135 + sprintT * 0.1) * jitter(0.095);
 
     let played: boolean;
     if (inWater) {
@@ -418,12 +428,8 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
         'highpass',
         150,
       );
-    } else if (onStone) {
-      lastStoneIdx = pickNonRepeatingIndex(library.stepStone.length, lastStoneIdx);
-      played = playSample(library.stepStone, lastStoneIdx, foleyBus, gain, rate, pan, 0, null, 0);
     } else {
-      lastGrassIdx = pickNonRepeatingIndex(library.stepGrass.length, lastGrassIdx);
-      played = playSample(library.stepGrass, lastGrassIdx, foleyBus, gain, rate, pan, 0, null, 0);
+      played = dryContact(onStone, gain, rate, pan, 0, path);
     }
 
     if (!played && activeVoices < MAX_ACTIVE_VOICES) {
@@ -462,7 +468,7 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
         library.cloth,
         lastClothIdx,
         foleyBus,
-        0.048 * sprintT * jitter(0.1),
+        0.032 * sprintT * jitter(0.1),
         1.08 * jitter(0.06),
         -pan * 0.5,
         0.012,
@@ -505,32 +511,8 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
           releaseVoice,
         );
       }
-    } else if (onStone) {
-      lastStoneIdx = pickNonRepeatingIndex(library.stepStone.length, lastStoneIdx);
-      playSample(
-        library.stepStone,
-        lastStoneIdx,
-        foleyBus,
-        0.12 * jitter(0.07),
-        1.15 * jitter(0.05),
-        0,
-        0,
-        null,
-        0,
-      );
     } else {
-      lastGrassIdx = pickNonRepeatingIndex(library.stepGrass.length, lastGrassIdx);
-      playSample(
-        library.stepGrass,
-        lastGrassIdx,
-        foleyBus,
-        0.20 * jitter(0.07),
-        1.13 * jitter(0.05),
-        0,
-        0,
-        null,
-        0,
-      );
+      dryContact(onStone, 0.164 * jitter(0.08), 1.085 * jitter(0.035), 0);
     }
 
     // Soft gear lift + airy upward breath
@@ -557,6 +539,7 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
     if (!ctx || !foleyBus || !noiseBuffer) return;
     if (simTime - lastLandTime < MIN_LAND_GAP) return;
     lastLandTime = simTime;
+    lastStepTime = simTime; // The landing already includes the first planted foot.
 
     const intensity = clamp((impactSpeed - 1.8) / 8.5, 0.16, 1.0);
 
@@ -621,42 +604,14 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
         360,
       );
 
-      if (intensity > 0.35 && activeVoices < MAX_ACTIVE_VOICES) {
-        activeVoices++;
-        playLandingThump(ctx, foleyBus, ctx.currentTime, intensity * 0.85, false, releaseVoice);
-      }
       return;
     }
 
-    // 1. Dry surface contact foot impact
-    const surfRate = (0.93 - intensity * 0.08) * jitter(0.05);
-    let playedSurface: boolean;
-    if (onStone) {
-      lastStoneIdx = pickNonRepeatingIndex(library.stepStone.length, lastStoneIdx);
-      playedSurface = playSample(
-        library.stepStone,
-        lastStoneIdx,
-        foleyBus,
-        (0.13 + intensity * 0.13) * jitter(0.06),
-        surfRate,
-        0,
-        0,
-        null,
-        0,
-      );
-    } else {
-      lastGrassIdx = pickNonRepeatingIndex(library.stepGrass.length, lastGrassIdx);
-      playedSurface = playSample(
-        library.stepGrass,
-        lastGrassIdx,
-        foleyBus,
-        (0.22 + intensity * 0.17) * jitter(0.06),
-        surfRate,
-        0,
-        0,
-        null,
-        0,
-      );
+    // One boot absorbs most of the weight. The other plants a few frames later.
+    const surfRate = (1.01 - intensity * 0.085) * jitter(0.035);
+    const playedSurface = dryContact(onStone, 0.17 + intensity * 0.14, surfRate, -0.055);
+    if (playedSurface && intensity > 0.36) {
+      dryContact(onStone, 0.078 + intensity * 0.074, surfRate * 1.05, 0.055, 0.05 + intensity * 0.028);
     }
 
     if (!playedSurface && activeVoices < MAX_ACTIVE_VOICES) {
@@ -674,36 +629,7 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
       );
     }
 
-    // 2. Soft physical body weight absorption (heavy vs medium impact)
-    if (intensity > 0.48) {
-      lastHeavyIdx = pickNonRepeatingIndex(library.impactHeavy.length, lastHeavyIdx);
-      playSample(
-        library.impactHeavy,
-        lastHeavyIdx,
-        foleyBus,
-        (0.13 + intensity * 0.17) * jitter(0.06),
-        (0.96 - intensity * 0.08) * jitter(0.05),
-        0,
-        0.005,
-        'lowpass',
-        onStone ? 1650 : 1250,
-      );
-    } else {
-      lastSoftIdx = pickNonRepeatingIndex(library.impactSoft.length, lastSoftIdx);
-      playSample(
-        library.impactSoft,
-        lastSoftIdx,
-        foleyBus,
-        (0.11 + intensity * 0.12) * jitter(0.06),
-        0.96 * jitter(0.06),
-        0,
-        0.005,
-        'lowpass',
-        onStone ? 1800 : 1350,
-      );
-    }
-
-    // 3. Cloth / gear settle slightly after feet strike
+    // The cloth follows the boots as the body settles.
     lastClothIdx = pickNonRepeatingIndex(library.cloth.length, lastClothIdx);
     playSample(
       library.cloth,
@@ -716,12 +642,6 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
       'highpass',
       340,
     );
-
-    // 4. Subtle low-end body thump on noticeable drops
-    if (intensity > 0.3 && activeVoices < MAX_ACTIVE_VOICES) {
-      activeVoices++;
-      playLandingThump(ctx, foleyBus, ctx.currentTime, intensity, onStone, releaseVoice);
-    }
   }
 
   function triggerRollStart(onStone: boolean, inWater: boolean): void {
@@ -777,32 +697,8 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
           releaseVoice,
         );
       }
-    } else if (onStone) {
-      lastStoneIdx = pickNonRepeatingIndex(library.stepStone.length, lastStoneIdx);
-      playSample(
-        library.stepStone,
-        lastStoneIdx,
-        foleyBus,
-        0.085 * jitter(0.08),
-        1.05 * jitter(0.06),
-        0,
-        0,
-        'lowpass',
-        2600,
-      );
     } else {
-      lastGrassIdx = pickNonRepeatingIndex(library.stepGrass.length, lastGrassIdx);
-      playSample(
-        library.stepGrass,
-        lastGrassIdx,
-        foleyBus,
-        0.16 * jitter(0.08),
-        1.04 * jitter(0.06),
-        0,
-        0,
-        null,
-        0,
-      );
+      dryContact(onStone, 0.132 * jitter(0.08), 1.055 * jitter(0.045), 0);
     }
   }
 
@@ -839,47 +735,8 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
         );
       }
     } else {
-      // Muffled shoulder/ground recovery brush
-      lastSoftIdx = pickNonRepeatingIndex(library.impactSoft.length, lastSoftIdx);
-      playSample(
-        library.impactSoft,
-        lastSoftIdx,
-        foleyBus,
-        0.105 * jitter(0.08),
-        0.88 * jitter(0.06),
-        0,
-        0,
-        'lowpass',
-        980,
-      );
-
-      if (onStone) {
-        lastStoneIdx = pickNonRepeatingIndex(library.stepStone.length, lastStoneIdx);
-        playSample(
-          library.stepStone,
-          lastStoneIdx,
-          foleyBus,
-          0.08 * jitter(0.08),
-          0.92 * jitter(0.06),
-          0,
-          0.015,
-          'lowpass',
-          2200,
-        );
-      } else {
-        lastGrassIdx = pickNonRepeatingIndex(library.stepGrass.length, lastGrassIdx);
-        playSample(
-          library.stepGrass,
-          lastGrassIdx,
-          foleyBus,
-          0.155 * jitter(0.08),
-          0.92 * jitter(0.06),
-          0,
-          0.015,
-          null,
-          0,
-        );
-      }
+      // A short scuff as the shoulder rolls through, followed by the harness.
+      dryContact(onStone, 0.137 * jitter(0.08), 0.88 * jitter(0.06), 0, 0.015);
     }
 
     lastClothIdx = pickNonRepeatingIndex(library.cloth.length, lastClothIdx);
@@ -991,7 +848,7 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
       }
 
       // Throttle wind changes separately from the animator's foot contacts.
-      const sprintT = clamp((safeSpeed - WALK_SPRINT_LOW) / WALK_SPRINT_SPAN, 0, 1);
+      const sprintT = clamp((safeSpeed - WIND_START) / (SPRINT_SPEED - WIND_START), 0, 1);
       windModAccum += safeDt;
       if (windModAccum >= 0.1) {
         windModAccum = 0;
@@ -1016,10 +873,10 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
       machine?.listen(x, z, yaw, attention, effort);
     },
 
-    footstep(side, speed, onStone, inWater) {
+    footstep(side, speed, onStone, inWater, path = 0) {
       if (!isAudible()) return;
-      const sprintT = clamp((speed - WALK_SPRINT_LOW) / WALK_SPRINT_SPAN, 0, 1);
-      triggerFootstep(onStone, inWater, sprintT, side);
+      const sprintT = clamp((speed - WALK_SPEED) / (SPRINT_SPEED - WALK_SPEED), 0, 1);
+      triggerFootstep(onStone, inWater, sprintT, side, clamp(path, 0, 1));
     },
 
     relay(completed, step) {
@@ -1032,8 +889,7 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
 
       // The catch snaps shut, then the housing settles just before the field lights up.
       // The signal also works on its own if the recordings are still loading.
-      playSample(library.stepStone, 0, relayBus, 0.26, 1.82, -0.1, 0, 'highpass', 640);
-      playSample(library.impactSoft, 1, relayBus, 0.32, 1.21, 0.1, 0.038, null, 0);
+      playSample(library.relayCatch, 0, relayBus, 0.24, 1.04, -0.1, 0, null, 0);
       try {
         activeVoices++;
         playRelaySignal(ctx, noiseBuffer, relayBus, now + 0.055, completed, step, releaseVoice);
