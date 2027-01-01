@@ -34,10 +34,10 @@ import sys
 import time
 
 try:
-    from local_runtime import PORT, ROOT, LocalRuntime
+    from local_runtime import ROOT, LocalRuntime
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-    from local_runtime import PORT, ROOT, LocalRuntime
+    from local_runtime import ROOT, LocalRuntime
 
 REQUIRED_HUNT_ASSETS = (
     "/Game/Calyx/Meshes/SM_Spear",
@@ -216,20 +216,20 @@ def _run_phase(out, phase, test_id, lag, render=False, plain_loot=False):
     if render:
         print(f"[phase{phase}] Render capture enabled (1280x720 offscreen)", flush=True)
 
-    with LocalRuntime(out) as rt:
-        _wait_port_free(PORT)
+    with LocalRuntime(out, drawn=int(render), plain=2 - int(render)) as rt:
+        _wait_port_free(rt.port)
         server = rt.start(
             "server",
             [
                 "/Game/Calyx/Clearing",
                 "-server",
                 *(["-CalyxPlainLoot"] if plain_loot else []),
-                f"-port={PORT}",
+                f"-port={rt.port}",
                 *headless,
             ],
         )
         rt.until(
-            lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", PORT) in rt.observed,
+            lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", rt.port) in rt.observed,
             60,
             f"No loopback server in phase {phase}",
         )
@@ -239,7 +239,7 @@ def _run_phase(out, phase, test_id, lag, render=False, plain_loot=False):
         client = rt.start(
             "seeker",
             [
-                f"127.0.0.1:{PORT}",
+                f"127.0.0.1:{rt.port}",
                 "-game",
                 f"-CalyxHuntSaveCheck={phase}",
                 *(rendered if render else headless),

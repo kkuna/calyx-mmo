@@ -4,7 +4,7 @@ import json
 import socket
 import time
 
-from local_runtime import LocalRuntime, PORT, ROOT
+from local_runtime import LocalRuntime, ROOT
 
 
 def started(log):
@@ -25,11 +25,11 @@ def run(bake=False):
     out = ROOT / "results" / time.strftime(("navbake" if bake else "navigation") + "-%Y%m%d-%H%M%S")
     out.mkdir(parents=True, exist_ok=False)
     print("Report:", out, flush=True)
-    with LocalRuntime(out) as rt:
+    with LocalRuntime(out, writes=bake, drawn=0, plain=1) as rt:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-            probe.bind(("127.0.0.1", PORT))
+            probe.bind(("127.0.0.1", rt.port))
         server = rt.start("server", [
-            "/Game/Calyx/Clearing", "-server", f"-port={PORT}", "-nullrhi",
+            "/Game/Calyx/Clearing", "-server", f"-port={rt.port}", "-nullrhi",
             "-notracethreading", "-CalyxNavBake" if bake else "-CalyxNavCheck", "-CalyxNavCheckExit",
             # The game gathers one tile's geometry per tick, to stay smooth. Nobody plays during a bake, so it may take many.
             *(["-ini:Engine:[/Script/NavigationSystem.RecastNavMesh]:bDoFullyAsyncNavDataGathering=False,"

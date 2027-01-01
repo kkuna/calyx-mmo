@@ -4,7 +4,7 @@ import re
 import socket
 import time
 
-from local_runtime import PORT, ROOT, LocalRuntime
+from local_runtime import ROOT, LocalRuntime
 
 EXPECTED_SHOTS = (
     "fanear_focus_windup",
@@ -73,23 +73,23 @@ def run(lag=50, render=False):
     if render:
         print("Render capture enabled on machine1 (1920x1080 offscreen)", flush=True)
 
-    with LocalRuntime(out) as rt:
+    with LocalRuntime(out, drawn=int(render), plain=3 - int(render)) as rt:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-            probe.bind(("127.0.0.1", PORT))
+            probe.bind(("127.0.0.1", rt.port))
 
         server = rt.start(
             "server",
             [
                 "/Game/Calyx/Clearing",
                 "-server",
-                f"-port={PORT}",
+                f"-port={rt.port}",
                 "-CalyxMachineCheck",
                 f"-CalyxLog={telemetry_path}",
                 *headless,
             ],
         )
         rt.until(
-            lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", PORT) in rt.observed,
+            lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", rt.port) in rt.observed,
             60,
             "No loopback server",
         )
@@ -97,13 +97,13 @@ def run(lag=50, render=False):
             raise RuntimeError(f"Server stopped early. Check {out / 'server.log'}")
 
         c1_args = [
-            f"127.0.0.1:{PORT}",
+            f"127.0.0.1:{rt.port}",
             "-game",
             "-CalyxMachineCheckRole=1",
             *(rendered if render else headless),
         ]
         c2_args = [
-            f"127.0.0.1:{PORT}",
+            f"127.0.0.1:{rt.port}",
             "-game",
             "-CalyxMachineCheckRole=2",
             *headless,

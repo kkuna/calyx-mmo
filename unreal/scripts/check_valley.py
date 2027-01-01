@@ -21,7 +21,7 @@ def run(shots):
     else:
         # Every step is a sixtieth of a second of game time, as fast as the processor manages.
         args += ["-nullrhi", "-CalyxValleyWalk", "-CalyxAshStair", "-UseFixedTimeStep", "-FPS=60", "-ExecCmds=t.MaxFPS 0,t.IdleWhenNotForeground 0"]
-    with LocalRuntime(out) as rt:
+    with LocalRuntime(out, drawn=int(shots), plain=int(not shots)) as rt:
         game = rt.start("valley", args, render=shots)
         rt.until(lambda: game.poll() is not None, 600, f"Check {out / 'valley.log'}")
     log = (out / "valley.log").read_text(encoding="utf-8", errors="replace")

@@ -37,37 +37,14 @@ function Assert-StagedClosed {
     }
 }
 
-function Get-LocalPython {
-    $python = $null
-    $recorded = "$Root\cache\python-path.txt"
-    if (Test-Path -LiteralPath $recorded) {
-        $raw = Get-Content -LiteralPath $recorded -Raw
-        $candidate = if ($raw) { $raw.Trim() } else { $null }
-        if ($candidate -and (Test-Path -LiteralPath $candidate)) {
-            $python = $candidate
-        }
-    }
-    if (-not $python) {
-        $cmd = Get-Command python.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($cmd) { $python = $cmd.Source }
-    }
-    if (-not $python) {
-        Fail 'Python 3.10+ with psutil was not found. Run scripts/setup.ps1 or activate your Python environment.'
-    }
-    & $python -c 'import sys, psutil; assert sys.version_info >= (3, 10)' | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        Fail "Python interpreter $python does not meet Python 3.10+ with psutil."
-    }
-    return $python
-}
-
-$Python = $null
-if ($Phase -in 'All', 'Cook', 'Verify') {
-    $Python = Get-LocalPython
+$Python = Get-LocalPython
+if (-not (Test-RunsAlone $Python)) {
+    # All phases in one turn, so every part of the package comes from the same files.
+    & $Python "$PSScriptRoot\run_slots.py" alone "package.ps1 $Phase" -- powershell.exe -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Phase $Phase
+    exit $LASTEXITCODE
 }
 
 if ($Phase -in 'All', 'Build') {
-    Assert-Closed
     if (-not (Test-Path -LiteralPath $Project)) { Fail "Missing project file: $Project" }
     if (-not (Test-Path -LiteralPath "$UE\Engine\Build\BatchFiles\Build.bat")) {
         Fail "Missing Unreal Build.bat under $UE. Check CALYX_UE."
@@ -81,7 +58,6 @@ if ($Phase -in 'All', 'Build') {
 }
 
 if ($Phase -in 'All', 'Cook') {
-    Assert-Closed
     $localCmd = "$Root\cache\local\Engine\Binaries\Win64\UnrealEditor-Cmd.exe"
     if (-not (Test-Path -LiteralPath $localCmd)) {
         Fail 'Local editor runtime is not prepared. Run scripts/setup.ps1 (or scripts/local_editor.py) first.'
@@ -92,7 +68,6 @@ if ($Phase -in 'All', 'Cook') {
 }
 
 if ($Phase -in 'All', 'Stage') {
-    Assert-Closed
     Assert-StagedClosed
     if (-not (Test-Path -LiteralPath $RunUAT)) {
         Fail "Missing RunUAT.bat under $UE. Check CALYX_UE."

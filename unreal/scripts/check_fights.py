@@ -10,7 +10,7 @@ import statistics
 import time
 from collections import defaultdict
 
-from local_runtime import PORT, ROOT, LocalRuntime
+from local_runtime import ROOT, LocalRuntime
 
 WEAPONS = ("maul", "bow", "pulse", "spear")
 # name: kind, tier, machines, players, seconds to aim for (for each machine in a pack)
@@ -48,10 +48,10 @@ def run(repeats, only, fights=None):
     out = ROOT / "results" / time.strftime("fights-%Y%m%d-%H%M%S")
     fights = fights or plan(repeats, only)
     print("Report:", out, len(fights), "fights", flush=True)
-    with LocalRuntime(out) as rt:
+    with LocalRuntime(out, quiet=True, drawn=0, plain=1) as rt:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-            probe.bind(("127.0.0.1", PORT))
-        server = rt.start("server", ["/Game/Calyx/Clearing", "-server", f"-port={PORT}", "-nullrhi", "-notracethreading",
+            probe.bind(("127.0.0.1", rt.port))
+        server = rt.start("server", ["/Game/Calyx/Clearing", "-server", f"-port={rt.port}", "-nullrhi", "-notracethreading",
                                      "-CalyxLocalGuests", "-CalyxFightCheck", "-CalyxFights=" + ",".join(fights),
                                      "-benchmark", "-fps=30"])
         rt.until(lambda: server.poll() is not None, 420, f"The fights did not finish in time, see {out}")

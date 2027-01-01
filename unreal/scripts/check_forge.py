@@ -15,7 +15,7 @@ import struct
 import time
 
 from check_profiles import _read_text, _verify_loopback_only_endpoints, _wait_port_free
-from local_runtime import PORT, ROOT, LocalRuntime
+from local_runtime import ROOT, LocalRuntime
 from profile_backup import verify_database
 import shard_report
 
@@ -26,9 +26,9 @@ PURSES = "SELECT id, shards, salvage FROM characters ORDER BY id"
 
 
 def host(rt, common, *more):
-    _wait_port_free(PORT)
-    server = rt.start("server", ["/Game/Calyx/Clearing", "-server", "-nullrhi", f"-port={PORT}", "-CalyxForgeCheck=server", *more, *common])
-    rt.until(lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", PORT) in rt.observed, 60, "No loopback server")
+    _wait_port_free(rt.port)
+    server = rt.start("server", ["/Game/Calyx/Clearing", "-server", "-nullrhi", f"-port={rt.port}", "-CalyxForgeCheck=server", *more, *common])
+    rt.until(lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", rt.port) in rt.observed, 60, "No loopback server")
     if server.poll() is not None:
         raise SystemExit(f"The server stopped. See {rt.out}")
     return server
@@ -37,7 +37,7 @@ def host(rt, common, *more):
 def play(rt, who, out, common, *more):
     look = (["-RenderOffscreen", "-windowed", "-ForceRes", f"-ResX={SIZE[0]}", f"-ResY={SIZE[1]}", f"-CalyxForgeShots={out}",
              "-ExecCmds=t.MaxFPS 60,t.IdleWhenNotForeground 0"] if who == "two" else ["-nullrhi"])
-    return rt.start(who, [f"127.0.0.1:{PORT}", "-game", f"-CalyxForgeCheck={who}", *look, *more, *common], render=who == "two")
+    return rt.start(who, [f"127.0.0.1:{rt.port}", "-game", f"-CalyxForgeCheck={who}", *look, *more, *common], render=who == "two")
 
 
 def rows(path, sql):

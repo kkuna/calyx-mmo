@@ -7,7 +7,7 @@ import struct
 import time
 
 from check_package import CLIENT, PNG_HEAD, PNG_TAIL, is_loopback
-from local_runtime import LocalRuntime, PORT, ROOT
+from local_runtime import LocalRuntime, ROOT
 
 RE_REMOTE_ADDR = re.compile(r"AddClientConnection:.*RemoteAddr:\s*(\[?[0-9A-Fa-f:.]+\]?(?::\d+)?)")
 RE_GUEST_ADMIT = re.compile(r"LogCalyx:\s*Display:\s*Guest\s+(joined|resumed),")
@@ -122,12 +122,12 @@ def run(players=2, *, two_windows=False, profiles=False):
     two_window_flag = ["-CalyxTwoWindows"] if two_windows else []
     test_id = f"pair{time.time_ns()}" if profiles else None
     host_profile_args, client_profile_args = profile_flags(test_id)
-    with LocalRuntime(out) as rt:
+    with LocalRuntime(out, quiet=True, drawn=players, plain=1) as rt:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-            probe.bind(("127.0.0.1", PORT))
+            probe.bind(("127.0.0.1", rt.port))
         server = rt.start("server", ["/Game/Calyx/Clearing", "-server", "-nullrhi", "-CalyxLocalGuests",
-                                      "-notracethreading", f"-port={PORT}", *two_window_flag, *host_profile_args])
-        rt.until(lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", PORT) in rt.observed,
+                                      "-notracethreading", f"-port={rt.port}", *two_window_flag, *host_profile_args])
+        rt.until(lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", rt.port) in rt.observed,
                  90, "Local server did not start")
         if server.poll() is not None:
             raise RuntimeError(f"Server exited during startup. See {out / 'server.log'}")

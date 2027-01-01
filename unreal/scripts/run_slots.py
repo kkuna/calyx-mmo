@@ -243,9 +243,11 @@ class Turn:
             used = used_by(note.get("pid"))
             for i in (0, 1):
                 free[i] -= max(0, note.get("need", (0, 0))[i] - used[i])
+        # With no other run beside it, Windows makes room in RAM by itself, as it does for any game. Two would push each other out.
+        need = self.need if others else (self.need[0], 0)
         for i, kind, keep in ((0, "commit", KEEP_COMMIT), (1, "RAM", KEEP_RAM)):
-            if free[i] < self.need[i] + keep:
-                return f"memory: {free[i]} MiB of {kind} free, this run needs {self.need[i]} and {keep} must stay free"
+            if free[i] < need[i] + keep:
+                return f"memory: {free[i]} MiB of {kind} free, this run needs {need[i]} and {keep} must stay free"
         return None
 
     # Taking a turn. Each try returns why it has to wait, or None.
@@ -340,6 +342,8 @@ class Turn:
         return self
 
     def _let_go(self):
+        if self.slot and not self.alone:
+            self.slots[self.slot].path.with_suffix(".json").unlink(missing_ok=True)
         for lock in self.slots.values():
             lock.drop()
         if self.door.file and self.alone:
@@ -400,7 +404,8 @@ def status(folder=LOCKS):
         print("Waiting to run alone:" if state == "waiting" else "Running alone:", turn._who(turn.door))
     for number, lock in turn.slots.items():
         if state != "alone" and lock.taken():
-            print(f"Slot {number}, port {port_of(number)}: {turn._who(lock)}")
+            who = "kept free for the one that waits" if state == "waiting" and not turn._read(lock) else turn._who(lock)
+            print(f"Slot {number}, port {port_of(number)}: {who}")
     for text in turn._strangers(turn._others()):
         print("Outside the slots:", text)
     if state != "alone" and unfinished_build(folder):

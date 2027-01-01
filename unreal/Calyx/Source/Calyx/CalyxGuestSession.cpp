@@ -11,6 +11,13 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 
+FString UCalyxGuestSession::LocalServer()
+{
+	int32 Port = 0;
+	if (!FParse::Value(FCommandLine::Get(), TEXT("CalyxPort="), Port) || Port < 1024 || Port > 65535) Port = 17857;
+	return FString::Printf(TEXT("127.0.0.1:%d"), Port);
+}
+
 void UCalyxGuestSession::Init()
 {
 	Super::Init();
@@ -51,7 +58,7 @@ void UCalyxGuestSession::StartGameInstance()
 		{
 			FURL DefaultURL;
 			DefaultURL.LoadURLConfig(TEXT("DefaultPlayer"), GGameIni);
-			const FURL LoopbackURL(&DefaultURL, TEXT("127.0.0.1:17857"), TRAVEL_Partial);
+			const FURL LoopbackURL(&DefaultURL, *LocalServer(), TRAVEL_Partial);
 			FString Error;
 			if (LoopbackURL.Valid && Engine->Browse(*WorldContext, LoopbackURL, Error) != EBrowseReturnVal::Failure)
 			{
@@ -128,7 +135,7 @@ void UCalyxGuestSession::StartAttempt()
 	if (const FWorldContext* Context = GEngine->GetWorldContextFromWorld(PC->GetWorld()))
 		if (Context->PendingNetGame || !Context->TravelURL.IsEmpty()) return;
 	// Only the development launcher's loopback server can be retried.
-	PC->ClientTravel(TEXT("127.0.0.1:17857"), TRAVEL_Absolute);
+	PC->ClientTravel(LocalServer(), TRAVEL_Absolute);
 	NextAttempt = FPlatformTime::Seconds() + 2.0;
 }
 

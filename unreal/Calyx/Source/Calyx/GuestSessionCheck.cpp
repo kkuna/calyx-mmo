@@ -28,7 +28,7 @@ void FGuestSessionCheck::Step(UCalyxGuestSession& Session)
 		if (Now - AwayAt > 1.3)
 		{
 			Stage = 5;
-			PC->ClientTravel(TEXT("127.0.0.1:17857"), TRAVEL_Absolute);
+			PC->ClientTravel(UCalyxGuestSession::LocalServer(), TRAVEL_Absolute);
 		}
 		return;
 	}

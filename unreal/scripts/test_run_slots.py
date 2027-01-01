@@ -127,9 +127,10 @@ class SlotTests(unittest.TestCase):
             with patch.object(run_slots, "used_by", lambda pid: need):
                 self.assertIsNone(second._try_slot())
                 self.assertEqual(2, second.slot)
-            first.release()
+            first.release(), second.release()
         with patch.object(run_slots, "memory_mib", lambda: (60000, 7000)):
-            self.assertIn("RAM", self.turn("short of RAM", need=need)._try_slot() or "")
+            first = self.running("first, as any game would", need=need)
+            self.assertIn("RAM", self.turn("second", need=need)._try_slot())
 
     def test_a_job_short_of_memory_does_not_hold_up_smaller_runs(self):
         big = self.turn("big", alone=True, need=(50000, 1000))

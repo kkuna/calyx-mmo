@@ -1,9 +1,10 @@
 """Run only the isolated, loopback-only editor build. No system policy changes."""
 from pathlib import Path
-import ctypes
 import ipaddress
 import json
 import os
+import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -12,12 +13,13 @@ import uuid
 
 import psutil
 
-ROOT = Path(__file__).resolve().parents[1]
-CACHE = ROOT / "cache"
+from run_slots import CACHE, DRAWN, PLAIN, ROOT, Job, Turn, memory_mib, port_of, unfinished_build
+
 SHADOW = CACHE / "local/Engine/Binaries/Win64"
 BASE = Path(os.environ.get("CALYX_UE", "C:/Program Files/Epic Games/UE_5.9")) / "Engine/Binaries/Win64"
 PROJECT = ROOT / "Calyx/Calyx.uproject"
-PORT = 17857
+# Editor scripts that only look. Any other may save into the project, so it runs alone.
+READ_ONLY = {"verify_content", "probe_anims", "probe_bones"}
 QUIET = [
     "-BaseFromWorkingDir", "-NoSplash", "-NoLiveCoding", "-notraceserver", "-traceautostart=0",
     "-NoZenAutoLaunch", "-NoMessaging", "-NoP4", "-NoSourceControl", "-unattended", "-NoCrashDialog",
@@ -133,25 +135,30 @@ def two_windows_editor_client_override(args, *, render, staged):
     return ["-ini:Engine:" + ",".join(f"[SystemSettings]:{k}={v}" for k, v in TWO_WINDOWS_EDITOR_CLIENT.items())]
 
 
-class MemoryStatus(ctypes.Structure):
-    _fields_ = [("length", ctypes.c_uint32), ("load", ctypes.c_uint32)] + [
-        (name, ctypes.c_uint64) for name in (
-            "total_phys", "available_phys", "commit_limit", "commit_available",
-            "total_address", "available_address", "reserved")]
-
-
 def commit_headroom_mib():
-    # Physical RAM can look healthy when Windows cannot commit another allocation.
-    status = MemoryStatus()
-    status.length = ctypes.sizeof(status)
-    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
-        raise ctypes.WinError()
-    return status.commit_available // 1024**2
+    return memory_mib()[0]
+
+
+def writes_project(args):
+    """Arguments that make Unreal save into the project, where a run beside it would read half a file."""
+    text = " ".join(args).lower()
+    script = re.search(r"-script=.*?(\w+)\.py\b", text)
+    return "-run=cook" in text or "-calyxnavbake" in text or "-run=pythonscript" in text and not (script and script[1] in READ_ONLY)
 
 
 class LocalRuntime:
-    def __init__(self, out):
+    """One run of Unreal: a server, its clients and their end. It waits for its turn first, see run_slots.py.
+
+    Say what the run is, and it gets the right kind of turn:
+      quiet=True    it measures time or frame rate, or takes most of the PC, so nothing of ours may run beside it
+      writes=True   it saves into the project: a cook, an import, a bake
+      drawn, plain  how many of its processes draw and how many do not, the server included. Memory is set aside for them.
+    Use rt.port for the server, never a fixed number.
+    """
+
+    def __init__(self, out, *, quiet=False, writes=False, drawn=1, plain=2):
         self.out = Path(out)
+        self.writes = writes
         self.children = {}
         self.observed = set()
         self.next_check = 0
@@ -159,50 +166,62 @@ class LocalRuntime:
         self.min_commit_mib = None
         self.peak_private_mib = {}
         self.next_memory_check = 0
-        self.lock = None
-        self.play_signal = CACHE / "play-request"
-        self.scripted = self.out.parent == ROOT / "results"
         self.interactive = self.out.parent == CACHE / "play"
+        # Scripted runs make way for the player and for the PC's memory. An import or a packaging cook is left to finish.
+        self.scripted = self.out.parent == ROOT / "results" or not (self.interactive or writes)
+        need = (0, 0) if self.interactive else tuple(drawn * d + plain * p for d, p in zip(DRAWN, PLAIN))
+        self.turn = Turn(" ".join([Path(sys.argv[0]).name, *sys.argv[1:]])[:90], alone=quiet or writes or bool(os.environ.get("CALYX_QUIET")),
+                         owner=self.interactive, need=need, out=self.out)
+        self.port = self.job = None
+        self.saved = ROOT / "Calyx/Saved"
+        self.play_signal = self.turn.signal
         self.last_signal = None
         self.stop_file = None
 
     def __enter__(self):
-        import msvcrt
-        self.out.mkdir(exist_ok=True, parents=True)
-        (CACHE / "ddc").mkdir(exist_ok=True, parents=True)
-        self.lock = (CACHE / "editor.lock").open("a+b")
-        self.last_signal = self.play_signal.stat().st_mtime_ns if self.play_signal.exists() else None
+        self.turn.take()
         try:
-            msvcrt.locking(self.lock.fileno(), msvcrt.LK_NBLCK, 1)
-        except OSError as busy:
-            # Interactive play takes priority over our own scripted tests.
-            # Never interrupt another player, a running editor or an import.
+            self.port = port_of(self.turn.slot)
+            self.out.mkdir(exist_ok=True, parents=True)
+            (CACHE / "ddc").mkdir(exist_ok=True, parents=True)
+            self.last_signal = self.play_signal.stat().st_mtime_ns if self.play_signal.exists() else None
+            if stopped := unfinished_build():
+                text = f"A build was stopped part way ({stopped}). Run scripts/build.ps1 again."
+                if not self.interactive:
+                    raise SystemExit(text)
+                print(text, "Calyx may not start until then.", flush=True)
+            trace = "UnrealEditor-TraceLog.dll"
+            if not SHADOW.resolve().is_relative_to(CACHE.resolve()) or (SHADOW / trace).read_bytes() != (CACHE / "trace-build" / trace).read_bytes():
+                raise RuntimeError("Prepare the local runtime with local_editor.py first.")
+            if (SHADOW / trace).read_bytes() == (BASE / trace).read_bytes():
+                raise RuntimeError("The local runtime must have tracing TCP control excluded.")
             if not self.interactive:
-                self.lock.close()
-                raise RuntimeError("Calyx is already running.") from busy
-            self.play_signal.touch()
-            deadline = time.monotonic() + 6
-            while True:
-                try:
-                    msvcrt.locking(self.lock.fileno(), msvcrt.LK_NBLCK, 1)
-                    break
-                except OSError:
-                    if time.monotonic() >= deadline:
-                        self.lock.close()
-                        raise RuntimeError("Calyx is busy. Check for an existing game window or an asset import.") from busy
-                    time.sleep(.15)
-        trace = "UnrealEditor-TraceLog.dll"
-        if not SHADOW.resolve().is_relative_to(CACHE.resolve()) or (SHADOW / trace).read_bytes() != (CACHE / "trace-build" / trace).read_bytes():
-            raise RuntimeError("Prepare the local runtime with local_editor.py first.")
-        if (SHADOW / trace).read_bytes() == (BASE / trace).read_bytes():
-            raise RuntimeError("The local runtime must have tracing TCP control excluded.")
+                self.job = Job()
+                if not self.writes:
+                    self._own_folder()
+        except BaseException:
+            self.turn.release()
+            raise
         return self
+
+    def _own_folder(self):
+        """Unreal writes its settings, logs, screenshots, crash reports and asset lists as it runs. Each slot has a folder for them.
+        It starts from the settings of the local game every time, so a check sees the same ones whichever slot it gets."""
+        self.saved = CACHE / "slots" / str(self.turn.slot) / "Saved"
+        settings = self.saved / "Config/WindowsEditor"
+        shutil.rmtree(settings, ignore_errors=True)
+        settings.mkdir(parents=True, exist_ok=True)
+        for file in (ROOT / "Calyx/Saved/Config/WindowsEditor").glob("*.ini"):
+            shutil.copy2(file, settings)
 
     def check_memory(self, reserve_mib=1152):
         # Never interrupt an interactive game for a measurement. Give the OS room
         # to commit memory for apps outside these background test processes.
         if not self.scripted:
             return
+        ram = 2560
+        if self.turn.younger:  # Of two runs, the one that came second gives way first. Then the other has room again.
+            reserve_mib, ram = reserve_mib + 1536, ram + 768
         available = commit_headroom_mib()
         self.min_commit_mib = min(self.min_commit_mib, available) if self.min_commit_mib is not None else available
         now = time.monotonic()
@@ -215,7 +234,7 @@ class LocalRuntime:
                         self.peak_private_mib[name] = max(self.peak_private_mib.get(name, 0), round(private / 1024**2))
                     except psutil.NoSuchProcess:
                         pass
-        if available < reserve_mib or psutil.virtual_memory().available < 2.5 * 1024**3:
+        if available < reserve_mib or memory_mib()[1] < ram:
             raise RuntimeError(f"Playtest stopped to preserve system memory ({available} MiB commit free). "
                                "Use fewer Unreal processes or reduce rendered views and captures.")
 
@@ -223,6 +242,11 @@ class LocalRuntime:
         self.check_memory(3400 if render else 2050)
         if name in self.children:
             raise ValueError(f"Repeated child name {name}")
+        for port in re.findall(r"(?:-port=|-HuntPort=|127\.0\.0\.1:)(\d+)", " ".join(args)):
+            if int(port) != self.port:
+                raise ValueError(f"This run has port {self.port}, not {port}. Use rt.port, or it meets the run in the other slot.")
+        if writes_project(args) and not self.turn.alone:
+            raise ValueError("This saves into the project. Start it with LocalRuntime(out, writes=True).")
         extra_env = {}
         if staged:
             from check_package import CLIENT
@@ -230,16 +254,19 @@ class LocalRuntime:
             if not CLIENT.is_file() or not render or "-CalyxLocalGuests" not in args:
                 raise RuntimeError("A staged local player requires the packaged Windows client.")
             cwd = CLIENT.parent
-            cmd = [str(CLIENT), *args, "-multihome=127.0.0.1", "-NoSplash", "-NoSendAnalytics", "-NoCrashDialog"]
+            cmd = [str(CLIENT), *args, f"-CalyxPort={self.port}",
+                   "-multihome=127.0.0.1", "-NoSplash", "-NoSendAnalytics", "-NoCrashDialog"]
             if not visible:
                 cmd.append("-unattended")
         else:
             exe = SHADOW / ("UnrealEditor.exe" if render else "UnrealEditor-Cmd.exe")
             cwd = BASE
-            cmd = [str(exe), str(PROJECT), *args, *QUIET, "-abslog=" + str(self.out / (name + ".log"))]
+            cmd = [str(exe), str(PROJECT), *args, *QUIET, "-abslog=" + str(self.out / (name + ".log")), f"-CalyxPort={self.port}"]
+            if self.saved.parent != ROOT / "Calyx":
+                cmd.append("-UserDir=" + str(self.saved.parent))
             if name == "server" and "-server" in args:
                 run_id = uuid.uuid4().hex.upper()
-                self.stop_file = ROOT / "Calyx/Saved/LocalPlay" / f"{run_id}.stop"
+                self.stop_file = self.saved / "LocalPlay" / f"{run_id}.stop"
                 cmd.append(f"-CalyxLocalStop={run_id}")
             server_args, extra_env = two_windows_server_override(args, render=render, staged=staged)
             if server_args:
@@ -264,6 +291,8 @@ class LocalRuntime:
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                  creationflags=0 if visible else subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS)
         self.children[name] = child
+        if self.job:
+            self.job.add(child)
         self.next_check = 0
         self.started = time.monotonic()
         print(name, child.pid, flush=True)
@@ -334,10 +363,13 @@ class LocalRuntime:
                     child.wait(timeout=20)
                 if self.scripted:
                     (self.out / "memory.json").write_text(json.dumps({
-                        "minCommitHeadroomMiB": self.min_commit_mib, "peakPrivateMiB": self.peak_private_mib}, indent=2))
+                        "minCommitHeadroomMiB": self.min_commit_mib, "peakPrivateMiB": self.peak_private_mib,
+                        "slot": self.turn.slot, "besideAnother": self.turn.younger}, indent=2))
                 (self.out / "endpoints.json").write_text(json.dumps({"samples":self.checks, "bound":sorted(self.observed)}, indent=2))
             finally:
-                self.lock.close()
+                if self.job:
+                    self.job.close()
+                self.turn.release()
 
 
 def editor_script(file):
@@ -346,8 +378,8 @@ def editor_script(file):
         raise ValueError("Expected a script under scripts/")
     out = CACHE / "imports" / (script.stem + "-" + time.strftime("%Y%m%d-%H%M%S"))
     print("Report:", out, flush=True)
-    with LocalRuntime(out) as rt:
-        render = script.stem.endswith("_import") or script.stem == "bake"
+    render = script.stem.endswith("_import") or script.stem == "bake"
+    with LocalRuntime(out, writes=script.stem not in READ_ONLY, drawn=int(render), plain=1) as rt:
         mode = ["-AllowCommandletRendering", "-RenderOffscreen"] if render else ["-nullrhi"]
         if script.stem == "workshop_props":
             # Match the explicit factories used by this pack's scale and material checks.

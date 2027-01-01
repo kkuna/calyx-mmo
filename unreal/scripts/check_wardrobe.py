@@ -247,7 +247,7 @@ def run(test_id=None, timeout=150, kits=False, paired_size=False, portraits=Fals
         expected_shots += ("portrait_torso.png", "portrait_face.png")
         milestones += ("WARDROBECHECK MILESTONE portrait_torso", "WARDROBECHECK MILESTONE portrait_face")
 
-    with LocalRuntime(out) as rt:
+    with LocalRuntime(out, drawn=1, plain=0) as rt:
         game = rt.start("wardrobe", args, render=True)
         rt.until(lambda: game.poll() is not None, timeout, f"Wardrobe UI check timed out after {timeout}s, see {out / 'wardrobe.log'}")
         if gear and game.returncode == 0:

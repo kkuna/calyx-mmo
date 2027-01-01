@@ -34,7 +34,7 @@ def attempt(only, bones):
             "-ExecCmds=t.MaxFPS 60,t.IdleWhenNotForeground 0,r.MotionBlurQuality 0"]
     args += ["-CalyxArmorLookOnly=" + only] if only else []
     args += ["-nullrhi", "-CalyxArmorLookBones"] if bones else ["-RenderOffscreen", "-windowed", "-ForceRes", f"-ResX={SIZE[0]}", f"-ResY={SIZE[1]}"]
-    with LocalRuntime(out) as rt:
+    with LocalRuntime(out, drawn=int(not bones), plain=int(bones)) as rt:
         print("Report:", out, flush=True)
         game = rt.start("armorlook", args, render=not bones)
         rt.until(lambda: game.poll() is not None, 480, f"Check {out / 'armorlook.log'}")

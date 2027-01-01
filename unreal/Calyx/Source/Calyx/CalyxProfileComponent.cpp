@@ -732,8 +732,10 @@ bool UCalyxProfileWorldSubsystem::ResolveDatabasePath(FString& OutPath, FString&
 			OutError = TEXT("Invalid profile test identifier.");
 			return false;
 		}
+		// Always the project's own Saved folder. Checks that run side by side each get another one for what Unreal writes,
+		// and a check that restarts its server may come back in the other slot.
 		OutPath = FPaths::ConvertRelativePathToFull(
-			FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("ProfileTests"), TestId, TEXT("Reach.sqlite")));
+			FPaths::Combine(FPaths::ProjectDir(), TEXT("Saved/ProfileTests"), TestId, TEXT("Reach.sqlite")));
 		return true;
 	}
 #endif

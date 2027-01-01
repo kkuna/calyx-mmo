@@ -3,7 +3,7 @@ import argparse
 import socket
 import time
 
-from local_runtime import ROOT, LocalRuntime, PORT
+from local_runtime import ROOT, LocalRuntime
 
 
 def run(lag=50):
@@ -14,15 +14,15 @@ def run(lag=50):
     if lag:
         base.append(f"-PktLag={lag}")
         print(f"Simulated lag: {lag} ms outgoing on each side")
-    with LocalRuntime(out) as rt:
+    with LocalRuntime(out, drawn=0, plain=4) as rt:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-            probe.bind(("127.0.0.1", PORT))
-        server = rt.start("server", ["/Game/Calyx/Clearing", "-server", f"-port={PORT}", *base])
-        rt.until(lambda: server.poll() is not None or ("server","udp","127.0.0.1",PORT) in rt.observed,
+            probe.bind(("127.0.0.1", rt.port))
+        server = rt.start("server", ["/Game/Calyx/Clearing", "-server", f"-port={rt.port}", *base])
+        rt.until(lambda: server.poll() is not None or ("server","udp","127.0.0.1",rt.port) in rt.observed,
                  60, "No loopback server")
         if server.poll() is not None:
             raise RuntimeError(f"Server stopped. Check {out / 'server.log'}")
-        players = [rt.start(f"guest{i}", [f"127.0.0.1:{PORT}", "-game", f"-CalyxGuestCheck={i}", *base])
+        players = [rt.start(f"guest{i}", [f"127.0.0.1:{rt.port}", "-game", f"-CalyxGuestCheck={i}", *base])
                    for i in (1, 2, 3)]
 
         def done():

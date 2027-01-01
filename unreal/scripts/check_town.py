@@ -15,7 +15,7 @@ import struct
 import time
 
 from check_profiles import _read_text, _verify_loopback_only_endpoints, _wait_port_free
-from local_runtime import PORT, ROOT, LocalRuntime
+from local_runtime import ROOT, LocalRuntime
 from profile_backup import verify_database
 
 SIZE = (1280, 720)
@@ -26,9 +26,9 @@ SHOTS = {
 
 
 def host(rt, common, *more):
-    _wait_port_free(PORT)
-    server = rt.start("server", ["/Game/Calyx/Clearing", "-server", "-nullrhi", f"-port={PORT}", "-CalyxTownCheck=server", *more, *common])
-    rt.until(lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", PORT) in rt.observed, 60, "No loopback server")
+    _wait_port_free(rt.port)
+    server = rt.start("server", ["/Game/Calyx/Clearing", "-server", "-nullrhi", f"-port={rt.port}", "-CalyxTownCheck=server", *more, *common])
+    rt.until(lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", rt.port) in rt.observed, 60, "No loopback server")
     if server.poll() is not None:
         raise SystemExit(f"The server stopped. See {rt.out}")
     return server
@@ -37,7 +37,7 @@ def host(rt, common, *more):
 def play(rt, who, out, common, *, render):
     look = (["-RenderOffscreen", "-windowed", "-ForceRes", f"-ResX={SIZE[0]}", f"-ResY={SIZE[1]}", f"-CalyxTownShots={out}",
              "-ExecCmds=t.MaxFPS 60,t.IdleWhenNotForeground 0"] if render else ["-nullrhi"])
-    return rt.start(who, [f"127.0.0.1:{PORT}", "-game", f"-CalyxTownCheck={who}", *look, *common], render=render)
+    return rt.start(who, [f"127.0.0.1:{rt.port}", "-game", f"-CalyxTownCheck={who}", *look, *common], render=render)
 
 
 def check_save(path):
@@ -75,7 +75,7 @@ def run():
         rt.until(lambda: (one.poll() is not None and two.poll() is not None) or server.poll() is not None
                  or any("TOWNCHECK FAIL" in log(n) for n in ("one", "two")), 170, "The project was not finished in time")
     if all("TOWNCHECK PASS" in log(n) for n in ("one", "two")):
-        with LocalRuntime(again) as rt:
+        with LocalRuntime(again, drawn=1, plain=1) as rt:
             server = host(rt, common)
             three = play(rt, "three", out, common, render=True)
             rt.until(lambda: three.poll() is not None or server.poll() is not None, 170, "The late Seeker did not finish")

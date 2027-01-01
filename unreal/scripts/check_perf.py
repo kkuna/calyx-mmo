@@ -17,6 +17,7 @@ import time
 import psutil
 
 from local_runtime import CACHE, LocalRuntime, ROOT
+from run_slots import Turn
 
 # Inside the west gate looking down the lane, the hunting ground and the highway past the ford. Then the rest of the Reach: the herd in
 # the Sower Fields from the meadow path, the overpass from the High road, the head of the lake, the whole valley from Surveyor's Hill,
@@ -92,7 +93,7 @@ def playing(others=True):
 
 
 def patiently(action, minutes, measuring=True, alongside=False):
-    """One Unreal process, one import and one game at a time on this PC. Ask again once a minute."""
+    """The runs here wait for their own turn, alone on the PC. This waits for the player's game and for memory. Ask again once a minute."""
     deadline = time.monotonic() + minutes * 60
     while True:
         try:
@@ -100,9 +101,6 @@ def patiently(action, minutes, measuring=True, alongside=False):
                 raise RuntimeError("The player has Calyx or another game open.")
             return action()
         except RuntimeError as busy:
-            for empty in (ROOT / "results").glob("perf-*"):  # the lock was taken before anything was written
-                if empty.is_dir() and not any(empty.iterdir()):
-                    empty.rmdir()
             if time.monotonic() > deadline:
                 raise
             print(time.strftime("%H:%M:%S"), busy, "Waiting.", flush=True)
@@ -141,7 +139,7 @@ def stage():
 def cook():
     """Cook the current content into a private folder. Only what changed is cooked again."""
     out = ROOT / "results" / time.strftime("perf-cook-%Y%m%d-%H%M%S")
-    with LocalRuntime(out) as rt:
+    with LocalRuntime(out, writes=True, drawn=0, plain=2) as rt:
         child = rt.start("cook", ["-run=Cook", "-TargetPlatform=Windows", "-Map=/Game/Calyx/Clearing", "-SkipZenStore",
                                   "-Unversioned", "-fileopenlog", "-cookprocesscount=1", "-nullrhi", "-notracethreading",
                                   "-LiveCoding=0", "-UDPMESSAGING_TRANSPORT_ENABLE=0", f"-OutputDir={COOKED}"])
@@ -152,6 +150,11 @@ def cook():
 
 def build():
     """Turn the profiler on for one Shipping build, keep that exe in the private stage, and turn it off again."""
+    with Turn("check_perf.py --build", alone=True):  # also while the source says something it should not
+        build_profiler()
+
+
+def build_profiler():
     source = ROOT / "Calyx/Source/Calyx/CalyxPerfCheck.cpp"
     clean = source.read_bytes()
     flag = b"#define CALYX_PERF_IN_SHIPPING "
@@ -167,9 +170,6 @@ def build():
     finally:
         source.write_bytes(clean)
     if code:
-        text = (CACHE / "build-perf.log").read_text(errors="replace")
-        if "local Calyx trial is running" in " ".join(text.split()):
-            raise RuntimeError("Another Calyx editor session is open.")
         raise SystemExit(f"The build failed. See {CACHE / 'build-perf.log'}")
     exe = STAGE / SHIP
     exe.parent.mkdir(parents=True, exist_ok=True)
@@ -182,7 +182,7 @@ def build():
 def run(places, sets, size, seconds, shots, read, extra, kept="", alongside=False):
     out = ROOT / "results" / time.strftime("perf-%Y%m%d-%H%M%S")
     steps = (places.count(";") + 1) * (sets.count(";") + 1)
-    with LocalRuntime(out) as rt:
+    with LocalRuntime(out, quiet=True, drawn=1, plain=0) as rt:
         rt.check_memory(3400)
         exe = CACHE / kept / SHIP if kept else stage()
         game = rt.children["perf"] = subprocess.Popen([
@@ -193,6 +193,7 @@ def run(places, sets, size, seconds, shots, read, extra, kept="", alongside=Fals
             f"-CalyxPerfViews={places}", f"-CalyxPerfSets={sets}", *([f"-CalyxPerfShots={out}"] if shots else []),
             *([f"-CalyxPerfRead={read}"] if read else []), *extra,
         ], cwd=exe.parent, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        rt.job.add(game)
         rt.started = time.monotonic()
         others, shared = Neighbours(game.pid), set()
 
@@ -304,7 +305,7 @@ def start_settings(case):
         file.write_text(re.sub(r"FrameRateLimit=.*", "FrameRateLimit=0.000000", text), encoding="utf-8")
     before = read()
     out = ROOT / "results" / time.strftime(f"start-{case}-%Y%m%d-%H%M%S")
-    with LocalRuntime(out) as rt:
+    with LocalRuntime(out, quiet=True, drawn=1, plain=0) as rt:
         rt.check_memory(3400)
         exe = stage()
         game = rt.children["start"] = Unseen([str(exe), "/Game/Calyx/Clearing", "-HuntPlayers=1", "-nosound", "-NoSplash", "-unattended",
@@ -360,6 +361,7 @@ if __name__ == "__main__":
     a.add_argument("--wait", type=float, default=30, help="minutes to wait for the editor, the player or memory")
     a.add_argument("extra", nargs="*")
     o = a.parse_args()
+    os.environ["CALYX_TURN_WAIT"] = str(o.wait)
     if o.build:
         patiently(build, o.wait, False, o.alongside)
     if o.cook:

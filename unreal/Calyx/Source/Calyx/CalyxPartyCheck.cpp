@@ -230,7 +230,7 @@ namespace
 					return FString::Printf(TEXT("%s:%d"), *World->URL.Host, World->URL.Port);
 				}
 			}
-			return TEXT("127.0.0.1:17857");
+			return UCalyxGuestSession::LocalServer();
 		}
 
 		bool CheckForbiddenLeaks(const ACalyxPlayerState& State)

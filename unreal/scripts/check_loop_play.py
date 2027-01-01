@@ -400,7 +400,7 @@ def run(seconds=0.0, profile_id=None, desktop_id=None, max_fps=60, shots=True, c
         shots_dir=out if shots else None,
     )
 
-    with LocalRuntime(out) as rt:
+    with LocalRuntime(out, drawn=1, plain=0) as rt:
         game = rt.start("loopplay", args, render=True, sound=False)
         rt.until(
             lambda: game.poll() is not None,

@@ -16,7 +16,7 @@ def run():
     out = ROOT / "results" / time.strftime("rules-%Y%m%d-%H%M%S")
     out.mkdir(parents=True, exist_ok=False)
     print(f"Running {len(expected)} rules checks in {out}", flush=True)
-    with LocalRuntime(out) as runtime:
+    with LocalRuntime(out, drawn=0, plain=1) as runtime:
         runner = runtime.start("rules", [
             "/Game/Calyx/Clearing", "-game", "-nullrhi", "-notracethreading",
             "-ExecCmds=Automation RunTests Calyx.", "-TestExit=Automation Test Queue Empty",

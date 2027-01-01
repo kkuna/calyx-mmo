@@ -13,6 +13,9 @@ class UCalyxGuestSession : public UGameInstance
 {
 	GENERATED_BODY()
 public:
+	/** Where the local launcher's server listens. Checks that run side by side each have their own port. */
+	static FString LocalServer();
+
 	virtual void Init() override;
 	virtual void StartGameInstance() override;
 	virtual void Shutdown() override;

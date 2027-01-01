@@ -3,7 +3,7 @@ import time
 import argparse
 import socket
 
-from local_runtime import LocalRuntime, ROOT, PORT
+from local_runtime import LocalRuntime, ROOT
 
 
 def run(connected, foundry=False, headless=False, camp=False, paired_size=False):
@@ -11,16 +11,16 @@ def run(connected, foundry=False, headless=False, camp=False, paired_size=False)
     out.mkdir(parents=True, exist_ok=False)
     print("Report:", out, flush=True)
     url = "/Game/Calyx/Clearing"
-    with LocalRuntime(out) as rt:
+    with LocalRuntime(out, drawn=int(not headless), plain=int(connected) + int(headless)) as rt:
         if connected:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as test:
-                test.bind(("127.0.0.1", PORT))
-            server = rt.start("server", [url, "-server", "-nullrhi", "-notracethreading", f"-port={PORT}"])
-            rt.until(lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", PORT) in rt.observed,
+                test.bind(("127.0.0.1", rt.port))
+            server = rt.start("server", [url, "-server", "-nullrhi", "-notracethreading", f"-port={rt.port}"])
+            rt.until(lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", rt.port) in rt.observed,
                      90, "Local server failed to start")
             if server.poll() is not None:
                 raise RuntimeError(f"Server exit, see {out / 'server.log'}")
-            url = f"127.0.0.1:{PORT}"
+            url = f"127.0.0.1:{rt.port}"
         width, height = (960, 540) if paired_size else ((1600, 900) if camp else (1920, 1080))
         args = [
             url, "-game", "-RenderOffscreen", "-windowed", "-ForceRes",

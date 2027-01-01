@@ -43,10 +43,10 @@ import sys
 import time
 
 try:
-    from local_runtime import PORT, ROOT, LocalRuntime
+    from local_runtime import ROOT, LocalRuntime
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-    from local_runtime import PORT, ROOT, LocalRuntime
+    from local_runtime import ROOT, LocalRuntime
 
 LATE_OBSERVER_TOKEN = "PROFILECHECK MILESTONE phase=2 ready_for_late_observer"
 FIXTURE_BANNER = "PROFILECHECK SERVER FIXTURE [NON-COMBAT TEST ONLY]"
@@ -461,21 +461,21 @@ def run_phase1(out, test_id, lag, grouped=False, plain_loot=False):
         *_common_flags(test_id, lag),
     ]
 
-    with LocalRuntime(out) as rt:
-        _wait_port_free(PORT)
+    with LocalRuntime(out, drawn=0, plain=2 if grouped else 4) as rt:
+        _wait_port_free(rt.port)
         server = rt.start(
             "server",
             [
                 "/Game/Calyx/Clearing",
                 "-server",
                 *(["-CalyxPlainLoot"] if plain_loot else []),
-                f"-port={PORT}",
+                f"-port={rt.port}",
                 "-CalyxProfileCheck=1",
                 *headless,
             ],
         )
         rt.until(
-            lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", PORT) in rt.observed,
+            lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", rt.port) in rt.observed,
             60,
             "No loopback server in phase 1",
         )
@@ -488,7 +488,7 @@ def run_phase1(out, test_id, lag, grouped=False, plain_loot=False):
             group_proc = rt.start(
                 "profiles",
                 [
-                    f"127.0.0.1:{PORT}",
+                    f"127.0.0.1:{rt.port}",
                     "-game",
                     "-CalyxProfileGroup",
                     "-CalyxProfilePhase=1",
@@ -517,7 +517,7 @@ def run_phase1(out, test_id, lag, grouped=False, plain_loot=False):
                     rt.start(
                         f"profile{role}",
                         [
-                            f"127.0.0.1:{PORT}",
+                            f"127.0.0.1:{rt.port}",
                             "-game",
                             f"-CalyxProfileCheckRole={role}",
                             "-CalyxProfilePhase=1",
@@ -579,21 +579,21 @@ def run_phase2(out, test_id, lag, render, grouped=False, plain_loot=False):
     if render:
         print("[phase2] Render capture enabled on late observer profile3 (1280x720 offscreen)", flush=True)
 
-    with LocalRuntime(out) as rt:
-        _wait_port_free(PORT)
+    with LocalRuntime(out, drawn=int(render), plain=(2 if grouped else 4) - int(render)) as rt:
+        _wait_port_free(rt.port)
         server = rt.start(
             "server",
             [
                 "/Game/Calyx/Clearing",
                 "-server",
                 *(["-CalyxPlainLoot"] if plain_loot else []),
-                f"-port={PORT}",
+                f"-port={rt.port}",
                 "-CalyxProfileCheck=2",
                 *headless,
             ],
         )
         rt.until(
-            lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", PORT) in rt.observed,
+            lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", rt.port) in rt.observed,
             60,
             "No loopback server in phase 2",
         )
@@ -606,7 +606,7 @@ def run_phase2(out, test_id, lag, render, grouped=False, plain_loot=False):
             group_proc = rt.start(
                 "profiles",
                 [
-                    f"127.0.0.1:{PORT}",
+                    f"127.0.0.1:{rt.port}",
                     "-game",
                     "-CalyxProfileGroup",
                     "-CalyxProfilePhase=2",
@@ -632,7 +632,7 @@ def run_phase2(out, test_id, lag, render, grouped=False, plain_loot=False):
             p1 = rt.start(
                 "profile1",
                 [
-                    f"127.0.0.1:{PORT}",
+                    f"127.0.0.1:{rt.port}",
                     "-game",
                     "-CalyxProfileCheckRole=1",
                     "-CalyxProfilePhase=2",
@@ -642,7 +642,7 @@ def run_phase2(out, test_id, lag, render, grouped=False, plain_loot=False):
             p2 = rt.start(
                 "profile2",
                 [
-                    f"127.0.0.1:{PORT}",
+                    f"127.0.0.1:{rt.port}",
                     "-game",
                     "-CalyxProfileCheckRole=2",
                     "-CalyxProfilePhase=2",
@@ -681,7 +681,7 @@ def run_phase2(out, test_id, lag, render, grouped=False, plain_loot=False):
                 p3 = rt.start(
                     "profile3",
                     [
-                        f"127.0.0.1:{PORT}",
+                        f"127.0.0.1:{rt.port}",
                         "-game",
                         "-CalyxProfileCheckRole=3",
                         "-CalyxProfilePhase=2",

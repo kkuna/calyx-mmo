@@ -17,7 +17,7 @@ import time
 import experience_report
 from check_bull_save import LEVEL_XP_TABLE
 from check_profiles import _read_text, _verify_loopback_only_endpoints, _wait_port_free
-from local_runtime import PORT, ROOT, LocalRuntime
+from local_runtime import ROOT, LocalRuntime
 from profile_backup import verify_database
 
 SIZE = (1280, 720)
@@ -44,15 +44,15 @@ def run():
     save = ROOT / "Calyx" / "Saved" / "ProfileTests" / test_id / "Reach.sqlite"
 
     with LocalRuntime(out) as rt:
-        _wait_port_free(PORT)
-        server = rt.start("server", ["/Game/Calyx/Clearing", "-server", "-nullrhi", f"-port={PORT}", "-CalyxExperienceCheck=server", *common])
-        rt.until(lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", PORT) in rt.observed, 60, "No loopback server")
+        _wait_port_free(rt.port)
+        server = rt.start("server", ["/Game/Calyx/Clearing", "-server", "-nullrhi", f"-port={rt.port}", "-CalyxExperienceCheck=server", *common])
+        rt.until(lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", rt.port) in rt.observed, 60, "No loopback server")
         if server.poll() is not None or "EXPERIENCECHECK SEEDED" not in _read_text(out / "server.log"):
             raise SystemExit("The server stopped or the test Seekers were not made. See server.log")
-        one = rt.start("one", [f"127.0.0.1:{PORT}", "-game", "-CalyxExperienceCheck=one", "-RenderOffscreen", "-windowed", "-ForceRes",
+        one = rt.start("one", [f"127.0.0.1:{rt.port}", "-game", "-CalyxExperienceCheck=one", "-RenderOffscreen", "-windowed", "-ForceRes",
                                f"-ResX={SIZE[0]}", f"-ResY={SIZE[1]}", f"-CalyxExperienceShots={out}",
                                "-ExecCmds=t.MaxFPS 60,t.IdleWhenNotForeground 0", *common], render=True)
-        two = rt.start("two", [f"127.0.0.1:{PORT}", "-game", "-CalyxExperienceCheck=two", "-nullrhi", *common])
+        two = rt.start("two", [f"127.0.0.1:{rt.port}", "-game", "-CalyxExperienceCheck=two", "-nullrhi", *common])
         rt.until(lambda: (one.poll() is not None and two.poll() is not None) or server.poll() is not None
                  or any("EXPERIENCECHECK FAIL" in _read_text(out / f"{who}.log") for who in ("server", "one", "two")), 140, "The Seekers did not finish in time")
 

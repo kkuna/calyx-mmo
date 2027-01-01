@@ -34,10 +34,10 @@ import time
 import uuid
 
 try:
-    from local_runtime import PORT, ROOT, LocalRuntime
+    from local_runtime import ROOT, LocalRuntime
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-    from local_runtime import PORT, ROOT, LocalRuntime
+    from local_runtime import ROOT, LocalRuntime
 
 from profile_backup import backup_database, restore_database, verify_database
 
@@ -338,18 +338,18 @@ def _run_phase(out: Path, phase: int, test_id: str, lag: int) -> dict:
     if lag:
         common.append(f"-PktLag={lag}")
 
-    with LocalRuntime(out) as rt:
-        _wait_port_free(PORT)
-        server = rt.start("server", ["/Game/Calyx/Clearing", "-server", f"-port={PORT}", *common])
+    with LocalRuntime(out, drawn=0, plain=2) as rt:
+        _wait_port_free(rt.port)
+        server = rt.start("server", ["/Game/Calyx/Clearing", "-server", f"-port={rt.port}", *common])
         rt.until(
-            lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", PORT) in rt.observed,
+            lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", rt.port) in rt.observed,
             60,
             f"No loopback server in phase {phase}",
         )
         if server.poll() is not None:
             raise RuntimeError(f"Phase {phase} server stopped early. Check {out / 'server.log'}")
 
-        client = rt.start("seeker", [f"127.0.0.1:{PORT}", "-game", *common])
+        client = rt.start("seeker", [f"127.0.0.1:{rt.port}", "-game", *common])
         rt.until(
             lambda: server.poll() is not None or client.poll() is not None,
             115 if phase == 1 else 75,

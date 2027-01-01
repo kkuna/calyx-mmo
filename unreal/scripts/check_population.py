@@ -7,10 +7,9 @@
 import argparse
 import json
 import re
-import socket
 import time
 
-from local_runtime import LocalRuntime, PORT, ROOT
+from local_runtime import LocalRuntime, ROOT
 
 COST = re.compile(r"SERVERCOST at=(\d+) ticks=(\d+) rate=([\d.]+) mean=([\d.]+) p50=([\d.]+) p99=([\d.]+) max=([\d.]+) "
                   r"machines=(\d+) awake=(\d+) players=(\d+) usedMB=(\d+)")
@@ -20,16 +19,14 @@ def report(name):
     out = ROOT / "results" / time.strftime(f"{name}-%Y%m%d-%H%M%S")
     out.mkdir(parents=True, exist_ok=False)
     print("Report:", out, flush=True)
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-        probe.bind(("127.0.0.1", PORT))
     return out
 
 
 def cost(extra=()):
     out = report("population-cost")
     log = out / "server.log"
-    with LocalRuntime(out) as rt:
-        server = rt.start("server", ["/Game/Calyx/Clearing", "-server", f"-port={PORT}", "-nullrhi", "-notracethreading",
+    with LocalRuntime(out, quiet=True, drawn=0, plain=1) as rt:
+        server = rt.start("server", ["/Game/Calyx/Clearing", "-server", f"-port={rt.port}", "-nullrhi", "-notracethreading",
                                      "-CalyxServerCost", *extra])
         read = lambda: log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
         rt.until(lambda: server.poll() is not None or len(COST.findall(read())) >= 9, 200, f"See {log}")
@@ -61,16 +58,16 @@ def check(render=False):
     quiet = ["-nullrhi", "-notracethreading", "-ExecCmds=t.MaxFPS 30,t.IdleWhenNotForeground 0", "-CalyxLocalGuests", levels]
     shown = ["-RenderOffscreen", "-windowed", "-ForceRes", "-ResX=1920", "-ResY=1080", "-notracethreading",
              f"-CalyxPopulationView={out}", "-ExecCmds=t.MaxFPS 60,t.IdleWhenNotForeground 0", "-CalyxLocalGuests", levels]
-    with LocalRuntime(out) as rt:
-        server = rt.start("server", ["/Game/Calyx/Clearing", "-server", f"-port={PORT}", "-CalyxPopulationCheck",
+    with LocalRuntime(out, drawn=int(render), plain=3 - int(render)) as rt:
+        server = rt.start("server", ["/Game/Calyx/Clearing", "-server", f"-port={rt.port}", "-CalyxPopulationCheck",
                                      *(["-CalyxPopulationShots"] if render else []), *quiet])
-        rt.until(lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", PORT) in rt.observed, 60, "No loopback server")
+        rt.until(lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", rt.port) in rt.observed, 60, "No loopback server")
         over = lambda: server.poll() is not None or "POPCHECK SERVER " in read("server")
-        first = rt.start("one", [f"127.0.0.1:{PORT}", "-game", "-CalyxPopulationRole=1", *(shown if render else quiet)], render=render)
+        first = rt.start("one", [f"127.0.0.1:{rt.port}", "-game", "-CalyxPopulationRole=1", *(shown if render else quiet)], render=render)
         # The late one starts to load once the herd runs, and arrives while the first stands at the pass.
         rt.until(lambda: over() or first.poll() is not None or "POPCHECK HERD" in read("server"), 260 if render else 200, f"The first Seeker got stuck. See {out}")
         if not over() and first.poll() is None:
-            second = rt.start("two", [f"127.0.0.1:{PORT}", "-game", "-CalyxPopulationRole=2", *quiet])
+            second = rt.start("two", [f"127.0.0.1:{rt.port}", "-game", "-CalyxPopulationRole=2", *quiet])
             rt.until(lambda: over() or first.poll() is not None or second.poll() is not None, 200, f"The late Seeker got stuck. See {out}")
         time.sleep(1)
     said, one, two = read("server"), read("one"), read("two")

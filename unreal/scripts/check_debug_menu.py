@@ -19,7 +19,7 @@ import struct
 import time
 
 from check_profiles import _read_text, _verify_loopback_only_endpoints, _wait_port_free
-from local_runtime import PORT, ROOT, LocalRuntime
+from local_runtime import ROOT, LocalRuntime
 from profile_backup import verify_database
 import shard_report
 
@@ -48,15 +48,15 @@ def session(out, part, common):
     folder.mkdir()
     on = part != "off"
     size = SHOTS[part][0] if on else None
-    with LocalRuntime(folder) as rt:
-        _wait_port_free(PORT)
-        server = rt.start("server", ["/Game/Calyx/Clearing", "-server", "-nullrhi", f"-port={PORT}", f"-CalyxDebugCheck={'server' if on else 'refuse'}",
+    with LocalRuntime(folder, drawn=int(on), plain=2 - int(on)) as rt:
+        _wait_port_free(rt.port)
+        server = rt.start("server", ["/Game/Calyx/Clearing", "-server", "-nullrhi", f"-port={rt.port}", f"-CalyxDebugCheck={'server' if on else 'refuse'}",
                                      *(["-CalyxDebug"] if on else []), *(["-CalyxDebugSeed"] if part == "play" else []), *common])
-        rt.until(lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", PORT) in rt.observed, 60, "No loopback server")
+        rt.until(lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", rt.port) in rt.observed, 60, "No loopback server")
         look = ["-RenderOffscreen", "-windowed", "-ForceRes", f"-ResX={size[0]}", f"-ResY={size[1]}", f"-CalyxDebugShots={out}",
                 "-ExecCmds=t.MaxFPS 60,t.IdleWhenNotForeground 0"] if on else ["-nullrhi"]
         # The player is never told that debug is on. It has to follow from the server alone.
-        player = rt.start("player", [f"127.0.0.1:{PORT}", "-game", f"-CalyxDebugCheck={part}", *look, *common], render=on)
+        player = rt.start("player", [f"127.0.0.1:{rt.port}", "-game", f"-CalyxDebugCheck={part}", *look, *common], render=on)
         rt.until(lambda: player.poll() is not None or server.poll() is not None or "DEBUGCHECK FAIL" in _read_text(folder / "player.log"), 170, "The player did not finish in time")
     faults = []
     for who in ("server", "player"):

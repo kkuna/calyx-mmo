@@ -3,7 +3,7 @@ import argparse
 import socket
 import time
 
-from local_runtime import PORT, ROOT, LocalRuntime
+from local_runtime import ROOT, LocalRuntime
 
 EXPECTED_SHOTS = ("spear_guard", "dome_pulse", "bow_draw", "dummy_down")
 
@@ -37,21 +37,21 @@ def run(lag=50, render=False):
     if render:
         print("Render capture enabled on combat1 (1920x1080 offscreen)", flush=True)
 
-    with LocalRuntime(out) as rt:
+    with LocalRuntime(out, drawn=int(render), plain=3 - int(render)) as rt:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-            probe.bind(("127.0.0.1", PORT))
+            probe.bind(("127.0.0.1", rt.port))
 
-        server = rt.start("server", ["/Game/Calyx/Clearing", "-server", f"-port={PORT}", *headless])
+        server = rt.start("server", ["/Game/Calyx/Clearing", "-server", f"-port={rt.port}", *headless])
         rt.until(
-            lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", PORT) in rt.observed,
+            lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", rt.port) in rt.observed,
             60,
             "No loopback server",
         )
         if server.poll() is not None:
             raise RuntimeError(f"Server stopped early. Check {out / 'server.log'}")
 
-        c1_args = [f"127.0.0.1:{PORT}", "-game", "-CalyxCombatCheck=1", *(rendered if render else headless)]
-        c2_args = [f"127.0.0.1:{PORT}", "-game", "-CalyxCombatCheck=2", *headless]
+        c1_args = [f"127.0.0.1:{rt.port}", "-game", "-CalyxCombatCheck=1", *(rendered if render else headless)]
+        c2_args = [f"127.0.0.1:{rt.port}", "-game", "-CalyxCombatCheck=2", *headless]
 
         # Start rendered client first when --render is enabled so mixed loading stays ahead of partner sync.
         p1 = rt.start("combat1", c1_args, render=render)

@@ -36,13 +36,13 @@ import time
 from check_bull_save import expected_bull_rewards
 
 try:
-    from local_runtime import PORT, ROOT, LocalRuntime
+    from local_runtime import ROOT, LocalRuntime
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
     try:
-        from local_runtime import PORT, ROOT, LocalRuntime
+        from local_runtime import ROOT, LocalRuntime
     except ImportError:
-        PORT = 17857
+        rt.port = 17857
         ROOT = Path(__file__).resolve().parents[1]
         LocalRuntime = None
 
@@ -742,21 +742,21 @@ def run_live(players: int = 5, lag: int = 0, test_id: str | None = None) -> int:
     if lag:
         common.append(f"-PktLag={lag}")
 
-    with LocalRuntime(out) as rt:
-        _wait_port_free(PORT)
+    with LocalRuntime(out, drawn=0, plain=2) as rt:
+        _wait_port_free(rt.port)
         server = rt.start(
             "server",
             [
                 "/Game/Calyx/Clearing",
                 "-server",
-                f"-port={PORT}",
+                f"-port={rt.port}",
                 "-CalyxRoleCheck",
                 f"-CalyxLog={out / 'server.jsonl'}",
                 *common,
             ],
         )
         rt.until(
-            lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", PORT) in rt.observed,
+            lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", rt.port) in rt.observed,
             90,
             f"Loopback server did not start; see {out / 'server.log'}",
         )
@@ -766,11 +766,11 @@ def run_live(players: int = 5, lag: int = 0, test_id: str | None = None) -> int:
         group = rt.start(
             "roles",
             [
-                f"127.0.0.1:{PORT}",
+                f"127.0.0.1:{rt.port}",
                 "-game",
                 "-CalyxRoleGroup",
                 f"-CalyxRoleExtra={players - 1}",
-                f"-HuntPort={PORT}",
+                f"-HuntPort={rt.port}",
                 f"-CalyxLog={out / 'client1.jsonl'}",
                 *common,
             ],

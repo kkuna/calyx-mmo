@@ -11,6 +11,8 @@ import re
 import shutil
 import subprocess
 
+from run_slots import Turn
+
 HOME = Path(__file__).resolve().parents[1]
 BUILD = HOME / "Calyx/Intermediate/Build/Win64/x64"
 CACHE = HOME / "cache"
@@ -100,11 +102,11 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--compile-only", action="store_true")
     args = parser.parse_args()
-    OUT.mkdir(exist_ok=True, parents=True)
-    binary = compile_module()
-    if args.compile_only:
-        return
-    stage_editor(binary)
+    with Turn("local_editor.py", alone=True):  # every run uses these files
+        OUT.mkdir(exist_ok=True, parents=True)
+        binary = compile_module()
+        if not args.compile_only:
+            stage_editor(binary)
 
 
 if __name__ == "__main__":

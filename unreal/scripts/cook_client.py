@@ -33,7 +33,7 @@ def cook(timeout):
         "-UDPMESSAGING_TRANSPORT_ENABLE=0",
     ]
 
-    with LocalRuntime(out) as rt:
+    with LocalRuntime(out, writes=True, drawn=0, plain=2) as rt:
         proc = rt.start("cook", args, render=False, visible=False, sound=False)
         rt.until(lambda: proc.poll() is not None, timeout, f"Cook timed out. See {out / 'cook.log'}")
 

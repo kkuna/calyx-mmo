@@ -272,7 +272,7 @@ def run():
     out = ROOT / "results" / time.strftime("stride-%Y%m%d-%H%M%S")
     out.mkdir(parents=True, exist_ok=False)
     print("Report:", out, flush=True)
-    with LocalRuntime(out) as rt:
+    with LocalRuntime(out, quiet=True, drawn=1, plain=0) as rt:
         game = rt.start("stride", [
             "/Game/Calyx/Clearing", "-game", "-RenderOffscreen", "-windowed", "-ForceRes",
             "-ResX=1920", "-ResY=1080", "-notracethreading", "-CalyxStrideCheck=" + str(out),

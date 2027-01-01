@@ -11,6 +11,8 @@ from pathlib import Path
 
 import psutil
 
+from run_slots import DRAWN, Turn, memory_mib
+
 ROOT = Path(__file__).resolve().parents[1]
 STAGE = ROOT / "cache/staged/Windows"
 EXE = STAGE / "Calyx.exe"
@@ -84,8 +86,7 @@ def check_sockets(pid, observed):
 
 
 def verify(timeout, *, profiles=False):
-    from local_runtime import commit_headroom_mib
-    if commit_headroom_mib() < 5450:
+    if memory_mib()[0] < 5450:
         raise SystemExit('Not enough free commit memory for a packaged render.')
     required = [
         EXE,
@@ -175,7 +176,7 @@ def verify(timeout, *, profiles=False):
         deadline = started + timeout
         while True:
             checks += 1
-            if commit_headroom_mib() < 1152 or psutil.virtual_memory().available < 2.5 * 1024**3:
+            if memory_mib()[0] < 1152 or psutil.virtual_memory().available < 2.5 * 1024**3:
                 raise SystemExit('Stopped capture to preserve Windows memory.')
             violation = check_sockets(child.pid, observed)
             if violation is not None:
@@ -224,7 +225,8 @@ def main():
     args = parser.parse_args()
     if args.timeout < 30:
         parser.error("Timeout must be at least 30 seconds.")
-    return verify(args.timeout, profiles=args.profiles)
+    with Turn("check_package.py", alone=True, need=DRAWN):
+        return verify(args.timeout, profiles=args.profiles)
 
 
 if __name__ == "__main__":

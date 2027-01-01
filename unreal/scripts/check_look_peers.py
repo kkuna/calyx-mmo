@@ -15,7 +15,7 @@ import struct
 import time
 
 from check_profiles import _read_text, _verify_loopback_only_endpoints, _wait_port_free
-from local_runtime import PORT, ROOT, LocalRuntime
+from local_runtime import ROOT, LocalRuntime
 
 SCENES = ("epic_late_join", "epic_mantle", "rare", "uncommon", "common")
 SIZE = (1280, 720)
@@ -31,17 +31,17 @@ def run(pair):
     common = ["-notracethreading", "-CalyxProfiles", "-CalyxLocalGuests", "-CalyxLookPeerPair=" + "+".join(pair), f"-CalyxProfileTest=look{time.strftime('%Y%m%d%H%M%S')}{os.getpid()}"]
     logs = {name: out / f"{name}.log" for name in ("server", "owner", "friend")}
     with LocalRuntime(out) as rt:
-        _wait_port_free(PORT)
-        server = rt.start("server", ["/Game/Calyx/Clearing", "-server", "-nullrhi", f"-port={PORT}", "-CalyxLookPeer=server", *common])
-        rt.until(lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", PORT) in rt.observed, 60, "No loopback server")
+        _wait_port_free(rt.port)
+        server = rt.start("server", ["/Game/Calyx/Clearing", "-server", "-nullrhi", f"-port={rt.port}", "-CalyxLookPeer=server", *common])
+        rt.until(lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", rt.port) in rt.observed, 60, "No loopback server")
         if server.poll() is not None or "LOOKPEER SEEDED" not in _read_text(logs["server"]):
             raise SystemExit(f"The test Seeker was not made. See {logs['server']}")
-        owner = rt.start("owner", [f"127.0.0.1:{PORT}", "-game", "-nullrhi", "-CalyxLookPeer=owner", *common])
+        owner = rt.start("owner", [f"127.0.0.1:{rt.port}", "-game", "-nullrhi", "-CalyxLookPeer=owner", *common])
         rt.until(lambda: owner.poll() is not None or "LOOKPEER DRESSED" in _read_text(logs["owner"]), 90, "The owner never entered")
         friend = None
         if owner.poll() is None:
             friend = rt.start("friend", [
-                f"127.0.0.1:{PORT}", "-game", "-RenderOffscreen", "-windowed", "-ForceRes", f"-ResX={SIZE[0]}", f"-ResY={SIZE[1]}",
+                f"127.0.0.1:{rt.port}", "-game", "-RenderOffscreen", "-windowed", "-ForceRes", f"-ResX={SIZE[0]}", f"-ResY={SIZE[1]}",
                 "-CalyxLookPeer=friend", f"-CalyxLookPeerShots={out}", "-ExecCmds=t.MaxFPS 60,t.IdleWhenNotForeground 0", *common], render=True)
             rt.until(lambda: friend.poll() is not None or server.poll() is not None, 240, f"Check {logs['friend']}")
     faults = []

@@ -166,7 +166,7 @@ def run(test_id=None, clean_prefs=False, timeout=180):
         "-ExecCmds=t.MaxFPS 60,t.IdleWhenNotForeground 0",
     ]
 
-    with LocalRuntime(out) as rt:
+    with LocalRuntime(out, drawn=1, plain=0) as rt:
         game = rt.start("desktop", args, render=True, sound=False)
         rt.until(
             lambda: game.poll() is not None,

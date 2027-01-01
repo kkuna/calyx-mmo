@@ -787,7 +787,7 @@ FString FCalPreferences::FilePath()
 		IsRunningDedicatedServer(),
 		IsRunningCommandlet(),
 		FApp::CanEverRender(),
-		FPaths::ProjectSavedDir(),
+		FPaths::Combine(FPaths::ProjectDir(), TEXT("Saved")), // for checks only, wherever -UserDir puts the rest
 		FPlatformProcess::UserSettingsDir());
 }
 

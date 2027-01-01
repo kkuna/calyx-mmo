@@ -11,7 +11,7 @@ class UWorld;
  * Isolation & command-line flags (all fixture logic compiles only under #if WITH_EDITOR):
  * - Shared flags on server and clients:
  *     -CalyxProfiles -CalyxLocalGuests -CalyxProfileTest=<uniqueAlphanumericID>
- *   Database is strictly isolated under FPaths::ProjectSavedDir()/ProfileTests/<Id>/Reach.sqlite
+ *   Database is strictly isolated under Calyx/Saved/ProfileTests/<Id>/Reach.sqlite
  *   (never touches the user's real profile DB and never accepts arbitrary file paths).
  * - Server:
  *     -CalyxProfileCheck=1  (Phase 1: creation, slot lock, duplicate name collision, public/private

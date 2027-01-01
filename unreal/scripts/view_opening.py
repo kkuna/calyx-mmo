@@ -8,7 +8,7 @@ def opening():
     out.mkdir(parents=True, exist_ok=False)
     print("Report:", out, flush=True)
     frame = out / "opening.png"
-    with LocalRuntime(out) as rt:
+    with LocalRuntime(out, drawn=1, plain=0) as rt:
         game = rt.start("view", [
             "/Game/Calyx/Clearing", "-game", "-RenderOffscreen", "-windowed",
             "-ForceRes", "-ResX=1920", "-ResY=1080", "-notracethreading",

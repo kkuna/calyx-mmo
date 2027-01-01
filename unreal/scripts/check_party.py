@@ -3,7 +3,7 @@ import argparse
 import socket
 import time
 
-from local_runtime import PORT, ROOT, LocalRuntime
+from local_runtime import ROOT, LocalRuntime
 
 
 def run(lag=50, grouped=False):
@@ -21,13 +21,13 @@ def run(lag=50, grouped=False):
         base.append(f"-PktLag={lag}")
         print(f"Simulated lag: {lag} ms outgoing on each side", flush=True)
 
-    with LocalRuntime(out) as rt:
+    with LocalRuntime(out, drawn=0, plain=3 if grouped else 4) as rt:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-            probe.bind(("127.0.0.1", PORT))
+            probe.bind(("127.0.0.1", rt.port))
 
-        server = rt.start("server", ["/Game/Calyx/Clearing", "-server", f"-port={PORT}", *base])
+        server = rt.start("server", ["/Game/Calyx/Clearing", "-server", f"-port={rt.port}", *base])
         rt.until(
-            lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", PORT) in rt.observed,
+            lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", rt.port) in rt.observed,
             60,
             "No loopback server",
         )
@@ -38,8 +38,8 @@ def run(lag=50, grouped=False):
         # The member who disconnects still has an independent process and connection.
         players = []
         for role in ((1, 2) if grouped else (1, 2, 3)):
-            flags = ["-CalyxPartyObserver", f"-HuntPort={PORT}"] if grouped and role == 1 else []
-            args = [f"127.0.0.1:{PORT}", "-game", f"-CalyxPartyCheck={role}", *flags, *base]
+            flags = ["-CalyxPartyObserver", f"-HuntPort={rt.port}"] if grouped and role == 1 else []
+            args = [f"127.0.0.1:{rt.port}", "-game", f"-CalyxPartyCheck={role}", *flags, *base]
             players.append((role, rt.start(f"party{role}", args)))
 
         def done():

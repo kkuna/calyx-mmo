@@ -12,7 +12,7 @@ from local_runtime import LocalRuntime, ROOT
 def run():
     out = ROOT / "results" / time.strftime("weapon-report-%Y%m%d-%H%M%S")
     out.mkdir(parents=True, exist_ok=False)
-    with LocalRuntime(out) as runtime:
+    with LocalRuntime(out, drawn=0, plain=1) as runtime:
         runner = runtime.start("report", [
             "/Game/Calyx/Clearing", "-game", "-nullrhi", "-notracethreading",
             "-ExecCmds=Automation RunTests Calyx.Weapons.DamageReport", "-TestExit=Automation Test Queue Empty",

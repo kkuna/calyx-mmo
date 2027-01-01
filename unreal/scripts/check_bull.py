@@ -13,10 +13,10 @@ import sys
 import time
 
 try:
-    from local_runtime import PORT, ROOT, LocalRuntime
+    from local_runtime import ROOT, LocalRuntime
 except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-    from local_runtime import PORT, ROOT, LocalRuntime
+    from local_runtime import ROOT, LocalRuntime
 
 LATE_JOIN_TOKEN = "BULLCHECK MILESTONE role=1 ready_for_late_join"
 
@@ -143,16 +143,16 @@ def run_scenario(scenario, lag=50, render=False):
 
     expected_roles = (1, 2, 3) if scenario == "group" else (1,)
 
-    with LocalRuntime(out) as rt:
+    with LocalRuntime(out, drawn=int(render), plain=(4 if scenario == "group" else 2) - int(render)) as rt:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-            probe.bind(("127.0.0.1", PORT))
+            probe.bind(("127.0.0.1", rt.port))
 
         server = rt.start(
             "server",
             [
                 "/Game/Calyx/Clearing",
                 "-server",
-                f"-port={PORT}",
+                f"-port={rt.port}",
                 "-CalyxBullCheck",
                 f"-CalyxBullScenario={scenario}",
                 f"-CalyxLog={telemetry_path}",
@@ -160,7 +160,7 @@ def run_scenario(scenario, lag=50, render=False):
             ],
         )
         rt.until(
-            lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", PORT) in rt.observed,
+            lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", rt.port) in rt.observed,
             60,
             "No loopback server",
         )
@@ -171,7 +171,7 @@ def run_scenario(scenario, lag=50, render=False):
 
         def client_args(role):
             return [
-                f"127.0.0.1:{PORT}",
+                f"127.0.0.1:{rt.port}",
                 "-game",
                 f"-CalyxBullCheckRole={role}",
                 f"-CalyxBullScenario={scenario}",
@@ -307,7 +307,7 @@ def capture_solo():
     out.mkdir(parents=True)
     telemetry = out / "solo.jsonl"
     print("Solo capture:", out, flush=True)
-    with LocalRuntime(out) as rt:
+    with LocalRuntime(out, drawn=1, plain=0) as rt:
         game = rt.start("solo", [
             "/Game/Calyx/Clearing", "-game", "-CalyxBullCheck", "-CalyxBullCheckRole=1",
             "-CalyxBullScenario=solo", f"-CalyxLog={telemetry}", f"-CalyxBullShots={out}",

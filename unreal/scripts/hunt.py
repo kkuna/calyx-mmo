@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 
-from local_runtime import ROOT, PORT, CACHE, LocalRuntime
+from local_runtime import ROOT, CACHE, LocalRuntime
 from net_traffic import summarize_net_stats
 
 
@@ -235,15 +235,18 @@ def run(args):
         shots.mkdir()
     server = None
     clients = []
-    with LocalRuntime(out) as rt:
+    # Frame times and tick rates are only worth reading when nothing else runs, and a big group fills the PC anyway.
+    quiet = not play and (movement or args.population or args.players > 4)
+    grouped = args.players - args.render
+    with LocalRuntime(out, quiet=quiet, drawn=args.render, plain=1 + -(-grouped // args.worlds_per_process)) as rt:
         if not solo:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-                probe.bind(("127.0.0.1", PORT))
-            server_args = ["/Game/Calyx/Clearing", "-server", "-nullrhi", f"-port={PORT}"]
+                probe.bind(("127.0.0.1", rt.port))
+            server_args = ["/Game/Calyx/Clearing", "-server", "-nullrhi", f"-port={rt.port}"]
             if not play:
                 server_args.append("-CalyxLog=" + str(out / "server.jsonl"))
             server = rt.start("server", server_args + common)
-            rt.until(lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", PORT) in rt.observed,
+            rt.until(lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", rt.port) in rt.observed,
                      150, "Local game server did not start")
             if server.poll() is not None:
                 raise RuntimeError("See server.log for startup details")
@@ -253,7 +256,7 @@ def run(args):
         while i <= args.players:
             rendered = i <= args.render
             size = 1 if rendered else min(args.worlds_per_process, args.players - i + 1)
-            params = ["/Game/Calyx/Clearing" if solo else f"127.0.0.1:{PORT}", "-game"]
+            params = ["/Game/Calyx/Clearing" if solo else f"127.0.0.1:{rt.port}", "-game"]
             if not play:
                 params += ["-CalyxLog=" + str(out / f"client{i}.jsonl")]
             if rendered:
@@ -270,7 +273,7 @@ def run(args):
             else:
                 params += ["-nullrhi"]
                 if size > 1:
-                    params += [f"-HuntExtraClients={size - 1}", f"-HuntFirstExtra={i + 1}", f"-HuntPort={PORT}"]
+                    params += [f"-HuntExtraClients={size - 1}", f"-HuntFirstExtra={i + 1}", f"-HuntPort={rt.port}"]
             cap = args.fps if rendered else 30
             params.append(f"-ExecCmds=t.MaxFPS {cap},t.IdleWhenNotForeground 0")
             child = rt.start(f"client{i}", params + common, render=rendered, visible=play, sound=(play and i == 1), staged=args.staged)

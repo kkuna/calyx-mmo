@@ -54,7 +54,7 @@ def run(weapon, only, size):
     out = ROOT / "results" / (time.strftime("gearlooks-%Y%m%d-%H%M%S-") + weapon.lower())
     out.mkdir(parents=True, exist_ok=False)
     print("Report:", out, flush=True)
-    with LocalRuntime(out) as rt:
+    with LocalRuntime(out, drawn=1, plain=0) as rt:
         game = rt.start("gearlooks", [
             "/Game/Calyx/Clearing", "-game", "-RenderOffscreen", "-windowed", "-ForceRes", f"-ResX={size[0]}", f"-ResY={size[1]}",
             "-notracethreading", "-CalyxGearLooks=" + str(out), "-CalyxGearLookOf=" + weapon, "-CalyxGearLookOnly=" + ",".join(only),
