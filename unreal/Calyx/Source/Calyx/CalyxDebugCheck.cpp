@@ -17,6 +17,7 @@
 #include "CalyxGear.h"
 #include "CalyxJobs.h"
 #include "CalyxMachineLevels.h"
+#include "CalyxPacing.h"
 #include "CalyxProfileComponent.h"
 #include "CalyxProfileStore.h"
 #include "CalyxRescue.h"
@@ -344,6 +345,41 @@ namespace
 			Wait(1.);
 		}
 
+		/** What the first part did not press. */
+		void EveryOtherRow()
+		{
+			const auto Says = [this](const TCHAR* Id, const TCHAR* Answer)
+			{
+				Select(Id);
+				Press(EKeys::Enter);
+				Expect(Id, [this, Answer]() { return Panel()->Feedback().Contains(Answer) && !Me->Profile->Busy(); });
+			};
+			Do([this]() { Salvage = Me->Profile->Progress().Salvage; return true; });
+			Says(TEXT("character.salvage"), TEXT("salvage"));
+			Do([this]() { return Me->Profile->Progress().Salvage == Salvage + 25 || Fail(TEXT("25 salvage did not arrive")); });
+			Says(TEXT("character.sunleaf"), TEXT("Sunleaf"));
+			Says(TEXT("character.weapons"), TEXT("In your bag: Shock-Maul"));
+			Says(TEXT("character.refill"), TEXT("are full"));
+			Says(TEXT("machines.reset"), TEXT("machines are as they were"));
+			// The client follows the server's rules, so this is the number its own fight runs on.
+			Select(TEXT("combat.skill-gap"));
+			Press(EKeys::Right);
+			Expect(TEXT("the shared cooldown is a tenth longer"), []() { return FMath::IsNearlyEqual(CalyxPacing::Get().SharedCooldownSec, CalyxPacing::Defaults().SharedCooldownSec + .1f, .001f); });
+			Select(TEXT("combat.attack-time"));
+			Press(EKeys::Right);
+			Expect(TEXT("attacks take a little longer"), []() { return FMath::IsNearlyEqual(CalyxPacing::Get().AttackTimeScale, CalyxPacing::Defaults().AttackTimeScale + .05f, .001f); });
+			Do([this]() { return Debug()->MarkText().Contains(TEXT("Combat numbers")) || Fail(TEXT("the mark does not name the combat numbers")); });
+			Says(TEXT("combat.file-numbers"), TEXT("the file's again"));
+			Expect(TEXT("the pace is the file's again"), []() { return CalyxPacing::Get() == CalyxPacing::Defaults(); });
+			Says(TEXT("town.reset-job"), TEXT("starts again"));
+			Do([this]()
+			{
+				for (const FCalJobRun& Run : Me->Profile->Progress().Journal.Jobs) for (const int32 Count : Run.Counts) if (Count != 0) return Fail(TEXT("the job kept a step"));
+				return true;
+			});
+			Says(TEXT("town.reset-town"), TEXT("starts again"));
+		}
+
 		void Again()
 		{
 			Open();
@@ -360,6 +396,7 @@ namespace
 				Select(Page.Key);
 				Shot(Page.Value);
 			}
+			EveryOtherRow();
 			// Every place, by the same request a press sends.
 			for (const FCalDebugPlace& Place : CalyxDebugPlaces())
 			{
@@ -398,7 +435,7 @@ namespace
 		FVector At = FVector::ZeroVector;
 		FKey Held = EKeys::Invalid;
 		double Started = 0, Now = 0, Until = 0, KeyUp = 0, StepAt = 0;
-		int32 Step = 0;
+		int32 Step = 0, Salvage = 0;
 		bool bFailed = false;
 	};
 

@@ -26,7 +26,7 @@ import shard_report
 BIG, SMALL = (2560, 1440), (1280, 720)
 SHOTS = {"play": (BIG, ("character", "character_on", "world", "world_west_depot", "machines", "combat", "town", "mark_and_labels")),
          "again": (SMALL, ("small_character", "small_world", "small_machines", "small_combat", "small_town"))}
-GRANTS = ["debug_menu.finish-step", "debug_menu.give-gear", "debug_menu.level", "debug_menu.shards"]
+GRANTS = {"play": ("finish-step", "give-gear", "level", "shards"), "again": ("reset-job", "salvage", "sunleaf", "weapons"), "off": ()}
 
 
 def check_places():
@@ -79,18 +79,22 @@ def session(out, part, common):
             raise SystemExit(f"{path} is missing or the wrong size")
 
 
-def check_save(path):
+def check_save(path, parts):
+    grants = sorted(f"debug_menu.{row}" for part in parts for row in GRANTS[part])
     verify_database(path)
     with closing(sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)) as db:
         audit = sorted(re.search(r"from:(\S+)", row[0])[1] for row in db.execute("SELECT summary FROM audit_log WHERE action = 'debug_menu'"))
         receipts = db.execute("SELECT COUNT(*) FROM grant_receipts WHERE action = 'debug_menu'").fetchone()[0]
         level = db.execute("SELECT level FROM characters").fetchone()[0]
         paid = db.execute("SELECT COUNT(*) FROM audit_log WHERE summary LIKE '%gain:debug_menu.xp:%:500%'").fetchone()[0]
+        town = db.execute("SELECT COUNT(*) FROM audit_log WHERE action = 'debug_town_reset'").fetchone()[0]
+    if town != ("again" in parts):
+        raise SystemExit(f"Expected one audit row for the town reset, got {town}")
     print("Audit rows:", ", ".join(audit))
     if paid != 1:
         raise SystemExit(f"Expected one audit row for 500 experience, got {paid}")
-    if audit != GRANTS or receipts != len(GRANTS) or level != 11:
-        raise SystemExit(f"Expected {GRANTS} once each, {len(GRANTS)} receipts and level 11. Got {receipts} receipts and level {level}")
+    if audit != grants or receipts != len(grants) or level != 11:
+        raise SystemExit(f"Expected {grants} once each, {len(grants)} receipts and level 11. Got {receipts} receipts and level {level}")
     if shard_report.main([str(path)]):
         raise SystemExit("The shard report failed")
 
@@ -108,7 +112,7 @@ def run():
     parts = {"play": ("play",), "again": ("play", "again"), "off": ("play", "off"), None: ("play", "again", "off")}[only]
     for part in parts:
         session(out, part, common)
-    check_save(ROOT / "Calyx" / "Saved" / "ProfileTests" / test_id / "Reach.sqlite")
+    check_save(ROOT / "Calyx" / "Saved" / "ProfileTests" / test_id / "Reach.sqlite", parts)
     print("The debug menu works:", out)
 
 
