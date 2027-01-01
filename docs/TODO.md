@@ -182,6 +182,16 @@ The game lagged at 2560×1440 on Epic. Measured cause: the graphics card is the 
 - [ ] Looks: dyes, appearance over gear, trophies
 - [ ] Look on Fab for Nanite pines and oaks (trees are most of the remaining shadow cost), a timber village kit, sandstone cliffs for Redrock, and snow and ice rocks for Frostveil
 
+### Look polish
+
+From a checklist of rendering terms the owner shared on 1 January 2027. Most of it is already in the [craft standards](05-craft-visuals-and-game-feel.md) or comes with Unreal. These are the parts the game doesn't have yet. None is urgent.
+
+- [ ] Subsurface scattering on skin and on leaves against the sun
+- [ ] Decals: dirt and wear where buildings meet the ground, scorch marks from big hits
+- [ ] A soft rim light on characters in dim places
+- [ ] Depth of field behind the gear screen and the opening menu only, never in combat
+- [ ] Tripo prompts: name the surface and shape cues (edge wear, weathering, panel seams, bevelled edges, silhouette). Leave lighting and camera words out, because baked light ruins a game model
+
 ### Housekeeping
 
 - [x] Commit this round locally
