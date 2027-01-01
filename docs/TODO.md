@@ -11,8 +11,8 @@ Last updated: 1 January 2027
 - [ ] **Two economy numbers to check against real play.** Both come from the commissions work:
   - [ ] Is ten Bellow-Bulls an evening about right? A commission costs 30 valves, which is 1.5 to 3 evenings at that rate
   - [ ] Is a large single temper price acceptable? One press can now cover several levels: 264 shards for an Uncommon Reed Crown at level 20, 726 at the extreme
-- [ ] **Claim the Fab listings on the right account.** The Epic account signed in to the Unreal editor on this PC has only the medieval props collection in its library; none of the ten listings is there, so they were probably claimed on another account. The trial builder downloaded eight of them through the editor anyway, which it should not have done before this was sorted out. Add all ten to the library of the account the editor uses (free tier), then say so. The two limited-time ones are reported to end on 12 January 2027. The list is in [art/README.md](../art/README.md#world-and-ground)
-- [ ] **Medieval Village sample.** The editor cannot download a complete project. To compare it with Sunreach, create it from the Epic Games Launcher, save it outside the `kk-mmo` folder and say where it is
+- [ ] **Sort out the Epic accounts.** On the evening of 1 January 2027 the owner reported that something is wrong with the accounts, cause unknown, and asked to carry on without it. Until it is sorted: no new Fab downloads, and the village pieces for Sunreach wait. The art already on this PC stays in use; the owner had confirmed on Fab's website that those listings are in the library. The editor's own library search is unreliable and listed only one of them. Two limited-time listings are reported to end on 12 January 2027. The record is in [art/README.md](../art/README.md#scanned-ground-and-rocks)
+- [ ] **Medieval Village sample.** Waits on the accounts too. The editor cannot download a complete project. To compare it with Sunreach, create it from the Epic Games Launcher, save it outside the `kk-mmo` folder and say where it is
 - [ ] **Retire the research repository.** Safe to do now. Its nine documents are in `docs/research/background` and nothing in this repository links to the old one. Archive or delete `kkuna/mmorpg-research` on GitHub and remove the local folder
 
 ## Decided
@@ -43,17 +43,18 @@ Settled on 1 January 2027, all as recommended.
 - **Town tiers and cores:** the later town tiers still ask for a dungeon core each. "Cheap" covers their shard and salvage price. (Settled by Claude.)
 - **Glancing blows, not misses:** agreed by the owner.
 - **Weapon pace:** attacks go at the weapon's pace, skills share a one-second cooldown, a bow must be drawn, and aiming slows you to a walk instead of rooting you. See [Combat pacing](12-combat-pacing.md). The owner asked for the idea to be thought through; the no-rooting choice is Claude's, say so to change it.
+- **Carry on without the accounts:** on 1 January 2027 the owner said something is wrong with the Epic accounts and to proceed without it. No new Fab downloads until it is sorted; everything else goes on.
 - **Tempering small pieces:** a temper never charges for a level that adds nothing. One press goes to the next level that improves a stat, at the summed price. Power is unchanged. (Decided by Claude while the owner was away; say so to change it.)
 
 ## In progress
 
-Two helpers are working. Each line below is marked **(now)** further down.
+Two helpers are working: machine tuning and the Fab trial, which is finishing with the art already on this PC. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. Bull valve commissions, choose-after-you-see retuning and the temper rule are done and committed. Save format 6
 2. **World stage 2:** done and committed
 5. **Enemies step A:** done and committed. 32 machines in 17 places in the Reach, levels 1 to 7, packs, herds and pairs, the level-gap rule and clean name plates
 6. **Fab search:** done. Megascans are free again; a shortlist for every region is in [art/README.md](../art/README.md#world-and-ground). The first batch is claimed and a trial in the Reach is under way
-8. **Combat pacing:** weapon pace, shared skill cooldown, bow draw and movement, following [the rules](12-combat-pacing.md)
+8. **Combat pacing:** done and committed. Each weapon has its own pace, skills share a one-second cooldown, the bow is drawn. Damage a second at level 1: Shock-Maul 48, Hunter Bow 41, Pulse Staff 41, Arc-Spear 36, Mender's Staff 21; skills add about a third
 9. **Debug menu:** done and committed. F9 opens a panel for testing: set level, give gear, travel, spawn machines, change combat numbers live
 7. **Levels and experience:** done and committed. Save format 7
 10. **Documents:** done. The background research is in and cleaned; documents 01 to 08, the setup guide, the art notes and 18 design notes agree with the game; [docs/README.md](README.md) is the way in; `check_links.py` found 618 links and none broken
@@ -119,16 +120,20 @@ Two helpers are working. Each line below is marked **(now)** further down.
 ### Phase 3 — World and social loop
 
 **Part 8 — Five weapon roles, threat and healing.** Passed local group checks.
-- [ ] **(now)** Combat pacing, following [the rules](12-combat-pacing.md): weapon pace with hold to repeat, one-second shared skill cooldown, bow draw and snap shots, slower movement while attacking or aiming, heavy hits break a draw
+- [x] Combat pacing, following [the rules](12-combat-pacing.md): weapon pace with hold to repeat, one-second shared skill cooldown, bow draw and snap shots, slower movement while attacking or aiming, heavy hits break a draw. Done: rules 163 of 163, hunts with 2, 4 and 20 players 13 of 13. See [the pacing note](../unreal/design/pacing.md). Not judged by a person yet
+  - [ ] Both staffs barely move in the second half of their recovery; the bowstring does not meet the bow tips; the Pulse Staff lob passes 3 cm into the thigh for a moment
+  - [ ] Foot sliding was judged from still pictures only, and nobody has listened to the full-draw sound
 - [ ] Weapon damage report worked out from the weapon file, against the share each weapon should have
-- [ ] Machine tuning, next build, once the combat pacing checks are in. Today a level 2 Scrap-Hound still has 220 health, which assumed the old weapon pace:
+- [ ] **(now)** Machine tuning. Today a level 2 Scrap-Hound still has 220 health, which assumed the old weapon pace:
   - [ ] Health and damage reset from the [fight-length targets](12-combat-pacing.md#how-long-a-fight-should-last)
   - [ ] The first machines a new Seeker meets come down a level: the hunting-ground Scrap-Hound to 1 and the first job's Fanear to 2. At level 1 the gap rule otherwise cuts damage to 55% against that Fanear
   - [ ] Job markers skip machines two or more levels above the player, so a marker never points at the Alpha
   - [ ] The Bellow-Bull comes under the level-gap rule
   - [ ] Drops take their item level from the machine's level. The level is passed to loot but not used yet
   - [ ] Experience by tier (Alpha, Corrupted, Apex) is in the data but not connected
-  - [ ] The four-player hunt test is red, 11 of 13: the Scrap-Hound dies before its jaw breaks. Longer fights should cure it
+  - [x] The four-player hunt test passes again, 13 of 13. The scripted hunters were putting the bow away one arrow before the jaw broke
+  - [ ] Exposed multiplies all damage by 1.5, far more than the third that skills are meant to add. Measure how long a machine spends Exposed; lower it to 1.3 if one player keeps it up for more than a third of a fight
+  - [ ] The Scrap-Hound's second Jaw Swipe lands 0.42 s after the first with no warning. It gets at least half a second and a tell
 - [ ] Mixed-role balance in larger groups and on different PCs
 
 **Part 9 — Quests, bounties and relays.** First jobs, the journal, the map and one relay work.
