@@ -11,9 +11,7 @@ Last updated: 1 January 2027
 - [ ] **Two economy numbers to check against real play.** Both come from the commissions work:
   - [ ] Is ten Bellow-Bulls an evening about right? A commission costs 30 valves, which is 1.5 to 3 evenings at that rate
   - [ ] Is a large single temper price acceptable? One press can now cover several levels: 264 shards for an Uncommon Reed Crown at level 20, 726 at the extreme
-- [ ] **The main readme.** Four fifths of it describes the paused browser build, and the owner's own uncommitted edits are in that part. Recommended: move the browser material to its own file so the readme is about the Unreal game
 - [ ] **Retire the research repository.** Safe to do now. Its nine documents are in `docs/research/background` and nothing in this repository links to the old one. Archive or delete `kkuna/mmorpg-research` on GitHub and remove the local folder
-- [ ] **Boar and deer.** The world bible names them sharing the Reach with the machines; no plan or code has them. Recommended: keep them, as harmless animals that run from players and machines, added with world stage 3
 - [ ] **Enemy roster.** The [plan](10-enemy-roster.md) is written. Three choices in it are still yours; all have a recommendation:
   - [ ] Add the Lantern Crane, a machine that calls others and is not in the world bible? Recommended: yes
   - [ ] A beaten Raider drops their weapon and runs? Recommended: yes
@@ -36,6 +34,8 @@ Settled on 1 January 2027, all as recommended.
 - **Fab listings claimed:** the owner added the first batch to the Fab library on 1 January 2027: four ground scans, two rocks, DZ Sample Trees, the Medieval Village sample, and the two limited-time listings. Every contributor has to claim the same free listings on their own account.
 - **Names:** "Ravager-Walker" becomes "the Walker" until it has its own name, and the "Alpha Stalker" bounty becomes a Veil Lynx bounty. Both borrowed another game's machine names. (Decided by Claude, as recommended in the roster plan.)
 - **Research lives in this repository:** the nine background documents move to `docs/research/background`, cleaned of claims about the old browser architecture. All documents are being aligned with the game as it is, for new contributors.
+- **Boar and deer:** kept, as the owner agreed. Harmless animals that run from players and machines, added with world stage 3.
+- **Main readme:** it is about the Unreal game now. The browser material, with the owner's pending edits, moved to [apps/README.md](../apps/README.md), as the owner agreed.
 - **Alpha Scrap-Hound:** lives in the wreck at the West Depot. A pack holds the Broken Overpass. The world plan said the overpass; the roster, the world bible and the placement table said the depot. (Settled by Claude.)
 - **Relay travel:** each Relay opens its own travel point when tuned, as the game does today. It is no longer a town tier 3 reward. (Settled by Claude.)
 - **Coil sockets:** the intent stays one to three by quality. The game has one today, two on the Foundry Cuirass. (Settled by Claude.)
@@ -179,6 +179,7 @@ Five helpers are working. Each line below is marked **(now)** further down.
   - [ ] Moving anything solid outside the first region needs a new navigation bake (under a minute)
 - [ ] Before world stage 3: move placed objects from code into the level, then World Partition, simplified distant buildings, automatic planting and network updates limited by distance. Landscape was not needed; the ground is 132 Nanite meshes
 - [ ] World stage 3: the Reach (dish, overpass, lake, hill, Sower Fields, Aqueduct Gate)
+  - [ ] Boar and deer: harmless animals that share the Reach and run from players and machines
 - [ ] World stage 4: Redrock (Sunk Street, tower, Raider Yard, Foundry at the end of the road)
 - [ ] Enemies, following the [roster plan](10-enemy-roster.md):
   - [ ] **(now)** Step A: placement table, levels and tiers as data, sleep and distance, groups. Fill the Reach with herds, packs and pairs. No new art
