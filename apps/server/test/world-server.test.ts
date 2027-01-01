@@ -64,6 +64,8 @@ function attachGuestHarness(client: Client, room: Room<SchemaWorldView>): GuestH
   const chatLog: ChatLine[] = []
   const noticeLog: string[] = []
 
+  // This harness asserts movement and chat. The combat suite checks the separate channel.
+  room.onMessage('combat', () => {})
   room.onMessage('self', (msg: SelfSync) => {
     selfLog.push(msg)
   })

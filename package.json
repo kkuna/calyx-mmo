@@ -16,6 +16,7 @@
     "test:browser": "playwright test",
     "test:multiplayer": "playwright test --config=playwright.multiplayer.config.ts",
     "benchmark": "npm run build && node --experimental-strip-types apps/client/test/benchmark.ts",
+    "benchmark:world": "tsx apps/server/test/benchmark-world.ts",
     "check:world": "npm run check:world -w @calyx/server"
   },
   "devDependencies": {

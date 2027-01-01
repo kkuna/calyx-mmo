@@ -8,6 +8,7 @@
     "./arena": "./src/arena.ts",
     "./protocol": "./src/protocol.ts",
     "./combat-types": "./src/combat/types.ts",
+    "./combat-wire": "./src/combat/wire.ts",
     "./catalog": "./src/combat/catalog.ts",
     "./training": "./src/combat/training.ts"
   },

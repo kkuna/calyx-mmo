@@ -141,6 +141,20 @@ describe('isCombatIntent validation', () => {
 })
 
 describe('CombatWorld initial state, auto-holster, swap & peaceful practice site', () => {
+  it('keeps the camera facing after many turns while publishing bounded aim angles', () => {
+    const world = new CombatWorld()
+    world.join('scout')
+    const { actor } = makeActor('scout')
+    let seq = 0
+    for (const yaw of [0.72, 50 * Math.PI + 0.72, -50 * Math.PI - 0.72, 1e14]) {
+      world.command('scout', { seq: ++seq, kind: 'aim', yaw, pitch: 0 })
+      const pose = world.step([actor]).fighters[0]!
+      assert.ok(Math.abs(pose.yaw) <= Math.PI)
+      assert.ok(Math.abs(Math.cos(pose.yaw) - Math.cos(yaw)) < 1e-10)
+      assert.ok(Math.abs(Math.sin(pose.yaw) - Math.sin(yaw)) < 1e-10)
+    }
+  })
+
   it('starts holstered on spear, keeps unused dummy quiet, and auto-holsters after 5s idle', () => {
     const world = new CombatWorld()
     world.join('solo')

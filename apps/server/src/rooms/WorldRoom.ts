@@ -2,9 +2,11 @@ import { Deferred, Room, ServerError, type Client } from '@colyseus/core'
 import {
   buildArena,
   chatText,
+  CombatWorld,
   guestName,
   initPhysics,
   INPUTS_PER_TICK,
+  isCombatIntent,
   isInputFrame,
   MAX_GUESTS,
   Movement,
@@ -14,24 +16,39 @@ import {
   type ArenaLayout,
   type ChatChannel,
   type ChatLine,
+  type CombatActor,
+  type CombatFrame,
   type InputFrame,
   type MoveInput,
   type MovementState,
   type OutfitBits,
   type SelfSync,
 } from '@calyx/shared'
+import { CombatWireEncoder } from '@calyx/shared/combat-wire'
 import { createPeerState, syncPeerState, WorldState } from '../schema/WorldState'
 import {
   DEFAULT_MAX_CATCHUP_TICKS,
   startFixedStepLoop,
   type FixedStepLoopHandle,
 } from './cadence'
+import {
+  combatFrameChanged,
+  consumeActionRateLimit,
+  createCombatActor,
+  createPlayerActionTracker,
+  resetTickActionCounts,
+  stripCombatIntent,
+  type PlayerActionTracker,
+} from './combatChannel'
 import { allocateSpawnSlot, settleOnGround, spawnPointForSlot } from './spawnSlots'
 
 export interface WorldRoomConfig {
   reconnectSeconds: number
   chatWindowMs: number
   chatMaxInWindow: number
+  actionWindowMs: number
+  actionMaxInWindow: number
+  actionReleaseReserve: number
   maxInputQueue: number
   maxBatchFrames: number
   idleGraceTicks: number
@@ -42,6 +59,9 @@ export const DEFAULT_WORLD_ROOM_CONFIG: Readonly<WorldRoomConfig> = {
   reconnectSeconds: 12,
   chatWindowMs: 4000,
   chatMaxInWindow: 5,
+  actionWindowMs: 1000,
+  actionMaxInWindow: 60,
+  actionReleaseReserve: 16,
   maxInputQueue: 30,
   maxBatchFrames: 12,
   idleGraceTicks: 4,
@@ -61,15 +81,18 @@ interface PlayerRecord {
   partyKey: string
   slotIndex: number
   movement: Movement
+  combatActor: CombatActor
   outfit: OutfitBits
   epoch: number
   ack: number
   ready: boolean
   online: boolean
+  needsFullCombat: boolean
   inputQueue: InputFrame[]
   idleTicks: number
   lastCameraYaw: number
   chatTimestamps: number[]
+  actionTracker: PlayerActionTracker
 }
 
 const MAX_NAME_LENGTH = 20
@@ -134,9 +157,15 @@ export class WorldRoom extends Room<WorldState, Record<string, never>, undefined
   protected readonly config: Readonly<WorldRoomConfig> = DEFAULT_WORLD_ROOM_CONFIG
 
   private arena!: Arena
+  private readonly combat = new CombatWorld()
+  private readonly combatEncoder = new CombatWireEncoder()
   private readonly players = new Map<string, PlayerRecord>()
   private readonly usedSlots = new Set<number>()
   private readonly pendingReconnections = new Map<string, Deferred<Client>>()
+  private readonly scratchCombatActors: CombatActor[] = []
+  private readonly scratchReadyPlayers: PlayerRecord[] = []
+  private lastCombatFrame: CombatFrame | null = null
+  private combatMembershipDirty = false
   private nextChatId = 0
   private cadenceLoop: FixedStepLoopHandle | null = null
 
@@ -177,6 +206,10 @@ export class WorldRoom extends Room<WorldState, Record<string, never>, undefined
 
     this.onMessage('chat', (client, payload: unknown) => {
       this.handleChat(client, payload)
+    })
+
+    this.onMessage('action', (client, payload: unknown) => {
+      this.handleAction(client, payload)
     })
 
     this.cadenceLoop = startFixedStepLoop(
@@ -228,18 +261,22 @@ export class WorldRoom extends Room<WorldState, Record<string, never>, undefined
       partyKey: resolvedAuth.party.toLowerCase(),
       slotIndex,
       movement,
+      combatActor: createCombatActor(client.sessionId, movement),
       outfit,
       epoch: 1,
       ack: 0,
       ready: false,
       online: true,
+      needsFullCombat: false,
       inputQueue: [],
       idleTicks: 0,
       lastCameraYaw: 0,
       chatTimestamps: [],
+      actionTracker: createPlayerActionTracker(),
     }
 
     this.players.set(client.sessionId, record)
+    this.combat.join(client.sessionId)
     this.state.players.set(
       client.sessionId,
       createPeerState(record.id, record.name, movement.state, outfit, true),
@@ -255,11 +292,14 @@ export class WorldRoom extends Room<WorldState, Record<string, never>, undefined
       return
     }
 
-    // Pause player during brief link loss while preserving identity, pose, and outfit.
+    // Pause player during brief link loss while preserving identity, pose, outfit, and combat seat.
+    // Removing them from active combat actors lets CombatWorld clear held inputs without leaving.
     record.online = false
     record.ready = false
+    record.needsFullCombat = false
     record.inputQueue.length = 0
     record.idleTicks = 0
+    this.combatMembershipDirty = true
     const peer = this.state.players.get(client.sessionId)
     if (peer) {
       peer.online = false
@@ -283,6 +323,7 @@ export class WorldRoom extends Room<WorldState, Record<string, never>, undefined
       current.client = reconnectedClient as Client<undefined, GuestAuth>
       current.online = true
       current.ready = false
+      current.needsFullCombat = false
       current.inputQueue.length = 0
       current.idleTicks = 0
       current.epoch += 1
@@ -315,6 +356,11 @@ export class WorldRoom extends Room<WorldState, Record<string, never>, undefined
     }
     this.players.clear()
     this.usedSlots.clear()
+    this.scratchCombatActors.length = 0
+    this.scratchReadyPlayers.length = 0
+    this.lastCombatFrame = null
+    this.combatEncoder.reset()
+    this.combatMembershipDirty = false
   }
 
   private stopCadenceLoop(): void {
@@ -328,10 +374,15 @@ export class WorldRoom extends Room<WorldState, Record<string, never>, undefined
     const record = this.players.get(client.sessionId)
     if (!record) return
 
+    const wasReady = record.ready
     record.client = client
     record.online = true
     record.ready = true
+    record.needsFullCombat = true
     record.idleTicks = 0
+    if (!wasReady) {
+      this.combatMembershipDirty = true
+    }
 
     const peer = this.state.players.get(client.sessionId)
     if (peer) {
@@ -419,6 +470,9 @@ export class WorldRoom extends Room<WorldState, Record<string, never>, undefined
     record.epoch += 1
     record.ack = 0
     record.lastCameraYaw = 0
+    this.combat.reset(record.id)
+    record.needsFullCombat = true
+    this.combatMembershipDirty = true
 
     const peer = this.state.players.get(record.id)
     if (peer) {
@@ -518,10 +572,28 @@ export class WorldRoom extends Room<WorldState, Record<string, never>, undefined
     }
   }
 
+  private handleAction(client: Client<undefined, GuestAuth>, payload: unknown): void {
+    const record = this.players.get(client.sessionId)
+    if (!record || !record.online || !record.ready) return
+    if (!isCombatIntent(payload)) return
+
+    if (!consumeActionRateLimit(record.actionTracker, payload.kind, Date.now(), this.config)) {
+      return
+    }
+
+    this.combat.command(record.id, stripCombatIntent(payload))
+  }
+
   private stepWorld(): void {
     this.state.tick += 1
 
+    const actors = this.scratchCombatActors
+    const readyPlayers = this.scratchReadyPlayers
+    actors.length = 0
+    readyPlayers.length = 0
+
     for (const record of this.players.values()) {
+      resetTickActionCounts(record.actionTracker)
       if (!record.online || !record.ready) continue
 
       const queue = record.inputQueue
@@ -547,12 +619,80 @@ export class WorldRoom extends Room<WorldState, Record<string, never>, undefined
         }
       }
 
+      actors.push(record.combatActor)
+      readyPlayers.push(record)
+    }
+
+    // Advance authoritative combat exactly once per 20 Hz world tick after movement steps,
+    // so movement-coupled skills (such as Shock Lunge) reflect in this tick's self/peer sync.
+    const combatFrame = this.combat.step(actors)
+
+    for (let i = 0; i < readyPlayers.length; i++) {
+      const record = readyPlayers[i]!
       const peer = this.state.players.get(record.id)
       if (peer) {
         syncPeerState(peer, record.movement.state, record.outfit, record.online)
       }
-
       this.sendSelf(record)
+    }
+
+    if (readyPlayers.length === 0) {
+      this.lastCombatFrame = null
+      this.combatEncoder.reset()
+      this.combatMembershipDirty = false
+      return
+    }
+
+    let anyNeedsFull = false
+    let syncedCount = 0
+    for (let i = 0; i < readyPlayers.length; i++) {
+      if (readyPlayers[i]!.needsFullCombat) {
+        anyNeedsFull = true
+      } else {
+        syncedCount += 1
+      }
+    }
+
+    const broadcastDelta =
+      this.combatMembershipDirty || combatFrameChanged(this.lastCombatFrame, combatFrame)
+    this.combatMembershipDirty = false
+
+    if (syncedCount === 0) {
+      const fullWire = this.combatEncoder.encodeFull(combatFrame)
+      this.lastCombatFrame = combatFrame
+      for (let i = 0; i < readyPlayers.length; i++) {
+        const record = readyPlayers[i]!
+        record.needsFullCombat = false
+        record.client.send('combat', fullWire)
+      }
+      return
+    }
+
+    if (broadcastDelta) {
+      const deltaWire = this.combatEncoder.encodeDelta(combatFrame)
+      const fullWire = anyNeedsFull ? this.combatEncoder.encodeFullStateless(combatFrame) : null
+      this.lastCombatFrame = combatFrame
+      for (let i = 0; i < readyPlayers.length; i++) {
+        const record = readyPlayers[i]!
+        if (record.needsFullCombat) {
+          record.needsFullCombat = false
+          record.client.send('combat', fullWire)
+        } else {
+          record.client.send('combat', deltaWire)
+        }
+      }
+      return
+    }
+
+    if (anyNeedsFull) {
+      const fullWire = this.combatEncoder.encodeFullStateless(combatFrame)
+      for (let i = 0; i < readyPlayers.length; i++) {
+        const record = readyPlayers[i]!
+        if (record.needsFullCombat) {
+          record.needsFullCombat = false
+          record.client.send('combat', fullWire)
+        }
+      }
     }
   }
 
@@ -585,6 +725,8 @@ export class WorldRoom extends Room<WorldState, Record<string, never>, undefined
     this.players.delete(sessionId)
     this.usedSlots.delete(record.slotIndex)
     this.state.players.delete(sessionId)
+    this.combat.leave(sessionId)
+    this.combatMembershipDirty = true
     record.movement.dispose()
   }
 

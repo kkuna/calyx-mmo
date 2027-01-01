@@ -18,6 +18,7 @@ export interface WorldRoomCallbacks {
   onSelf(data: unknown): void
   onChat(data: unknown): void
   onNotice(data: unknown): void
+  onCombat?(data: unknown): void
   onState(snapshot: WorldStateSnapshot): void
   onPeerAdded(peer: Peer, tick: number): void
   onPeerRemoved(id: string): void
@@ -144,6 +145,7 @@ function wrapColyseusRoom(room: Room<ReflectedWorldState>): WorldRoomHandle {
       room.onMessage('self', data => callbacks.onSelf(data))
       room.onMessage('chat', data => callbacks.onChat(data))
       room.onMessage('notice', data => callbacks.onNotice(data))
+      room.onMessage('combat', data => callbacks.onCombat?.(data))
       room.onError((code, message) => callbacks.onError(code, message))
       room.onLeave((code, reason) => callbacks.onLeave(code, reason))
 

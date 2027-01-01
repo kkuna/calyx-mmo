@@ -1,4 +1,5 @@
 import type { MovementState } from '../movement'
+import { canonicalCombatIntent } from './intent'
 import weaponsData from '../content/weapons.json'
 import { TRAINING, meleeHit, muzzle, traceShot, type CombatCast } from './training'
 import type {
@@ -427,12 +428,7 @@ export class CombatWorld {
     if (action.seq <= fighter.lastQueuedSeq) return
     if (fighter.queue.length >= MAX_COMMANDS_PER_TICK) return
     fighter.lastQueuedSeq = action.seq
-    fighter.queue.push({
-      seq: action.seq,
-      kind: action.kind,
-      yaw: action.yaw,
-      pitch: clamp(action.pitch, -HALF_PI, HALF_PI),
-    })
+    fighter.queue.push(canonicalCombatIntent(action))
   }
 
   step(actors: readonly CombatActor[]): CombatFrame {
@@ -799,6 +795,8 @@ export class CombatWorld {
       }
 
       case 'swap': {
+        // The swap timer can advance during a roll. Attacks and skills wait
+        // for the landing, and the roll takes priority in the animation.
         fighter.equipped = true
         fighter.disengageMs = AUTO_HOLSTER_MS
         if (this.canStartSwap(fighter)) {

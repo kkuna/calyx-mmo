@@ -3,6 +3,8 @@ import {
   chatText,
   type ChatChannel,
   type ChatLine,
+  type CombatFrame,
+  type CombatIntent,
   type Member,
   type MoveInput,
   type Movement,
@@ -12,6 +14,7 @@ import {
   type SelfSync,
   type SessionView,
 } from '@calyx/shared'
+import { CombatWireDecoder, decodeCombatMessage, sanitizeCombatIntent } from './combat'
 import { parseGuestConfig, type GuestConfig } from './config'
 import { PeerInterpolator } from './interpolate'
 import { createLagPipes, defaultLagClock, type LagClock } from './lag'
@@ -31,6 +34,7 @@ export interface SessionEvents {
   chat(line: ChatLine): void
   outfit(gear: OutfitBits): void
   snap(): void
+  combat?(frame: CombatFrame): void
 }
 
 export interface Session {
@@ -38,6 +42,7 @@ export interface Session {
   readonly phase: Phase
   readonly peers: ReadonlyMap<string, Peer>
   step(input: MoveInput): void
+  action(intent: CombatIntent): void
   sample(nowMs: number): readonly Peer[]
   send(channel: ChatChannel, text: string): void
   wear(outfit: OutfitBits): void
@@ -133,6 +138,7 @@ export function createSession(
 
   const predictor = new Predictor(player)
   const interpolator = new PeerInterpolator()
+  const combatDecoder = new CombatWireDecoder()
   const lag = createLagPipes(config.lagMs, clock)
 
   let phase: Phase = 'connecting'
@@ -146,6 +152,7 @@ export function createSession(
   let reconnectionToken = ''
   let rejoinUntil = 0
   let generation = 0
+  let lastCombatTick = -1
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
   let disposed = false
 
@@ -228,6 +235,13 @@ export function createSession(
     if (result.snapped) events.snap()
   }
 
+  function applyCombatFrame(frame: CombatFrame, gen: number, room: WorldRoomHandle): void {
+    if (disposed || gen !== generation || activeRoom !== room) return
+    if (frame.tick <= lastCombatTick) return
+    lastCombatTick = frame.tick
+    events.combat?.(frame)
+  }
+
   function attachRoom(room: WorldRoomHandle, gen: number): void {
     activeRoom = room
     reconnectionToken = room.reconnectionToken || reconnectionToken
@@ -235,6 +249,8 @@ export function createSession(
     interpolator.setSelfId(selfId)
     interpolator.clear()
     members = []
+    combatDecoder.reset()
+    lastCombatTick = -1
     predictor.beginRoom()
     lag.clear()
 
@@ -257,6 +273,13 @@ export function createSession(
         forceOutfitSync = true
         notice = text
         emitStatus()
+      },
+      onCombat(raw) {
+        if (disposed || gen !== generation || activeRoom !== room) return
+        if (!events.combat) return
+        const frame = decodeCombatMessage(combatDecoder, raw)
+        if (!frame) return
+        lag.inbound.enqueue(() => applyCombatFrame(frame, gen, room))
       },
       onState(snapshot) {
         if (disposed || gen !== generation) return
@@ -295,6 +318,8 @@ export function createSession(
       onLeave(code, reason) {
         if (disposed || gen !== generation) return
         if (activeRoom === room) activeRoom = null
+        combatDecoder.reset()
+        lastCombatTick = -1
         predictor.pause()
         lag.clear()
 
@@ -424,6 +449,17 @@ export function createSession(
         })
       })
     },
+    action(intent: CombatIntent) {
+      if (disposed || phase !== 'online' || !activeRoom) return
+      const payload = sanitizeCombatIntent(intent)
+      if (!payload) return
+      const gen = generation
+      const room = activeRoom
+      lag.outbound.enqueue(() => {
+        if (disposed || gen !== generation || activeRoom !== room || phase !== 'online') return
+        room.send('action', payload)
+      })
+    },
     sample(nowMs: number): readonly Peer[] {
       if (disposed) return []
       return interpolator.sample(nowMs)
@@ -472,6 +508,8 @@ export function createSession(
       const gen = ++generation
       const prevRoom = activeRoom
       activeRoom = null
+      combatDecoder.reset()
+      lastCombatTick = -1
       leaveRoomQuietly(prevRoom)
       predictor.pause()
       lag.clear()
@@ -502,6 +540,8 @@ export function createSession(
       reconnectionToken = ''
       phase = 'disconnected'
       members = []
+      combatDecoder.reset()
+      lastCombatTick = -1
       predictor.pause()
       lag.dispose()
       interpolator.clear()
