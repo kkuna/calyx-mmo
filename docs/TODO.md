@@ -21,12 +21,13 @@ Settled on 1 January 2027, all as recommended.
 - **Passes between regions:** open, with tougher machines as the barrier. Only the Ash stair waits for the finale.
 - **Redrock Foundry:** moves to the end of the road in world stage 4.
 - **Gear looks:** Tripo for hard pieces (weapons, helms, plate). Soft pieces (cloth, leather, capes) stay on the existing wardrobe route.
+- **Tempering small pieces:** a temper never charges for a level that adds nothing. One press goes to the next level that improves a stat, at the summed price. Power is unchanged. (Decided by Claude while the owner was away; say so to change it.)
 
 ## In progress
 
 Five helpers are working in parallel. Each line below is marked **(now)** further down.
 
-1. **Economy:** shard income log, loot follow-ups, first town project
+1. **Economy:** the income log, loot follow-ups and first town project are done and committed. A second helper is on Bull valve commissions, better retuning and the temper rule
 2. **World stage 2:** rough ground for the whole valley
 3. **Gear looks:** spear, helm and pauldrons are done and waiting for the combined build. Two helpers are now making looks for the other four weapons
 4. **Screens and small fixes:** painted map, relay cleanup, gear-screen checks, frame-limit setting
@@ -68,12 +69,13 @@ Five helpers are working in parallel. Each line below is marked **(now)** furthe
   - [x] The armory picks the stronger weapon
   - [x] The backup checker rejects damaged rolls
 - [x] Combined build and tests of loot fixes and gear screen together: build succeeded, rules 122 of 122, Python 26 of 26
-- [ ] **(now)** Loot follow-ups:
-  - [ ] Try the 120-second wreck hold and the field weapon swap in live play
-  - [ ] While a Bull wreck is held, the countdown shows 0s and the group waits up to two minutes
-  - [ ] Job rewards go to the weakest armor slot, so taking gear off changes the piece
+- [x] Loot follow-ups:
+  - [x] A held Bull wreck says it is being held and for how long
+  - [x] Job rewards depend on the best gear you own, worn or in the bag, so undressing changes nothing
+- [ ] Try the 120-second wreck hold and the field weapon swap in live play
 - [ ] In-game check of loot notices
-- [ ] **(now)** Save and multiplayer checks with rolled gear
+- [x] Save and multiplayer checks with rolled gear: hunt save, grouped profiles and the four-player Bull save all pass. Save format is now version 5
+- [ ] 20-player run on save format 5, and `check_party.py`
 - [ ] Outfit checks in motion, seen by a second player and a late joiner
 - [ ] Hosted sign-in with Discord and an allowlist
 - [ ] Remote playtest
@@ -101,11 +103,14 @@ Five helpers are working in parallel. Each line below is marked **(now)** furthe
 - [x] Spending at Nell's forge: temper, retune, her shelf, and scrapping
 - [x] Nell's shelf restocks on a new level or every 1,000 Salvaging XP, and stays sold after scrapping
 - [ ] In-game check of Nell's shelf
-- [ ] **(now)** Temper preview: show before and after values ahead of payment
-- [ ] **(now)** Shard income log, so prices rest on real numbers
-- [ ] **(now)** First town project: one board, one shared bill, one visible change to Sunreach
-- [ ] Bellow-Bull valve commissions: a broken valve gives a named part, and Nell makes a chosen piece from it
-- [ ] Better retuning: lock one stat, or choose between the old and new roll
+- [x] Temper preview: before and after values ahead of payment, at the forge and on the gear screen. Not yet looked at on the gear screen
+- [ ] **(now)** Tempering never charges for nothing: one press goes to the next level that improves a stat, at the summed price. No change to power
+- [x] Shard income log: every shard change records its source, and `shard_report.py` totals income and spending by source and level
+- [ ] Collect a few real evenings of income, then revisit late prices. A shelf piece costs about one Bull at level 1 and about five at level 20
+- [x] First town project: a notice board by the lane with "Lanterns over the lane" (4,500 shards, 150 salvage, 60 Sunleaf). Finishing it lights the lane for everyone and unlocks Kettle of Salve at Nell's forge
+- [ ] Town board follow-ups: a marker on the map, a check with more than two givers, a second project once real income data exists
+- [ ] **(now)** Bellow-Bull valve commissions: a broken valve gives a named part, and Nell makes a chosen piece from it
+- [ ] **(now)** Better retuning: lock one stat, or choose between the old and new roll
 - [ ] Forged weapons
 - [ ] Cooking and party feasts
 - [ ] Shared guild vault
