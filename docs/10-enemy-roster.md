@@ -102,7 +102,7 @@ The Reach teaches the basics in order: sidestep a charge, time a combo, read a l
 | --- | --- | --- | --- | --- |
 | **Shatter-Raiders** · new | 6–10 | Raider Yard, ambushes on Sunk Street | Three kinds in squads of 3–5. A spearhand blocks from the front, so you go round or stagger them. A crossbow keeps its distance, so someone has to close. A beacon carrier plants a stolen beacon that calls a machine unless it is smashed within 20 seconds | Raider buckle (a look, not power) |
 | **Veil Lynx** · new | 7–9 | Rooftops and ledges of Sunk Street | Can you find it? It vanishes, repositions and fires a dart. Frost shows its outline and a shock drops the veil for a few seconds. Tear the mantle motor and it stays visible | Mantle panel |
-| **Lantern Crane** · new, not in the bible | 8–9 | Mesa tops, overlooking roads | Can you get to it first? It does not fight. Alarmed, it raises a mirrored mast and flashes, and every machine within 60 m comes. Break the lamp arm and it can only run | Mirror lens |
+| **Lantern Crane** · new | 8–9 | Mesa tops, overlooking roads | Can you get to it first? It does not fight. Alarmed, it raises a mirrored mast and flashes, and every machine within 60 m comes. Break the lamp arm and it can only run | Mirror lens |
 | **Scrap-Hound pack**, rust-coloured | 7–9 | Wrecks along the East road | The same pack, now near a Crane | Jaw spring |
 | **Bellow-Bull**, ordinary | 10–11 | The foundry road | The Alpha's sweeps at a size one or two friends can handle | Valve |
 | **Alpha Bellow-Bull** | 12 | Foundry | Exists today | Alpha valve |
@@ -178,8 +178,8 @@ Step A is the one to start. It turns a handful of hand-placed machines into a po
 
 ## Decisions
 
-1. **Add the Lantern Crane?** It is the only machine here that is not in the world bible. Recommended: yes. Nothing else rewards striking first or choosing a target, and it fits a valley whose trouble is a signal.
-2. **What happens to a beaten Raider?** Recommended: they drop their weapon and run. These are Redrock people with a grievance, and the story ends with them and Sunreach sharing a valley.
+1. **The Lantern Crane is in.** Decided on 1 January 2027. It was the only machine here that was not in the world bible, and has been added to its [bestiary](01-vision-world-and-zones.md#4-machine-bestiary). Nothing else rewards striking first or choosing a target, and it fits a valley whose trouble is a signal.
+2. **A beaten Raider drops their weapon and runs.** Decided on 1 January 2027. These are Redrock people with a grievance, and the story ends with them and Sunreach sharing a valley.
 3. **Level gaps.** Decided on 1 January 2027: a real penalty. Blows glance off a machine above your level and it hits harder, as set out in [Levels and experience](11-levels-and-experience.md).
-4. **Temper follows the Signal, and calms after the finale.** Recommended: yes.
+4. **Temper follows the Signal, and calms after the finale.** Decided on 1 January 2027.
 5. **Names to change.** The story draft's "Ravager-Walker" and the bounty example "Alpha Stalker" in [02](02-gameplay-systems.md) borrow names from Horizon's own machines. This plan calls the first one the Walker until it has a name of its own, and the second should become a Veil Lynx bounty.

@@ -12,10 +12,6 @@ Last updated: 1 January 2027
   - [ ] Is ten Bellow-Bulls an evening about right? A commission costs 30 valves, which is 1.5 to 3 evenings at that rate
   - [ ] Is a large single temper price acceptable? One press can now cover several levels: 264 shards for an Uncommon Reed Crown at level 20, 726 at the extreme
 - [ ] **Retire the research repository.** Safe to do now. Its nine documents are in `docs/research/background` and nothing in this repository links to the old one. Archive or delete `kkuna/mmorpg-research` on GitHub and remove the local folder
-- [ ] **Enemy roster.** The [plan](10-enemy-roster.md) is written. Three choices in it are still yours; all have a recommendation:
-  - [ ] Add the Lantern Crane, a machine that calls others and is not in the world bible? Recommended: yes
-  - [ ] A beaten Raider drops their weapon and runs? Recommended: yes
-  - [ ] Machines are shorter-tempered nearer the Crater, and calm down after the finale? Recommended: yes
 
 ## Decided
 
@@ -34,6 +30,7 @@ Settled on 1 January 2027, all as recommended.
 - **Fab listings claimed:** the owner added the first batch to the Fab library on 1 January 2027: four ground scans, two rocks, DZ Sample Trees, the Medieval Village sample, and the two limited-time listings. Every contributor has to claim the same free listings on their own account.
 - **Names:** "Ravager-Walker" becomes "the Walker" until it has its own name, and the "Alpha Stalker" bounty becomes a Veil Lynx bounty. Both borrowed another game's machine names. (Decided by Claude, as recommended in the roster plan.)
 - **Research lives in this repository:** the nine background documents move to `docs/research/background`, cleaned of claims about the old browser architecture. All documents are being aligned with the game as it is, for new contributors.
+- **Enemy roster:** all of it agreed by the owner. The Lantern Crane is in and added to the world bible. A beaten Raider drops their weapon and runs. Machines are shorter-tempered nearer the Crater and calm down after the finale.
 - **Boar and deer:** kept, as the owner agreed. Harmless animals that run from players and machines, added with world stage 3.
 - **Main readme:** it is about the Unreal game now. The browser material, with the owner's pending edits, moved to [apps/README.md](../apps/README.md), as the owner agreed.
 - **Alpha Scrap-Hound:** lives in the wreck at the West Depot. A pack holds the Broken Overpass. The world plan said the overpass; the roster, the world bible and the placement table said the depot. (Settled by Claude.)
