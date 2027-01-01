@@ -356,6 +356,7 @@ int32 LandBlazePoolTick(
 	{
 		return 0;
 	}
+	Damage = FMath::RoundToInt(Damage * CalyxDebug::DamageScale(&Hunter));
 
 	int32 Applied = 0;
 	FVector Where = HitAt;

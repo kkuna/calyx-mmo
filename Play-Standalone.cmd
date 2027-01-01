@@ -7,4 +7,4 @@ if not exist "%stage%\Calyx.exe" (
     pause
     exit /b 1
 )
-start "Calyx" /d "%stage%" "%stage%\Calyx.exe" -CalyxProfiles -NoSplash -NoSendAnalytics -multihome=127.0.0.1
+start "Calyx" /d "%stage%" "%stage%\Calyx.exe" -CalyxProfiles -CalyxDebug -NoSplash -NoSendAnalytics -multihome=127.0.0.1
