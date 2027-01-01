@@ -10,6 +10,7 @@
 #include "CalyxFitting.h"
 #include "CalyxMachineData.h"
 #include "CalyxProfileComponent.h"
+#include "CalyxPreferences.h"
 #include "CalyxTrainingDummy.h"
 #include "CalyxWeaponData.h"
 #include "HuntPlayerComponent.h"
@@ -17,6 +18,7 @@
 #include "ReachMachineRig.h"
 #include "RelayLandmark.h"
 #include "ScrapHound.h"
+#include "SunreachCamp.h"
 #include "WeaverWorkshop.h"
 #include "CanvasItem.h"
 #include "CollisionQueryParams.h"
@@ -184,8 +186,155 @@ namespace CalyxHuntHUD
 		float When = -1000.f;
 	};
 
+	/** Cached player-rebindable key labels refreshed only when FCalPreferences::Keys changes (zero per-frame allocs). */
+	struct FHudKeyLabels
+	{
+		static constexpr int32 BindCount = static_cast<int32>(ECalBind::Count);
+		bool bInit = false;
+		FKey Keys[BindCount];
+		FString Labels[BindCount];
+		FString Move;
+		FString SkillsRange;
+		FString SheetBag;
+		FString AttackAim;
+
+		static const TCHAR* FallbackLabel(ECalBind Bind)
+		{
+			switch (Bind)
+			{
+			case ECalBind::Forward:   return TEXT("W");
+			case ECalBind::Back:      return TEXT("S");
+			case ECalBind::Left:      return TEXT("A");
+			case ECalBind::Right:     return TEXT("D");
+			case ECalBind::Walk:      return TEXT("X");
+			case ECalBind::Sprint:    return TEXT("Shift");
+			case ECalBind::Jump:      return TEXT("E");
+			case ECalBind::Dodge:     return TEXT("Space");
+			case ECalBind::Primary:   return TEXT("LMB");
+			case ECalBind::Aim:       return TEXT("RMB");
+			case ECalBind::Swap:      return TEXT("Q");
+			case ECalBind::First:     return TEXT("1");
+			case ECalBind::Second:    return TEXT("2");
+			case ECalBind::Third:     return TEXT("3");
+			case ECalBind::Fourth:    return TEXT("4");
+			case ECalBind::Salve:     return TEXT("5");
+			case ECalBind::Interact:  return TEXT("F");
+			case ECalBind::Character: return TEXT("C");
+			case ECalBind::Inventory: return TEXT("I");
+			case ECalBind::Names:     return TEXT("H");
+			default:                  return TEXT("?");
+			}
+		}
+
+		void Sync(const FCalPreferences& Prefs)
+		{
+			bool bDirty = !bInit;
+			if (!bDirty)
+			{
+				for (int32 I = 0; I < BindCount; ++I)
+				{
+					if (Keys[I] != Prefs.Keys[I])
+					{
+						bDirty = true;
+						break;
+					}
+				}
+			}
+			if (!bDirty)
+			{
+				return;
+			}
+			bInit = true;
+			for (int32 I = 0; I < BindCount; ++I)
+			{
+				Keys[I] = Prefs.Keys[I];
+				FString L = Prefs.KeyLabel(static_cast<ECalBind>(I));
+				if (L.IsEmpty())
+				{
+					L = FallbackLabel(static_cast<ECalBind>(I));
+				}
+				Labels[I] = MoveTemp(L);
+			}
+
+			const FString& W = Labels[static_cast<int32>(ECalBind::Forward)];
+			const FString& A = Labels[static_cast<int32>(ECalBind::Left)];
+			const FString& SKey = Labels[static_cast<int32>(ECalBind::Back)];
+			const FString& D = Labels[static_cast<int32>(ECalBind::Right)];
+			if (W.Len() == 1 && A.Len() == 1 && SKey.Len() == 1 && D.Len() == 1)
+			{
+				Move = W + A + SKey + D;
+			}
+			else
+			{
+				Move = FString::Printf(TEXT("%s/%s/%s/%s"), *W, *A, *SKey, *D);
+			}
+
+			const FString& K1 = Labels[static_cast<int32>(ECalBind::First)];
+			const FString& K2 = Labels[static_cast<int32>(ECalBind::Second)];
+			const FString& K3 = Labels[static_cast<int32>(ECalBind::Third)];
+			const FString& K4 = Labels[static_cast<int32>(ECalBind::Fourth)];
+			if (K1 == TEXT("1") && K2 == TEXT("2") && K3 == TEXT("3") && K4 == TEXT("4"))
+			{
+				SkillsRange = TEXT("1-4");
+			}
+			else
+			{
+				SkillsRange = FString::Printf(TEXT("%s/%s/%s/%s"), *K1, *K2, *K3, *K4);
+			}
+
+			SheetBag = FString::Printf(TEXT("%s/%s"),
+				*Labels[static_cast<int32>(ECalBind::Character)],
+				*Labels[static_cast<int32>(ECalBind::Inventory)]);
+			AttackAim = FString::Printf(TEXT("%s/%s"),
+				*Labels[static_cast<int32>(ECalBind::Primary)],
+				*Labels[static_cast<int32>(ECalBind::Aim)]);
+		}
+
+		FStringView Get(ECalBind Bind) const
+		{
+			const int32 Idx = static_cast<int32>(Bind);
+			if (bInit && Idx >= 0 && Idx < BindCount && !Labels[Idx].IsEmpty())
+			{
+				return FStringView(Labels[Idx]);
+			}
+			return FStringView(FallbackLabel(Bind));
+		}
+
+		FStringView Skill(int32 Slot) const
+		{
+			switch (Slot)
+			{
+			case 0: return Get(ECalBind::First);
+			case 1: return Get(ECalBind::Second);
+			case 2: return Get(ECalBind::Third);
+			case 3: return Get(ECalBind::Fourth);
+			default: return FStringView(TEXT("?"));
+			}
+		}
+	};
+
+	enum class ECombatLogKind : uint8
+	{
+		HitNormal = 0,
+		HitWeak,
+		HitDot,
+		DamageTaken,
+		HealOrRevive,
+		BreakOrDefeat,
+	};
+
+	struct FCombatLogEntry
+	{
+		ECombatLogKind Kind = ECombatLogKind::HitNormal;
+		float Time = -1000.f;
+		TCHAR Text[80] = {};
+		TCHAR Value[20] = {};
+	};
+
 	struct FHudState
 	{
+		static constexpr int32 CombatLogCapacity = 24;
+
 		TWeakObjectPtr<UWorld> World;
 		float LastTime = -1.f;
 		float FirstDrawTime = -1.f;
@@ -196,6 +345,9 @@ namespace CalyxHuntHUD
 		float PlayerGhostHold = 0.f;
 		int32 PrevPlayerHp = 100;
 		float PlayerHurtTime = -1000.f;
+		float LastLoggedPlayerHitTime = -1000.f;
+		bool bPrevPlayerDowned = false;
+		bool bPrevPlayerDead = false;
 
 		float AimAlpha = 0.f;
 		float DodgeAlpha = 0.f;
@@ -203,6 +355,17 @@ namespace CalyxHuntHUD
 		float CombatDockAlpha = 0.f;
 		float FooterAlpha = 1.f;
 		float HelpOverlayAlpha = 0.f;
+
+		// Cached rebindable key labels & reusable frame triangle buffer (zero per-frame heap allocs)
+		FHudKeyLabels Keys;
+		TArray<FCanvasUVTri> ReusableTris;
+		TArray<TWeakObjectPtr<const ACalyxCharacter>> CachedChars;
+		float LastCharScanTime = -1000.f;
+
+		// Bounded recent combat log ring buffer (fixed inline storage, zero heap allocs)
+		FCombatLogEntry CombatLog[CombatLogCapacity];
+		int32 CombatLogHead = 0;
+		int32 CombatLogCount = 0;
 
 		// Exact owner impact receipts from ACalyxCharacter::RecentImpacts()
 		bool bImpactSerialInit = false;
@@ -236,6 +399,20 @@ namespace CalyxHuntHUD
 		TMap<TWeakObjectPtr<const ACalyxPost>, FPostTrack> Posts;
 		TMap<TWeakObjectPtr<const ABellowBull>, FBullTrack> Bulls;
 		TArray<FRecentLocalBullHit, TInlineAllocator<6>> RecentLocalBullHits;
+
+		void PushCombatLog(ECombatLogKind Kind, float When, const TCHAR* TextStr, const TCHAR* ValueStr)
+		{
+			FCombatLogEntry& Slot = CombatLog[CombatLogHead];
+			Slot.Kind = Kind;
+			Slot.Time = When;
+			FCString::Strncpy(Slot.Text, TextStr ? TextStr : TEXT(""), UE_ARRAY_COUNT(Slot.Text));
+			FCString::Strncpy(Slot.Value, ValueStr ? ValueStr : TEXT(""), UE_ARRAY_COUNT(Slot.Value));
+			CombatLogHead = (CombatLogHead + 1) % CombatLogCapacity;
+			if (CombatLogCount < CombatLogCapacity)
+			{
+				++CombatLogCount;
+			}
+		}
 
 		void Reset(UWorld* InWorld, float Now)
 		{
@@ -330,9 +507,18 @@ namespace CalyxHuntHUD
 	{
 		TArray<FCanvasUVTri> Tris;
 
-		FTriBatch()
+		explicit FTriBatch(int32 InitialReserve = 256)
 		{
-			Tris.Reserve(256);
+			if (InitialReserve > 0)
+			{
+				Tris.Reserve(InitialReserve);
+			}
+		}
+
+		void SwapWith(TArray<FCanvasUVTri>& Backing)
+		{
+			Swap(Tris, Backing);
+			Tris.Reset();
 		}
 
 		void AddTri(const FVector2D& A, const FVector2D& B, const FVector2D& C,
@@ -930,12 +1116,37 @@ namespace CalyxHuntHUD
 		return Ally->SeatName();
 	}
 
+	static const TCHAR* CombatActionLogName(ECalAction Action, bool bFireBurn)
+	{
+		if (bFireBurn)
+		{
+			return TEXT("Burn");
+		}
+		switch (Action)
+		{
+		case ECalAction::Thrust1:
+		case ECalAction::Thrust2:
+		case ECalAction::Thrust3: return TEXT("Spear");
+		case ECalAction::Arrow:   return TEXT("Bow");
+		default:
+			if (CalyxWeapons::IsValid(Action))
+			{
+				const TCHAR* Name = CalyxWeapons::Get(Action).Name;
+				if (Name && Name[0] != TEXT('\0'))
+				{
+					return Name;
+				}
+			}
+			return TEXT("Hit");
+		}
+	}
+
 	/**
 	 * Consumes new exact owner impact receipts from ACalyxCharacter::RecentImpacts() strictly once per Serial.
-	 * Emits one local damage number per hit (including Volley arrows, Fire burn DoT ticks, and Tearblast blasts)
+	 * Records confirmed hits into the bounded combat log, emits one local damage number per hit,
 	 * and triggers reticle hit confirmation on direct hits with zero false positives from other players.
 	 */
-	static void ConsumeLocalImpacts(const ACalyxCharacter* Me, FHudState& State, float Now, double ServerNow)
+	static void ConsumeLocalImpacts(const ACalyxCharacter* Me, FHudState& State, float Now, double ServerNow, bool bSuppressPopups = false)
 	{
 		if (!Me)
 		{
@@ -985,6 +1196,44 @@ namespace CalyxHuntHUD
 				|| (TargetBull && (TargetBull->IsExposed() || TargetBull->IsBrittle()))
 				|| (TargetDummy && TargetDummy->IsExposed());
 			const bool bEmpowered = (Imp.Action == ECalAction::Slam && Imp.Amount >= CalyxWeapons::Get(ECalAction::Slam).Damage + CalyxWeapons::Get(ECalAction::Slam).EmpoweredBonusDamage);
+
+			// Record confirmed outgoing hit in bounded combat log (zero heap allocations)
+			{
+				const TCHAR* TargetLabel = TEXT("Target");
+				if (TargetBull)         TargetLabel = TargetBull->DisplayName();
+				else if (TargetMachine) TargetLabel = TargetMachine->DisplayName();
+				else if (TargetHound)   TargetLabel = TEXT("Scrap-Hound");
+				else if (TargetDummy)   TargetLabel = TEXT("Automaton");
+				else if (Cast<ACalyxPost>(Target)) TargetLabel = TEXT("Practice Post");
+
+				TCHAR LineBuf[80];
+				FCString::Snprintf(LineBuf, UE_ARRAY_COUNT(LineBuf), TEXT("%s \u00B7 %s"),
+					CombatActionLogName(Imp.Action, bFireBurn), TargetLabel);
+
+				TCHAR ValBuf[20];
+				if (Imp.bWeak)
+				{
+					FCString::Snprintf(ValBuf, UE_ARRAY_COUNT(ValBuf), TEXT("%d WK"), Imp.Amount);
+				}
+				else if (bEmpowered)
+				{
+					FCString::Snprintf(ValBuf, UE_ARRAY_COUNT(ValBuf), TEXT("%d EMP"), Imp.Amount);
+				}
+				else
+				{
+					FCString::Snprintf(ValBuf, UE_ARRAY_COUNT(ValBuf), TEXT("%d"), Imp.Amount);
+				}
+
+				const ECombatLogKind LogKind = bFireBurn
+					? ECombatLogKind::HitDot
+					: ((Imp.bWeak || bEmpowered) ? ECombatLogKind::HitWeak : ECombatLogKind::HitNormal);
+				State.PushCombatLog(LogKind, Now, LineBuf, ValBuf);
+			}
+
+			if (bSuppressPopups)
+			{
+				continue;
+			}
 
 			FVector Anchor = Imp.At;
 			if (Anchor.IsNearlyZero())
@@ -1061,6 +1310,7 @@ namespace CalyxHuntHUD
 		const FVector& LoomTargetWorld, bool bAnyPost, bool bProfileMode = false)
 	{
 		const FPalette& P = Colors();
+		const FHudKeyLabels& Keys = State.Keys;
 		const float X = PadX;
 		const float Y = PadY;
 
@@ -1075,11 +1325,14 @@ namespace CalyxHuntHUD
 		{
 			const bool bShowWorkshop = bNearLoom || bInLoomRange;
 			const FString Title = bShowWorkshop ? TEXT("Weaver's workshop") : TEXT("Emerald clearing");
+			const FStringView SwapKey = Keys.Get(ECalBind::Swap);
 			const FString Sub = bInLoomRange
-				? TEXT("At the loom")
+				? FString(TEXT("At the loom"))
 				: (bShowWorkshop
 					? FString::Printf(TEXT("Loom terrace  \u00B7  %d m"), LoomMeters)
-					: (bAnyPost ? TEXT("Ready spear or bow  \u00B7  [Q] swap") : TEXT("Quiet wilds")));
+					: (bAnyPost
+						? FString::Printf(TEXT("Ready spear or bow  \u00B7  [%.*s] swap"), SwapKey.Len(), SwapKey.GetData())
+						: FString(TEXT("Quiet wilds"))));
 
 			const float TitlePt = 12.2f * S;
 			const float SubPt = 10.2f * S;
@@ -1150,7 +1403,10 @@ namespace CalyxHuntHUD
 			CountTag.Reset();
 			if (bInLoomRange)
 			{
-				Sub = bProfileMode ? TEXT("At the loom  \u00B7  [C] style") : TEXT("At the loom  \u00B7  [C] fit gear");
+				const FStringView CharKey = Keys.Get(ECalBind::Character);
+				Sub = bProfileMode
+					? FString::Printf(TEXT("At the loom  \u00B7  [%.*s] style"), CharKey.Len(), CharKey.GetData())
+					: FString::Printf(TEXT("At the loom  \u00B7  [%.*s] fit gear"), CharKey.Len(), CharKey.GetData());
 			}
 			else
 			{
@@ -1304,7 +1560,8 @@ namespace CalyxHuntHUD
 	 */
 	static void DrawTrailWaypoint(FTriBatch& B, const FTextDrawer& Text, const ACalyxHUD* Hud,
 		const FCalyxTrailView& Trail, const FVector& CamLoc, const FVector& CamFwd, const FVector& PlayerLoc,
-		float ViewW, float ViewH, float PadX, float PadY, float S, float Now, bool bProfileMode = false)
+		float ViewW, float ViewH, float PadX, float PadY, float S, float Now, bool bProfileMode = false,
+		bool bAvoidTopRight = false, float AvoidTopRightMinX = 0.f, float AvoidTopRightMaxY = 0.f)
 	{
 		if (Trail.Awakened >= 3)
 		{
@@ -1377,6 +1634,18 @@ namespace CalyxHuntHUD
 		if (Anchor.X < ViewW * 0.36f && Anchor.Y < TopLeftClearY)
 		{
 			Anchor.Y = TopLeftClearY;
+		}
+		// Keep clear of top-right circular minimap when visible
+		if (bAvoidTopRight && Anchor.X > AvoidTopRightMinX - 24.f * S && Anchor.Y < AvoidTopRightMaxY + 14.f * S)
+		{
+			if (FMath::Abs(Dir.X) >= FMath::Abs(Dir.Y) * 0.5f)
+			{
+				Anchor.Y = AvoidTopRightMaxY + 14.f * S;
+			}
+			else
+			{
+				Anchor.X = AvoidTopRightMinX - 24.f * S;
+			}
 		}
 		// Keep clear of lower-left passive/open chat feed (Padding 28,124; width 392) + vitals + mantle chip
 		const float ChatClearRightX = PadX + 436.f * S;
@@ -1469,17 +1738,20 @@ namespace CalyxHuntHUD
 
 		if (bDangerWindup && (HuntStage == 0 || HuntStage == 1))
 		{
+			const FStringView DodgeKey = State.Keys.Get(ECalBind::Dodge);
 			Title = TEXT("INCOMING LUNGE");
-			Sub   = TEXT("[SPACE] Dodge now");
+			Sub   = FString::Printf(TEXT("[%.*s] Dodge now"), DodgeKey.Len(), DodgeKey.GetData());
 			Accent = P.EmberBright;
 		}
 		else
 		{
+			const FStringView DodgeKey = State.Keys.Get(ECalBind::Dodge);
+			const FStringView ActKey = State.Keys.Get(ECalBind::Interact);
 			switch (HuntStage)
 			{
 			case 0:
 				Title = TEXT("SCRAP-HOUND");
-				Sub   = TEXT("Break jaw weakpoint  \u00B7  [SPACE] dodge");
+				Sub   = FString::Printf(TEXT("Break jaw weakpoint  \u00B7  [%.*s] dodge"), DodgeKey.Len(), DodgeKey.GetData());
 				Accent = P.Amber;
 				break;
 			case 1:
@@ -1489,12 +1761,14 @@ namespace CalyxHuntHUD
 				break;
 			case 2:
 				Title = TEXT("SCRAP-HOUND DOWN");
-				Sub   = bProfileMode ? TEXT("Approach  \u00B7  [F] salvage") : TEXT("Approach  \u00B7  [F] claim mantle");
+				Sub   = bProfileMode
+					? FString::Printf(TEXT("Approach  \u00B7  [%.*s] salvage"), ActKey.Len(), ActKey.GetData())
+					: FString::Printf(TEXT("Approach  \u00B7  [%.*s] claim mantle"), ActKey.Len(), ActKey.GetData());
 				Accent = P.AmberBright;
 				break;
 			default:
 				Title = TEXT("SALVAGED MANTLE");
-				Sub   = TEXT("[F] wear mantle");
+				Sub   = FString::Printf(TEXT("[%.*s] wear mantle"), ActKey.Len(), ActKey.GetData());
 				Accent = P.TealBright;
 				break;
 			}
@@ -1564,9 +1838,10 @@ namespace CalyxHuntHUD
 			const float ChipH = 23.f * S;
 			const float ChipY = Y - ChipH - 6.f * S;
 			const FString Label = bEquipped ? TEXT("MANTLE ON") : TEXT("MANTLE OFF");
+			const FStringView ActKey = State.Keys.Get(ECalBind::Interact);
 			const float LabelPt = 9.4f * S;
 			const FVector2D LabelSz = Text.Measure(Label, LabelPt, EWeight::Bold, 0.8f * S);
-			const float KeyW = MeasureKeycapWidth(Text, TEXT("F"), S * 0.90f);
+			const float KeyW = MeasureKeycapWidth(Text, ActKey, S * 0.90f);
 			const float ChipW = KeyW + 30.f * S + static_cast<float>(LabelSz.X) + 12.f * S;
 			const FLinearColor ChipBorder = bEquipped ? WithAlpha(P.TealBright, 0.68f) : WithAlpha(P.AmberBright, 0.65f);
 
@@ -1576,7 +1851,7 @@ namespace CalyxHuntHUD
 				bEquipped ? P.Ivory : P.IvorySoft, bEquipped ? P.TealBright : P.AmberBright);
 			B.Flush(Text.Canvas);
 
-			DrawKeycap(B, Text, TEXT("F"), X + 4.f * S, ChipY + ChipH * 0.5f, S * 0.90f,
+			DrawKeycap(B, Text, ActKey, X + 4.f * S, ChipY + ChipH * 0.5f, S * 0.90f,
 				bEquipped ? WithAlpha(P.TealBright, 0.82f) : WithAlpha(P.AmberBright, 0.85f), P.Ivory);
 			Text.Draw(Label, X + KeyW + 29.f * S, ChipY + ChipH * 0.5f, LabelPt,
 				bEquipped ? P.TealBright : P.AmberBright, EWeight::Bold, 0.f, 0.5f, 0.8f * S, 0.82f);
@@ -1887,6 +2162,7 @@ namespace CalyxHuntHUD
 		TArray<FDamagePop, AllocatorType>& Pops)
 	{
 		const FPalette& P = Colors();
+		const bool bShowNumbers = (!Hud || !Hud->GetWorld()) ? true : CalyxPrefs::Get(Hud->GetWorld()).bNumbers;
 		for (int32 I = Pops.Num() - 1; I >= 0; --I)
 		{
 			const FDamagePop& Pop = Pops[I];
@@ -1895,6 +2171,10 @@ namespace CalyxHuntHUD
 			if (Age < 0.f || Age > Life)
 			{
 				Pops.RemoveAtSwap(I);
+				continue;
+			}
+			if (!bShowNumbers && !Pop.bJawBreak && !Pop.bEventBanner)
+			{
 				continue;
 			}
 
@@ -1968,6 +2248,7 @@ namespace CalyxHuntHUD
 #include "HuntCombatHUD.inl"
 #include "HuntFoundryHUD.inl"
 #include "HuntProfileHUD.inl"
+#include "HuntWayfinding.inl"
 
 	static void DrawScrapHoundOverlay(FTriBatch& B, const FTextDrawer& Text, const ACalyxHUD* Hud,
 		UWorld* World, const APlayerController* PC, const ACalyxCharacter* Me,
@@ -1975,7 +2256,7 @@ namespace CalyxHuntHUD
 		const FVector& CamLoc, const FVector& CamFwd, const FVector& PlayerLoc,
 		float ViewW, float ViewH, float S, float Now,
 		bool bFocused, bool bOnWeakpoint, bool bHasMantle, bool bOtherTargetFocused,
-		bool bSuppressGuestLootTag = false)
+		bool bSuppressGuestLootTag = false, FStringView InteractKey = TEXT("F"))
 	{
 		const FPalette& P = Colors();
 		const bool bDead = Hound->IsDead() || Hound->Hp <= 0;
@@ -2158,7 +2439,7 @@ namespace CalyxHuntHUD
 			if (LootPr.bValid)
 			{
 				const float Pulse = 0.72f + 0.28f * FMath::Sin(Now * 3.4f);
-				const FString Tag = TEXT("[F] MANTLE");
+				const FString Tag = FString::Printf(TEXT("[%.*s] MANTLE"), InteractKey.Len(), InteractKey.GetData());
 				const float TagPt = 9.4f * S;
 				const FVector2D TagSz = Text.Measure(Tag, TagPt, EWeight::Bold, 0.9f * S);
 				const float PillW = static_cast<float>(TagSz.X) + 14.f * S;
@@ -2192,6 +2473,7 @@ namespace CalyxHuntHUD
 	 */
 	static void DrawTeammateMarkers(FTriBatch& B, const FTextDrawer& Text, const ACalyxHUD* Hud,
 		UWorld* World, const APlayerController* PC, const ACalyxCharacter* Me, FHudState& State,
+		TConstArrayView<const ACalyxCharacter*> LiveChars,
 		const FVector& CamLoc, const FVector& CamFwd, float ViewW, float ViewH, float S, float Dt, bool bShowNames)
 	{
 		if (!bShowNames)
@@ -2211,13 +2493,12 @@ namespace CalyxHuntHUD
 		};
 
 		TArray<FAllyCandidate, TInlineAllocator<20>> Candidates;
-		TSet<TWeakObjectPtr<const ACalyxCharacter>> SeenLive;
+		TArray<TWeakObjectPtr<const ACalyxCharacter>, TInlineAllocator<24>> SeenLive;
 
 		const AActor* ViewTarget = PC ? PC->GetViewTarget() : nullptr;
 
-		for (TActorIterator<ACalyxCharacter> It(World); It; ++It)
+		for (const ACalyxCharacter* Ally : LiveChars)
 		{
-			const ACalyxCharacter* Ally = *It;
 			if (!IsValid(Ally) || Ally == Me || Ally->IsActorBeingDestroyed() || Ally->IsHidden())
 			{
 				continue;
@@ -2643,7 +2924,7 @@ namespace CalyxHuntHUD
 	static void DrawPracticePostFallback(FTriBatch& B, const FTextDrawer& Text, const ACalyxHUD* Hud,
 		const ACalyxPost* Post, FPostTrack& Track,
 		const FVector& CamLoc, const FVector& CamFwd, const FVector& PlayerLoc,
-		float ViewW, float ViewH, float S, float Now, bool bOnPost)
+		float ViewW, float ViewH, float S, float Now, bool bOnPost, bool bShowNumbers = true)
 	{
 		const float Dist = static_cast<float>(FVector::Dist(PlayerLoc, Post->GetActorLocation()));
 		const float HitAge = Now - Post->LastHit;
@@ -2687,7 +2968,7 @@ namespace CalyxHuntHUD
 		Text.Draw(Post->Hp > 0 ? TEXT("PRACTICE POST") : TEXT("POST RESETTING"), LeftX, PY - 11.f * S, 8.8f * S,
 			WithAlpha(P.IvorySoft, Alpha * 0.9f), EWeight::Bold, 0.f, 0.5f, 0.9f * S, 0.8f);
 
-		if (HitAge >= 0.f && HitAge < 0.85f && Post->LastDamage > 0)
+		if (bShowNumbers && HitAge >= 0.f && HitAge < 0.85f && Post->LastDamage > 0)
 		{
 			const float T = HitAge / 0.85f;
 			const float Fade = 1.f - FMath::SmoothStep(0.55f, 1.f, T);
@@ -2703,8 +2984,8 @@ namespace CalyxHuntHUD
 	 * - Briefly shows a concise orientation strip on initial entry (fading smoothly out over 5.5s..7.5s).
 	 * - Settles into a minimal low-profile "[F1] Controls" chip so the landscape stays uncluttered.
 	 */
-	static void DrawBottomControlsHint(FTriBatch& B, const FTextDrawer& Text, float ViewW, float BottomAnchorY,
-		float S, float FooterAlpha, float InitialHelpAlpha, bool bShowFullHelp)
+	static void DrawBottomControlsHint(FTriBatch& B, const FTextDrawer& Text, const FHudKeyLabels& Keys,
+		float ViewW, float BottomAnchorY, float S, float FooterAlpha, float InitialHelpAlpha, bool bShowFullHelp)
 	{
 		if (bShowFullHelp || FooterAlpha <= 0.05f)
 		{
@@ -2716,14 +2997,14 @@ namespace CalyxHuntHUD
 		// Brief initial orientation strip (compact, uncluttered, scales cleanly down to 960x540)
 		if (InitialHelpAlpha > 0.04f)
 		{
-			struct FBind { const TCHAR* Key; const TCHAR* Act; };
+			struct FBind { FStringView Key; const TCHAR* Act; };
 			const FBind QuickBinds[] = {
-				{ TEXT("WASD"),   TEXT("Move")     },
-				{ TEXT("SHIFT"),  TEXT("Sprint")   },
-				{ TEXT("SPACE"),  TEXT("Dodge")    },
-				{ TEXT("LMB/RMB"), TEXT("Attack/Aim") },
-				{ TEXT("F"),      TEXT("Interact") },
-				{ TEXT("F1"),     TEXT("Controls") }
+				{ Keys.Move,                     TEXT("Move")       },
+				{ Keys.Get(ECalBind::Sprint),    TEXT("Sprint")     },
+				{ Keys.Get(ECalBind::Dodge),     TEXT("Dodge")      },
+				{ Keys.AttackAim,                TEXT("Attack/Aim") },
+				{ Keys.Get(ECalBind::Interact),  TEXT("Interact")   },
+				{ TEXT("F1"),                    TEXT("Controls")   }
 			};
 
 			const float AvailableW = FMath::Max(220.f, ViewW - 770.f * S);
@@ -2822,7 +3103,7 @@ namespace CalyxHuntHUD
 
 	/** Full desktop controls & active weapon skill reference shown while holding F1. Fits cleanly within 960x540 through 1440p. */
 	static void DrawFullControlsOverlay(FTriBatch& B, const FTextDrawer& Text,
-		const ACalyxCharacter* Me, const UCalyxCombatComponent* Combat,
+		const ACalyxCharacter* Me, const UCalyxCombatComponent* Combat, const FHudKeyLabels& Keys,
 		float ViewW, float ViewH, float PadX, float PadY, float BottomAnchorY, float S, float Alpha, bool bShowNames)
 	{
 		if (Alpha <= 0.03f)
@@ -2830,30 +3111,30 @@ namespace CalyxHuntHUD
 			return;
 		}
 
-		struct FRow { const TCHAR* Key; const TCHAR* Action; };
+		struct FRow { FStringView Key; const TCHAR* Action; };
 		const FRow MoveRows[] = {
-			{ TEXT("WASD"),  TEXT("Move")   },
-			{ TEXT("Mouse"), TEXT("Look")   },
-			{ TEXT("X"),     TEXT("Walk")   },
-			{ TEXT("Shift"), TEXT("Sprint") },
-			{ TEXT("E"),     TEXT("Jump")   },
-			{ TEXT("Space"), TEXT("Dodge")  }
+			{ Keys.Move,                    TEXT("Move")   },
+			{ TEXT("Mouse"),                TEXT("Look")   },
+			{ Keys.Get(ECalBind::Walk),     TEXT("Walk")   },
+			{ Keys.Get(ECalBind::Sprint),   TEXT("Sprint") },
+			{ Keys.Get(ECalBind::Jump),     TEXT("Jump")   },
+			{ Keys.Get(ECalBind::Dodge),    TEXT("Dodge")  }
 		};
 		const FRow CombatRows[] = {
-			{ TEXT("LMB"), TEXT("Strike / Hold bow") },
-			{ TEXT("RMB"), TEXT("Guard / Bow zoom")  },
-			{ TEXT("Q"),   TEXT("Swap weapon")       },
-			{ TEXT("1-4"), TEXT("Weapon skills")     },
-			{ TEXT("F"),   TEXT("Interact / Revive")  },
-			{ TEXT("C"),   TEXT("Loom (at workshop)") }
+			{ Keys.Get(ECalBind::Primary),  TEXT("Strike / Hold bow") },
+			{ Keys.Get(ECalBind::Aim),      TEXT("Guard / Bow zoom")  },
+			{ Keys.Get(ECalBind::Swap),     TEXT("Swap weapon")       },
+			{ Keys.SkillsRange,             TEXT("Weapon skills")     },
+			{ Keys.Get(ECalBind::Interact), TEXT("Interact / Revive")  },
+			{ Keys.Get(ECalBind::Character), TEXT("Loom (at workshop)") }
 		};
 		const FRow WorldRows[] = {
-			{ TEXT("Enter"), TEXT("Chat")           },
-			{ TEXT("P"),     TEXT("Roster")         },
-			{ TEXT("H"),     bShowNames ? TEXT("Names (On)") : TEXT("Names (Off)") },
-			{ TEXT("Tab"),   TEXT("Cursor")         },
-			{ TEXT("Home"),  TEXT("Reset trail")    },
-			{ TEXT("Esc"),   TEXT("Exit")           }
+			{ TEXT("Enter"),                TEXT("Chat")           },
+			{ TEXT("P"),                    TEXT("Roster")         },
+			{ Keys.Get(ECalBind::Names),    bShowNames ? TEXT("Names (On)") : TEXT("Names (Off)") },
+			{ TEXT("Tab"),                  TEXT("Cursor")         },
+			{ TEXT("Home"),                 TEXT("Reset trail")    },
+			{ TEXT("Esc"),                  TEXT("Menu / Settings") }
 		};
 
 		const FPalette& P = Colors();
@@ -2927,7 +3208,7 @@ namespace CalyxHuntHUD
 		DrawColumn(1, TEXT("COMBAT"), CombatRows, UE_ARRAY_COUNT(CombatRows));
 		DrawColumn(2, TEXT("WORLD & SOCIAL"), WorldRows, UE_ARRAY_COUNT(WorldRows));
 
-		DrawF1SkillReference(B, Text, Me, Combat, X + Pad, SkillDivY + 6.f * FS, CardW - Pad * 2.f, FS, Alpha);
+		DrawF1SkillReference(B, Text, Me, Combat, Keys, X + Pad, SkillDivY + 6.f * FS, CardW - Pad * 2.f, FS, Alpha);
 	}
 
 	/** Quiet brief whisper above bottom controls when toggling [H] nameplates. */
@@ -2987,9 +3268,13 @@ void ACalyxHUD::DrawHUD()
 
 	const float W = static_cast<float>(Canvas->SizeX);
 	const float H = static_cast<float>(Canvas->SizeY);
-	// Sub-linear desktop scaling across 960x540 (0.64) -> 720p (0.76) -> 1080p (1.00) -> 1440p (1.24)
+	const FCalPreferences& Prefs = CalyxPrefs::Get(World);
+	// Sub-linear desktop scaling across 960x540 (0.64) -> 720p (0.76) -> 1080p (1.00) -> 1440p (1.24), scaled by user preference
 	const float RefScale = FMath::Min(W / 1920.f, H / 1080.f);
-	const float S = FMath::Clamp(FMath::Lerp(RefScale, 1.f, 0.28f), 0.64f, 1.85f);
+	const float BaseS = FMath::Clamp(FMath::Lerp(RefScale, 1.f, 0.28f), 0.64f, 1.85f);
+	const float UserScale = FMath::Clamp(Prefs.Scale, 0.75f, 1.50f);
+	const float MaxSafeScale = FMath::Clamp(FMath::Min(W / 1040.f, H / 585.f), 0.78f, 2.0f);
+	const float S = FMath::Clamp(BaseS * UserScale, 0.56f, MaxSafeScale);
 	const float Now = World->GetTimeSeconds();
 
 	const UCalyxGuestSession* Session = PC->GetGameInstance<UCalyxGuestSession>();
@@ -2997,6 +3282,7 @@ void ACalyxHUD::DrawHUD()
 	const bool bRetry = Session && Session->CanRetry();
 	const bool bWaiting = Session && Session->IsWaiting();
 	const bool bSocialOpen = Guest && Guest->IsSocialOpen();
+	const bool bDesktopOpen = (Guest && Guest->IsDesktopOpen()) || CalyxPrefs::Suspended(World);
 	const UCalyxProfileComponent* Profile = nullptr;
 	if (Me)
 	{
@@ -3012,9 +3298,9 @@ void ACalyxHUD::DrawHUD()
 	const UCalyxFittingComponent* Fitting = (!bInFoundry && Me && !bProfileMode) ? Me->FindComponentByClass<UCalyxFittingComponent>() : nullptr;
 	const bool bInLoomRange = !bInFoundry && (bProfileMode ? Profile->AtCamp() : (Fitting ? Fitting->InRange() : false));
 	const bool bFittingPreview = !bInFoundry && !bProfileMode && Fitting ? Fitting->IsPreviewing() : false;
-	// Avoid cursor prompt collision with profile setup/sheet, pause, social panel, or workshop fitting view
+	// Avoid cursor prompt collision with ESC/desktop menus, profile setup/sheet, pause, social panel, or workshop fitting view
 	const bool bCursor = Guest && Guest->IsCursorFree() && !bSocialOpen && !bFittingPreview
-		&& !bProfileSetup && !bProfileSheetOpen && !bGamePaused;
+		&& !bProfileSetup && !bProfileSheetOpen && !bDesktopOpen && !bGamePaused;
 	if (bWaiting || bRetry || !Me || bCursor)
 	{
 		const FString Status = bWaiting ? TEXT("Rejoining the Reach…")
@@ -3033,15 +3319,23 @@ void ACalyxHUD::DrawHUD()
 
 	float Dt = 0.016f;
 	FHudState& State = AcquireState(this, World, Now, Dt);
+	State.Keys.Sync(Prefs);
 	FProfileHudState& ProfileState = AcquireProfileState(this, World, Now);
 	if (bProfileMode)
 	{
-		UpdateProfileHudState(ProfileState, Profile, Now, Dt, bProfileSetup || bProfileSheetOpen);
+		UpdateProfileHudState(ProfileState, Profile, Now, Dt, bProfileSetup || bProfileSheetOpen || bDesktopOpen);
 	}
 
-	// Hide game HUD cleanly during profile setup, open character/inventory sheet, or pause overlay
-	if (bProfileSetup || bProfileSheetOpen || bGamePaused)
+	// Hide game HUD cleanly during ESC/desktop menu, focus suspend, profile setup/sheet, or pause overlay
+	if (bProfileSetup || bProfileSheetOpen || bDesktopOpen || bGamePaused)
 	{
+		if (Me && !bProfileSetup)
+		{
+			const double SyncedNow = World->GetGameState()
+				? World->GetGameState()->GetServerWorldTimeSeconds()
+				: static_cast<double>(Now);
+			ConsumeLocalImpacts(Me, State, Now, SyncedNow, /*bSuppressPopups=*/true);
+		}
 		return;
 	}
 
@@ -3054,17 +3348,19 @@ void ACalyxHUD::DrawHUD()
 	if (bFittingPreview)
 	{
 		// Replace combat HUD with polished left-aligned workshop controls so centered character model shines
-		FTriBatch Batch;
+		FTriBatch Batch(0);
+		Batch.SwapWith(State.ReusableTris);
 		const FTextDrawer Text(Canvas);
 		DrawWorkshopFittingPanel(Batch, Text, Fitting, PadX, PadY, W, H, S, Now);
 		Batch.Flush(Canvas);
+		Batch.SwapWith(State.ReusableTris);
 		return;
 	}
 
 	// ------------------------------------------------------------------ gather local player, combat, controller & trail state
 
 	const UCalyxCombatComponent* Combat = Me->Combat.Get();
-	const bool bShowNames = Guest ? Guest->bShowNames : true;
+	const bool bShowNames = Prefs.bNameplates && (Guest ? Guest->bShowNames : true);
 	if (!State.bShowNamesInit)
 	{
 		State.bShowNamesInit = true;
@@ -3119,6 +3415,9 @@ void ACalyxHUD::DrawHUD()
 		State.PrevPlayerHp = PlayerHp;
 		State.PlayerShownHp = static_cast<float>(PlayerHp);
 		State.PlayerGhostHp = static_cast<float>(PlayerHp);
+		State.bPrevPlayerDowned = bPlayerDowned;
+		State.bPrevPlayerDead = bPlayerDead;
+		State.LastLoggedPlayerHitTime = HuntComp ? HuntComp->LastHitTime : -1000.f;
 		ProfileState.PrevPlayerMaxHp = PlayerMaxHp;
 	}
 	else if (bProfileMode && PlayerMaxHp != ProfileState.PrevPlayerMaxHp)
@@ -3130,12 +3429,55 @@ void ACalyxHUD::DrawHUD()
 		State.PlayerGhostHp = static_cast<float>(PlayerHp);
 		State.PlayerGhostHold = 0.f;
 	}
-	else if (PlayerHp < State.PrevPlayerHp)
+	else
 	{
-		State.PlayerHurtTime = Now;
-		State.PlayerGhostHold = 0.26f;
+		if (PlayerHp < State.PrevPlayerHp)
+		{
+			State.PlayerHurtTime = Now;
+			State.PlayerGhostHold = 0.26f;
+		}
+		else if (PlayerHp > State.PrevPlayerHp && !State.bPrevPlayerDead && !State.bPrevPlayerDowned)
+		{
+			const int32 HealDelta = PlayerHp - State.PrevPlayerHp;
+			if (HealDelta >= 5)
+			{
+				TCHAR ValBuf[20];
+				FCString::Snprintf(ValBuf, UE_ARRAY_COUNT(ValBuf), TEXT("+%d"), HealDelta);
+				const bool bFromSalve = bProfileMode && (Now - ProfileState.SalveUseTime) >= 0.f && (Now - ProfileState.SalveUseTime) < 0.85f;
+				State.PushCombatLog(ECombatLogKind::HealOrRevive, Now,
+					bFromSalve ? TEXT("Healing Salve") : TEXT("Recovered HP"), ValBuf);
+			}
+		}
+
+		if (HuntComp && HuntComp->LastHitTime > State.LastLoggedPlayerHitTime + KINDA_SMALL_NUMBER
+			&& HuntComp->LastDamage > 0 && (Now - HuntComp->LastHitTime) < 1.5f)
+		{
+			State.LastLoggedPlayerHitTime = HuntComp->LastHitTime;
+			TCHAR ValBuf[20];
+			FCString::Snprintf(ValBuf, UE_ARRAY_COUNT(ValBuf), TEXT("-%d"), HuntComp->LastDamage);
+			const TCHAR* HitLabel = bGuarding ? TEXT("Guarded hit")
+				: ((bInDome || ShieldLeft > 0.05f) ? TEXT("Shielded hit") : TEXT("Damage taken"));
+			State.PushCombatLog(ECombatLogKind::DamageTaken, Now, HitLabel, ValBuf);
+		}
+
+		if (!State.bPrevPlayerDowned && bPlayerDowned)
+		{
+			State.PushCombatLog(ECombatLogKind::DamageTaken, Now, TEXT("Downed \u00B7 awaiting revive"), TEXT("DOWN"));
+		}
+		else if (State.bPrevPlayerDowned && !bPlayerDowned && !bPlayerDead)
+		{
+			TCHAR ValBuf[20];
+			FCString::Snprintf(ValBuf, UE_ARRAY_COUNT(ValBuf), TEXT("+%d"), PlayerHp);
+			State.PushCombatLog(ECombatLogKind::HealOrRevive, Now, TEXT("Revived"), ValBuf);
+		}
+		else if (!State.bPrevPlayerDead && bPlayerDead && !bPlayerDowned)
+		{
+			State.PushCombatLog(ECombatLogKind::DamageTaken, Now, TEXT("Defeated"), TEXT("FALLEN"));
+		}
 	}
 	State.PrevPlayerHp = PlayerHp;
+	State.bPrevPlayerDowned = bPlayerDowned;
+	State.bPrevPlayerDead = bPlayerDead;
 
 	State.PlayerShownHp = FMath::FInterpTo(State.PlayerShownHp, static_cast<float>(PlayerHp), Dt, 14.f);
 	if (State.PlayerGhostHp < State.PlayerShownHp)
@@ -3255,6 +3597,7 @@ void ACalyxHUD::DrawHUD()
 	bool bNearOrEngagedDummy = false;
 	bool bNearClaimableHound = false;
 	float ClosestClaimableHoundDistSq = BIG_NUMBER;
+	FVector ClosestClaimableHoundLoc = FVector::ZeroVector;
 	bool bDeadHoundNearby = false;
 	bool bDeadHoundPersonalSalvage = false;
 	const AReachMachine* SalvagePromptMachine = nullptr;
@@ -3406,14 +3749,17 @@ void ACalyxHUD::DrawHUD()
 					if (PrimaryBull->AreBothValvesBroken())
 					{
 						BreakPop.EventLabel = TEXT("BOTH VALVES BROKEN \u00B7 SWEEP OFF");
+						State.PushCombatLog(ECombatLogKind::BreakOrDefeat, Now, TEXT("Bellow-Bull: Both Valves"), TEXT("BREAK"));
 					}
 					else if (bLeftNew && !bRightNew)
 					{
 						BreakPop.EventLabel = TEXT("LEFT VALVE BROKEN \u00B7 SAFE LEFT");
+						State.PushCombatLog(ECombatLogKind::BreakOrDefeat, Now, TEXT("Bellow-Bull: Left Valve"), TEXT("BREAK"));
 					}
 					else
 					{
 						BreakPop.EventLabel = TEXT("RIGHT VALVE BROKEN \u00B7 SAFE RIGHT");
+						State.PushCombatLog(ECombatLogKind::BreakOrDefeat, Now, TEXT("Bellow-Bull: Right Valve"), TEXT("BREAK"));
 					}
 
 					if (Track.EventPops.Num() >= 8)
@@ -3428,6 +3774,7 @@ void ACalyxHUD::DrawHUD()
 			if (bDead && !Track.bWasDead)
 			{
 				Track.DeathTime = Now;
+				State.PushCombatLog(ECombatLogKind::BreakOrDefeat, Now, TEXT("Alpha Bellow-Bull"), TEXT("DOWN"));
 			}
 			Track.bWasDead = bDead;
 
@@ -3537,6 +3884,7 @@ void ACalyxHUD::DrawHUD()
 		if (Hound->MaxJawHp > 0 && Track.PrevJawHp > 0 && CurJawHp <= 0)
 		{
 			Track.JawBreakTime = Now;
+			State.PushCombatLog(ECombatLogKind::BreakOrDefeat, Now, TEXT("Scrap-Hound: Jaw"), TEXT("BREAK"));
 			FDamagePop BreakPop;
 			BreakPop.bJawBreak = true;
 			BreakPop.bWeak = true;
@@ -3554,6 +3902,7 @@ void ACalyxHUD::DrawHUD()
 		if (bDead && !Track.bWasDead)
 		{
 			Track.DeathTime = Now;
+			State.PushCombatLog(ECombatLogKind::BreakOrDefeat, Now, TEXT("Scrap-Hound"), TEXT("DOWN"));
 		}
 		Track.bWasDead = bDead;
 
@@ -3582,7 +3931,11 @@ void ACalyxHUD::DrawHUD()
 			if (bCanClaimHound)
 			{
 				bNearClaimableHound = true;
-				ClosestClaimableHoundDistSq = FMath::Min(ClosestClaimableHoundDistSq, DistToPlayer * DistToPlayer);
+				if (DistToPlayer * DistToPlayer < ClosestClaimableHoundDistSq)
+				{
+					ClosestClaimableHoundDistSq = DistToPlayer * DistToPlayer;
+					ClosestClaimableHoundLoc = Hound->GetActorLocation();
+				}
 				bDeadHoundNearby = true;
 				if (bProfileMode)
 				{
@@ -3592,10 +3945,18 @@ void ACalyxHUD::DrawHUD()
 			else if (bProfileMode && DistToPlayer <= 1650.f && HasPersonalUnclaimedWreck(HuntComp, Hound, Me))
 			{
 				bDeadHoundPersonalSalvage = true;
+				if (ClosestClaimableHoundLoc.IsNearlyZero())
+				{
+					ClosestClaimableHoundLoc = Hound->GetActorLocation();
+				}
 			}
 			else if (!bHasMantle && DistToPlayer > AScrapHound::LootClaimRadius && DistToPlayer <= 1650.f)
 			{
 				bDeadHoundNearby = true;
+				if (ClosestClaimableHoundLoc.IsNearlyZero())
+				{
+					ClosestClaimableHoundLoc = Hound->GetActorLocation();
+				}
 			}
 			continue;
 		}
@@ -3759,6 +4120,10 @@ void ACalyxHUD::DrawHUD()
 						{
 							continue; // Covered by FUEL RUPTURE banner below
 						}
+						TCHAR BreakBuf[80];
+						FCString::Snprintf(BreakBuf, UE_ARRAY_COUNT(BreakBuf), TEXT("%s: %s"), Machine->DisplayName(), Part->Name);
+						State.PushCombatLog(ECombatLogKind::BreakOrDefeat, Now, BreakBuf, TEXT("BREAK"));
+
 						FDamagePop Pop;
 						Pop.bEventBanner = true;
 						Pop.bWeak = true;
@@ -3782,6 +4147,10 @@ void ACalyxHUD::DrawHUD()
 				const float BurstAge = Machine->FuelBurstAge();
 				if (BurstAge >= 0.f && BurstAge < 1.2f)
 				{
+					TCHAR FuelBuf[80];
+					FCString::Snprintf(FuelBuf, UE_ARRAY_COUNT(FuelBuf), TEXT("%s: Fuel"), Machine->DisplayName());
+					State.PushCombatLog(ECombatLogKind::BreakOrDefeat, Now, FuelBuf, TEXT("BLAST"));
+
 					FDamagePop Pop;
 					Pop.bEventBanner = true;
 					Pop.bWeak = true;
@@ -3801,6 +4170,7 @@ void ACalyxHUD::DrawHUD()
 		if (bDead && !Track.bWasDead)
 		{
 			Track.DeathTime = Now;
+			State.PushCombatLog(ECombatLogKind::BreakOrDefeat, Now, Machine->DisplayName(), TEXT("DOWN"));
 		}
 		Track.bWasDead = bDead;
 
@@ -4089,11 +4459,26 @@ void ACalyxHUD::DrawHUD()
 
 	// ------------------------------------------------------------------ render layered HUD
 
-	FTriBatch Batch;
+	// Gather live player pawns once per frame from GameState->PlayerArray (reused by nameplates, party frames & minimap)
+	TArray<const ACalyxCharacter*, TInlineAllocator<24>> LiveChars;
+	GatherLiveCharacters(World, State, Now, Me, LiveChars);
+
+	const ACalyxPlayerState* SelfPS = Me->GetPlayerState<ACalyxPlayerState>();
+	const bool bHasPendingInvite = (SelfPS != nullptr && SelfPS->HasPendingPartyInvite());
+	const bool bShowMinimap = Prefs.bCompass && !bSocialOpen;
+	const float MinimapTopY = bHasPendingInvite ? (PadY + 96.f * BaseS) : PadY;
+	const float MinimapOuterR = 59.f * S;
+	const float MinimapAvoidMinX = (W - PadX) - MinimapOuterR * 2.f - 14.f * S;
+	const float MinimapAvoidMaxY = MinimapTopY + MinimapOuterR * 2.f + 26.f * S;
+	const FStringView InteractKeyView = State.Keys.Get(ECalBind::Interact);
+	const FStringView CharKeyView = State.Keys.Get(ECalBind::Character);
+
+	FTriBatch Batch(0);
+	Batch.SwapWith(State.ReusableTris);
 	const FTextDrawer Text(Canvas);
 
-	// 1. World-space co-op teammate nameplates (toggled by [H] ACalyxController::bShowNames)
-	DrawTeammateMarkers(Batch, Text, this, World, PC, Me, State, CamLoc, CamFwd, W, H, S, Dt, bShowNames);
+	// 1. World-space co-op teammate nameplates (toggled by Prefs.bNameplates & [H] ACalyxController::bShowNames)
+	DrawTeammateMarkers(Batch, Text, this, World, PC, Me, State, LiveChars, CamLoc, CamFwd, W, H, S, Dt, bShowNames);
 
 	// 2. Redrock Foundry world-space cues (Bull weakpoints/hit pops, Gold Stack Ring, Downed Allies) OR Reach trail waypoint
 	if (bInFoundry)
@@ -4111,7 +4496,7 @@ void ACalyxHUD::DrawHUD()
 			{
 				DrawProfileWreckSalvageBeam(Batch, Text, this, World, PC, Me, PrimaryBull,
 					PrimaryBull->GetActorLocation(), WreckDropRarity(PrimaryBull),
-					CamLoc, CamFwd, PlayerLoc, W, H, S, Now, bCanSalvageBull, 4600.f);
+					CamLoc, CamFwd, PlayerLoc, W, H, S, Now, bCanSalvageBull, 4600.f, InteractKeyView);
 			}
 			if (PrimaryBull->ActiveTelegraph() == EBellowBullTelegraph::GoldRing)
 			{
@@ -4124,7 +4509,8 @@ void ACalyxHUD::DrawHUD()
 	}
 	else if (bHasTrail && !bPlayerDead)
 	{
-		DrawTrailWaypoint(Batch, Text, this, TrailView, CamLoc, CamFwd, PlayerLoc, W, H, PadX, PadY, S, Now, bProfileMode);
+		DrawTrailWaypoint(Batch, Text, this, TrailView, CamLoc, CamFwd, PlayerLoc, W, H, PadX, PadY, S, Now, bProfileMode,
+			bShowMinimap, MinimapAvoidMinX, MinimapAvoidMaxY);
 	}
 
 	// 3. Prioritized enemy plates & weakpoints (Scrap-Hound + Fanear/Sower Reach Machines + Training Automaton, LOS-occluded)
@@ -4136,14 +4522,14 @@ void ACalyxHUD::DrawHUD()
 			const bool bOtherFocused = (PrimaryFocusActor != nullptr && PrimaryFocusActor != Hound);
 			DrawScrapHoundOverlay(Batch, Text, this, World, PC, Me, Hound, *Track,
 				CamLoc, CamFwd, PlayerLoc, W, H, S, Now,
-				bIsFocused, (ReticleHound == Hound) && bReticleOnWeak, bHasMantle, bOtherFocused, bProfileMode);
+				bIsFocused, (ReticleHound == Hound) && bReticleOnWeak, bHasMantle, bOtherFocused, bProfileMode, InteractKeyView);
 		}
 		if (bProfileMode && !bPlayerDead && Hound->IsDead() && HasPersonalUnclaimedWreck(HuntComp, Hound, Me))
 		{
 			const bool bInHoundClaim = HuntComp && HuntComp->CanSalvage(Hound);
 			DrawProfileWreckSalvageBeam(Batch, Text, this, World, PC, Me, Hound,
 				Hound->GetActorLocation(), WreckDropRarity(Hound),
-				CamLoc, CamFwd, PlayerLoc, W, H, S, Now, bInHoundClaim, 3600.f);
+				CamLoc, CamFwd, PlayerLoc, W, H, S, Now, bInHoundClaim, 3600.f, InteractKeyView);
 		}
 	}
 
@@ -4193,7 +4579,7 @@ void ACalyxHUD::DrawHUD()
 					const bool bInMachClaim = HuntComp && HuntComp->CanSalvage(Machine);
 					DrawProfileWreckSalvageBeam(Batch, Text, this, World, PC, Me, Machine,
 						Machine->GetActorLocation(), WreckDropRarity(Machine),
-						CamLoc, CamFwd, PlayerLoc, W, H, S, Now, bInMachClaim, 3600.f);
+						CamLoc, CamFwd, PlayerLoc, W, H, S, Now, bInMachClaim, 3600.f, InteractKeyView);
 				}
 			}
 		}
@@ -4219,12 +4605,12 @@ void ACalyxHUD::DrawHUD()
 			if (FPostTrack* PT = State.Posts.Find(TWeakObjectPtr<const ACalyxPost>(Post)))
 			{
 				DrawPracticePostFallback(Batch, Text, this, Post, *PT,
-					CamLoc, CamFwd, PlayerLoc, W, H, S, Now, HitActor == Post);
+					CamLoc, CamFwd, PlayerLoc, W, H, S, Now, HitActor == Post, Prefs.bNumbers);
 			}
 		}
 	}
 
-	// 3b. Exact owner local damage numbers (one per FCalyxImpact receipt: direct hits, weakpoints, Volley, Burn DoT, Tearblast)
+	// 3b. Exact owner local damage numbers (gated by Prefs.bNumbers inside DrawDamagePopups)
 	DrawDamagePopups(Batch, Text, this, CamLoc, CamFwd, W, H, S, Now, State.LocalPops);
 
 	// 4. Centered precision reticle + directional battle safety arcs + reticle weak-part scan readout
@@ -4244,7 +4630,7 @@ void ACalyxHUD::DrawHUD()
 	}
 	Batch.Flush(Canvas);
 
-	// 5. Lower-third rescue progress OR strictly prioritized contextual [F] / [C] prompts
+	// 5. Lower-third rescue progress OR strictly prioritized contextual Interact / Character prompts
 	if (!bSocialOpen && State.HelpOverlayAlpha < 0.35f)
 	{
 		const float PromptBaseY = H * 0.76f;
@@ -4254,7 +4640,7 @@ void ACalyxHUD::DrawHUD()
 		}
 		else if (!bPlayerDead)
 		{
-			// Strict single-[F] priority: Revive downed ally -> Return to Reach -> Enter Foundry -> Salvage/Mantle
+			// Strict single-Interact priority: Revive downed ally -> Return to Reach -> Enter Foundry -> Salvage/Mantle
 			bool bDrewTallFPrompt = false;
 			bool bHasAnyFPrompt = false;
 
@@ -4268,21 +4654,21 @@ void ACalyxHUD::DrawHUD()
 				const FString ActionText = FString::Printf(TEXT("Revive %s"), TargetName.IsEmpty() ? TEXT("ally") : *TargetName);
 				const FString SubText = FString::Printf(TEXT("Downed \u00B7 %.0fs left \u00B7 3s channel"), FMath::CeilToFloat(TargetDownLeft));
 				const FLinearColor RevAccent = (TargetDownLeft <= 6.f) ? Colors().EmberBright : Colors().TealBright;
-				DrawFoundryContextPrompt(Batch, Text, TEXT("F"), ActionText, SubText,
+				DrawFoundryContextPrompt(Batch, Text, InteractKeyView, ActionText, SubText,
 					CenterX, PromptBaseY, S, Now, RevAccent, false, true);
 			}
 			else if (bCanLeaveFoundry)
 			{
 				bHasAnyFPrompt = true;
 				bDrewTallFPrompt = true;
-				DrawFoundryContextPrompt(Batch, Text, TEXT("F"), TEXT("Return to Emerald Reach"),
+				DrawFoundryContextPrompt(Batch, Text, InteractKeyView, TEXT("Return to Emerald Reach"),
 					TEXT("Redrock Foundry arrival alcove"), CenterX, PromptBaseY, S, Now, Colors().AmberBright, true, false);
 			}
 			else if (bCanEnterFoundry)
 			{
 				bHasAnyFPrompt = true;
 				bDrewTallFPrompt = true;
-				DrawFoundryContextPrompt(Batch, Text, TEXT("F"), TEXT("Enter Redrock Foundry"),
+				DrawFoundryContextPrompt(Batch, Text, InteractKeyView, TEXT("Enter Redrock Foundry"),
 					TEXT("Alpha Bellow-Bull \u00B7 1\u201320 players"), CenterX, PromptBaseY, S, Now, Colors().AmberBright, true, false);
 			}
 			else if (bInFoundry)
@@ -4290,14 +4676,14 @@ void ACalyxHUD::DrawHUD()
 				if (bCanSalvageBull && PrimaryBull)
 				{
 					bHasAnyFPrompt = true;
-					DrawInteractPrompt(Batch, Text, TEXT("F"),
+					DrawInteractPrompt(Batch, Text, InteractKeyView,
 						FString::Printf(TEXT("Salvage %s"), PrimaryBull->DisplayName()),
 						CenterX, PromptBaseY, S, Now, Colors().AmberBright);
 				}
 			}
 			else
 			{
-				// Never duplicate [F]: pick the nearer [F] target when both a hound mantle and a machine salvage are in range
+				// Never duplicate Interact: pick the nearer target when both a hound mantle and a machine salvage are in range
 				const bool bShowMachineSalvage = (SalvagePromptMachine != nullptr)
 					&& (!bNearClaimableHound || BestSalvageDistSq <= ClosestClaimableHoundDistSq);
 				const bool bShowHoundClaim = bNearClaimableHound && !bShowMachineSalvage;
@@ -4308,14 +4694,14 @@ void ACalyxHUD::DrawHUD()
 					const FString FPromptLabel = bShowMachineSalvage
 						? FString::Printf(TEXT("Salvage %s"), SalvagePromptMachine->DisplayName())
 						: (bProfileMode ? FString(TEXT("Salvage Scrap-Hound")) : FString(TEXT("Claim Scrap-Hound mantle")));
-					DrawInteractPrompt(Batch, Text, TEXT("F"), FPromptLabel, CenterX, PromptBaseY, S, Now, Colors().AmberBright);
+					DrawInteractPrompt(Batch, Text, InteractKeyView, FPromptLabel, CenterX, PromptBaseY, S, Now, Colors().AmberBright);
 				}
 			}
 
 			if (!bInFoundry && bInLoomRange)
 			{
 				const float LoomPromptY = bHasAnyFPrompt ? (PromptBaseY - (bDrewTallFPrompt ? 44.f : 38.f) * S) : PromptBaseY;
-				DrawInteractPrompt(Batch, Text, TEXT("C"),
+				DrawInteractPrompt(Batch, Text, CharKeyView,
 					bProfileMode ? TEXT("Style appearance") : TEXT("Fit woven gear"),
 					CenterX, LoomPromptY, S, Now, Colors().AmberBright);
 			}
@@ -4329,8 +4715,8 @@ void ACalyxHUD::DrawHUD()
 		{
 			const float BossTopY = bCursor ? (82.f * S) : PadY;
 			const bool bBullSalvageFPromptActive = bCanSalvageBull && !bPlayerDead && !bPlayerRescuing && !RevivePromptTarget && !bCanLeaveFoundry;
-			DrawFoundryBossBar(Batch, Text, PrimaryBull, *BullTrack, W, BossTopY, S, Now, GoldRingSoakers, bMeInGoldRing, CamFwd,
-				bBullSalvageWaiting, bBullSalvageFPromptActive);
+			DrawDesktopFoundryBossBar(Batch, Text, PrimaryBull, *BullTrack, State.Keys, W, BossTopY, S, Now,
+				GoldRingSoakers, bMeInGoldRing, CamFwd, bBullSalvageWaiting, bBullSalvageFPromptActive);
 		}
 	}
 
@@ -4350,9 +4736,85 @@ void ACalyxHUD::DrawHUD()
 		}
 	}
 
-	// Compact Party Health Frames shown across all areas (Emerald Reach & Redrock Foundry, up to 20 members)
-	DrawPartyHealthFrames(Batch, Text, World, Me,
-		PadX, TopLeftNextY, W, H, S, Now, bInFoundry, bInFoundry && PrimaryBull != nullptr);
+	// Upgraded Party Health Frames (zero overlap across 960x540..1440p, clear health vs downed state)
+	DrawDesktopPartyFrames(Batch, Text, World, Me, LiveChars,
+		PadX, TopLeftNextY, W, H, BaseS, S, Now, bInFoundry, bInFoundry && PrimaryBull != nullptr, bSocialOpen, PlayerMaxHp);
+
+	// Top-Right Quiet Circular Minimap (toggled by Prefs.bCompass; clears Players panel & incoming invite banner)
+	float MinimapBottomY = bHasPendingInvite ? (PadY + 96.f * BaseS) : PadY;
+	if (bShowMinimap)
+	{
+		FMinimapContext MapCtx;
+		MapCtx.PlayerLoc = PlayerLoc;
+		MapCtx.PlayerFwd = Me->GetActorForwardVector();
+		MapCtx.CamFwd = CamFwd;
+		MapCtx.bInFoundry = bInFoundry;
+		MapCtx.bHasTrail = bHasTrail;
+		MapCtx.TrailAwakened = TrailView.Awakened;
+		MapCtx.ArenaCenter = PrimaryBull ? PrimaryBull->ArenaCenterLocation() : BellowBullRules::DefaultArenaCenter();
+		MapCtx.CampLoc = (SunreachForgePosition() + SunreachStashPosition()) * 0.5f;
+		MapCtx.RelayLoc = bInFoundry ? CalyxPassage::FoundryReturnAnchor() : CalyxPassage::ReachOutboundMarkerLocation();
+
+		if (bInFoundry)
+		{
+			if (PrimaryBull)
+			{
+				if (PrimaryBull->ActiveTelegraph() == EBellowBullTelegraph::GoldRing)
+				{
+					MapCtx.bHasObjective = true;
+					MapCtx.bObjectiveGoldRing = true;
+					MapCtx.ObjectiveLoc = PrimaryBull->CastOrigin();
+				}
+				else if (!PrimaryBull->IsDead())
+				{
+					MapCtx.bHasObjective = true;
+					MapCtx.bObjectiveBoss = true;
+					MapCtx.ObjectiveLoc = PrimaryBull->GetActorLocation();
+				}
+				else if (bBullSalvageWaiting)
+				{
+					MapCtx.bHasObjective = true;
+					MapCtx.bObjectiveSalvage = true;
+					MapCtx.ObjectiveLoc = PrimaryBull->GetActorLocation();
+				}
+			}
+		}
+		else
+		{
+			if (bHasTrail && TrailView.Awakened < 3)
+			{
+				MapCtx.bHasObjective = true;
+				MapCtx.ObjectiveLoc = TrailView.Goal;
+			}
+			else if (SalvagePromptMachine != nullptr)
+			{
+				MapCtx.bHasObjective = true;
+				MapCtx.bObjectiveSalvage = true;
+				MapCtx.ObjectiveLoc = SalvagePromptMachine->GetActorLocation();
+			}
+			else if ((bDeadHoundPersonalSalvage || bNearClaimableHound) && !ClosestClaimableHoundLoc.IsNearlyZero())
+			{
+				MapCtx.bHasObjective = true;
+				MapCtx.bObjectiveSalvage = true;
+				MapCtx.ObjectiveLoc = ClosestClaimableHoundLoc;
+			}
+			else if (PrimaryFocusActor != nullptr && (bNearOrEngagedHound || bNearOrEngagedMachine))
+			{
+				MapCtx.bHasObjective = true;
+				MapCtx.bObjectiveBoss = true;
+				MapCtx.ObjectiveLoc = PrimaryFocusActor->GetActorLocation();
+			}
+			else if (bHasTrail && TrailView.Awakened >= 3)
+			{
+				MapCtx.bHasObjective = true;
+				MapCtx.ObjectiveLoc = LoomTargetWorld;
+			}
+		}
+
+		FHudScreenRect UnusedExcl;
+		MinimapBottomY = DrawCircularMinimap(Batch, Text, World, Me, LiveChars, MapCtx,
+			W - PadX, MinimapTopY, S, Now, UnusedExcl);
+	}
 
 	float CombatDockTopY = BottomBaselineY - 56.f * S;
 	if (bProfileMode)
@@ -4363,7 +4825,7 @@ void ACalyxHUD::DrawHUD()
 			Stamina01, bExhausted, State.StaminaAlpha, bGuarding, ShieldLeft, bInDome,
 			bPlayerDowned, bPlayerBeingRevived, bPlayerRescuing, PlayerRescueTimeLeft);
 
-		CombatDockTopY = DrawProfileCombatDock(Batch, Text, Me, Combat, Profile, ProfileState,
+		CombatDockTopY = DrawProfileCombatDock(Batch, Text, Me, Combat, Profile, ProfileState, State.Keys,
 			PlayerHp, PlayerMaxHp, W - PadX, BottomBaselineY, S, Now, State.CombatDockAlpha);
 	}
 	else
@@ -4373,7 +4835,15 @@ void ACalyxHUD::DrawHUD()
 			Stamina01, bExhausted, State.StaminaAlpha, bGuarding, ShieldLeft, bInDome,
 			bPlayerDowned, bPlayerBeingRevived, bPlayerRescuing, PlayerRescueTimeLeft);
 
-		DrawCombatDock(Batch, Text, Me, Combat, W - PadX, BottomBaselineY, S, Now, State.CombatDockAlpha);
+		CombatDockTopY = DrawCombatDock(Batch, Text, Me, Combat, State.Keys, W - PadX, BottomBaselineY, S, Now, State.CombatDockAlpha);
+	}
+
+	// Optional Recent Combat Log (toggled by Prefs.bLog; stacks cleanly between Combat Dock and Minimap)
+	float RightNoticesBottomY = CombatDockTopY;
+	if (Prefs.bLog && !bSocialOpen && State.HelpOverlayAlpha < 0.35f)
+	{
+		RightNoticesBottomY = DrawRecentCombatLog(Batch, Text, State,
+			W - PadX, CombatDockTopY - 8.f * S, MinimapBottomY + 10.f * S, W, S, Now);
 	}
 
 	// 7. Restrained bottom help, progression/salvage feedback & hold F1 full reference (hidden while social panel is open)
@@ -4382,21 +4852,21 @@ void ACalyxHUD::DrawHUD()
 		const bool bNamesWhisperVisible = (Now - State.NamesToggleTime) >= 0.f && (Now - State.NamesToggleTime) <= 1.75f;
 		if (bProfileMode)
 		{
-			DrawProfileBottomControlsHint(Batch, Text, W, BottomBaselineY, S, State.FooterAlpha, InitialHelpAlpha, State.HelpOverlayAlpha > 0.35f);
-			DrawProfileFullControlsOverlay(Batch, Text, Me, Combat, Profile, ProfileStats, W, H, PadX, PadY, BottomBaselineY, S, State.HelpOverlayAlpha, bShowNames);
+			DrawProfileBottomControlsHint(Batch, Text, State.Keys, W, BottomBaselineY, S, State.FooterAlpha, InitialHelpAlpha, State.HelpOverlayAlpha > 0.35f);
+			DrawProfileFullControlsOverlay(Batch, Text, Me, Combat, Profile, ProfileStats, State.Keys, W, H, PadX, PadY, BottomBaselineY, S, State.HelpOverlayAlpha, bShowNames);
 			DrawNamesToggleWhisper(Batch, Text, W, BottomBaselineY, S, Now, State.NamesToggleTime, bShowNames);
 			if (State.HelpOverlayAlpha < 0.35f)
 			{
 				const bool bFeedbackVisible = DrawProfileFeedbackWhisper(Batch, Text, ProfileState, W, BottomBaselineY, S, Now, bNamesWhisperVisible);
 				DrawProfileRewardToast(Batch, Text, ProfileState, W, BottomBaselineY, S, Now, bNamesWhisperVisible || bFeedbackVisible);
-				DrawProfileGearNotices(Batch, Text, ProfileState, W - PadX, CombatDockTopY, S, Now);
+				DrawProfileGearNotices(Batch, Text, ProfileState, State.Keys, W - PadX, RightNoticesBottomY, S, Now, MinimapBottomY + 10.f * S);
 				DrawProfileLevelUpBanner(Batch, Text, ProfileState, W, PadY, S, Now, bInFoundry && PrimaryBull != nullptr);
 			}
 		}
 		else
 		{
-			DrawBottomControlsHint(Batch, Text, W, BottomBaselineY, S, State.FooterAlpha, InitialHelpAlpha, State.HelpOverlayAlpha > 0.35f);
-			DrawFullControlsOverlay(Batch, Text, Me, Combat, W, H, PadX, PadY, BottomBaselineY, S, State.HelpOverlayAlpha, bShowNames);
+			DrawBottomControlsHint(Batch, Text, State.Keys, W, BottomBaselineY, S, State.FooterAlpha, InitialHelpAlpha, State.HelpOverlayAlpha > 0.35f);
+			DrawFullControlsOverlay(Batch, Text, Me, Combat, State.Keys, W, H, PadX, PadY, BottomBaselineY, S, State.HelpOverlayAlpha, bShowNames);
 			DrawNamesToggleWhisper(Batch, Text, W, BottomBaselineY, S, Now, State.NamesToggleTime, bShowNames);
 			if (State.HelpOverlayAlpha < 0.35f)
 			{
@@ -4406,4 +4876,5 @@ void ACalyxHUD::DrawHUD()
 	}
 
 	Batch.Flush(Canvas);
+	Batch.SwapWith(State.ReusableTris);
 }

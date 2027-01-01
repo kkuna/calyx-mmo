@@ -90,7 +90,27 @@ def analyze_server_log(log_path):
     return summary
 
 
-def run(players=2):
+def build_parser():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--players", type=int, choices=(1, 2), default=2,
+                        help="Check one client for diagnostics or two for simultaneous admission")
+    parser.add_argument("--two-windows", action="store_true",
+                        help="Opt into split-PC -CalyxTwoWindows low-memory limits on clients and the local server")
+    parser.add_argument("--profiles", action="store_true",
+                        help="Show the character chooser on an isolated server with no real saves")
+    return parser
+
+
+def profile_flags(test_id):
+    """The editor host owns the disposable DB. Shipping clients only select the UI."""
+    if test_id is None:
+        return [], []
+    if not re.fullmatch(r"pair[0-9]{14,26}", test_id):
+        raise ValueError("Invalid staged-pair test ID")
+    return ["-CalyxProfiles", f"-CalyxProfileTest={test_id}"], ["-CalyxProfiles"]
+
+
+def run(players=2, *, two_windows=False, profiles=False):
     if not CLIENT.is_file():
         raise SystemExit("Build and stage the Windows client before checking the pair.")
     out = ROOT / "results" / time.strftime("pair-%Y%m%d-%H%M%S")
@@ -99,11 +119,14 @@ def run(players=2):
     roles = [f"client{n+1}" for n in range(players)]
     size = 960, 540
     clients = []
+    two_window_flag = ["-CalyxTwoWindows"] if two_windows else []
+    test_id = f"pair{time.time_ns()}" if profiles else None
+    host_profile_args, client_profile_args = profile_flags(test_id)
     with LocalRuntime(out) as rt:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
             probe.bind(("127.0.0.1", PORT))
         server = rt.start("server", ["/Game/Calyx/Clearing", "-server", "-nullrhi", "-CalyxLocalGuests",
-                                      "-notracethreading", f"-port={PORT}"])
+                                      "-notracethreading", f"-port={PORT}", *two_window_flag, *host_profile_args])
         rt.until(lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", PORT) in rt.observed,
                  90, "Local server did not start")
         if server.poll() is not None:
@@ -113,7 +136,8 @@ def run(players=2):
             folder.mkdir()
             clients.append(rt.start(name, ["-CalyxLocalGuests", "-windowed", "-ForceRes", "-RenderOffscreen",
                                            f"-ResX={size[0]}", f"-ResY={size[1]}", "-CalyxOpeningOnly",
-                                           f"-HuntShots={folder}"], staged=True, render=True))
+                                           f"-HuntPlayers={players}", f"-HuntShots={folder}", *two_window_flag, *client_profile_args],
+                                    staged=True, render=True))
 
         def done():
             if server.poll() is not None:
@@ -125,10 +149,15 @@ def run(players=2):
         rt.until(done, 120, "Timed out waiting for both staged clients")
 
     report = analyze_server_log(out / "server.log")
+    report["twoWindows"] = bool(two_windows)
+    report["profileTestId"] = test_id
+    report["minCommitHeadroomMiB"] = rt.min_commit_mib
+    report["peakPrivateMiB"] = rt.peak_private_mib
     report["captures"] = [validate_png(out / name / "opening.png", size) for name in roles]
     report["udpRoles"] = sorted({name for name, kind, ip, _ in rt.observed if kind == "udp" and is_loopback(ip)})
     (out / "summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print("Peak private memory in MiB", rt.peak_private_mib)
+    print("Min commit headroom in MiB", rt.min_commit_mib)
     print("Active guests together", report["peakActiveGuests"], "UDP roles", report["udpRoles"])
     if (report["guestJoined"] != players or report["peakActiveGuests"] != players
             or report["udpRoles"] != [*roles, "server"]
@@ -138,7 +167,5 @@ def run(players=2):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--players", type=int, choices=(1, 2), default=2,
-                        help="Check one client for diagnostics or two for simultaneous admission")
-    run(parser.parse_args().players)
+    opts = build_parser().parse_args()
+    run(opts.players, two_windows=opts.two_windows, profiles=opts.profiles)

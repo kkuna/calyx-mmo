@@ -8,6 +8,8 @@
 #include "CalyxSocial.h"
 #include "CalyxSocialPanel.h"
 #include "CalyxProfilePanel.h"
+#include "CalyxDesktop.h"
+#include "CalyxActionMap.h"
 #include "CalyxProfileComponent.h"
 #include "RelayLandmark.h"
 #include "Engine/World.h"
@@ -144,6 +146,8 @@ void ACalyxController::EndPlay(const EEndPlayReason::Type Reason)
 		SocialPanel->Shutdown();
 		SocialPanel.Reset();
 	}
+	if (ActionMap) { ActionMap->Shutdown(); ActionMap.Reset(); }
+	if (Desktop) { Desktop->Shutdown(); Desktop.Reset(); }
 	Super::EndPlay(Reason);
 }
 

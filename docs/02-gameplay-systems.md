@@ -8,7 +8,7 @@
 
 **First visit** — Sign in, choose a display name, and build one Seeker for the valley. The creator shows the character under neutral light, with rotation, zoom, and a helmet toggle. Pick a build, face, skin tone, hair style and color, markings, and a cloth dye. A quick preset gets friends into the same session quickly. Keep the player's choices if a name is taken.
 
-**Returning** — The character screen shows the current outfit, level, weapons, and last safe location, with options to enter the world or sign out. A styling station in Sunreach lets players change appearance without resetting progression. All appearances share movement, hit volumes, equipment eligibility, and stats. Weapons define the player's role.
+**Returning** — The character screen shows the current outfit, level and weapons. Select Enter to return to a safe checkpoint, or sign out to choose another slot. A location label is planned. A styling station in Sunreach lets players change appearance without resetting progression. All appearances share movement, hit volumes, equipment eligibility, and stats. Weapons define the player's role.
 
 **Reading a fight** — The current target gets priority for name, level, HP and elemental state. Show nearby enemies' bars while engaged and give bosses a shared bar and cast timer. Distinguish normal hits, weakpoint hits, blocked damage, healing, and incoming damage through glyphs, direction, and motion as well as color. Players can reduce combat text and review recent events in the combat log.
 
@@ -18,7 +18,7 @@
 
 ## 1. Third-person controls and camera
 
-**Current Unreal hunt** · Move with WASD, look with the mouse, sprint with Shift, jump with E and dodge with Space. Attack with the left mouse button, aim with the right and swap spear and bow with Q. F claims or toggles the mantle. Esc exits. These are temporary bindings for the local hunt. The table below describes the intended full controls. The [browser reference](../README.md#threejs-reference) also has a walk modifier, relays and a workshop fitting view.
+**Current Unreal hunt** · Move with WASD, look with the mouse, sprint with Shift, jump with E and dodge with Space. Attack with the left mouse button, aim with the right and swap spear and bow with Q. F claims personal loot. Guests can also toggle their mantle with F. Saved Seekers equip it with C. Relay visits are tracked for this outing and reset on character change or restart. Esc closes the top panel or opens the game menu. Use F11 or Alt+Enter to switch fullscreen during play. From the character list, F10 opens settings. The table below describes the intended full controls. The [browser reference](../README.md#threejs-reference) also has a walk modifier, relays and a workshop fitting view.
 
 ### Focused play and fullscreen (Part 7)
 

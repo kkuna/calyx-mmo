@@ -26,10 +26,15 @@
 #include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformProcess.h"
+#include "HAL/PlatformTime.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "Net/UnrealNetwork.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+#endif
 
 namespace
 {
@@ -43,6 +48,10 @@ constexpr float SafeHoundPatrolBufferCm = 550.0f;
 constexpr int32 MaxTestIdLength = 48;
 constexpr int32 MaxAwardKeyLength = 160;
 constexpr int32 MaxAwardKindLength = 64;
+constexpr int32 MaxPendingCloseAttempts = 5;
+constexpr float InitialCloseRetryDelaySec = 0.25f;
+constexpr float MaxCloseRetryDelaySec = 4.0f;
+constexpr double ExhaustedRetryCooldownSec = 2.0;
 const FVector FallbackReachSpawn(-950.0, 0.0, 95.0);
 
 // Obstacle-avoiding offsets around the first-view trailhead spawn.
@@ -169,7 +178,349 @@ void GetCharacterCapsuleDimensions(const ACalyxCharacter* Char, float& OutRadius
 		}
 	}
 }
+
+bool IsSessionAlreadyClosedError(const FString& Error)
+{
+	return Error.Contains(TEXT("Session is not active"), ESearchCase::IgnoreCase)
+		|| Error.Contains(TEXT("session expired"), ESearchCase::IgnoreCase)
+		|| Error.Contains(TEXT("session revoked"), ESearchCase::IgnoreCase)
+		|| Error.Contains(TEXT("no active session"), ESearchCase::IgnoreCase);
+}
+
+bool IsMissingCharacterError(const FString& Error)
+{
+	return Error.Contains(TEXT("Character does not exist"), ESearchCase::IgnoreCase);
+}
+
+bool IsNonRetryableCheckpointError(const FString& Error)
+{
+	return Error.Contains(TEXT("Invalid checkpoint"), ESearchCase::IgnoreCase);
+}
+
+float ComputeCloseRetryDelaySec(int32 FailedAttempts)
+{
+	const int32 Shift = FMath::Clamp(FailedAttempts - 1, 0, 4);
+	return FMath::Min(MaxCloseRetryDelaySec, InitialCloseRetryDelaySec * static_cast<float>(1 << Shift));
+}
 } // namespace
+
+// ============================================================================
+// FCalDetachedCloseQueue (subsystem-owned, pawn-independent close retry engine)
+// ============================================================================
+
+enum class ECalPendingCloseStage : uint8
+{
+	Checkpoint,
+	Close,
+	Exhausted,
+};
+
+struct FCalPendingSlotClose
+{
+	int32 Slot = 0;
+	FGuid Session;
+	uint64 Token = 0;
+	bool bCheckpointPending = false;
+	FCalCheckpoint Checkpoint;
+	ECalPendingCloseStage Stage = ECalPendingCloseStage::Close;
+	int32 Attempts = 0;
+	bool bInFlight = false;
+	double LastAttemptSec = 0.0;
+};
+
+struct FCalDetachedCloseHost
+{
+	TFunction<double()> NowSec;
+	TFunction<bool(int32 Slot, const FGuid& Session, const FCalCheckpoint& Cp, FCalSaveDone Done)> SendCheckpoint;
+	TFunction<bool(int32 Slot, const FGuid& Session, FCalSaveDone Done)> SendClose;
+	TFunction<void(int32 Slot, uint64 Token, float DelaySec)> ScheduleRetry;
+	TFunction<void(int32 Slot)> CancelRetry;
+	TFunction<void(int32 Slot, const FString& Reason)> ReportExhaustion;
+};
+
+struct FCalDetachedCloseQueue : public TSharedFromThis<FCalDetachedCloseQueue>
+{
+	explicit FCalDetachedCloseQueue(FCalDetachedCloseHost InHost)
+		: Host(MoveTemp(InHost))
+	{
+	}
+
+	bool IsSlotPending(int32 InSlot) const
+	{
+		return Pending.Contains(InSlot);
+	}
+
+	int32 NumPending() const
+	{
+		return Pending.Num();
+	}
+
+	const FCalPendingSlotClose* FindPending(int32 InSlot) const
+	{
+		return Pending.Find(InSlot);
+	}
+
+	void Enqueue(int32 InSlot, const FGuid& InSession, bool bSaveCheckpoint, const FCalCheckpoint& InCheckpoint)
+	{
+		if (bShuttingDown || InSlot < MinProfileSlot || InSlot > MaxProfileSlot || !InSession.IsValid())
+		{
+			return;
+		}
+		if (Host.CancelRetry)
+		{
+			Host.CancelRetry(InSlot);
+		}
+
+		FCalPendingSlotClose Entry;
+		Entry.Slot = InSlot;
+		Entry.Session = InSession;
+		Entry.Token = ++NextToken;
+		Entry.bCheckpointPending = bSaveCheckpoint;
+		Entry.Checkpoint = InCheckpoint;
+		Entry.Stage = bSaveCheckpoint ? ECalPendingCloseStage::Checkpoint : ECalPendingCloseStage::Close;
+		Entry.Attempts = 0;
+		Entry.bInFlight = false;
+		Entry.LastAttemptSec = 0.0;
+
+		Pending.Add(InSlot, MoveTemp(Entry));
+		Dispatch(InSlot);
+	}
+
+	void OnSlotProbed(int32 InSlot)
+	{
+		if (bShuttingDown)
+		{
+			return;
+		}
+		FCalPendingSlotClose* Entry = Pending.Find(InSlot);
+		if (!Entry || Entry->Stage != ECalPendingCloseStage::Exhausted || Entry->bInFlight)
+		{
+			return;
+		}
+		const double Now = CurrentTimeSec();
+		if (Now - Entry->LastAttemptSec < ExhaustedRetryCooldownSec)
+		{
+			return;
+		}
+		// Re-arm a fresh bounded retry batch without changing Checkpoint.Sequence (never overwrite newer saves).
+		Entry->Stage = Entry->bCheckpointPending ? ECalPendingCloseStage::Checkpoint : ECalPendingCloseStage::Close;
+		Entry->Attempts = 0;
+		Dispatch(InSlot);
+	}
+
+	void OnRetryTimer(int32 InSlot, uint64 Token)
+	{
+		if (bShuttingDown)
+		{
+			return;
+		}
+		FCalPendingSlotClose* Entry = Pending.Find(InSlot);
+		if (!Entry || Entry->Token != Token || Entry->bInFlight || Entry->Stage == ECalPendingCloseStage::Exhausted)
+		{
+			return;
+		}
+		Dispatch(InSlot);
+	}
+
+	void ShutdownAndDrain(
+		const TFunctionRef<void(int32, const FGuid&, const FCalCheckpoint&)>& QueueFinalCheckpoint,
+		const TFunctionRef<void(int32, const FGuid&)>& QueueFinalClose)
+	{
+		bShuttingDown = true;
+
+		for (const TPair<int32, FCalPendingSlotClose>& Pair : Pending)
+		{
+			const int32 SlotNum = Pair.Key;
+			const FCalPendingSlotClose& Entry = Pair.Value;
+			if (Host.CancelRetry)
+			{
+				Host.CancelRetry(SlotNum);
+			}
+			if (!Entry.Session.IsValid())
+			{
+				continue;
+			}
+			if (!Entry.bInFlight && Entry.bCheckpointPending)
+			{
+				QueueFinalCheckpoint(Entry.Slot, Entry.Session, Entry.Checkpoint);
+			}
+			// Always ensure a Close is queued unless one is already in flight on the FIFO writer.
+			if (!(Entry.bInFlight && Entry.Stage == ECalPendingCloseStage::Close))
+			{
+				QueueFinalClose(Entry.Slot, Entry.Session);
+			}
+		}
+
+		Pending.Reset();
+	}
+
+private:
+	double CurrentTimeSec() const
+	{
+		return Host.NowSec ? Host.NowSec() : FPlatformTime::Seconds();
+	}
+
+	void Dispatch(int32 InSlot)
+	{
+		if (bShuttingDown)
+		{
+			return;
+		}
+		FCalPendingSlotClose* Entry = Pending.Find(InSlot);
+		if (!Entry || Entry->bInFlight || Entry->Stage == ECalPendingCloseStage::Exhausted)
+		{
+			return;
+		}
+		if (Host.CancelRetry)
+		{
+			Host.CancelRetry(InSlot);
+		}
+
+		Entry->bInFlight = true;
+		++Entry->Attempts;
+		Entry->LastAttemptSec = CurrentTimeSec();
+
+		const uint64 Token = Entry->Token;
+		const ECalPendingCloseStage StepStage = Entry->Stage;
+		const FGuid ReqSession = Entry->Session;
+		const FCalCheckpoint ReqCp = Entry->Checkpoint;
+
+		TWeakPtr<FCalDetachedCloseQueue> WeakQueue = AsWeak();
+		FCalSaveDone Done = [WeakQueue, InSlot, Token, StepStage](FCalSaveResult Result)
+		{
+			if (TSharedPtr<FCalDetachedCloseQueue> Queue = WeakQueue.Pin())
+			{
+				Queue->OnStepResult(InSlot, Token, StepStage, Result);
+			}
+		};
+
+		bool bSent = false;
+		if (StepStage == ECalPendingCloseStage::Checkpoint)
+		{
+			if (Host.SendCheckpoint)
+			{
+				bSent = Host.SendCheckpoint(InSlot, ReqSession, ReqCp, MoveTemp(Done));
+			}
+		}
+		else if (StepStage == ECalPendingCloseStage::Close)
+		{
+			if (Host.SendClose)
+			{
+				bSent = Host.SendClose(InSlot, ReqSession, MoveTemp(Done));
+			}
+		}
+
+		if (!bSent)
+		{
+			FCalSaveResult Unavailable;
+			Unavailable.bOk = false;
+			Unavailable.Error = TEXT("Profile storage is temporarily unavailable.");
+			OnStepResult(InSlot, Token, StepStage, Unavailable);
+		}
+	}
+
+	void OnStepResult(int32 InSlot, uint64 Token, ECalPendingCloseStage CompletedStage, const FCalSaveResult& Result)
+	{
+		if (bShuttingDown)
+		{
+			return;
+		}
+		FCalPendingSlotClose* Entry = Pending.Find(InSlot);
+		if (!Entry || Entry->Token != Token || Entry->Stage != CompletedStage)
+		{
+			return;
+		}
+
+		Entry->bInFlight = false;
+
+		if (CompletedStage == ECalPendingCloseStage::Checkpoint)
+		{
+			// 1. Confirmed checkpoint persisted.
+			if (Result.bOk)
+			{
+				Entry->bCheckpointPending = false;
+				Entry->Stage = ECalPendingCloseStage::Close;
+				Entry->Attempts = 0;
+				Dispatch(InSlot);
+				return;
+			}
+
+			// 2. Newer or equal checkpoint already stored (e.g. indeterminate prior commit succeeded):
+			// never bump Sequence or overwrite newer progress; advance directly to Close.
+			if (Result.bExists && Result.Checkpoint.Sequence >= Entry->Checkpoint.Sequence)
+			{
+				Entry->bCheckpointPending = false;
+				Entry->Stage = ECalPendingCloseStage::Close;
+				Entry->Attempts = 0;
+				Dispatch(InSlot);
+				return;
+			}
+
+			// 3. Session already revoked/expired in SQLite: slot is no longer locked in DB.
+			if (IsSessionAlreadyClosedError(Result.Error))
+			{
+				if (Host.CancelRetry)
+				{
+					Host.CancelRetry(InSlot);
+				}
+				Pending.Remove(InSlot);
+				return;
+			}
+
+			// 4. No character row or non-retryable checkpoint payload error: still must close session.
+			if ((!Result.bExists && IsMissingCharacterError(Result.Error)) || IsNonRetryableCheckpointError(Result.Error))
+			{
+				Entry->bCheckpointPending = false;
+				Entry->Stage = ECalPendingCloseStage::Close;
+				Entry->Attempts = 0;
+				Dispatch(InSlot);
+				return;
+			}
+
+			// 5. Transient / indeterminate failure: bounded retry with the exact same Sequence.
+			if (Entry->Attempts < MaxPendingCloseAttempts && Host.ScheduleRetry)
+			{
+				Host.ScheduleRetry(InSlot, Entry->Token, ComputeCloseRetryDelaySec(Entry->Attempts));
+				return;
+			}
+
+			Entry->Stage = ECalPendingCloseStage::Exhausted;
+			UE_LOG(LogCalyx, Error, TEXT("CalyxProfile: detached checkpoint retry exhausted for slot %d (%s); keeping slot locked until confirmed."),
+				InSlot, *Result.Error);
+			return;
+		}
+
+		if (CompletedStage == ECalPendingCloseStage::Close)
+		{
+			// 1. Confirmed closed or already revoked/expired in SQLite: release slot lock.
+			if (Result.bOk || IsSessionAlreadyClosedError(Result.Error))
+			{
+				if (Host.CancelRetry)
+				{
+					Host.CancelRetry(InSlot);
+				}
+				Pending.Remove(InSlot);
+				return;
+			}
+
+			// 2. Transient / indeterminate failure: bounded retry while keeping slot locked.
+			if (Entry->Attempts < MaxPendingCloseAttempts && Host.ScheduleRetry)
+			{
+				Host.ScheduleRetry(InSlot, Entry->Token, ComputeCloseRetryDelaySec(Entry->Attempts));
+				return;
+			}
+
+			// 3. Exhausted: never unlock before confirmed.
+			Entry->Stage = ECalPendingCloseStage::Exhausted;
+			Host.ReportExhaustion(InSlot, Result.Error);
+		}
+	}
+
+	FCalDetachedCloseHost Host;
+	TMap<int32, FCalPendingSlotClose> Pending;
+	uint64 NextToken = 0;
+	bool bShuttingDown = false;
+};
 
 // ============================================================================
 // UCalyxProfileWorldSubsystem
@@ -193,6 +544,9 @@ void UCalyxProfileWorldSubsystem::Initialize(FSubsystemCollectionBase& Collectio
 	bValidDbConfig = false;
 	DatabasePath.Reset();
 	DbConfigError.Reset();
+	DetachedCloseQueue.Reset();
+	PendingCloseTimers.Reset();
+	ActiveSlotSessions.Reset();
 }
 
 void UCalyxProfileWorldSubsystem::OnWorldBeginPlay(UWorld& InWorld)
@@ -285,6 +639,12 @@ bool UCalyxProfileWorldSubsystem::ResolveDatabasePath(FString& OutPath, FString&
 	}
 #endif
 
+	// Packaged and offscreen checks may display the chooser. Only isolated editor fixtures may access data.
+	if (FParse::Param(FCommandLine::Get(), TEXT("RenderOffscreen")) || FParse::Param(FCommandLine::Get(), TEXT("CalyxOpeningOnly")))
+	{
+		OutError = TEXT("This preview cannot open local saves.");
+		return false;
+	}
 	const FString UserSettings = FPlatformProcess::UserSettingsDir();
 	if (UserSettings.IsEmpty())
 	{
@@ -350,6 +710,169 @@ FCalyxProfileStore* UCalyxProfileWorldSubsystem::GetStore(FString& OutError)
 	return Store.Get();
 }
 
+void UCalyxProfileWorldSubsystem::EnsureDetachedCloseQueue()
+{
+	if (DetachedCloseQueue || bShuttingDown)
+	{
+		return;
+	}
+
+	TWeakObjectPtr<UCalyxProfileWorldSubsystem> WeakSub(this);
+	FCalDetachedCloseHost Host;
+	Host.ReportExhaustion = [](int32 Slot, const FString& Reason)
+	{
+		UE_LOG(LogCalyx, Error, TEXT("CalyxProfile: detached close retry exhausted for slot %d (%s); keeping slot locked until confirmed."),
+			Slot, *Reason);
+	};
+	Host.NowSec = []() -> double
+	{
+		return FPlatformTime::Seconds();
+	};
+	Host.SendCheckpoint = [WeakSub](int32 InSlot, const FGuid& InSession, const FCalCheckpoint& Cp, FCalSaveDone Done) -> bool
+	{
+		UCalyxProfileWorldSubsystem* Self = WeakSub.Get();
+		if (!Self || Self->bShuttingDown || IsEngineExitRequested())
+		{
+			return false;
+		}
+		const UWorld* World = Self->GetWorld();
+		if (!World || World->bIsTearingDown)
+		{
+			return false;
+		}
+		FString StoreError;
+		FCalyxProfileStore* ActiveStore = Self->GetStore(StoreError);
+		if (!ActiveStore)
+		{
+			return false;
+		}
+		ActiveStore->Checkpoint(InSlot, InSession, Cp, MoveTemp(Done));
+		return true;
+	};
+	Host.SendClose = [WeakSub](int32 InSlot, const FGuid& InSession, FCalSaveDone Done) -> bool
+	{
+		UCalyxProfileWorldSubsystem* Self = WeakSub.Get();
+		if (!Self || Self->bShuttingDown || IsEngineExitRequested())
+		{
+			return false;
+		}
+		const UWorld* World = Self->GetWorld();
+		if (!World || World->bIsTearingDown)
+		{
+			return false;
+		}
+		FString StoreError;
+		FCalyxProfileStore* ActiveStore = Self->GetStore(StoreError);
+		if (!ActiveStore)
+		{
+			return false;
+		}
+		ActiveStore->Close(InSlot, InSession, MoveTemp(Done));
+		return true;
+	};
+	Host.ScheduleRetry = [WeakSub](int32 InSlot, uint64 Token, float DelaySec)
+	{
+		if (UCalyxProfileWorldSubsystem* Self = WeakSub.Get())
+		{
+			Self->SchedulePendingCloseRetry(InSlot, Token, DelaySec);
+		}
+	};
+	Host.CancelRetry = [WeakSub](int32 InSlot)
+	{
+		if (UCalyxProfileWorldSubsystem* Self = WeakSub.Get())
+		{
+			Self->CancelPendingCloseRetry(InSlot);
+		}
+	};
+
+	DetachedCloseQueue = MakeShared<FCalDetachedCloseQueue>(MoveTemp(Host));
+}
+
+void UCalyxProfileWorldSubsystem::QueueDetachedClose(
+	int32 InSlot,
+	const FGuid& InSession,
+	const UCalyxProfileComponent* OwnerComp,
+	bool bSaveCheckpoint,
+	const FCalCheckpoint& FinalCheckpoint)
+{
+	if (InSlot < MinProfileSlot || InSlot > MaxProfileSlot)
+	{
+		return;
+	}
+
+	// Atomically transfer slot ownership from the departing component to the subsystem-owned close queue.
+	if (const TWeakObjectPtr<UCalyxProfileComponent>* Found = SlotLocks.Find(InSlot))
+	{
+		if (!Found->IsValid() || Found->Get() == OwnerComp)
+		{
+			SlotLocks.Remove(InSlot);
+			ActiveSlotSessions.Remove(InSlot);
+		}
+	}
+
+	if (bShuttingDown || !InSession.IsValid())
+	{
+		return;
+	}
+
+	EnsureDetachedCloseQueue();
+	if (DetachedCloseQueue)
+	{
+		DetachedCloseQueue->Enqueue(InSlot, InSession, bSaveCheckpoint, FinalCheckpoint);
+	}
+}
+
+void UCalyxProfileWorldSubsystem::SchedulePendingCloseRetry(int32 InSlot, uint64 Token, float DelaySec)
+{
+	if (bShuttingDown || IsEngineExitRequested())
+	{
+		return;
+	}
+	UWorld* World = GetWorld();
+	if (!World || World->bIsTearingDown)
+	{
+		return;
+	}
+
+	FTimerHandle& Handle = PendingCloseTimers.FindOrAdd(InSlot);
+	World->GetTimerManager().ClearTimer(Handle);
+
+	TWeakObjectPtr<UCalyxProfileWorldSubsystem> WeakSub(this);
+	World->GetTimerManager().SetTimer(
+		Handle,
+		FTimerDelegate::CreateLambda([WeakSub, InSlot, Token]()
+		{
+			UCalyxProfileWorldSubsystem* Self = WeakSub.Get();
+			if (!Self || Self->bShuttingDown || IsEngineExitRequested())
+			{
+				return;
+			}
+			const UWorld* LocalWorld = Self->GetWorld();
+			if (!LocalWorld || LocalWorld->bIsTearingDown)
+			{
+				return;
+			}
+			if (Self->DetachedCloseQueue)
+			{
+				Self->DetachedCloseQueue->OnRetryTimer(InSlot, Token);
+			}
+		}),
+		FMath::Max(0.05f, DelaySec),
+		false);
+}
+
+void UCalyxProfileWorldSubsystem::CancelPendingCloseRetry(int32 InSlot)
+{
+	if (FTimerHandle* Handle = PendingCloseTimers.Find(InSlot))
+	{
+		if (UWorld* World = GetWorld())
+		{
+			World->GetTimerManager().ClearTimer(*Handle);
+		}
+		PendingCloseTimers.Remove(InSlot);
+	}
+}
+
 void UCalyxProfileWorldSubsystem::RegisterComponent(UCalyxProfileComponent* Comp)
 {
 	if (!bShuttingDown && IsValid(Comp))
@@ -368,12 +891,36 @@ void UCalyxProfileWorldSubsystem::UnregisterComponent(UCalyxProfileComponent* Co
 
 void UCalyxProfileWorldSubsystem::PruneStaleSlots()
 {
+	TArray<TPair<int32, FGuid>> OrphanedSessions;
+
 	for (auto It = SlotLocks.CreateIterator(); It; ++It)
 	{
+		const int32 LockedSlot = It.Key();
 		UCalyxProfileComponent* Comp = It.Value().Get();
-		if (!IsValid(Comp) || !IsValid(Comp->GetOwner()) || Comp->GetOwner()->IsActorBeingDestroyed())
+		if (IsValid(Comp) && IsValid(Comp->GetOwner()))
 		{
-			It.RemoveCurrent();
+			// Keep live and destroying pawns locked until EndPlay transfers them to DetachedCloseQueue.
+			continue;
+		}
+
+		// Pawn/component was GC'd without EndPlay: never unlock silently if a DB session may still be open.
+		if (const FGuid* OrphanSession = ActiveSlotSessions.Find(LockedSlot); OrphanSession && OrphanSession->IsValid())
+		{
+			OrphanedSessions.Emplace(LockedSlot, *OrphanSession);
+		}
+		ActiveSlotSessions.Remove(LockedSlot);
+		It.RemoveCurrent();
+	}
+
+	if (!OrphanedSessions.IsEmpty() && !bShuttingDown)
+	{
+		EnsureDetachedCloseQueue();
+		if (DetachedCloseQueue)
+		{
+			for (const TPair<int32, FGuid>& Pair : OrphanedSessions)
+			{
+				DetachedCloseQueue->Enqueue(Pair.Key, Pair.Value, false, FCalCheckpoint());
+			}
 		}
 	}
 }
@@ -390,7 +937,20 @@ bool UCalyxProfileWorldSubsystem::IsSlotAvailable(int32 InSlot, const UCalyxProf
 		OutError = TEXT("Choose a local slot from 1 to 20.");
 		return false;
 	}
+
 	PruneStaleSlots();
+
+	// Never unlock or reuse a slot while a detached disconnect close is unconfirmed.
+	if (DetachedCloseQueue && DetachedCloseQueue->IsSlotPending(InSlot))
+	{
+		DetachedCloseQueue->OnSlotProbed(InSlot);
+		if (DetachedCloseQueue->IsSlotPending(InSlot))
+		{
+			OutError = FString::Printf(TEXT("Local slot %d is finishing sign-out. Please try again in a moment."), InSlot);
+			return false;
+		}
+	}
+
 	if (const TWeakObjectPtr<UCalyxProfileComponent>* Found = SlotLocks.Find(InSlot))
 	{
 		const UCalyxProfileComponent* Holder = Found->Get();
@@ -417,6 +977,7 @@ bool UCalyxProfileWorldSubsystem::TryAcquireSlot(int32 InSlot, UCalyxProfileComp
 	}
 	OutSession = FGuid::NewGuid();
 	SlotLocks.Add(InSlot, Requester);
+	ActiveSlotSessions.Add(InSlot, OutSession);
 	RegisteredComponents.Add(Requester);
 	return true;
 }
@@ -432,6 +993,7 @@ void UCalyxProfileWorldSubsystem::ReleaseSlot(int32 InSlot, const UCalyxProfileC
 		if (!Found->IsValid() || Found->Get() == OwnerComp)
 		{
 			SlotLocks.Remove(InSlot);
+			ActiveSlotSessions.Remove(InSlot);
 		}
 	}
 }
@@ -439,6 +1001,10 @@ void UCalyxProfileWorldSubsystem::ReleaseSlot(int32 InSlot, const UCalyxProfileC
 bool UCalyxProfileWorldSubsystem::OwnsSlot(int32 InSlot, const UCalyxProfileComponent* OwnerComp) const
 {
 	if (!OwnerComp || InSlot < MinProfileSlot || InSlot > MaxProfileSlot)
+	{
+		return false;
+	}
+	if (DetachedCloseQueue && DetachedCloseQueue->IsSlotPending(InSlot))
 	{
 		return false;
 	}
@@ -451,6 +1017,15 @@ void UCalyxProfileWorldSubsystem::ShutdownStoreAndCloseAll()
 	if (!bShuttingDown)
 	{
 		bShuttingDown = true;
+
+		if (UWorld* World = GetWorld())
+		{
+			for (TPair<int32, FTimerHandle>& Pair : PendingCloseTimers)
+			{
+				World->GetTimerManager().ClearTimer(Pair.Value);
+			}
+		}
+		PendingCloseTimers.Reset();
 
 		TArray<UCalyxProfileComponent*> ToClose;
 		ToClose.Reserve(RegisteredComponents.Num() + SlotLocks.Num());
@@ -469,12 +1044,52 @@ void UCalyxProfileWorldSubsystem::ShutdownStoreAndCloseAll()
 			}
 		}
 
+		TSet<int32> ClosedSlots;
 		for (UCalyxProfileComponent* Comp : ToClose)
 		{
+			const int32 CompSlot = Comp->Slot;
 			Comp->ServerCloseForWorldShutdown();
+			if (CompSlot >= MinProfileSlot && CompSlot <= MaxProfileSlot)
+			{
+				ClosedSlots.Add(CompSlot);
+			}
+		}
+
+		// Close any orphaned sessions whose components were already GC'd before shutdown.
+		if (FCalyxProfileStore* ActiveStore = Store.Get())
+		{
+			for (const TPair<int32, FGuid>& Pair : ActiveSlotSessions)
+			{
+				if (!ClosedSlots.Contains(Pair.Key) && Pair.Value.IsValid())
+				{
+					ActiveStore->Close(Pair.Key, Pair.Value);
+				}
+			}
+		}
+
+		if (DetachedCloseQueue)
+		{
+			FCalyxProfileStore* ActiveStore = Store.Get();
+			DetachedCloseQueue->ShutdownAndDrain(
+				[ActiveStore](int32 SlotNum, const FGuid& Sess, const FCalCheckpoint& Cp)
+				{
+					if (ActiveStore)
+					{
+						ActiveStore->Checkpoint(SlotNum, Sess, Cp);
+					}
+				},
+				[ActiveStore](int32 SlotNum, const FGuid& Sess)
+				{
+					if (ActiveStore)
+					{
+						ActiveStore->Close(SlotNum, Sess);
+					}
+				});
+			DetachedCloseQueue.Reset();
 		}
 
 		SlotLocks.Reset();
+		ActiveSlotSessions.Reset();
 		RegisteredComponents.Reset();
 	}
 
@@ -482,6 +1097,7 @@ void UCalyxProfileWorldSubsystem::ShutdownStoreAndCloseAll()
 	{
 		Store->Flush();
 		Store.Reset();
+		UE_LOG(LogCalyx, Display, TEXT("CalyxProfile: local save worker stopped after final flush"));
 	}
 }
 
@@ -549,9 +1165,15 @@ void UCalyxProfileComponent::BeginPlay()
 			Session.Invalidate();
 			CheckpointSequence = 0;
 			LastSafeCheckpoint = MakeDefaultSafeCheckpoint();
+			PendingSignOutCheckpoint = LastSafeCheckpoint;
 
 			FString ConfigError;
-			if (!Sub->EnsureConfigured(ConfigError))
+			// An offscreen opening capture can draw the chooser without opening
+			// a database. GetStore still refuses any access to real saves.
+			const bool bChooserPreview = IsNetMode(NM_Standalone)
+				&& FParse::Param(FCommandLine::Get(), TEXT("CalyxOpeningOnly"))
+				&& FParse::Param(FCommandLine::Get(), TEXT("RenderOffscreen"));
+			if (!bChooserPreview && !Sub->EnsureConfigured(ConfigError))
 			{
 				Phase = ECalProfileStep::Failed;
 				Feedback = ConfigError.IsEmpty() ? TEXT("Local profile storage is unavailable.") : ConfigError;
@@ -787,7 +1409,8 @@ bool UCalyxProfileComponent::ServerAward(const FString& Key, const FString& Kind
 	const FGuid RequestSession = Session;
 	ForceOwnerNetUpdate();
 
-	TSharedPtr<TFunction<void(bool)>> CallbackBox = MakeShared<TFunction<void(bool)>>(MoveTemp(Finished));
+	TSharedPtr<TFunction<void(bool)>> CallbackBox;
+	if (Finished) CallbackBox = MakeShared<TFunction<void(bool)>>(MoveTemp(Finished));
 	TWeakObjectPtr<UCalyxProfileComponent> WeakSelf(this);
 
 	Store->Commit(RequestSlot, RequestSession, Candidate, TEXT("award"), Key,
@@ -799,7 +1422,7 @@ bool UCalyxProfileComponent::ServerAward(const FString& Key, const FString& Kind
 				if (Self && IsValid(Self->GetOwner()))
 				{
 					const UWorld* World = Self->GetWorld();
-					if (World && !World->bIsTearingDown && *CallbackBox)
+					if (World && !World->bIsTearingDown && CallbackBox && *CallbackBox)
 					{
 						(*CallbackBox)(false);
 					}
@@ -814,7 +1437,7 @@ bool UCalyxProfileComponent::ServerAward(const FString& Key, const FString& Kind
 				Self->ApplyCommittedState(Result.State);
 				Self->Feedback.Reset();
 				Self->ForceOwnerNetUpdate();
-				if (*CallbackBox)
+				if (CallbackBox && *CallbackBox)
 				{
 					(*CallbackBox)(true);
 				}
@@ -823,7 +1446,7 @@ bool UCalyxProfileComponent::ServerAward(const FString& Key, const FString& Kind
 			{
 				Self->Feedback = Result.Error.IsEmpty() ? TEXT("Could not save reward.") : Result.Error;
 				Self->ForceOwnerNetUpdate();
-				if (*CallbackBox)
+				if (CallbackBox && *CallbackBox)
 				{
 					(*CallbackBox)(false);
 				}
@@ -1390,6 +2013,55 @@ void UCalyxProfileComponent::ServerSocket_Implementation(FGuid Host, FGuid Coil)
 	CommitCandidate(Candidate, TEXT("socket"), FString());
 }
 
+void UCalyxProfileComponent::ServerUnsocket_Implementation(FGuid Host, int32 SocketIndex)
+{
+	FString BaseError;
+	if (!ValidateServerRpc(BaseError))
+	{
+		return;
+	}
+	if (Busy() || Phase != ECalProfileStep::Playing)
+	{
+		return;
+	}
+	ACalyxCharacter* OwnerChar = GetOwnerCharacter();
+	if (!IsValid(OwnerChar) || (OwnerChar->Hunt && OwnerChar->Hunt->IsDefeated()))
+	{
+		Feedback = TEXT("Cannot remove coils while defeated.");
+		ForceOwnerNetUpdate();
+		return;
+	}
+	if (IsInCombat())
+	{
+		Feedback = TEXT("Cannot remove coils during combat.");
+		ForceOwnerNetUpdate();
+		return;
+	}
+	if (!Host.IsValid() || SocketIndex < 0)
+	{
+		Feedback = TEXT("Choose a valid socketed coil.");
+		ForceOwnerNetUpdate();
+		return;
+	}
+
+	FCalProgress Candidate = State;
+	FString GearError;
+	if (!CalyxGear::Unsocket(Candidate, Host, SocketIndex, GearError))
+	{
+		Feedback = GearError.IsEmpty() ? TEXT("Cannot remove that coil.") : GearError;
+		ForceOwnerNetUpdate();
+		return;
+	}
+	if (!CalyxGear::IsValid(Candidate))
+	{
+		Feedback = TEXT("Coil removal validation failed.");
+		ForceOwnerNetUpdate();
+		return;
+	}
+
+	CommitCandidate(Candidate, TEXT("unsocket"), FString());
+}
+
 void UCalyxProfileComponent::ServerUseSalve_Implementation()
 {
 	FString BaseError;
@@ -1453,8 +2125,7 @@ void UCalyxProfileComponent::ServerUseSalve_Implementation()
 			}
 			const bool bBow = (Char->Weapon == ECalyxWeapon::Bow);
 			const FCalGearStats GearStats = Self->Stats(bBow);
-			const float HealScale = FMath::Max(0.1f, GearStats.HealingScale);
-			const int32 HealAmount = FMath::Max(1, FMath::RoundToInt(static_cast<float>(CalyxGear::SalveHeal) * HealScale));
+			const int32 HealAmount = CalyxGear::SalveAmount(GearStats);
 			LocalHunt->Hp = FMath::Min(UHuntPlayerComponent::MaxHp, LocalHunt->Hp + HealAmount);
 			Char->ForceNetUpdate();
 		});
@@ -1587,8 +2258,10 @@ void UCalyxProfileComponent::ServerSignOut_Implementation()
 	if (bWasPlaying)
 	{
 		const FCalCheckpoint FinalCp = BuildCheckpointForSave();
+		PendingSignOutCheckpoint = FinalCp;
+		const int64 SentSequence = FinalCp.Sequence;
 		Store->Checkpoint(RequestSlot, RequestSession, FinalCp,
-			[WeakSelf, Token, RequestSlot, RequestSession, RunConfirmedClose = MoveTemp(RunConfirmedClose)](FCalSaveResult CpResult)
+			[WeakSelf, Token, RequestSlot, RequestSession, SentSequence, RunConfirmedClose = MoveTemp(RunConfirmedClose)](FCalSaveResult CpResult)
 			{
 				UCalyxProfileComponent* Self = WeakSelf.Get();
 				if (!Self || !Self->IsCallbackCurrent(Token, RequestSlot, RequestSession))
@@ -1598,10 +2271,27 @@ void UCalyxProfileComponent::ServerSignOut_Implementation()
 
 				if (!CpResult.bOk)
 				{
-					if (CpResult.Checkpoint.Sequence > Self->CheckpointSequence)
+					// If an equal or newer checkpoint is already saved, never overwrite it; proceed directly to Close.
+					if (CpResult.bExists && CpResult.Checkpoint.Sequence >= SentSequence)
 					{
-						Self->CheckpointSequence = CpResult.Checkpoint.Sequence;
+						Self->CheckpointSequence = FMath::Max(Self->CheckpointSequence, CpResult.Checkpoint.Sequence);
+						Self->bSignOutCheckpointConfirmed = true;
+						RunConfirmedClose();
+						return;
 					}
+					// If the DB session already expired/revoked, finalize local sign-out cleanly.
+					if (IsSessionAlreadyClosedError(CpResult.Error))
+					{
+						if (UCalyxProfileWorldSubsystem* LocalSub = Self->GetProfileSubsystem())
+						{
+							LocalSub->ReleaseSlot(RequestSlot, Self);
+						}
+						Self->Session.Invalidate();
+						++Self->OpGeneration;
+						Self->FinishSignOutToChoose();
+						return;
+					}
+
 					Self->bPending = false;
 					Self->bSigningOut = false;
 					Self->bSignOutCheckpointConfirmed = false;
@@ -1656,7 +2346,7 @@ void UCalyxProfileComponent::BeginConfirmedSessionClose(
 				return;
 			}
 
-			if (!CloseResult.bOk)
+			if (!CloseResult.bOk && !IsSessionAlreadyClosedError(CloseResult.Error))
 			{
 				if (CallbackBox && *CallbackBox)
 				{
@@ -1694,6 +2384,7 @@ void UCalyxProfileComponent::FinishSignOutToChoose()
 	Feedback.Reset();
 	CheckpointSequence = 0;
 	LastSafeCheckpoint = MakeDefaultSafeCheckpoint();
+	PendingSignOutCheckpoint = LastSafeCheckpoint;
 
 	if (ACalyxCharacter* OwnerChar = GetOwnerCharacter(); IsValid(OwnerChar))
 	{
@@ -2581,7 +3272,17 @@ void UCalyxProfileComponent::CloseActiveSession(bool bSaveFinalCheckpoint)
 	const int32 ClosingSlot = Slot;
 	const FGuid ClosingSession = Session;
 	const bool bWasPlaying = (Phase == ECalProfileStep::Playing);
+	const bool bWasSigningOut = bSigningOut;
 	const bool bNeedCheckpoint = bSaveFinalCheckpoint && bWasPlaying && !bSignOutCheckpointConfirmed;
+
+	FCalCheckpoint FinalCp;
+	if (bNeedCheckpoint)
+	{
+		// Reuse the exact in-flight UI sign-out checkpoint if one was already dispatched to avoid sequence bumps.
+		FinalCp = (bWasSigningOut && PendingSignOutCheckpoint.Sequence > 0)
+			? PendingSignOutCheckpoint
+			: BuildCheckpointForSave();
+	}
 
 	bSigningOut = false;
 	bSignOutCheckpointConfirmed = false;
@@ -2593,18 +3294,13 @@ void UCalyxProfileComponent::CloseActiveSession(bool bSaveFinalCheckpoint)
 		{
 			if (ClosingSession.IsValid())
 			{
-				FString StoreError;
-				if (FCalyxProfileStore* Store = Sub->GetStore(StoreError))
-				{
-					if (bNeedCheckpoint)
-					{
-						const FCalCheckpoint FinalCp = BuildCheckpointForSave();
-						Store->Checkpoint(ClosingSlot, ClosingSession, FinalCp);
-					}
-					Store->Close(ClosingSlot, ClosingSession);
-				}
+				// Hand off to the subsystem-owned bounded retry queue; slot stays locked until DB close is confirmed.
+				Sub->QueueDetachedClose(ClosingSlot, ClosingSession, this, bNeedCheckpoint, FinalCp);
 			}
-			Sub->ReleaseSlot(ClosingSlot, this);
+			else
+			{
+				Sub->ReleaseSlot(ClosingSlot, this);
+			}
 		}
 	}
 }
@@ -2618,6 +3314,7 @@ void UCalyxProfileComponent::ServerCloseForWorldShutdown()
 	const int32 ClosingSlot = Slot;
 	const FGuid ClosingSession = Session;
 	const bool bWasPlaying = (Phase == ECalProfileStep::Playing);
+	const bool bWasSigningOut = bSigningOut;
 	const bool bNeedCheckpoint = bWasPlaying && !bSignOutCheckpointConfirmed;
 
 	bSigningOut = false;
@@ -2634,7 +3331,9 @@ void UCalyxProfileComponent::ServerCloseForWorldShutdown()
 			{
 				if (bNeedCheckpoint)
 				{
-					const FCalCheckpoint FinalCp = BuildCheckpointForSave();
+					const FCalCheckpoint FinalCp = (bWasSigningOut && PendingSignOutCheckpoint.Sequence > 0)
+						? PendingSignOutCheckpoint
+						: BuildCheckpointForSave();
 					Store->Checkpoint(ClosingSlot, ClosingSession, FinalCp);
 				}
 				Store->Close(ClosingSlot, ClosingSession);
@@ -2642,3 +3341,322 @@ void UCalyxProfileComponent::ServerCloseForWorldShutdown()
 		}
 	}
 }
+
+// ============================================================================
+// Targeted Regression Tests (detached close retry, slot lock & stale checkpoint)
+// ============================================================================
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+namespace
+{
+struct FMockCloseHarness
+{
+	double ClockSec = 100.0;
+	int32 CheckpointCalls = 0;
+	int32 CloseCalls = 0;
+	TArray<int32> ExhaustedSlots;
+	TArray<int64> CheckpointSequences;
+	TArray<FCalSaveResult> CheckpointScript;
+	TArray<FCalSaveResult> CloseScript;
+	bool bDeferCallbacks = false;
+
+	struct FDeferredOp
+	{
+		FCalSaveDone Done;
+		FCalSaveResult Result;
+	};
+	TArray<FDeferredOp> DeferredOps;
+
+	struct FScheduledRetry
+	{
+		int32 Slot = 0;
+		uint64 Token = 0;
+		float DelaySec = 0.0f;
+	};
+	TMap<int32, FScheduledRetry> Timers;
+
+	TSharedPtr<FCalDetachedCloseQueue> MakeQueue()
+	{
+		FCalDetachedCloseHost Host;
+		Host.ReportExhaustion = [this](int32 Slot, const FString&) { ExhaustedSlots.Add(Slot); };
+		Host.NowSec = [this]() -> double { return ClockSec; };
+		Host.SendCheckpoint = [this](int32 /*Slot*/, const FGuid& /*Sess*/, const FCalCheckpoint& Cp, FCalSaveDone Done) -> bool
+		{
+			++CheckpointCalls;
+			CheckpointSequences.Add(Cp.Sequence);
+			FCalSaveResult Res;
+			if (CheckpointScript.Num() > 0)
+			{
+				Res = CheckpointScript[0];
+				CheckpointScript.RemoveAt(0);
+			}
+			else
+			{
+				Res.bOk = true;
+			}
+			if (bDeferCallbacks)
+			{
+				DeferredOps.Add(FDeferredOp{ MoveTemp(Done), MoveTemp(Res) });
+			}
+			else if (Done)
+			{
+				Done(MoveTemp(Res));
+			}
+			return true;
+		};
+		Host.SendClose = [this](int32 /*Slot*/, const FGuid& /*Sess*/, FCalSaveDone Done) -> bool
+		{
+			++CloseCalls;
+			FCalSaveResult Res;
+			if (CloseScript.Num() > 0)
+			{
+				Res = CloseScript[0];
+				CloseScript.RemoveAt(0);
+			}
+			else
+			{
+				Res.bOk = true;
+			}
+			if (bDeferCallbacks)
+			{
+				DeferredOps.Add(FDeferredOp{ MoveTemp(Done), MoveTemp(Res) });
+			}
+			else if (Done)
+			{
+				Done(MoveTemp(Res));
+			}
+			return true;
+		};
+		Host.ScheduleRetry = [this](int32 Slot, uint64 Token, float DelaySec)
+		{
+			Timers.Add(Slot, FScheduledRetry{ Slot, Token, DelaySec });
+		};
+		Host.CancelRetry = [this](int32 Slot)
+		{
+			Timers.Remove(Slot);
+		};
+		return MakeShared<FCalDetachedCloseQueue>(MoveTemp(Host));
+	}
+
+	bool FireTimer(FCalDetachedCloseQueue& Queue, int32 Slot)
+	{
+		FScheduledRetry Scheduled;
+		if (!Timers.RemoveAndCopyValue(Slot, Scheduled))
+		{
+			return false;
+		}
+		ClockSec += static_cast<double>(Scheduled.DelaySec);
+		Queue.OnRetryTimer(Scheduled.Slot, Scheduled.Token);
+		return true;
+	}
+
+	void FlushDeferred()
+	{
+		while (DeferredOps.Num() > 0)
+		{
+			FDeferredOp Op = MoveTemp(DeferredOps[0]);
+			DeferredOps.RemoveAt(0);
+			if (Op.Done)
+			{
+				Op.Done(MoveTemp(Op.Result));
+			}
+		}
+	}
+};
+
+FCalSaveResult MakeFailResult(const TCHAR* Error, bool bExists = false, int64 ExistingSeq = 0)
+{
+	FCalSaveResult Res;
+	Res.bOk = false;
+	Res.bExists = bExists;
+	Res.Error = Error;
+	Res.Checkpoint.Sequence = ExistingSeq;
+	return Res;
+}
+
+FCalSaveResult MakeOkResult()
+{
+	FCalSaveResult Res;
+	Res.bOk = true;
+	return Res;
+}
+} // namespace
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCalyxProfileDetachedCloseRetryTest,
+	"Calyx.Profile.DetachedCloseRetry",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxProfileDetachedCloseRetryTest::RunTest(const FString& Parameters)
+{
+	// 1. Failed Checkpoint holds Close & slot lock, retries with SAME sequence, then runs Close and unlocks.
+	{
+		FMockCloseHarness H;
+		H.CheckpointScript = {
+			MakeFailResult(TEXT("Database is busy")),
+			MakeOkResult(),
+		};
+		H.CloseScript = {
+			MakeFailResult(TEXT("Database is busy")),
+			MakeOkResult(),
+		};
+
+		TSharedPtr<FCalDetachedCloseQueue> Q = H.MakeQueue();
+		FCalCheckpoint Cp;
+		Cp.Sequence = 7;
+		Q->Enqueue(3, FGuid::NewGuid(), true, Cp);
+
+		TestTrue(TEXT("Slot stays locked after failed checkpoint"), Q->IsSlotPending(3));
+		TestEqual(TEXT("Close not called while checkpoint failed"), H.CloseCalls, 0);
+		TestEqual(TEXT("Checkpoint attempt 1 ran"), H.CheckpointCalls, 1);
+		TestTrue(TEXT("Retry timer scheduled for checkpoint"), H.Timers.Contains(3));
+
+		TestTrue(TEXT("Fire checkpoint retry"), H.FireTimer(*Q, 3));
+		TestEqual(TEXT("Checkpoint retried once"), H.CheckpointCalls, 2);
+		TestTrue(TEXT("Checkpoint retry preserved exact sequence (no bump)"),
+			H.CheckpointSequences.Num() == 2 && H.CheckpointSequences[1] == int64(7));
+		TestEqual(TEXT("Close attempted immediately after checkpoint succeeded"), H.CloseCalls, 1);
+		TestTrue(TEXT("Slot stays locked after failed close"), Q->IsSlotPending(3));
+		TestTrue(TEXT("Retry timer scheduled for close"), H.Timers.Contains(3));
+
+		TestTrue(TEXT("Fire close retry"), H.FireTimer(*Q, 3));
+		TestEqual(TEXT("Close retried and confirmed"), H.CloseCalls, 2);
+		TestFalse(TEXT("Slot unlocked only after close confirmed"), Q->IsSlotPending(3));
+	}
+
+	// 2. Indeterminate checkpoint retry hits stale sequence (newer/equal checkpoint already persisted):
+	// must NOT overwrite newer checkpoint, must advance straight to Close and release slot.
+	{
+		FMockCloseHarness H;
+		H.CheckpointScript = {
+			MakeFailResult(TEXT("Database is busy")),
+			MakeFailResult(TEXT("Stale checkpoint sequence: got 9, current 10"), true, 10),
+		};
+		H.CloseScript = { MakeOkResult() };
+
+		TSharedPtr<FCalDetachedCloseQueue> Q = H.MakeQueue();
+		FCalCheckpoint Cp;
+		Cp.Sequence = 9;
+		Q->Enqueue(4, FGuid::NewGuid(), true, Cp);
+
+		TestTrue(TEXT("Slot locked during checkpoint retry"), Q->IsSlotPending(4));
+		TestTrue(TEXT("Fire checkpoint retry into stale sequence"), H.FireTimer(*Q, 4));
+		TestEqual(TEXT("Never retried checkpoint after stale detection"), H.CheckpointCalls, 2);
+		TestTrue(TEXT("Sequence stayed 9 on retry (no stale overwrite)"),
+			H.CheckpointSequences.Num() == 2 && H.CheckpointSequences[1] == int64(9));
+		TestEqual(TEXT("Advanced directly to Close after stale checkpoint"), H.CloseCalls, 1);
+		TestFalse(TEXT("Slot unlocked after Close confirmed"), Q->IsSlotPending(4));
+	}
+
+	// 3. Bounded retry exhaustion keeps slot locked (no premature unlock); later probe re-arms and unlocks on confirm.
+	{
+		FMockCloseHarness H;
+		for (int32 i = 0; i < MaxPendingCloseAttempts; ++i)
+		{
+			H.CloseScript.Add(MakeFailResult(TEXT("Database is busy")));
+		}
+		H.CloseScript.Add(MakeOkResult());
+
+		TSharedPtr<FCalDetachedCloseQueue> Q = H.MakeQueue();
+		Q->Enqueue(5, FGuid::NewGuid(), false, FCalCheckpoint());
+
+		for (int32 i = 1; i < MaxPendingCloseAttempts; ++i)
+		{
+			TestTrue(TEXT("Slot stays locked during bounded retries"), Q->IsSlotPending(5));
+			TestTrue(TEXT("Scheduled retry fires"), H.FireTimer(*Q, 5));
+		}
+
+		TestTrue(TEXT("Reported exhaustion exactly once for the locked slot"),
+			H.ExhaustedSlots.Num() == 1 && H.ExhaustedSlots[0] == 5);
+		TestEqual(TEXT("Bounded attempts reached exact cap"), H.CloseCalls, MaxPendingCloseAttempts);
+		TestFalse(TEXT("No infinite retry timer scheduled after exhaustion"), H.Timers.Contains(5));
+		TestTrue(TEXT("Slot remains locked after exhaustion (never unlocked unconfirmed)"), Q->IsSlotPending(5));
+		const FCalPendingSlotClose* State = Q->FindPending(5);
+		TestTrue(TEXT("Pending entry marked Exhausted"), State != nullptr && State->Stage == ECalPendingCloseStage::Exhausted);
+
+		// Immediate probe within cooldown does not spam retries.
+		Q->OnSlotProbed(5);
+		TestEqual(TEXT("Cooldown suppresses immediate re-arm"), H.CloseCalls, MaxPendingCloseAttempts);
+		TestTrue(TEXT("Slot still locked"), Q->IsSlotPending(5));
+
+		// Probe after cooldown re-arms, confirms Close, and unlocks slot.
+		H.ClockSec += ExhaustedRetryCooldownSec + 0.5;
+		Q->OnSlotProbed(5);
+		TestEqual(TEXT("Demand probe retried Close"), H.CloseCalls, MaxPendingCloseAttempts + 1);
+		TestFalse(TEXT("Slot unlocked after demand retry confirmed Close"), Q->IsSlotPending(5));
+	}
+
+	// 4. Expired/revoked session error from ProfileStore releases slot cleanly.
+	{
+		FMockCloseHarness H;
+		H.CloseScript = { MakeFailResult(TEXT("Session is not active for this slot")) };
+
+		TSharedPtr<FCalDetachedCloseQueue> Q = H.MakeQueue();
+		Q->Enqueue(6, FGuid::NewGuid(), false, FCalCheckpoint());
+
+		TestFalse(TEXT("Expired/revoked DB session releases slot lock"), Q->IsSlotPending(6));
+		TestFalse(TEXT("No retry timer left behind"), H.Timers.Contains(6));
+	}
+
+	// 5. Orderly world shutdown drains in-flight Checkpoint by still queueing Close behind it and ignores late callbacks.
+	{
+		FMockCloseHarness H;
+		H.bDeferCallbacks = true;
+		H.CheckpointScript = { MakeOkResult() };
+
+		TSharedPtr<FCalDetachedCloseQueue> Q = H.MakeQueue();
+		FCalCheckpoint Cp;
+		Cp.Sequence = 4;
+		const FGuid Sess = FGuid::NewGuid();
+		Q->Enqueue(7, Sess, true, Cp);
+
+		TestEqual(TEXT("Checkpoint in flight"), H.CheckpointCalls, 1);
+		TestEqual(TEXT("Close not yet queued"), H.CloseCalls, 0);
+
+		int32 ShutdownCpCount = 0;
+		int32 ShutdownCloseCount = 0;
+		Q->ShutdownAndDrain(
+			[&](int32, const FGuid&, const FCalCheckpoint&) { ++ShutdownCpCount; },
+			[&](int32, const FGuid&) { ++ShutdownCloseCount; });
+
+		TestEqual(TEXT("In-flight checkpoint not duplicated on shutdown"), ShutdownCpCount, 0);
+		TestEqual(TEXT("Close queued behind in-flight checkpoint on shutdown"), ShutdownCloseCount, 1);
+		TestEqual(TEXT("Pending map cleared after shutdown"), Q->NumPending(), 0);
+
+		// Late callback arriving after shutdown must be ignored (must not trigger extra Close).
+		H.FlushDeferred();
+		TestEqual(TEXT("Late callback after shutdown ignored"), H.CloseCalls, 0);
+	}
+
+	// 6. Orderly world shutdown with a pending checkpoint retry timer cancels timer and queues both Checkpoint and Close.
+	{
+		FMockCloseHarness H;
+		H.CheckpointScript = { MakeFailResult(TEXT("Database is busy")) };
+
+		TSharedPtr<FCalDetachedCloseQueue> Q = H.MakeQueue();
+		FCalCheckpoint Cp;
+		Cp.Sequence = 12;
+		Q->Enqueue(8, FGuid::NewGuid(), true, Cp);
+
+		TestTrue(TEXT("Retry timer scheduled before shutdown"), H.Timers.Contains(8));
+		TestTrue(TEXT("Slot locked before shutdown"), Q->IsSlotPending(8));
+
+		int32 ShutdownCpCount = 0;
+		int32 ShutdownCloseCount = 0;
+		int64 ShutdownCpSeq = 0;
+		Q->ShutdownAndDrain(
+			[&](int32, const FGuid&, const FCalCheckpoint& OutCp) { ++ShutdownCpCount; ShutdownCpSeq = OutCp.Sequence; },
+			[&](int32, const FGuid&) { ++ShutdownCloseCount; });
+
+		TestFalse(TEXT("Pending retry timer cancelled on shutdown"), H.Timers.Contains(8));
+		TestEqual(TEXT("Waiting checkpoint queued on shutdown"), ShutdownCpCount, 1);
+		TestEqual(TEXT("Shutdown checkpoint kept original sequence"), ShutdownCpSeq, int64(12));
+		TestEqual(TEXT("Close queued behind checkpoint on shutdown"), ShutdownCloseCount, 1);
+		TestEqual(TEXT("Pending map empty after shutdown"), Q->NumPending(), 0);
+	}
+
+	return true;
+}
+
+#endif // WITH_DEV_AUTOMATION_TESTS

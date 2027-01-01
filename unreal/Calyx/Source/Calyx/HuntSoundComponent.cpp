@@ -4,12 +4,14 @@
 #include "Calyx.h"
 #include "CalyxCombatComponent.h"
 #include "CalyxFooting.h"
+#include "CalyxPreferences.h"
 #include "CalyxTrainingDummy.h"
 #include "CalyxWorld.h"
 #include "HuntPlayerComponent.h"
 #include "ReachMachine.h"
 #include "ScrapHound.h"
 
+#include "AudioDevice.h"
 #include "Components/AudioComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Engine/World.h"
@@ -74,9 +76,17 @@ namespace
 
 	constexpr float AmbienceCalmVol = 0.14f;
 	constexpr float AmbienceCombatVol = 0.068f;
+	constexpr float BowDrawBaseVol = 0.21f;
+	constexpr float MinAudibleGain = 0.001f;
+	constexpr float MinActiveAmbienceVol = 0.0002f;
 	constexpr int32 MaxAmbienceAttempts = 3;
 	constexpr float AmbienceRetryIntervalSec = 1.0f;
 	constexpr float PossessionSyncGraceSec = 0.35f;
+
+	float ClampUnitGain(float Value)
+	{
+		return FMath::IsFinite(Value) ? FMath::Clamp(Value, 0.f, 1.f) : 1.f;
+	}
 
 	constexpr float MaxHoundAudibleDistSq = 3000.f * 3000.f;
 	constexpr float MaxHoundDownDistSq = 3600.f * 3600.f;
@@ -237,51 +247,173 @@ void UHuntSoundComponent::LoadAssetsAndMix()
 	CombatConcurrency->Concurrency.ResolutionRule = EMaxConcurrentResolutionRule::StopFarthestThenOldest;
 }
 
+void UHuntSoundComponent::RefreshPreferences(const UWorld* World)
+{
+	const FCalPreferences& Prefs = CalyxPrefs::Get(World);
+	CachedMasterGain = ClampUnitGain(Prefs.Master);
+	CachedEffectsGain = CachedMasterGain * ClampUnitGain(Prefs.Effects);
+	CachedAmbienceGain = CachedMasterGain * ClampUnitGain(Prefs.Ambience);
+}
+
+void UHuntSoundComponent::RestoreAudioDeviceVolume(UWorld* World)
+{
+	if (!bAudioDeviceMutedBySuspend) return;
+	bAudioDeviceMutedBySuspend = false;
+	if (!World) return;
+	if (FAudioDeviceHandle AudioDevice = World->GetAudioDevice())
+	{
+		AudioDevice->SetTransientPrimaryVolume(1.f);
+	}
+}
+
+void UHuntSoundComponent::EnterSuspend(UWorld* World)
+{
+	bWasSuspended = true;
+	StopBowDrawAudio(0.f);
+	StopAmbience(/*bResetRetryTimer=*/false);
+
+	if (!World) return;
+	if (FAudioDeviceHandle AudioDevice = World->GetAudioDevice())
+	{
+		if (!bAudioDeviceMutedBySuspend)
+		{
+			AudioDevice->SetTransientPrimaryVolume(0.f);
+			bAudioDeviceMutedBySuspend = true;
+		}
+		// Silence and stop all active voices (loops and in-flight one-shots) on this game audio device
+		// without touching OS system volume, so nothing leaks while unfocused or pops back in on resume.
+		AudioDevice->StopAllSounds(/*bShouldStopUISounds=*/true);
+	}
+}
+
+void UHuntSoundComponent::ExitSuspend(UWorld* World, ACalyxCharacter* OwnerChar, const FVector& ListenerLoc, float Now)
+{
+	bWasSuspended = false;
+	RestoreAudioDeviceVolume(World);
+	AmbienceDuckUntil = -10.f;
+
+	// Re-snapshot all local and replicated trackers silently so events from while focus was lost
+	// never replay as a backlog burst when the player clicks to resume.
+	SeedInitialState(World, OwnerChar, Now, /*bSetPossessionGrace=*/false);
+
+	if (CachedAmbienceGain > MinAudibleGain && !IsInRedrockCourt(ListenerLoc))
+	{
+		StartAmbience(World, ListenerLoc, Now);
+	}
+}
+
 void UHuntSoundComponent::StartAmbience(UWorld* World, const FVector& ListenerLoc, float Now)
 {
-	if (!World || !AmbienceForest || IsInRedrockCourt(ListenerLoc)) return;
+	if (!World || !AmbienceForest || bWasSuspended || CachedAmbienceGain <= MinAudibleGain || IsInRedrockCourt(ListenerLoc)) return;
 	if (AmbienceAttempts >= MaxAmbienceAttempts || Now < NextAmbienceRetryTime) return;
-	if (AmbienceComponent && AmbienceComponent->IsPlaying()) return;
+	if (AmbienceComponent)
+	{
+		if (AmbienceComponent->IsPlaying()) return;
+		AmbienceComponent->DestroyComponent();
+		AmbienceComponent = nullptr;
+		bAmbiencePaused = false;
+		LastAppliedAmbienceVol = -1.f;
+	}
 	++AmbienceAttempts;
 	NextAmbienceRetryTime = Now + AmbienceRetryIntervalSec;
 	AmbienceForest->bLooping = true;
 	AmbienceCurrentVol = 0.001f;
-	AmbienceComponent = UGameplayStatics::SpawnSound2D(World, AmbienceForest, AmbienceCurrentVol, 1.f, 0.f, nullptr, false, false);
+	const float InitialVol = FMath::Max(MinActiveAmbienceVol, AmbienceCurrentVol * CachedAmbienceGain);
+	AmbienceComponent = UGameplayStatics::SpawnSound2D(World, AmbienceForest, InitialVol, 1.f, 0.f, nullptr, false, false);
+	if (AmbienceComponent)
+	{
+		AmbienceComponent->bIsUISound = false;
+		bAmbiencePaused = false;
+		LastAppliedAmbienceVol = InitialVol;
+	}
 }
 
-void UHuntSoundComponent::StopAmbience()
+void UHuntSoundComponent::StopAmbience(bool bResetRetryTimer)
 {
-	AmbienceAttempts = 0;
-	NextAmbienceRetryTime = -10.f;
-	if (AmbienceComponent)
+	const bool bHadComponent = (AmbienceComponent != nullptr);
+	if (bHadComponent)
 	{
 		AmbienceComponent->Stop();
 		AmbienceComponent->DestroyComponent();
 		AmbienceComponent = nullptr;
 	}
+	if (bHadComponent || bResetRetryTimer)
+	{
+		AmbienceAttempts = 0;
+	}
+	if (bResetRetryTimer)
+	{
+		NextAmbienceRetryTime = -10.f;
+	}
 	AmbienceCurrentVol = 0.f;
+	LastAppliedAmbienceVol = -1.f;
+	bAmbiencePaused = false;
 }
 
 void UHuntSoundComponent::UpdateAmbience(float Dt, const FVector& ListenerLoc, float Now)
 {
 	if (!AmbienceComponent) return;
+	if (!AmbienceComponent->IsPlaying())
+	{
+		AmbienceComponent->DestroyComponent();
+		AmbienceComponent = nullptr;
+		AmbienceCurrentVol = 0.f;
+		LastAppliedAmbienceVol = -1.f;
+		bAmbiencePaused = false;
+		return;
+	}
+
 	if (IsInRedrockCourt(ListenerLoc))
 	{
+		if (bAmbiencePaused || CachedAmbienceGain <= MinAudibleGain)
+		{
+			StopAmbience(/*bResetRetryTimer=*/false);
+			return;
+		}
 		AmbienceCurrentVol = FMath::FInterpTo(AmbienceCurrentVol, 0.f, Dt, 8.f);
 		if (AmbienceCurrentVol <= 0.002f)
 		{
-			StopAmbience();
+			StopAmbience(/*bResetRetryTimer=*/false);
 		}
 		else
 		{
-			AmbienceComponent->SetVolumeMultiplier(AmbienceCurrentVol);
+			const float AppliedVol = FMath::Max(MinActiveAmbienceVol, AmbienceCurrentVol * CachedAmbienceGain);
+			if (!FMath::IsNearlyEqual(LastAppliedAmbienceVol, AppliedVol, 0.0001f))
+			{
+				AmbienceComponent->SetVolumeMultiplier(AppliedVol);
+				LastAppliedAmbienceVol = AppliedVol;
+			}
 		}
 		return;
 	}
+
 	const float TargetVol = (Now < AmbienceDuckUntil) ? AmbienceCombatVol : AmbienceCalmVol;
 	const float Speed = (TargetVol < AmbienceCurrentVol) ? 6.f : 1.2f;
 	AmbienceCurrentVol = FMath::FInterpTo(AmbienceCurrentVol, TargetVol, Dt, Speed);
-	AmbienceComponent->SetVolumeMultiplier(AmbienceCurrentVol);
+
+	if (CachedAmbienceGain <= MinAudibleGain)
+	{
+		if (!bAmbiencePaused)
+		{
+			AmbienceComponent->SetPaused(true);
+			bAmbiencePaused = true;
+		}
+		return;
+	}
+
+	const float AppliedVol = FMath::Max(MinActiveAmbienceVol, AmbienceCurrentVol * CachedAmbienceGain);
+	if (bAmbiencePaused)
+	{
+		AmbienceComponent->SetVolumeMultiplier(AppliedVol);
+		LastAppliedAmbienceVol = AppliedVol;
+		AmbienceComponent->SetPaused(false);
+		bAmbiencePaused = false;
+	}
+	else if (!FMath::IsNearlyEqual(LastAppliedAmbienceVol, AppliedVol, 0.0001f))
+	{
+		AmbienceComponent->SetVolumeMultiplier(AppliedVol);
+		LastAppliedAmbienceVol = AppliedVol;
+	}
 }
 
 void UHuntSoundComponent::DuckAmbience(float Now, float DurationSec)
@@ -292,10 +424,17 @@ void UHuntSoundComponent::DuckAmbience(float Now, float DurationSec)
 void UHuntSoundComponent::StartBowDrawAudio(UWorld* World)
 {
 	StopBowDrawAudio(0.03f);
-	if (!World || !BowDraw) return;
+	if (!World || !BowDraw || bWasSuspended) return;
+	const float ScaledVol = BowDrawBaseVol * CachedEffectsGain;
+	if (ScaledVol <= MinAudibleGain) return;
 	const float Pitch = Rng.FRandRange(0.96f, 1.02f);
-	UAudioComponent* Comp = UGameplayStatics::SpawnSound2D(World, BowDraw, 0.21f, Pitch, 0.f, LocalCombatConcurrency, false, true);
+	UAudioComponent* Comp = UGameplayStatics::SpawnSound2D(World, BowDraw, ScaledVol, Pitch, 0.f, LocalCombatConcurrency, false, true);
+	if (Comp)
+	{
+		Comp->bIsUISound = false;
+	}
 	ActiveBowDrawAudio = Comp;
+	LastAppliedBowDrawVol = ScaledVol;
 }
 
 void UHuntSoundComponent::StopBowDrawAudio(float FadeSec)
@@ -315,23 +454,54 @@ void UHuntSoundComponent::StopBowDrawAudio(float FadeSec)
 		}
 	}
 	ActiveBowDrawAudio.Reset();
+	LastAppliedBowDrawVol = -1.f;
+}
+
+void UHuntSoundComponent::UpdateActiveEffects()
+{
+	UAudioComponent* Comp = Cast<UAudioComponent>(ActiveBowDrawAudio.Get());
+	if (!Comp)
+	{
+		LastAppliedBowDrawVol = -1.f;
+		return;
+	}
+	if (!Comp->IsPlaying())
+	{
+		ActiveBowDrawAudio.Reset();
+		LastAppliedBowDrawVol = -1.f;
+		return;
+	}
+	const float ScaledVol = BowDrawBaseVol * CachedEffectsGain;
+	if (ScaledVol <= MinAudibleGain)
+	{
+		StopBowDrawAudio(0.f);
+	}
+	else if (!FMath::IsNearlyEqual(LastAppliedBowDrawVol, ScaledVol, 0.0005f))
+	{
+		Comp->SetVolumeMultiplier(ScaledVol);
+		LastAppliedBowDrawVol = ScaledVol;
+	}
 }
 
 void UHuntSoundComponent::ResetSessionState()
 {
+	UWorld* World = GetWorld();
 	if (ActorSpawnedHandle.IsValid())
 	{
-		if (UWorld* World = GetWorld())
+		if (World)
 		{
 			World->RemoveOnActorSpawnedHandler(ActorSpawnedHandle);
 		}
 		ActorSpawnedHandle.Reset();
 	}
-	StopAmbience();
+	StopAmbience(/*bResetRetryTimer=*/true);
 	StopBowDrawAudio(0.f);
+	RestoreAudioDeviceVolume(World);
+	bWasSuspended = false;
 	bWasLocallyControlled = false;
 	bInitialized = false;
 	bPlayerCompSeeded = false;
+	AmbienceDuckUntil = -10.f;
 	bPrevBowDraw = false;
 	bFullDrawCued = false;
 	PeakDrawAlpha = 0.f;
@@ -357,7 +527,7 @@ void UHuntSoundComponent::ResetSessionState()
 
 void UHuntSoundComponent::OnWorldActorSpawned(AActor* SpawnedActor)
 {
-	if (!bWasLocallyControlled || !SpawnedActor) return;
+	if (!bWasLocallyControlled || bWasSuspended || !SpawnedActor) return;
 	if (Cast<AReachMachine>(SpawnedActor))
 	{
 		// Leave bSeeded = false so the first tick after initial property replication seeds
@@ -372,20 +542,26 @@ void UHuntSoundComponent::OnWorldActorSpawned(AActor* SpawnedActor)
 
 void UHuntSoundComponent::Play2DCue(UWorld* World, USoundWave* Wave, float Volume, float Pitch, USoundConcurrency* Concurrency)
 {
-	if (!World || !Wave || Volume <= 0.001f) return;
-	UGameplayStatics::PlaySound2D(World, Wave, Volume, Pitch, 0.f, Concurrency, GetOwner(), false);
+	if (!World || !Wave || bWasSuspended) return;
+	const float ScaledVol = Volume * CachedEffectsGain;
+	if (ScaledVol <= MinAudibleGain) return;
+	UGameplayStatics::PlaySound2D(World, Wave, ScaledVol, Pitch, 0.f, Concurrency, GetOwner(), false);
 }
 
 void UHuntSoundComponent::PlaySpatialCue(UWorld* World, USoundWave* Wave, const FVector& Location, float Volume, float Pitch, USoundConcurrency* Concurrency)
 {
-	if (!World || !Wave || Volume <= 0.001f) return;
-	UGameplayStatics::PlaySoundAtLocation(World, Wave, Location, Volume, Pitch, 0.f, WorldAttenuation, Concurrency);
+	if (!World || !Wave || bWasSuspended) return;
+	const float ScaledVol = Volume * CachedEffectsGain;
+	if (ScaledVol <= MinAudibleGain) return;
+	UGameplayStatics::PlaySoundAtLocation(World, Wave, Location, ScaledVol, Pitch, 0.f, WorldAttenuation, Concurrency);
 }
 
 void UHuntSoundComponent::PlayBossCue(UWorld* World, USoundWave* Wave, const FVector& Location, float Volume, float Pitch)
 {
-	if (!World || !Wave || Volume <= 0.001f) return;
-	UGameplayStatics::PlaySoundAtLocation(World, Wave, Location, Volume, Pitch, 0.f, BossAttenuation, CombatConcurrency);
+	if (!World || !Wave || bWasSuspended) return;
+	const float ScaledVol = Volume * CachedEffectsGain;
+	if (ScaledVol <= MinAudibleGain) return;
+	UGameplayStatics::PlaySoundAtLocation(World, Wave, Location, ScaledVol, Pitch, 0.f, BossAttenuation, CombatConcurrency);
 }
 
 float UHuntSoundComponent::ComputeWorldOverlapScale(float Now) const
@@ -413,6 +589,9 @@ void UHuntSoundComponent::PlayDropCueAt(const FVector& WorldLocation)
 	if (!World || World->GetNetMode() == NM_DedicatedServer || IsRunningDedicatedServer()) return;
 	const ACalyxCharacter* OwnerChar = Cast<ACalyxCharacter>(GetOwner());
 	if (!OwnerChar || !OwnerChar->IsLocallyControlled()) return;
+	if (CalyxPrefs::Suspended(World) || bWasSuspended) return;
+	RefreshPreferences(World);
+	if (CachedEffectsGain <= MinAudibleGain) return;
 	LoadAssetsAndMix();
 	const float Now = World->GetTimeSeconds();
 	if (Now - LastMantleDropTime < 0.25f) return;
@@ -541,10 +720,13 @@ void UHuntSoundComponent::PlayStepForSurface(UWorld* World, EStepSurface Surface
 	Play2DCue(World, Wave, Vol, Pitch, FootstepConcurrency);
 }
 
-void UHuntSoundComponent::SeedInitialState(UWorld* World, ACalyxCharacter* OwnerChar, float Now)
+void UHuntSoundComponent::SeedInitialState(UWorld* World, ACalyxCharacter* OwnerChar, float Now, bool bSetPossessionGrace)
 {
 	bInitialized = true;
-	LocalControlGraceUntil = Now + PossessionSyncGraceSec;
+	if (bSetPossessionGrace)
+	{
+		LocalControlGraceUntil = Now + PossessionSyncGraceSec;
+	}
 
 	bPrevLeftPlanted = OwnerChar->PoseReport.bLeftPlanted;
 	bPrevRightPlanted = OwnerChar->PoseReport.bRightPlanted;
@@ -691,7 +873,7 @@ void UHuntSoundComponent::TickComponent(float Dt, ELevelTick TickType, FActorCom
 	{
 		// Only the single locally controlled character plays audio (prevents 20-layer crowd audio).
 		// Reset cleanly if we lose control so a returning guest re-seeds cleanly on re-possession.
-		if (bWasLocallyControlled || AmbienceComponent || bInitialized)
+		if (bWasLocallyControlled || AmbienceComponent || bInitialized || bWasSuspended || bAudioDeviceMutedBySuspend)
 		{
 			ResetSessionState();
 		}
@@ -699,22 +881,58 @@ void UHuntSoundComponent::TickComponent(float Dt, ELevelTick TickType, FActorCom
 	}
 
 	LoadAssetsAndMix();
+	RefreshPreferences(World);
 	const float Now = World->GetTimeSeconds();
 	const FVector ListenerLoc = OwnerChar->GetActorLocation();
+	const bool bSuspended = CalyxPrefs::Suspended(World);
 
 	if (!bWasLocallyControlled || !bInitialized)
 	{
 		bWasLocallyControlled = true;
-		SeedInitialState(World, OwnerChar, Now);
-		StartAmbience(World, ListenerLoc, Now);
+		SeedInitialState(World, OwnerChar, Now, /*bSetPossessionGrace=*/true);
+		if (bSuspended)
+		{
+			EnterSuspend(World);
+		}
+		else
+		{
+			RestoreAudioDeviceVolume(World);
+			StartAmbience(World, ListenerLoc, Now);
+		}
 		return;
 	}
 
-	if (!AmbienceComponent && AmbienceForest && !IsInRedrockCourt(ListenerLoc)
+	if (bSuspended)
+	{
+		if (!bWasSuspended)
+		{
+			EnterSuspend(World);
+		}
+		return;
+	}
+
+	if (bWasSuspended)
+	{
+		ExitSuspend(World, OwnerChar, ListenerLoc, Now);
+		return;
+	}
+
+	if (AmbienceComponent && !AmbienceComponent->IsPlaying())
+	{
+		AmbienceComponent->DestroyComponent();
+		AmbienceComponent = nullptr;
+		AmbienceCurrentVol = 0.f;
+		LastAppliedAmbienceVol = -1.f;
+		bAmbiencePaused = false;
+	}
+
+	if (!AmbienceComponent && AmbienceForest && CachedAmbienceGain > MinAudibleGain && !IsInRedrockCourt(ListenerLoc)
 		&& AmbienceAttempts < MaxAmbienceAttempts && Now >= NextAmbienceRetryTime)
 	{
 		StartAmbience(World, ListenerLoc, Now);
 	}
+
+	UpdateActiveEffects();
 
 	// Local locomotion and foreground cues always evaluate before world/remote audio.
 	TickLocalLocomotion(World, OwnerChar, Dt, Now);

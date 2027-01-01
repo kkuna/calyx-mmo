@@ -6,7 +6,9 @@ relaxation, then verifies:
    FoundryRingSpawnTransform staging before GoTime.
 2. Owner-replicated FCalProgress (XP, level, BowXP/mastery, SpearXP, Shards, Salvage, Revision,
    BullGauntlets, FocusCoil) and wire-level COND_OwnerOnly privacy (zero private leak to other 19).
-3. Async late-payment correctness (claim accepted before reset -> SQLite commit -> salvage event).
+3. Async award acceptance -> post-commit game-thread callback ordering, sequence, and monotonic
+   server wall-clock latency (includes worker queue, SQLite commit, and game-thread scheduling;
+   explicitly distinguishes post-completion claim from pre-commit acceptance).
 4. Offline SQLite database validation using SQLite's Backup API from a read-only URI into an
    in-memory query_only connection with bounded queries, strictly confined to the isolated
    Calyx/Saved/ProfileTests/<uniqueAlnum>/Reach.sqlite path (never production saves).
@@ -418,10 +420,22 @@ def verify_saved_bull_run(
         ),
     )
 
-    # 4. Async late-payment correctness (claim accepted before reset -> SQLite commit -> salvage published)
-    reset_after_kill = next(
+    # 4. Async DB award acceptance -> post-commit callback sequence & monotonic server latency
+    # Measures server monotonic wall delta from validated award_accepted (seq=1) to the game-thread
+    # post-commit award_committed callback (seq=2), followed by salvage (seq=3, stage=post_commit)
+    # and claim (seq=4, stage=post_commit). Latency includes worker queuing, SQLite commit, and
+    # game-thread callback scheduling (not pure SQL time).
+    kill_line = next(
         (
-            e for e in server_raw["lines"]
+            idx for idx, e in enumerate(server_raw["lines"])
+            if e.get("ev") == "kill" and e.get("kind") == "bellow_bull"
+        ),
+        None,
+    )
+    kill_epoch = first_kill.get("epoch") if first_kill else None
+    reset_entry = next(
+        (
+            (idx, e) for idx, e in enumerate(server_raw["lines"])
             if e.get("ev") == "phase"
             and e.get("kind") == "bellow_bull"
             and e.get("reset") == 1
@@ -429,60 +443,208 @@ def verify_saved_bull_run(
         ),
         None,
     )
-    claim_by_seat: dict[str, list[dict]] = {s: [] for s in want_seats}
-    salvage_by_seat: dict[str, list[dict]] = {s: [] for s in want_seats}
-    for e in server_raw["lines"]:
+    reset_line = reset_entry[0] if reset_entry else None
+    reset_after_kill = reset_entry[1] if reset_entry else None
+
+    accepted_by_seat: dict[str, list[tuple[int, dict]]] = {s: [] for s in want_seats}
+    committed_by_seat: dict[str, list[tuple[int, dict]]] = {s: [] for s in want_seats}
+    salvage_by_seat: dict[str, list[tuple[int, dict]]] = {s: [] for s in want_seats}
+    claim_by_seat: dict[str, list[tuple[int, dict]]] = {s: [] for s in want_seats}
+    unknown_async_tags: list[str] = []
+
+    for idx, e in enumerate(server_raw["lines"]):
         if e.get("kind") != "bellow_bull":
             continue
-        seat = bull_checker.bull_tag_to_seat(e.get("who"))
-        if seat not in claim_by_seat:
+        ev_name = e.get("ev")
+        if ev_name not in ("award_accepted", "award_committed", "salvage", "claim"):
             continue
-        if e.get("ev") == "claim":
-            claim_by_seat[seat].append(e)
-        elif e.get("ev") == "salvage":
-            salvage_by_seat[seat].append(e)
+        seat = bull_checker.bull_tag_to_seat(e.get("who"))
+        if seat not in accepted_by_seat:
+            unknown_async_tags.append(f"{ev_name}:{e.get('who')}")
+            continue
+        if ev_name == "award_accepted":
+            accepted_by_seat[seat].append((idx, e))
+        elif ev_name == "award_committed":
+            committed_by_seat[seat].append((idx, e))
+        elif ev_name == "salvage":
+            salvage_by_seat[seat].append((idx, e))
+        elif ev_name == "claim":
+            claim_by_seat[seat].append((idx, e))
 
     late_errors: list[str] = []
-    commit_latencies_ms: list[float] = []
+    if unknown_async_tags:
+        late_errors.append(f"unknown_tags={unknown_async_tags[:4]}")
+
+    accept_to_callback_ms: list[float] = []
+    event_wall_delta_ms_list: list[float] = []
+    seen_award_ids: set[int] = set()
     late_after_reset_seats: list[str] = []
+
     for s in want_seats:
-        ce = claim_by_seat[s]
-        se = salvage_by_seat[s]
-        if len(ce) != 1 or len(se) != 1:
-            late_errors.append(f"{s}(claims={len(ce)},salvages={len(se)})")
+        ae_list = accepted_by_seat[s]
+        ce_list = committed_by_seat[s]
+        se_list = salvage_by_seat[s]
+        cl_list = claim_by_seat[s]
+        if len(ae_list) != 1 or len(ce_list) != 1 or len(se_list) != 1 or len(cl_list) != 1:
+            late_errors.append(
+                f"{s}(acc={len(ae_list)},com={len(ce_list)},sal={len(se_list)},clm={len(cl_list)})"
+            )
             continue
-        cw = ce[0].get("wall")
-        sw = se[0].get("wall")
-        if not isinstance(cw, (int, float)) or not isinstance(sw, (int, float)):
-            late_errors.append(f"{s}(missing_wall)")
+
+        acc_line, acc = ae_list[0]
+        com_line, com = ce_list[0]
+        sal_line, sal = se_list[0]
+        clm_line, clm = cl_list[0]
+
+        # 1) Strict server telemetry sequence and post-commit stage discrimination.
+        if (
+            acc.get("seq") != 1
+            or com.get("seq") != 2
+            or sal.get("seq") != 3
+            or clm.get("seq") != 4
+            or sal.get("stage") != "post_commit"
+            or clm.get("stage") != "post_commit"
+        ):
+            late_errors.append(
+                f"{s}(seq={acc.get('seq')}/{com.get('seq')}/{sal.get('seq')}/{clm.get('seq')},"
+                f"stages={sal.get('stage')}/{clm.get('stage')})"
+            )
             continue
-        if reset_after_kill is not None and cw >= reset_after_kill["wall"]:
-            late_errors.append(f"{s}(claim_after_reset)")
-        delta_ms = (sw - cw) * 1000.0
-        commit_latencies_ms.append(delta_ms)
-        if delta_ms < -5.0 or delta_ms > 15000.0:
-            late_errors.append(f"{s}(commitMs={bull_checker.rnd(delta_ms, 1)})")
-        if reset_after_kill is not None and sw >= reset_after_kill["wall"]:
-            late_after_reset_seats.append(s)
+
+        # 2) Unique positive awardId paired 1:1 between accepted and committed callbacks.
+        award_id = acc.get("awardId")
+        if not isinstance(award_id, int) or isinstance(award_id, bool) or award_id <= 0 or com.get("awardId") != award_id:
+            late_errors.append(f"{s}(awardId={award_id}/{com.get('awardId')})")
+            continue
+        if award_id in seen_award_ids:
+            late_errors.append(f"{s}(dup_awardId={award_id})")
+            continue
+        seen_award_ids.add(award_id)
+
+        # 3) Encounter metadata & commit status.
+        if (
+            com.get("committed") != 1
+            or (kill_epoch is not None and (acc.get("epoch") != kill_epoch or com.get("epoch") != kill_epoch or clm.get("epoch") != kill_epoch))
+            or acc.get("parts") != rewards["parts"]
+            or com.get("parts") != rewards["parts"]
+            or acc.get("broken") != rewards["parts"]
+            or com.get("broken") != rewards["parts"]
+        ):
+            late_errors.append(
+                f"{s}(committed={com.get('committed')},epoch={acc.get('epoch')}/{com.get('epoch')}/{clm.get('epoch')},"
+                f"parts={acc.get('parts')}/{com.get('parts')})"
+            )
+            continue
+
+        # 4) Strict causal line order in server.jsonl: kill < accepted < committed < salvage < claim(post_commit).
+        if kill_line is None or not (kill_line < acc_line < com_line < sal_line < clm_line):
+            late_errors.append(f"{s}(line_order={kill_line}/{acc_line}/{com_line}/{sal_line}/{clm_line})")
+            continue
+
+        # 5) Same-process monotonic wall-clock verification (high-res acceptWall -> callbackWall + JSONL wall).
+        acc_wall_ev = acc.get("wall")
+        com_wall_ev = com.get("wall")
+        sal_wall_ev = sal.get("wall")
+        clm_wall_ev = clm.get("wall")
+        acc_mono = acc.get("acceptWall")
+        com_acc_mono = com.get("acceptWall")
+        com_cb_mono = com.get("callbackWall")
+        reported_ms = com.get("acceptToCallbackMs")
+
+        vals_numeric = all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+            for v in (acc_wall_ev, com_wall_ev, sal_wall_ev, clm_wall_ev, acc_mono, com_acc_mono, com_cb_mono, reported_ms)
+        )
+        if not vals_numeric:
+            late_errors.append(f"{s}(missing_or_nonfinite_timestamps)")
+            continue
+
+        if abs(acc_mono - com_acc_mono) > 1e-5:
+            late_errors.append(f"{s}(acceptWall_mismatch={acc_mono}/{com_acc_mono})")
+            continue
+
+        if first_kill is not None and acc_wall_ev < first_kill["wall"] - 0.0005:
+            late_errors.append(f"{s}(accepted_before_kill)")
+            continue
+
+        if not (acc_wall_ev <= com_wall_ev + 0.0002 and com_wall_ev <= sal_wall_ev + 0.0002 and sal_wall_ev <= clm_wall_ev + 0.0002):
+            late_errors.append(f"{s}(non_monotonic_event_wall)")
+            continue
+
+        # Acceptance MUST precede wreck reset; post-commit callback may arrive after reset (true late payment).
+        if reset_after_kill is not None:
+            if (reset_line is not None and acc_line >= reset_line) or acc_wall_ev >= reset_after_kill["wall"]:
+                late_errors.append(f"{s}(accepted_after_reset)")
+                continue
+            is_late_after_reset = (
+                (reset_line is not None and com_line > reset_line)
+                or com_wall_ev >= reset_after_kill["wall"]
+            )
+            if is_late_after_reset:
+                if com.get("sameLife") != 0:
+                    late_errors.append(f"{s}(late_after_reset_sameLife={com.get('sameLife')}!=0)")
+                    continue
+                late_after_reset_seats.append(s)
+            else:
+                if com.get("sameLife") != 1:
+                    late_errors.append(f"{s}(in_epoch_sameLife={com.get('sameLife')}!=1)")
+                    continue
+        else:
+            if com.get("sameLife") != 1:
+                late_errors.append(f"{s}(sameLife={com.get('sameLife')}!=1)")
+                continue
+
+        # Real positive monotonic end-to-end latency (worker queue + SQLite commit + game-thread scheduling).
+        measured_ms = (com_cb_mono - acc_mono) * 1000.0
+        event_wall_ms = (com_wall_ev - acc_wall_ev) * 1000.0
+        if measured_ms <= 0.0 or measured_ms > 15000.0:
+            late_errors.append(f"{s}(acceptToCallbackMs={bull_checker.rnd(measured_ms, 3)})")
+            continue
+        if abs(measured_ms - reported_ms) > 0.15:
+            late_errors.append(
+                f"{s}(reportedMs={reported_ms}!=measuredMs={bull_checker.rnd(measured_ms, 3)})"
+            )
+            continue
+        if event_wall_ms < -0.2 or abs(event_wall_ms - measured_ms) > 5.0:
+            late_errors.append(
+                f"{s}(eventWallMs={bull_checker.rnd(event_wall_ms, 2)}!=measuredMs={bull_checker.rnd(measured_ms, 2)})"
+            )
+            continue
+
+        accept_to_callback_ms.append(measured_ms)
+        event_wall_delta_ms_list.append(event_wall_ms)
 
     metrics["async_late_payment"] = {
-        "paired_seats": len(commit_latencies_ms),
-        "commit_latency_ms_min": bull_checker.rnd(min(commit_latencies_ms), 1) if commit_latencies_ms else None,
-        "commit_latency_ms_median": bull_checker.rnd(bull_checker.pct(commit_latencies_ms, 0.5), 1) if commit_latencies_ms else None,
-        "commit_latency_ms_max": bull_checker.rnd(max(commit_latencies_ms), 1) if commit_latencies_ms else None,
+        "latency_scope": (
+            "Server monotonic wall delta from validated award_accepted to post-commit "
+            "game-thread award_committed callback (includes worker queue, SQLite commit, "
+            "and game-thread scheduling; not pure SQL time)."
+        ),
+        "paired_seats": len(accept_to_callback_ms),
+        "distinct_award_ids": len(seen_award_ids),
+        "accept_to_callback_ms_min": bull_checker.rnd(min(accept_to_callback_ms), 2) if accept_to_callback_ms else None,
+        "accept_to_callback_ms_median": bull_checker.rnd(bull_checker.pct(accept_to_callback_ms, 0.5), 2) if accept_to_callback_ms else None,
+        "accept_to_callback_ms_p95": bull_checker.rnd(bull_checker.pct(accept_to_callback_ms, 0.95), 2) if accept_to_callback_ms else None,
+        "accept_to_callback_ms_max": bull_checker.rnd(max(accept_to_callback_ms), 2) if accept_to_callback_ms else None,
+        "event_wall_delta_ms_median": bull_checker.rnd(bull_checker.pct(event_wall_delta_ms_list, 0.5), 2) if event_wall_delta_ms_list else None,
         "late_after_reset_seats": late_after_reset_seats,
         "errors": late_errors,
     }
     record(
         "async_late_payment_correctness",
-        first_kill is not None and not late_errors and len(commit_latencies_ms) == players,
+        first_kill is not None
+        and not late_errors
+        and len(accept_to_callback_ms) == players
+        and len(seen_award_ids) == players,
         "; ".join(late_errors[:5])
         if late_errors
         else (
-            f"all {players} async claim->commit->salvage pairs ordered cleanly "
-            f"(commitMs min={bull_checker.rnd(min(commit_latencies_ms), 1)}, "
-            f"med={bull_checker.rnd(bull_checker.pct(commit_latencies_ms, 0.5), 1)}, "
-            f"max={bull_checker.rnd(max(commit_latencies_ms), 1)}, "
+            f"all {players} async award_accepted->award_committed->salvage->claim(post_commit) sequences verified "
+            f"(acceptToCallbackMs incl. queue+SQLite+GT scheduling: "
+            f"min={bull_checker.rnd(min(accept_to_callback_ms), 2)}, "
+            f"med={bull_checker.rnd(bull_checker.pct(accept_to_callback_ms, 0.5), 2)}, "
+            f"p95={bull_checker.rnd(bull_checker.pct(accept_to_callback_ms, 0.95), 2)}, "
+            f"max={bull_checker.rnd(max(accept_to_callback_ms), 2)}, "
             f"lateAfterReset={len(late_after_reset_seats)})"
         ),
     )

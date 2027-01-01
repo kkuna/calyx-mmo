@@ -432,9 +432,9 @@ void ACalyxCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 {
 	Super::CalcCamera(DeltaTime, OutResult);
 	if (!IsLocallyControlled()) return;
-	if (const ACalyxController* PC = Cast<ACalyxController>(GetController()))
-		if (PC->PreviewProfile(OutResult)) return;
-	if (Fitting) Fitting->PreviewCamera(OutResult);
+	const ACalyxController* PC = Cast<ACalyxController>(GetController());
+	const bool bStaged = (PC && PC->PreviewProfile(OutResult)) || (Fitting && Fitting->PreviewCamera(OutResult));
+	ImpactCamera.Present(*this, DeltaTime, bStaged, OutResult);
 }
 
 void ACalyxCharacter::UpdateFacing()

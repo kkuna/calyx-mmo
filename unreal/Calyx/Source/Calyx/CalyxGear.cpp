@@ -1026,6 +1026,38 @@ namespace CalyxGear
 		return true;
 	}
 
+	bool Unsocket(FCalProgress& State, const FGuid& Host, int32 SocketIndex, FString& Error)
+	{
+		Error.Reset();
+		if (!IsValid(State))
+		{
+			Error = TEXT("Character inventory state is invalid.");
+			return false;
+		}
+		const int32 Index = State.Items.IndexOfByPredicate([&Host](const FCalItemRow& Row) { return Row.Id == Host; });
+		if (Index == INDEX_NONE || !State.Items[Index].Coils.IsValidIndex(SocketIndex))
+		{
+			Error = TEXT("There is no coil in that socket.");
+			return false;
+		}
+		if (BagCount(State) >= BagSize)
+		{
+			Error = TEXT("Make room in your bag before removing a coil.");
+			return false;
+		}
+		FCalProgress Next = State;
+		const ECalItem Kind = Next.Items[Index].Coils[SocketIndex];
+		Next.Items[Index].Coils.RemoveAt(SocketIndex);
+		if (!CalyxGearInternal::AddUniqueItem(Next, Kind, Error)) return false;
+		if (!IsValid(Next))
+		{
+			Error = TEXT("Could not return the coil to your bag.");
+			return false;
+		}
+		State = MoveTemp(Next);
+		return true;
+	}
+
 	bool UseSalve(FCalProgress& State, FString& Error)
 	{
 		Error.Reset();

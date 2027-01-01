@@ -1,5 +1,7 @@
 #include "CalyxFitting.h"
 #include "CalyxCharacter.h"
+#include "CalyxWorld.h"
+#include "CalyxPreferences.h"
 #include "CalyxProfileComponent.h"
 #include "CalyxCombatComponent.h"
 #include "WeaverKitComponent.h"
@@ -102,9 +104,11 @@ bool UCalyxFittingComponent::PreviewCamera(FMinimalViewInfo& Camera) const
 bool UCalyxFittingComponent::HandleInput(APlayerController& PC, float Dt)
 {
 	auto Hit = [&PC](const FKey Key) { return PC.WasInputKeyJustPressed(Key); };
-	if (!bPreview) return !PC.bShowMouseCursor && Hit(EKeys::C) && Open();
+	const ACalyxController* Controller = Cast<ACalyxController>(&PC);
+	const bool bToggle = Controller ? Controller->ActionPressed(ECalBind::Character) : Hit(EKeys::C);
+	if (!bPreview) return !PC.bShowMouseCursor && bToggle && Open();
 	if (bPending) return true;
-	if (!InRange() || Hit(EKeys::Escape) || Hit(EKeys::Tab) || Hit(EKeys::C))
+	if (!InRange() || Hit(EKeys::Escape) || Hit(EKeys::Tab) || bToggle)
 	{
 		Close(false);
 		return true;

@@ -7,8 +7,10 @@ from local_runtime import LocalRuntime, ROOT
 
 def run():
     expected = set()
-    for src in (ROOT / "Calyx/Source/Calyx").glob("*Tests.cpp"):
-        expected.update(re.findall(r'"(Calyx\.[a-zA-Z0-9.]+)"', src.read_text(encoding="utf-8")))
+    # A few tests are next to the private implementations they exercise.
+    declarations = re.compile(r'IMPLEMENT_\w+_AUTOMATION_TEST\s*\(\s*\w+\s*,\s*"(Calyx\.[\w.]+)"')
+    for src in (ROOT / "Calyx/Source/Calyx").rglob("*.cpp"):
+        expected.update(declarations.findall(src.read_text(encoding="utf-8")))
     if not expected:
         raise RuntimeError("No native test cases were found")
     out = ROOT / "results" / time.strftime("rules-%Y%m%d-%H%M%S")

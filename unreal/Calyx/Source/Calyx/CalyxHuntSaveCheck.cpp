@@ -15,8 +15,10 @@
 #include "ScrapHound.h"
 #include "SeekerAppearanceComponent.h"
 #include "AssetCompilingManager.h"
+#include "Components/CapsuleComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformTime.h"
 #include "Misc/CommandLine.h"
@@ -32,7 +34,14 @@ namespace
 	constexpr double FightStageTimeoutSec = 55.0;
 	constexpr double Phase1TotalTimeoutSec = 120.0;
 	constexpr double Phase2TotalTimeoutSec = 70.0;
+	constexpr double Phase3TotalTimeoutSec = 45.0;
 	constexpr float CombatQuietWaitSec = 3.25f;
+
+	// Phase 2 close-while-playing checkpoint proof constraints (strictly below 30s periodic CheckpointIntervalSec).
+	constexpr double ArrivalSettleSec = 0.65;
+	constexpr double QuitPoseSettleSec = 0.40;
+	constexpr float MinQuitMoveDistanceCm = 100.f;
+	constexpr double MaxPlayingTimeBeforeQuitSec = 25.0;
 
 	constexpr const TCHAR* HeroName = TEXT("Sora Briar");
 	const FVector HoundHome(300.f, 0.f, 0.f);
@@ -59,7 +68,7 @@ namespace
 	int32 ParsePhase()
 	{
 		int32 Phase = 0;
-		if (FParse::Value(FCommandLine::Get(), TEXT("CalyxHuntSaveCheck="), Phase) && (Phase == 1 || Phase == 2))
+		if (FParse::Value(FCommandLine::Get(), TEXT("CalyxHuntSaveCheck="), Phase) && Phase >= 1 && Phase <= 3)
 		{
 			return Phase;
 		}
@@ -171,6 +180,73 @@ namespace
 		return nullptr;
 	}
 
+	bool IsGroundedAndSettled(const ACalyxCharacter& Self)
+	{
+		const UCharacterMovementComponent* Move = Self.GetCharacterMovement();
+		return Move != nullptr
+			&& Move->IsMovingOnGround()
+			&& Self.GetVelocity().SizeSquared2D() < 4.f
+			&& (!Self.Combat || (!Self.Combat->IsSwapping() && Self.Combat->Action() == ECalAction::None));
+	}
+
+	bool IsSafeGroundedMoveTarget(const UWorld& World, const ACalyxCharacter& Self, const FVector& StartLoc, const FVector& Candidate)
+	{
+		// Keep well clear of Scrap-Hound patrol/aggro (550 cm buffer) and inside the flat clearing rim.
+		if (FVector::Dist2D(Candidate, HoundHome) < 700.f)
+		{
+			return false;
+		}
+		if (FVector2D(Candidate.X, Candidate.Y).Size() > 1650.f)
+		{
+			return false;
+		}
+
+		const UCapsuleComponent* Capsule = Self.GetCapsuleComponent();
+		const float Radius = Capsule ? FMath::Max(10.f, Capsule->GetScaledCapsuleRadius()) : 38.f;
+		const float HalfHeight = Capsule ? FMath::Max(20.f, Capsule->GetScaledCapsuleHalfHeight()) : 92.f;
+
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(CalyxQuitProofMove), false, &Self);
+		const FVector Dest(Candidate.X, Candidate.Y, StartLoc.Z);
+		const FCollisionShape Shape = FCollisionShape::MakeCapsule(Radius + 6.f, FMath::Max(16.f, HalfHeight - 8.f));
+
+		FHitResult SweepHit;
+		if (World.SweepSingleByChannel(SweepHit, StartLoc, Dest, FQuat::Identity, ECC_Pawn, Shape, Params))
+		{
+			return false;
+		}
+		if (World.OverlapBlockingTestByChannel(Dest, FQuat::Identity, ECC_Pawn, Shape, Params))
+		{
+			return false;
+		}
+		return true;
+	}
+
+	/** Picks an unobstructed safe nearby point (~165-171 cm away) in a free direction away from the Scrap-Hound. */
+	FVector ChooseFreeNearbyTarget(const UWorld& World, const ACalyxCharacter& Self, const FVector& StartLoc)
+	{
+		static const FVector2D CandidateOffsets[] = {
+			FVector2D(-165.f,  -45.f),
+			FVector2D(-150.f,   90.f),
+			FVector2D( -45.f, -165.f),
+			FVector2D( -45.f,  165.f),
+			FVector2D(-165.f,    0.f),
+			FVector2D(   0.f, -165.f),
+			FVector2D(   0.f,  165.f),
+			FVector2D( 120.f, -120.f),
+		};
+		for (const FVector2D& Offset : CandidateOffsets)
+		{
+			const FVector Candidate(StartLoc.X + Offset.X, StartLoc.Y + Offset.Y, StartLoc.Z);
+			if (IsSafeGroundedMoveTarget(World, Self, StartLoc, Candidate))
+			{
+				return Candidate;
+			}
+		}
+		const FVector Away = FVector(StartLoc.X - HoundHome.X, StartLoc.Y - HoundHome.Y, 0.f).GetSafeNormal2D();
+		const FVector Dir = Away.IsNearlyZero() ? FVector(-1.f, 0.f, 0.f) : Away;
+		return StartLoc + Dir * 160.f;
+	}
+
 	/** Exact match for CalyxStrikes.cpp over-shoulder sight ray: Origin + (0,0,55) + Right*48 + Up*22. */
 	FRotator SolveOverShoulderAim(const FVector& Origin, const FVector& TargetPoint)
 	{
@@ -271,11 +347,19 @@ namespace
 		P1_ReloginEnterAndVerify,
 		P1_FinalCleanSignOut,
 
-		// Phase 2: Fresh Server Restart -> Open Persisted Slot 1 -> Enter & Verify -> Optional Shot -> Clean SignOut
+		// Phase 2: Fresh Server Restart -> Open Persisted Slot 1 -> Enter & Verify -> Optional Shot -> Move -> Settle -> Close While Playing
 		P2_OpenPersistedSlot1,
 		P2_EnterPersistedSlot1,
+		P2_WaitArrivalSettled,
 		P2_CaptureShotIfRendered,
-		P2_FinalCleanSignOut,
+		P2_MoveBeforeClose,
+		P2_SettleAndCloseWhilePlaying,
+
+		// Phase 3: Fresh Server/World Read After Shutdown -> Open -> Enter -> Verify Changed Restored Pose & Gear -> Clean SignOut
+		P3_OpenPersistedSlot1,
+		P3_EnterPersistedSlot1,
+		P3_WaitRestoredPoseSettled,
+		P3_CleanSignOut,
 
 		Done,
 	};
@@ -294,6 +378,12 @@ namespace
 		double ActionTime = 0.0;
 		double AimLockedAt = 0.0;
 		double KiteStartedAt = 0.0;
+
+		// Phase 2 close-while-playing movement & settle tracking
+		double PlayingEnteredAt = 0.0;
+		double SettleStartedAt = 0.0;
+		FVector P2ArrivalPos = FVector::ZeroVector;
+		FVector P2QuitTargetPos = FVector::ZeroVector;
 
 		uint32 LastImpactSerial = 0;
 		int32 HoundHitsLanded = 0;
@@ -325,7 +415,7 @@ namespace
 		bool bShotRequested = false;
 		double ShotReadyAt = 0.0;
 
-		// Summary fields for final PASS line (cross-checked between Phase 1 and Phase 2 by check_hunt_save.py)
+		// Summary fields for final PASS line (cross-checked across phases by check_hunt_save.py)
 		int32 FinalSalvage = 0;
 		int32 FinalXP = 0;
 		int32 FinalBowXP = 0;
@@ -340,6 +430,7 @@ namespace
 			ActionTime = 0.0;
 			AimLockedAt = 0.0;
 			KiteStartedAt = 0.0;
+			SettleStartedAt = 0.0;
 		}
 
 		void Finish(bool bPassed, const FString& Detail)
@@ -399,6 +490,62 @@ namespace
 			return true;
 		}
 
+		bool VerifyPersistedReady(const UCalyxProfileComponent& Profile, const TCHAR* Context)
+		{
+			const FCalProgress& P = Profile.Progress();
+			const FCalItemRow* WornBack = CalyxGear::Worn(P, ECalSlot::Back);
+			if (P.Name != HeroName
+				|| !(P.Look == MakeHeroLook())
+				|| P.XP < 110
+				|| P.BowXP < 85
+				|| P.SpearXP != 0
+				|| P.Shards < 28
+				|| P.Salvage < 1
+				|| P.Revision < 3
+				|| !WornBack || WornBack->Kind != ECalItem::HoundMantle)
+			{
+				Finish(false, FString::Printf(
+					TEXT("%s persisted Ready state incomplete (Name='%s' XP=%d BowXP=%d SpearXP=%d Shards=%d Salvage=%d Rev=%d BackKind=%u)"),
+					Context, *P.Name, P.XP, P.BowXP, P.SpearXP, P.Shards, P.Salvage, P.Revision,
+					WornBack ? static_cast<uint32>(WornBack->Kind) : 0u));
+				return false;
+			}
+			return true;
+		}
+
+		bool VerifyPersistedPlaying(const ACalyxCharacter& Self, const UCalyxProfileComponent& Profile, const TCHAR* Context)
+		{
+			const uint8 MantleDesign = CalyxGear::Info(ECalItem::HoundMantle).Design;
+			const FCalProgress& P = Profile.Progress();
+			if (!Profile.AllowsPlay()
+				|| !Profile.Worn().bActive
+				|| !(Profile.Worn().Look == MakeHeroLook())
+				|| Profile.Worn().Back != MantleDesign
+				|| !(Profile.Worn() == CalyxGear::Outfit(P))
+				|| Self.Weapon != ECalyxWeapon::Bow
+				|| Self.Hunt->Salvage != P.Salvage)
+			{
+				Finish(false, FString::Printf(
+					TEXT("%s persisted Playing state mismatch (back=%u weapon=%d huntSalvage=%d profileSalvage=%d)"),
+					Context, Profile.Worn().Back, static_cast<int32>(Self.Weapon), Self.Hunt->Salvage, P.Salvage));
+				return false;
+			}
+			if (!AssertStatsMatch(Profile, Context))
+			{
+				return false;
+			}
+			if (IsRenderClient() && (!IsValid(Self.Outfit) || !Self.Outfit->IsMantleEquipped()))
+			{
+				Finish(false, FString::Printf(TEXT("%s rendered client did not restore HoundMantle on USeekerAppearanceComponent"), Context));
+				return false;
+			}
+			FinalSalvage = P.Salvage;
+			FinalXP = P.XP;
+			FinalBowXP = P.BowXP;
+			FinalRevision = P.Revision;
+			return true;
+		}
+
 		void Tick(ACalyxController& PC)
 		{
 			if (Stage == EStage::Done)
@@ -429,7 +576,8 @@ namespace
 			}
 			else
 			{
-				const double TotalLimit = (Phase == 1) ? Phase1TotalTimeoutSec : Phase2TotalTimeoutSec;
+				const double TotalLimit = (Phase == 1) ? Phase1TotalTimeoutSec
+					: ((Phase == 2) ? Phase2TotalTimeoutSec : Phase3TotalTimeoutSec);
 				if (Now - ActiveStarted > TotalLimit)
 				{
 					Finish(false, FString::Printf(TEXT("timed out after %.1fs in phase=%d"), Now - ActiveStarted, Phase));
@@ -466,7 +614,7 @@ namespace
 			}
 
 			AScrapHound* Hound = FindHound(World);
-			if (Hound)
+			if (Hound && Phase == 1)
 			{
 				DrainHoundImpacts(*Self, *Hound);
 			}
@@ -496,7 +644,18 @@ namespace
 					return;
 				}
 				ActiveStarted = Now;
-				EnterStage(Phase == 1 ? EStage::P1_OpenSlot1 : EStage::P2_OpenPersistedSlot1, Now);
+				if (Phase == 1)
+				{
+					EnterStage(EStage::P1_OpenSlot1, Now);
+				}
+				else if (Phase == 2)
+				{
+					EnterStage(EStage::P2_OpenPersistedSlot1, Now);
+				}
+				else
+				{
+					EnterStage(EStage::P3_OpenPersistedSlot1, Now);
+				}
 				return;
 			}
 
@@ -504,9 +663,13 @@ namespace
 			{
 				TickPhase1(PC, World, *Self, *PS, Profile, Hound, Now);
 			}
-			else
+			else if (Phase == 2)
 			{
 				TickPhase2(PC, World, *Self, *PS, Profile, Now);
+			}
+			else
+			{
+				TickPhase3(PC, World, *Self, *PS, Profile, Now);
 			}
 		}
 
@@ -1048,7 +1211,7 @@ namespace
 		}
 
 		// =====================================================================
-		// Phase 2: Fresh Server Restart Persistence Proof (Same Storage ID)
+		// Phase 2: Fresh Server Restart -> Ordinary Move -> Close While Playing
 		// =====================================================================
 
 		void TickPhase2(
@@ -1059,9 +1222,6 @@ namespace
 			UCalyxProfileComponent& Profile,
 			double Now)
 		{
-			(void)World;
-			const uint8 MantleDesign = CalyxGear::Info(ECalItem::HoundMantle).Design;
-
 			switch (Stage)
 			{
 			case EStage::P2_OpenPersistedSlot1:
@@ -1080,22 +1240,8 @@ namespace
 				}
 				if (Profile.Step() == ECalProfileStep::Ready)
 				{
-					const FCalProgress& P = Profile.Progress();
-					const FCalItemRow* WornBack = CalyxGear::Worn(P, ECalSlot::Back);
-					if (P.Name != HeroName
-						|| !(P.Look == MakeHeroLook())
-						|| P.XP < 110
-						|| P.BowXP < 85
-						|| P.SpearXP != 0
-						|| P.Shards < 28
-						|| P.Salvage < 1
-						|| P.Revision < 3
-						|| !WornBack || WornBack->Kind != ECalItem::HoundMantle)
+					if (!VerifyPersistedReady(Profile, TEXT("Phase 2 restart")))
 					{
-						Finish(false, FString::Printf(
-							TEXT("Persisted Ready state incomplete after restart (Name='%s' XP=%d BowXP=%d SpearXP=%d Shards=%d Salvage=%d Rev=%d BackKind=%u)"),
-							*P.Name, P.XP, P.BowXP, P.SpearXP, P.Shards, P.Salvage, P.Revision,
-							WornBack ? static_cast<uint32>(WornBack->Kind) : 0u));
 						return;
 					}
 					EnterStage(EStage::P2_EnterPersistedSlot1, Now);
@@ -1112,39 +1258,30 @@ namespace
 				}
 				if (!Profile.Busy() && Profile.Step() == ECalProfileStep::Playing && PS.GetGuestDisplayName() == HeroName)
 				{
-					const FCalProgress& P = Profile.Progress();
-					if (!Profile.AllowsPlay()
-						|| !Profile.Worn().bActive
-						|| !(Profile.Worn().Look == MakeHeroLook())
-						|| Profile.Worn().Back != MantleDesign
-						|| !(Profile.Worn() == CalyxGear::Outfit(P))
-						|| Self.Weapon != ECalyxWeapon::Bow
-						|| Self.Hunt->Salvage != P.Salvage)
+					if (!VerifyPersistedPlaying(Self, Profile, TEXT("Phase 2 restart")))
 					{
-						Finish(false, FString::Printf(
-							TEXT("Persisted Playing state mismatch after restart (back=%u weapon=%d huntSalvage=%d profileSalvage=%d)"),
-							Profile.Worn().Back, static_cast<int32>(Self.Weapon), Self.Hunt->Salvage, P.Salvage));
 						return;
 					}
-					if (!AssertStatsMatch(Profile, TEXT("Phase 2 restart"))) return;
-					if (IsRenderClient() && (!IsValid(Self.Outfit) || !Self.Outfit->IsMantleEquipped()))
-					{
-						Finish(false, TEXT("Rendered client did not restore HoundMantle on USeekerAppearanceComponent after restart"));
-						return;
-					}
-					FinalSalvage = P.Salvage;
-					FinalXP = P.XP;
-					FinalBowXP = P.BowXP;
-					FinalRevision = P.Revision;
+					PlayingEnteredAt = Now;
+					EnterStage(EStage::P2_WaitArrivalSettled, Now);
+				}
+				return;
 
-					if (IsRenderClient() && !ShotsDir.IsEmpty())
-					{
-						EnterStage(EStage::P2_CaptureShotIfRendered, Now);
-					}
-					else
-					{
-						EnterStage(EStage::P2_FinalCleanSignOut, Now);
-					}
+			case EStage::P2_WaitArrivalSettled:
+				// Wait briefly after Playing begins so the initial server teleport ReplicatedMovement settles before sampling arrival.
+				if (Now - StageEntered < ArrivalSettleSec || !IsGroundedAndSettled(Self))
+				{
+					return;
+				}
+				P2ArrivalPos = Self.GetActorLocation();
+				P2QuitTargetPos = ChooseFreeNearbyTarget(*World, Self, P2ArrivalPos);
+				if (IsRenderClient() && !ShotsDir.IsEmpty())
+				{
+					EnterStage(EStage::P2_CaptureShotIfRendered, Now);
+				}
+				else
+				{
+					EnterStage(EStage::P2_MoveBeforeClose, Now);
 				}
 				return;
 
@@ -1167,11 +1304,150 @@ namespace
 				}
 				if (!FScreenshotRequest::IsScreenshotRequested())
 				{
-					EnterStage(EStage::P2_FinalCleanSignOut, Now);
+					EnterStage(EStage::P2_MoveBeforeClose, Now);
 				}
 				return;
 
-			case EStage::P2_FinalCleanSignOut:
+			case EStage::P2_MoveBeforeClose:
+				// Walk to a distinct unobstructed nearby spot (~165 cm) via ordinary movement before closing while playing.
+				if (MoveToward(PC, Self, P2QuitTargetPos, 20.f, true))
+				{
+					EnterStage(EStage::P2_SettleAndCloseWhilePlaying, Now);
+				}
+				return;
+
+			case EStage::P2_SettleAndCloseWhilePlaying:
+			{
+				if (Profile.Busy() || !Profile.Playing())
+				{
+					return;
+				}
+				if (!IsGroundedAndSettled(Self))
+				{
+					SettleStartedAt = 0.0;
+					return;
+				}
+				if (SettleStartedAt <= 0.0)
+				{
+					SettleStartedAt = Now;
+					return;
+				}
+				if (Now - SettleStartedAt < QuitPoseSettleSec)
+				{
+					return;
+				}
+
+				const FVector FinalLoc = Self.GetActorLocation();
+				const float Moved2D = FVector::Dist2D(FinalLoc, P2ArrivalPos);
+				const double PlayingElapsed = Now - PlayingEnteredAt;
+				if (Moved2D < MinQuitMoveDistanceCm)
+				{
+					Finish(false, FString::Printf(
+						TEXT("Phase 2 ordinary movement before close did not reach minimum displacement (moved2d=%.1f < %.1f, from=%s to=%s)"),
+						Moved2D, MinQuitMoveDistanceCm, *P2ArrivalPos.ToCompactString(), *FinalLoc.ToCompactString()));
+					return;
+				}
+				if (PlayingElapsed >= MaxPlayingTimeBeforeQuitSec)
+				{
+					Finish(false, FString::Printf(
+						TEXT("Phase 2 close-while-playing exceeded pre-periodic-save budget (elapsed=%.2fs >= %.1fs; periodic timer is 30s)"),
+						PlayingElapsed, MaxPlayingTimeBeforeQuitSec));
+					return;
+				}
+
+				// Closing the last game window without signing out must flush this new checkpoint during orderly shutdown.
+				UE_LOG(LogCalyx, Display,
+					TEXT("HUNTSAVECHECK MILESTONE phase=2 closing_while_playing elapsed=%.2f from=[%.2f,%.2f,%.2f] to=[%.2f,%.2f,%.2f] moved2d=%.1f"),
+					PlayingElapsed,
+					P2ArrivalPos.X, P2ArrivalPos.Y, P2ArrivalPos.Z,
+					FinalLoc.X, FinalLoc.Y, FinalLoc.Z,
+					Moved2D);
+				Finish(true, FString::Printf(
+					TEXT("salvage=%d xp=%d bowXp=%d rev=%d"),
+					FinalSalvage, FinalXP, FinalBowXP, FinalRevision));
+				return;
+			}
+
+			default:
+				break;
+			}
+		}
+
+		// =====================================================================
+		// Phase 3: Fresh Process/World Read After Shutdown (No Redundant Fight)
+		// =====================================================================
+
+		void TickPhase3(
+			ACalyxController& PC,
+			UWorld* World,
+			ACalyxCharacter& Self,
+			ACalyxPlayerState& PS,
+			UCalyxProfileComponent& Profile,
+			double Now)
+		{
+			(void)PC;
+			(void)World;
+
+			switch (Stage)
+			{
+			case EStage::P3_OpenPersistedSlot1:
+				if (!bSent)
+				{
+					if (Profile.Busy()) return;
+					bSent = true;
+					Profile.ServerOpen(1);
+					return;
+				}
+				if (Profile.Busy()) return;
+				if (Profile.Step() == ECalProfileStep::Create)
+				{
+					Finish(false, TEXT("Slot 1 opened in Create instead of Ready on Phase 3 fresh read after quit-while-playing"));
+					return;
+				}
+				if (Profile.Step() == ECalProfileStep::Ready)
+				{
+					if (!VerifyPersistedReady(Profile, TEXT("Phase 3 fresh read")))
+					{
+						return;
+					}
+					EnterStage(EStage::P3_EnterPersistedSlot1, Now);
+				}
+				return;
+
+			case EStage::P3_EnterPersistedSlot1:
+				if (!bSent)
+				{
+					if (Profile.Busy()) return;
+					bSent = true;
+					Profile.ServerEnter();
+					return;
+				}
+				if (!Profile.Busy() && Profile.Step() == ECalProfileStep::Playing && PS.GetGuestDisplayName() == HeroName)
+				{
+					if (!VerifyPersistedPlaying(Self, Profile, TEXT("Phase 3 fresh read")))
+					{
+						return;
+					}
+					EnterStage(EStage::P3_WaitRestoredPoseSettled, Now);
+				}
+				return;
+
+			case EStage::P3_WaitRestoredPoseSettled:
+			{
+				if (Now - StageEntered < ArrivalSettleSec || !IsGroundedAndSettled(Self))
+				{
+					return;
+				}
+				const FVector RestoredLoc = Self.GetActorLocation();
+				UE_LOG(LogCalyx, Display,
+					TEXT("HUNTSAVECHECK MILESTONE phase=3 restored_after_quit pos=[%.2f,%.2f,%.2f] back=%u weapon=%d"),
+					RestoredLoc.X, RestoredLoc.Y, RestoredLoc.Z,
+					Profile.Worn().Back, static_cast<int32>(Self.Weapon));
+				EnterStage(EStage::P3_CleanSignOut, Now);
+				return;
+			}
+
+			case EStage::P3_CleanSignOut:
 				if (!bSent)
 				{
 					if (Profile.Busy()) return;

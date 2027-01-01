@@ -83,7 +83,10 @@ def check_sockets(pid, observed):
     return None
 
 
-def verify(timeout):
+def verify(timeout, *, profiles=False):
+    from local_runtime import commit_headroom_mib
+    if commit_headroom_mib() < 5450:
+        raise SystemExit('Not enough free commit memory for a packaged render.')
     required = [
         EXE,
         CLIENT,
@@ -125,6 +128,9 @@ def verify(timeout):
         "-CalyxOpeningOnly",
     ]
 
+    if profiles:
+        cmd.append("-CalyxProfiles")
+
     si = subprocess.STARTUPINFO()
     si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
     si.wShowWindow = subprocess.SW_HIDE
@@ -150,6 +156,8 @@ def verify(timeout):
         deadline = started + timeout
         while True:
             checks += 1
+            if commit_headroom_mib() < 1152 or psutil.virtual_memory().available < 2.5 * 1024**3:
+                raise SystemExit('Stopped capture to preserve Windows memory.')
             violation = check_sockets(child.pid, observed)
             if violation is not None:
                 stop_owned(child)
@@ -193,10 +201,11 @@ def verify(timeout):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--timeout", type=int, default=240, help="Verification timeout in seconds")
+    parser.add_argument("--profiles", action="store_true", help="Show saved Seeker selection without opening any slot")
     args = parser.parse_args()
     if args.timeout < 30:
         parser.error("Timeout must be at least 30 seconds.")
-    return verify(args.timeout)
+    return verify(args.timeout, profiles=args.profiles)
 
 
 if __name__ == "__main__":

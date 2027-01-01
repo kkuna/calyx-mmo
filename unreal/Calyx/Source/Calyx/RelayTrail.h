@@ -51,7 +51,7 @@ protected:
 	virtual void TickComponent(float Dt, ELevelTick Type, FActorComponentTickFunction* Function) override;
 
 private:
-	struct FPlayer { TWeakObjectPtr<const APlayerController> Who; FRelayTrailRun Run; };
+	struct FPlayer { TWeakObjectPtr<const APlayerController> Who; int32 Slot = INDEX_NONE; FRelayTrailRun Run; };
 	static constexpr int32 PieceCount = (int32)ERelayPiece::Count;
 	static constexpr int32 RelaySparks = 44, BeaconSparks = 12, Glints = 16;
 

@@ -11,6 +11,7 @@ class UStaticMeshComponent;
 class ACalyxCharacter;
 class ACalyxController;
 class ACalyxPlayerState;
+enum class ECalBind : uint8;
 
 struct FCalyxGuestHold
 {
@@ -109,6 +110,10 @@ private:
 	TSharedPtr<class FCalHuntLedger> HuntLedger;
 	TMap<FGuid, FCalyxGuestHold> Holds;
 	int32 RequiredPlayers = 1;
+#if WITH_EDITOR
+	FString LocalStopRequest;
+	double NextStopCheck = 0;
+#endif
 	bool bAutomated = false, bHuntTest = false, bPostTest = false;
 	float NextSample = 0;
 	double QuitAt = 0;
@@ -143,6 +148,12 @@ public:
 	bool IsCursorFree() const { return bCursorFree; }
 	bool IsSocialOpen() const;
 	bool IsProfileOpen() const;
+	TSharedPtr<class FCalyxDesktop> Desktop;
+	bool IsDesktopOpen() const;
+	bool ActionDown(ECalBind Action) const;
+	bool ActionPressed(ECalBind Action) const;
+	bool ActionReleased(ECalBind Action) const;
+	virtual void FlushPressedKeys() override;
 	bool PreviewProfile(struct FMinimalViewInfo& Camera) const;
 	virtual void BeginPlay() override;
 	virtual void PreProcessInput(const float DeltaTime, const bool bGamePaused) override;
@@ -154,6 +165,7 @@ private:
 	bool bCounted = false, bReadySent = false, bHuntTest = false;
 	TSharedPtr<struct FCalyxSocialPanel> SocialPanel;
 	TSharedPtr<class FCalyxProfilePanel> ProfilePanel;
+	TSharedPtr<class FCalyxActionMap> ActionMap;
 	bool bCursorFree = false;
 	bool bHoldingGuest = false;
 	double PreviousReset = -10.;

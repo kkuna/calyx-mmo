@@ -3,6 +3,7 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "CalyxWeaponData.h"
+#include "CalyxImpactCamera.h"
 #include "CalyxCharacter.generated.h"
 
 class USpringArmComponent;
@@ -173,4 +174,5 @@ private:
 	bool bPracticePilot = false;
 	TArray<FCalyxImpact> HitReceipts;
 	uint32 HitSerial = 0;
+	FCalyxImpactCamera ImpactCamera;
 };

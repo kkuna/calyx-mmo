@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import time
+import uuid
 
 import psutil
 
@@ -47,12 +48,89 @@ COMPACT_PREVIEW = {
     "r.LumenScene.GlobalSDF.Resolution": 160,
 }
 
+# Opt-in (-CalyxTwoWindows) server trim for the local headless Development Editor server:
+# skips shader compilation, UBT AutoSDK probing, embedded Python, AssetRegistry dependency
+# gathering/cache writes, and DistanceField/Lumen/VSM metadata that a -nullrhi server never renders.
+TWO_WINDOWS_SERVER_INI = (
+    "[/Script/Engine.RendererSettings]:r.GenerateMeshDistanceFields=False",
+    "[/Script/Engine.RendererSettings]:r.DynamicGlobalIlluminationMethod=0",
+    "[/Script/Engine.RendererSettings]:r.ReflectionMethod=0",
+    "[/Script/Engine.RendererSettings]:r.Shadow.Virtual.Enable=0",
+    "[ConsoleVariables]:Engine.Python.IsEnabledByDefault=0",
+    "[ConsoleVariables]:AssetRegistry.DisableDirectoryWatcher=1",
+    "[ConsoleVariables]:r.MeshCardRepresentation.SkeletalMesh=0",
+    "[ConsoleVariables]:r.Streaming.PoolSize=1",
+    "[ConsoleVariables]:r.Nanite.Streaming.StreamingPoolSize=1",
+    "[ConsoleVariables]:r.PSOPrecaching=0",
+    "[DevOptions.Shaders]:NumUnusedShaderCompilingThreads=0",
+    "[DevOptions.Shaders]:NumUnusedShaderCompilingThreadsDuringGame=0",
+)
+
+# Opt-in (-CalyxTwoWindows) pre-RHI limits for modular Development Editor -game clients
+# (Shipping clients ignore -ini: and apply the matching set before RHIInit in CalyxTwoWindows.cpp).
+TWO_WINDOWS_EDITOR_CLIENT = {
+    "r.PSOPrecaching": 0,
+    "r.PSOPrecache.GlobalShaders": 0,
+    "r.PSOPrecache.Components": 0,
+    "r.PSOPrecache.KeepInMemoryForActiveMaterials": 0,
+    "r.Nanite.Streaming.StreamingPoolSize": 64,
+    "r.Nanite.Streaming.NumInitialRootPages": 256,
+    "r.Nanite.Streaming.MaxPendingPages": 32,
+    "r.Nanite.Streaming.MaxPageInstallsPerFrame": 32,
+    "r.Streaming.PoolSize": 256,
+    "r.Streaming.LimitPoolSizeToVRAM": 1,
+    "r.Streaming.MaxTempMemoryAllowed": 16,
+    "r.RenderTargetPoolMin": 128,
+    "r.Lumen.DiffuseIndirect.Allow": 0,
+    "r.Lumen.Reflections.Allow": 0,
+    "r.DistanceFieldAO": 0,
+    "r.DistanceFieldShadowing": 0,
+    "r.AOGlobalDistanceField": 0,
+    "r.MeshCardRepresentation.SkeletalMesh": 0,
+    "r.Shadow.Virtual.Enable": 0,
+    "r.Shadow.Virtual.MaxPhysicalPages": 256,
+    "r.VolumetricFog": 0,
+    "r.VolumetricCloud": 0,
+    "r.VRS.EnableSoftware": 0,
+    "r.AntiAliasingMethod": 1,
+    "r.ScreenPercentage": 75,
+    "d3d12.UploadHeap.PoolAllocationStrategy": 0,
+    "d3d12.UploadHeap.BigBlock.PoolSize": 8 * 1024 * 1024,
+    "d3d12.DefaultBuffer.PoolAllocationStrategy": 0,
+    "d3d12.PoolAllocator.ReadOnlyTextureVRAMPoolSize": 16 * 1024 * 1024,
+    "d3d12.VRAMBufferPoolDefrag": 0,
+    "d3d12.VRAMTexturePoolDefrag": 0,
+    "D3D12.ZeroBufferSizeInMB": 1,
+    "D3D12.GlobalResourceDescriptorHeapSize": 262144,
+    "D3D12.LocalViewHeapSize": 131072,
+    "D3D12.OnlineDescriptorHeapSize": 131072,
+    "D3D12.BindlessOnlineDescriptorHeapSize": 131072,
+}
+
 
 def preview_override(args, *, render, staged, visible):
     if (staged or visible or not render or "-RenderOffscreen" not in args or "-game" not in args
             or os.environ.get("CALYX_PREVIEW_MEMORY", "").lower() != "compact"):
         return []
     return ["-ini:Engine:" + ",".join(f"[SystemSettings]:{k}={v}" for k, v in COMPACT_PREVIEW.items())]
+
+
+def two_windows_server_override(args, *, render, staged):
+    if staged or render or "-server" not in args or "-nullrhi" not in args or "-CalyxTwoWindows" not in args:
+        return [], {}
+    extra_args = [
+        "-NoShaderCompile",
+        "-NoDependsGathering",
+        "-NoAssetRegistryCacheWrite",
+        "-ini:Engine:" + ",".join(TWO_WINDOWS_SERVER_INI),
+    ]
+    return extra_args, {"UE_SKIP_UBT_SDK_SETUP": "1"}
+
+
+def two_windows_editor_client_override(args, *, render, staged):
+    if staged or not render or "-game" not in args or "-CalyxTwoWindows" not in args:
+        return []
+    return ["-ini:Engine:" + ",".join(f"[SystemSettings]:{k}={v}" for k, v in TWO_WINDOWS_EDITOR_CLIENT.items())]
 
 
 class MemoryStatus(ctypes.Structure):
@@ -86,6 +164,7 @@ class LocalRuntime:
         self.scripted = self.out.parent == ROOT / "results"
         self.interactive = self.out.parent == CACHE / "play"
         self.last_signal = None
+        self.stop_file = None
 
     def __enter__(self):
         import msvcrt
@@ -144,6 +223,7 @@ class LocalRuntime:
         self.check_memory(3400 if render else 2050)
         if name in self.children:
             raise ValueError(f"Repeated child name {name}")
+        extra_env = {}
         if staged:
             from check_package import CLIENT
             # Use the shipping executable directly so the process we supervise owns the socket.
@@ -157,16 +237,29 @@ class LocalRuntime:
             exe = SHADOW / ("UnrealEditor.exe" if render else "UnrealEditor-Cmd.exe")
             cwd = BASE
             cmd = [str(exe), str(PROJECT), *args, *QUIET, "-abslog=" + str(self.out / (name + ".log"))]
-        override = preview_override(args, render=render, staged=staged, visible=visible)
-        if override:
-            cmd.extend(override)
-            print(name, "uses compact offscreen graphics", flush=True)
+            if name == "server" and "-server" in args:
+                run_id = uuid.uuid4().hex.upper()
+                self.stop_file = ROOT / "Calyx/Saved/LocalPlay" / f"{run_id}.stop"
+                cmd.append(f"-CalyxLocalStop={run_id}")
+            server_args, extra_env = two_windows_server_override(args, render=render, staged=staged)
+            if server_args:
+                cmd.extend(server_args)
+                print(name, "uses lean two-window server settings", flush=True)
+        two_win_editor = two_windows_editor_client_override(args, render=render, staged=staged)
+        if two_win_editor:
+            cmd.extend(two_win_editor)
+            print(name, "uses two-window low-memory graphics", flush=True)
+        else:
+            override = preview_override(args, render=render, staged=staged, visible=visible)
+            if override:
+                cmd.extend(override)
+                print(name, "uses compact offscreen graphics", flush=True)
         if not sound:
             cmd.append("-nosound")
         si = subprocess.STARTUPINFO()
         si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         si.wShowWindow = 1 if visible else subprocess.SW_HIDE
-        env = dict(os.environ, **{"UE-LocalDataCachePath":str(CACHE / "ddc")})
+        env = dict(os.environ, **{"UE-LocalDataCachePath": str(CACHE / "ddc")}, **extra_env)
         child = subprocess.Popen(cmd, env=env, cwd=cwd, startupinfo=si, stdin=subprocess.DEVNULL,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                  creationflags=0 if visible else subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS)
@@ -210,17 +303,41 @@ class LocalRuntime:
                 raise TimeoutError(message)
             time.sleep(.05 if time.monotonic() - self.started < 5 else .2)
 
-    def __exit__(self, *args):
-        for child in reversed(list(self.children.values())):
-            if child.poll() is None:
-                child.terminate()
-        for child in self.children.values():
-            child.wait(timeout=20)
-        if self.scripted:
-            (self.out / "memory.json").write_text(json.dumps({
-                "minCommitHeadroomMiB": self.min_commit_mib, "peakPrivateMiB": self.peak_private_mib}, indent=2))
-        (self.out / "endpoints.json").write_text(json.dumps({"samples":self.checks, "bound":sorted(self.observed)}, indent=2))
-        self.lock.close()
+    def _stop_server(self):
+        server = self.children.get("server")
+        if self.stop_file is None or not server or server.poll() is not None:
+            return
+        # Process termination bypasses UWorld::EndPlay and may leave queued writes behind.
+        # Let the server flush each player, even when the last window closes via Alt+F4.
+        self.stop_file.parent.mkdir(parents=True, exist_ok=True)
+        self.stop_file.touch(exist_ok=False)
+        try:
+            self.until(lambda: server.poll() is not None, 18,
+                       "Calyx server did not finish saving within 18 seconds. Check server.log.")
+            if server.returncode:
+                raise RuntimeError(f"Local server stopped with {server.returncode} during shutdown. Check server.log.")
+        finally:
+            self.stop_file.unlink(missing_ok=True)
+
+    def __exit__(self, exc_type, exc, traceback):
+        try:
+            # An endpoint or memory violation requires immediate teardown. Otherwise let all
+            # completed sessions, including a user closing both windows, finish saving.
+            if exc_type is None or exc_type is KeyboardInterrupt or isinstance(exc, ChildProcessError):
+                self._stop_server()
+        finally:
+            try:
+                for child in reversed(list(self.children.values())):
+                    if child.poll() is None:
+                        child.terminate()
+                for child in self.children.values():
+                    child.wait(timeout=20)
+                if self.scripted:
+                    (self.out / "memory.json").write_text(json.dumps({
+                        "minCommitHeadroomMiB": self.min_commit_mib, "peakPrivateMiB": self.peak_private_mib}, indent=2))
+                (self.out / "endpoints.json").write_text(json.dumps({"samples":self.checks, "bound":sorted(self.observed)}, indent=2))
+            finally:
+                self.lock.close()
 
 
 def editor_script(file):
@@ -231,8 +348,8 @@ def editor_script(file):
     print("Report:", out, flush=True)
     with LocalRuntime(out) as rt:
         render = script.stem.endswith("_import") or script.stem == "bake"
-        mode = ["-AllowCommandletRendering","-RenderOffscreen"] if render else ["-nullrhi"]
-        p = rt.start("editor", ["-run=pythonscript", "-script="+str(script), *mode])
+        mode = ["-AllowCommandletRendering", "-RenderOffscreen"] if render else ["-nullrhi"]
+        p = rt.start("editor", ["-run=pythonscript", "-script=" + str(script), *mode])
         rt.until(lambda: p.poll() is not None, 1200, f"Timed out, see {out}")
     log = out / "editor.log"
     lines = log.read_text(encoding="utf-8", errors="replace").splitlines() if log.exists() else []

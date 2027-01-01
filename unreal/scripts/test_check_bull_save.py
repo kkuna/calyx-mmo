@@ -1,4 +1,4 @@
-"""Unit tests for check_bull_save.py (offline SQLite Backup API + 20-profile persistence verifier).
+"""Unit tests for check_bull_save.py (offline SQLite Backup API + async award timing/ordering verifier).
 
 No UE editor, server, or running gameplay required. Uses real SQLite WAL databases in temporary
 isolated ProfileTests/<id>/Reach.sqlite directories.
@@ -119,6 +119,14 @@ CREATE TABLE audit_log (
 """
 
 
+def find_repo_saved_run() -> Path | None:
+    for parent in Path(__file__).resolve().parents:
+        cand = parent / "results" / "redrock-saved20-a"
+        if (cand / "server.jsonl").is_file() and (cand / "run.json").is_file():
+            return cand
+    return None
+
+
 def write_saved_bull_fixture(
     root_tmp: Path,
     *,
@@ -126,7 +134,15 @@ def write_saved_bull_fixture(
     broken_mask: int = 3,
     test_id: str = "bullsave20270101test",
     late_payment_after_reset_seat: int | None = None,
-    claim_after_reset_seat: int | None = None,
+    accepted_after_reset_seat: int | None = None,
+    omit_award_accepted_seat: int | None = None,
+    omit_award_committed_seat: int | None = None,
+    zero_latency_seat: int | None = None,
+    swap_accept_commit_order_seat: int | None = None,
+    mismatch_award_id_seat: int | None = None,
+    duplicate_award_id_seat: int | None = None,
+    omit_post_commit_stage_seat: int | None = None,
+    wrong_same_life_seat: int | None = None,
     remote_private_leak_seat: int | None = None,
     missing_ready_seat: int | None = None,
     missing_staged_seat: int | None = None,
@@ -153,8 +169,9 @@ def write_saved_bull_fixture(
     now_utc = "2027-01-01T08:00:00.000Z"
     shared_grant_key = "a1b2c3d4e5f60718293a4b5c6d7e8f90"
 
-    # Rewrite server.jsonl so claim precedes async salvage (+40ms SQLite commit latency)
-    # and add profile_staged events before GoTime.
+    # Rewrite server.jsonl to emit the exact live async profile sequence:
+    #   kill -> award_accepted(seq=1) -> [worker SQLite commit + GT scheduling]
+    #        -> award_committed(seq=2) -> salvage(seq=3, stage=post_commit) -> claim(seq=4, stage=post_commit)
     srv_path = run_dir / "server.jsonl"
     srv_lines = [json.loads(line) for line in srv_path.read_text(encoding="utf-8").splitlines() if line.strip()]
     base_wall = 1000.0
@@ -171,40 +188,105 @@ def write_saved_bull_fixture(
             "yaw": 0.0,
         })
 
-    # Convert synchronous claim/salvage order into real async profile order: claim first, salvage +0.04s later.
-    adjusted_srv = []
-    salvage_wall_override: dict[str, float] = {}
-    reset_wall = base_wall + 2.75
+    # Strip the synchronous guest-style claim/salvage emitted by bull_fixtures and replace with
+    # genuine async accept/commit/salvage/post_commit-claim sequences ordered by monotonic wall.
+    base_non_claim_srv = []
+    orig_claim_wall_by_seat: dict[str, float] = {}
     for ev in srv_lines:
-        if ev.get("ev") == "salvage" and ev.get("kind") == "bellow_bull":
+        if ev.get("kind") == "bellow_bull" and ev.get("ev") in ("salvage", "claim"):
             seat = bull_checker.bull_tag_to_seat(ev.get("who"))
-            idx = ord(seat) - ord("A")
-            ev = dict(ev)
-            if late_payment_after_reset_seat == idx:
-                ev["wall"] = round(reset_wall + 0.08, 4)
-                ev["t"] = round(ev["wall"] - base_wall, 3)
-            else:
-                ev["wall"] = round(ev["wall"] + 0.04, 4)
-                ev["t"] = round(ev["t"] + 0.04, 3)
-            salvage_wall_override[seat] = ev["wall"]
-        elif ev.get("ev") == "claim" and ev.get("kind") == "bellow_bull":
-            seat = bull_checker.bull_tag_to_seat(ev.get("who"))
-            idx = ord(seat) - ord("A")
-            if claim_after_reset_seat == idx:
-                ev = dict(ev)
-                ev["wall"] = round(reset_wall + 0.02, 4)
-                ev["t"] = round(ev["wall"] - base_wall, 3)
-        adjusted_srv.append(ev)
+            if seat and seat not in orig_claim_wall_by_seat:
+                orig_claim_wall_by_seat[seat] = ev["wall"]
+            continue
+        base_non_claim_srv.append(ev)
 
-    if late_payment_after_reset_seat is not None or claim_after_reset_seat is not None:
-        adjusted_srv.append({
+    reset_wall = base_wall + 2.75
+    has_reset = late_payment_after_reset_seat is not None or accepted_after_reset_seat is not None
+    if has_reset:
+        base_non_claim_srv.append({
             "ev": "phase", "t": round(reset_wall - base_wall, 3), "wall": reset_wall,
             "kind": "bellow_bull", "from": "Dead", "to": "Idle",
             "hp": bull_checker.scale_max_hp(players), "maxHp": bull_checker.scale_max_hp(players),
             "broken": 0, "players": players, "reset": 1, "epoch": 2,
         })
 
-    all_srv = staged_lines + adjusted_srv
+    async_events: list[tuple[float, int, dict]] = []
+    salvage_wall_override: dict[str, float] = {}
+
+    for i, s in enumerate(seats):
+        tag = bull_fixtures.seat_to_bull_tag(i)
+        award_id = 1 if (duplicate_award_id_seat == i and i > 0) else (i + 1)
+        commit_award_id = award_id + 999 if mismatch_award_id_seat == i else award_id
+
+        # Realistic varied server accept->callback latency (18..48 ms: worker queue + FULL-sync SQLite + GT schedule).
+        latency_sec = 0.0 if zero_latency_seat == i else (0.018 + (i % 7) * 0.005)
+        if late_payment_after_reset_seat == i:
+            acc_mono = reset_wall - 0.025
+            cb_mono = reset_wall + 0.045
+            same_life = 0
+        elif accepted_after_reset_seat == i:
+            acc_mono = reset_wall + 0.015
+            cb_mono = acc_mono + latency_sec
+            same_life = 0
+        else:
+            acc_mono = orig_claim_wall_by_seat[s]
+            cb_mono = acc_mono + latency_sec
+            same_life = 1
+
+        if wrong_same_life_seat == i:
+            same_life = 1 - same_life
+
+        acc_wall_ev = round(acc_mono, 4)
+        cb_wall_ev = round(cb_mono, 4)
+        salvage_wall_override[s] = cb_wall_ev
+        latency_ms = round((cb_mono - acc_mono) * 1000.0, 3)
+
+        acc_ev = {
+            "ev": "award_accepted", "t": round(acc_mono - base_wall, 3), "wall": acc_wall_ev,
+            "who": tag, "kind": "bellow_bull", "parts": rewards["parts"], "broken": rewards["parts"],
+            "epoch": 1, "awardId": award_id, "seq": 1, "acceptWall": round(acc_mono, 6),
+        }
+        com_ev = {
+            "ev": "award_committed", "t": round(cb_mono - base_wall, 3), "wall": cb_wall_ev,
+            "who": tag, "kind": "bellow_bull", "parts": rewards["parts"], "broken": rewards["parts"],
+            "epoch": 1, "awardId": commit_award_id, "seq": 2, "committed": 1, "sameLife": same_life,
+            "acceptWall": round(acc_mono, 6), "callbackWall": round(cb_mono, 6),
+            "acceptToCallbackMs": latency_ms,
+        }
+        sal_ev = {
+            "ev": "salvage", "t": round(cb_mono - base_wall, 3), "wall": cb_wall_ev,
+            "who": tag, "kind": "bellow_bull", "parts": rewards["parts"],
+            "gain": rewards["salvage"], "total": rewards["salvage"],
+            "stage": "post_commit", "seq": 3,
+        }
+        clm_ev = {
+            "ev": "claim", "t": round(cb_mono - base_wall, 3), "wall": cb_wall_ev,
+            "kind": "bellow_bull", "who": tag, "broken": rewards["parts"], "epoch": 1,
+            "stage": "post_commit", "seq": 4,
+        }
+        if omit_post_commit_stage_seat == i:
+            del clm_ev["stage"]
+
+        if swap_accept_commit_order_seat == i:
+            # Emit committed BEFORE accepted (impossible causal order).
+            async_events.append((cb_mono, 1, com_ev))
+            async_events.append((cb_mono, 2, acc_ev))
+        else:
+            if omit_award_accepted_seat != i:
+                async_events.append((acc_mono, 1, acc_ev))
+            if omit_award_committed_seat != i:
+                async_events.append((cb_mono, 2, com_ev))
+        async_events.append((cb_mono, 3, sal_ev))
+        async_events.append((cb_mono, 4, clm_ev))
+
+    # Merge all post-staging events in strict wall order (preserving sub-ordering at identical timestamps).
+    merged: list[tuple[float, int, int, dict]] = []
+    for k, ev in enumerate(base_non_claim_srv):
+        merged.append((ev["wall"], 0, k, ev))
+    for k, (w, sub, ev) in enumerate(async_events):
+        merged.append((w, sub, k, ev))
+    merged.sort(key=lambda item: (item[0], item[1], item[2]))
+    all_srv = staged_lines + [item[3] for item in merged]
     srv_path.write_text("\n".join(json.dumps(e) for e in all_srv) + "\n", encoding="utf-8")
 
     # Augment client1..clientN with profile_ready (t < 0) and profile_progress (post-claim).
@@ -220,8 +302,6 @@ def write_saved_bull_fixture(
                 "items": rewards["starter_items"],
             })
 
-        # For late_payment_after_reset_seat, adjust client mySalvage timeline so owner replication arrives
-        # ~90ms after the post-reset async salvage commit.
         if late_payment_after_reset_seat == i:
             s_wall = salvage_wall_override[s]
             patched = []
@@ -263,13 +343,11 @@ def write_saved_bull_fixture(
         }]
         c_path.write_text("\n".join(json.dumps(e) for e in (extra_pre + c_lines + extra_post)) + "\n", encoding="utf-8")
 
-    # Write run.json linking the isolated DB.
     (run_dir / "run.json").write_text(json.dumps({
         "mode": "test", "target": "bull", "saved_hunt": True,
         "players": players, "profileTestId": test_id, "profileDbPath": str(db_path),
     }, indent=2), encoding="utf-8")
 
-    # Populate real SQLite WAL database mirroring FCalyxProfileStore schema & clean shutdown.
     conn = sqlite3.connect(str(db_path))
     try:
         conn.execute("PRAGMA journal_mode = WAL;")
@@ -311,14 +389,12 @@ def write_saved_bull_fixture(
                 (cid, rewards["bow_mastery"], bow_xp_val),
             )
 
-            # Equipped starter items
             for idx_eq, (tmpl, eq_slot, qty) in enumerate(sorted(save_checker.EXPECTED_EQUIPPED_ITEMS)):
                 conn.execute(
                     "INSERT INTO items (uid, owner_type, owner_id, template_id, rarity, quantity, equipped_slot, slot_index) "
                     "VALUES (?, 'equipped', ?, ?, 0, ?, ?, ?);",
                     (uuid.uuid4().hex, cid, tmpl, qty, eq_slot, idx_eq),
                 )
-            # Bag starter + Bull reward items
             for idx_bag, (tmpl, rarity, qty) in enumerate(sorted(save_checker.EXPECTED_BAG_ITEMS)):
                 if omit_gauntlets_slot == slot and tmpl == save_checker.ITEM_BULL_GAUNTLETS:
                     continue
@@ -367,7 +443,7 @@ def write_saved_bull_fixture(
 
 
 class TestCheckBullSave(unittest.TestCase):
-    def test_valid_20_profile_run_passes_all_21_checks(self):
+    def test_valid_20_profile_run_passes_all_21_checks_with_real_async_latency(self):
         with tempfile.TemporaryDirectory() as td:
             run_dir, tests_root, _db = write_saved_bull_fixture(Path(td), players=20, broken_mask=3)
             res = save_checker.verify_saved_bull_run(
@@ -377,6 +453,15 @@ class TestCheckBullSave(unittest.TestCase):
             self.assertTrue(res["ok"], [c for c in res["checks"] if not c["ok"]])
             self.assertEqual(res["passed"], 21)
             self.assertEqual(res["total"], 21)
+
+            alp = res["metrics"]["async_late_payment"]
+            self.assertEqual(alp["paired_seats"], 20)
+            self.assertEqual(alp["distinct_award_ids"], 20)
+            self.assertEqual(alp["accept_to_callback_ms_min"], 18.0)
+            self.assertEqual(alp["accept_to_callback_ms_max"], 48.0)
+            self.assertIn("not pure SQL time", alp["latency_scope"])
+            self.assertEqual(alp["late_after_reset_seats"], [])
+
             sq = res["metrics"]["sqlite"]
             self.assertEqual(sq["accounts"], 20)
             self.assertEqual(sq["characters"], 20)
@@ -412,7 +497,8 @@ class TestCheckBullSave(unittest.TestCase):
                     self.assertEqual(sq["totalShards"], players * want_shards)
                     self.assertEqual(sq["totalSalvage"], players * want_salv)
 
-    def test_late_payment_after_reset_passes_while_claim_after_reset_fails(self):
+    def test_true_late_payment_after_reset_passes_while_post_reset_accept_fails(self):
+        # Legitimate late payment: accepted before reset, committed+published after reset with sameLife=0.
         with tempfile.TemporaryDirectory() as td:
             run_dir, tests_root, _db = write_saved_bull_fixture(
                 Path(td), players=20, broken_mask=3, late_payment_after_reset_seat=19
@@ -424,10 +510,12 @@ class TestCheckBullSave(unittest.TestCase):
             self.assertTrue(res["ok"], [c for c in res["checks"] if not c["ok"]])
             self.assertEqual(res["metrics"]["salvage_claims"]["late_payment_after_reset"], 1)
             self.assertEqual(res["metrics"]["async_late_payment"]["late_after_reset_seats"], ["T"])
+            self.assertGreaterEqual(res["metrics"]["async_late_payment"]["accept_to_callback_ms_max"], 70.0)
 
+        # Illegitimate acceptance AFTER wreck reset must fail both server_salvage_claims and async_late_payment_correctness.
         with tempfile.TemporaryDirectory() as td:
             run_dir, tests_root, _db = write_saved_bull_fixture(
-                Path(td), players=20, broken_mask=3, claim_after_reset_seat=19
+                Path(td), players=20, broken_mask=3, accepted_after_reset_seat=19
             )
             res = save_checker.verify_saved_bull_run(
                 run_dir, players=20, expected_lag=60, expected_loss=1,
@@ -437,6 +525,29 @@ class TestCheckBullSave(unittest.TestCase):
             failed = {c["name"] for c in res["checks"] if not c["ok"]}
             self.assertIn("server_salvage_claims", failed)
             self.assertIn("async_late_payment_correctness", failed)
+
+    def test_fails_on_missing_async_events_zero_latency_bad_order_ids_stage_or_same_life(self):
+        fault_cases = [
+            {"omit_award_accepted_seat": 4},
+            {"omit_award_committed_seat": 5},
+            {"zero_latency_seat": 6},
+            {"swap_accept_commit_order_seat": 7},
+            {"mismatch_award_id_seat": 8},
+            {"duplicate_award_id_seat": 9},
+            {"omit_post_commit_stage_seat": 10},
+            {"wrong_same_life_seat": 11},
+        ]
+        for kw in fault_cases:
+            with self.subTest(kw=kw):
+                with tempfile.TemporaryDirectory() as td:
+                    run_dir, tests_root, _db = write_saved_bull_fixture(Path(td), **kw)
+                    res = save_checker.verify_saved_bull_run(
+                        run_dir, players=20, expected_lag=60, expected_loss=1,
+                        profile_tests_root=tests_root, strict_sockets=True, strict_logs=True,
+                    )
+                    self.assertFalse(res["ok"])
+                    failed = {c["name"] for c in res["checks"] if not c["ok"]}
+                    self.assertIn("async_late_payment_correctness", failed)
 
     def test_fails_on_owner_only_privacy_leak_or_missing_onboarding(self):
         with tempfile.TemporaryDirectory() as td:
@@ -501,7 +612,6 @@ class TestCheckBullSave(unittest.TestCase):
             failed = {c["name"] for c in res["checks"] if not c["ok"]}
             self.assertIn("sqlite_backup_and_integrity", failed)
 
-            # Also verify non-alnum test ID is rejected.
             res2 = save_checker.verify_saved_bull_run(
                 run_dir, players=20, expected_lag=60, expected_loss=1,
                 profile_test_id="../Local", profile_tests_root=tests_root,
@@ -510,6 +620,20 @@ class TestCheckBullSave(unittest.TestCase):
             self.assertFalse(res2["ok"])
             failed2 = {c["name"] for c in res2["checks"] if not c["ok"]}
             self.assertIn("sqlite_backup_and_integrity", failed2)
+
+    def test_pre_fix_redrock_saved20_a_fails_only_missing_async_accept_commit_telemetry(self):
+        run_dir = find_repo_saved_run()
+        if run_dir is None:
+            self.skipTest("results/redrock-saved20-a not present")
+        res = save_checker.verify_saved_bull_run(
+            run_dir, players=20, expected_lag=60, expected_loss=1,
+            strict_sockets=True, strict_logs=True,
+        )
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["passed"], 20)
+        self.assertEqual(res["total"], 21)
+        failed = {c["name"] for c in res["checks"] if not c["ok"]}
+        self.assertEqual(failed, {"async_late_payment_correctness"})
 
 
 if __name__ == "__main__":

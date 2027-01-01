@@ -9,6 +9,9 @@
 #include "CalyxWorld.h"
 #include "HuntClientGroup.h"
 
+#include "CalyxDesktop.h"
+#include "Engine/UserInterfaceSettings.h"
+
 #include "Brushes/SlateColorBrush.h"
 #include "Brushes/SlateNoResource.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
@@ -21,6 +24,7 @@
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "Framework/Application/SlateApplication.h"
+#include "HAL/PlatformMisc.h"
 #include "HAL/PlatformTime.h"
 #include "InputCoreTypes.h"
 #include "Misc/App.h"
@@ -49,10 +53,9 @@ namespace CalyxProfileUI
 	constexpr int32 SlotCount = 20;
 	constexpr int32 SlotCols = 5;
 	constexpr int32 BagCols = 6;
-	constexpr int32 MaxSocketActions = 6;
+	constexpr int32 MaxSocketActions = 8;
 	constexpr int32 LookRowCount = 12; // 0=Preset, 1=Build, 2=Face, 3=Tone, 4=Style, 5=Hair, 6=Iris, 7=Freckles, 8=Mark, 9=Pigment, 10=Dye, 11=HideHelmet
-	constexpr float DrawerWidth = 540.0f;
-	constexpr float XpBarWidth = 486.0f;
+	constexpr float DefaultDrawerWidth = 668.0f;
 
 	enum class ESheetTab : uint8
 	{
@@ -66,6 +69,29 @@ namespace CalyxProfileUI
 		EquipItem = 1,
 		UnequipSlot = 2,
 		Style = 3,
+	};
+
+	enum class ESocketActionMode : uint8
+	{
+		None = 0,
+		PickChoice = 1,
+		ConfirmSocket = 2,
+		ConfirmUnsocket = 3,
+	};
+
+	struct FSocketChoice
+	{
+		bool bUnsocket = false;
+		bool bLegal = false;
+		FGuid HostId;
+		FGuid CoilId;
+		int32 SocketIndex = INDEX_NONE;
+		ECalItem CoilKind = ECalItem::None;
+		FString Label;
+		FString ConfirmTitle;
+		FString ConfirmDetail;
+		FString DeltaOrError;
+		FCalGearStats ProjectedStats;
 	};
 
 	enum class ECamPreset : uint8
@@ -97,47 +123,47 @@ namespace CalyxProfileUI
 		return Raw ? Raw : TEXT("");
 	}
 
-	// Grounded Calyx palette matching CalyxSocialPanel & HuntHUD.
+	// Grounded Calyx palette with warm burnished brass accents and clear surface hierarchy.
 	struct FPalette
 	{
-		FLinearColor Ivory        = SRGB(245, 240, 229, 1.00f);
-		FLinearColor IvorySoft    = SRGB(228, 221, 207, 0.94f);
-		FLinearColor IvoryMuted   = SRGB(202, 195, 181, 0.76f);
-		FLinearColor Shadow       = SRGB(4, 9, 10, 0.88f);
+		FLinearColor Ivory        = SRGB(247, 242, 232, 1.00f);
+		FLinearColor IvorySoft    = SRGB(230, 223, 210, 0.96f);
+		FLinearColor IvoryMuted   = SRGB(198, 191, 177, 0.84f);
+		FLinearColor Shadow       = SRGB(4, 9, 10, 0.90f);
 
-		FLinearColor PineDeep     = SRGB(9, 17, 18, 0.94f);
-		FLinearColor PineScrim    = SRGB(10, 19, 20, 0.84f);
-		FLinearColor PineWell     = SRGB(7, 14, 15, 0.96f);
-		FLinearColor PineCard     = SRGB(13, 24, 25, 0.88f);
-		FLinearColor PineHover    = SRGB(20, 36, 37, 0.96f);
-		FLinearColor PinePressed  = SRGB(11, 21, 22, 0.98f);
+		FLinearColor PineDeep     = SRGB(10, 18, 19, 0.95f);
+		FLinearColor PineScrim    = SRGB(11, 20, 21, 0.88f);
+		FLinearColor PineWell     = SRGB(7, 13, 14, 0.97f);
+		FLinearColor PineCard     = SRGB(15, 27, 28, 0.92f);
+		FLinearColor PineHover    = SRGB(22, 40, 41, 0.97f);
+		FLinearColor PinePressed  = SRGB(11, 21, 22, 0.99f);
 
-		FLinearColor Hairline     = SRGB(236, 228, 212, 0.22f);
-		FLinearColor HairlineHi   = SRGB(236, 228, 212, 0.44f);
+		FLinearColor Hairline     = SRGB(232, 216, 184, 0.24f);
+		FLinearColor HairlineHi   = SRGB(238, 222, 190, 0.48f);
 
-		// Draft / Preview / Burnished Brass
-		FLinearColor Brass        = SRGB(222, 168, 86, 1.00f);
-		FLinearColor BrassSoft    = SRGB(222, 168, 86, 0.45f);
-		FLinearColor BrassBright  = SRGB(248, 220, 148, 1.00f);
-		FLinearColor DraftFill    = SRGB(38, 30, 16, 0.94f);
+		// Warm Burnished Brass / Draft Preview
+		FLinearColor Brass        = SRGB(228, 176, 92, 1.00f);
+		FLinearColor BrassSoft    = SRGB(228, 176, 92, 0.50f);
+		FLinearColor BrassBright  = SRGB(250, 224, 154, 1.00f);
+		FLinearColor DraftFill    = SRGB(42, 32, 16, 0.95f);
 
-		// Saved / Equipped / Verdigris Teal
-		FLinearColor TealDeep     = SRGB(20, 62, 58, 0.92f);
-		FLinearColor Teal         = SRGB(68, 172, 160, 1.00f);
-		FLinearColor TealSoft     = SRGB(68, 172, 160, 0.42f);
-		FLinearColor TealBright   = SRGB(148, 234, 222, 1.00f);
-		FLinearColor SavedFill    = SRGB(12, 32, 31, 0.92f);
+		// Verdigris Teal / Committed Saved State
+		FLinearColor TealDeep     = SRGB(20, 64, 60, 0.94f);
+		FLinearColor Teal         = SRGB(68, 176, 164, 1.00f);
+		FLinearColor TealSoft     = SRGB(68, 176, 164, 0.46f);
+		FLinearColor TealBright   = SRGB(152, 236, 224, 1.00f);
+		FLinearColor SavedFill    = SRGB(13, 35, 34, 0.94f);
 
-		// Error / Unmet / Terracotta Ember
-		FLinearColor Ember        = SRGB(220, 96, 70, 1.00f);
-		FLinearColor EmberSoft    = SRGB(220, 96, 70, 0.48f);
-		FLinearColor EmberBright  = SRGB(248, 158, 128, 1.00f);
-		FLinearColor EmberFill    = SRGB(44, 18, 16, 0.94f);
+		// Terracotta Ember / Error & Destructive
+		FLinearColor Ember        = SRGB(224, 98, 72, 1.00f);
+		FLinearColor EmberSoft    = SRGB(224, 98, 72, 0.52f);
+		FLinearColor EmberBright  = SRGB(250, 162, 132, 1.00f);
+		FLinearColor EmberFill    = SRGB(48, 20, 17, 0.95f);
 
 		// Rarity tints
-		FLinearColor RarityCommon = SRGB(210, 204, 190, 0.90f);
-		FLinearColor RarityRare   = SRGB(98, 196, 224, 1.00f);
-		FLinearColor RarityEpic   = SRGB(214, 146, 238, 1.00f);
+		FLinearColor RarityCommon = SRGB(228, 222, 208, 0.96f);
+		FLinearColor RarityRare   = SRGB(106, 204, 232, 1.00f);
+		FLinearColor RarityEpic   = SRGB(220, 154, 242, 1.00f);
 	};
 
 	// Tables aligned with SeekerKin.cpp & SeekerAppearanceComponent.cpp.
@@ -273,21 +299,11 @@ namespace CalyxProfileUI
 		}
 	}
 
-	static const TCHAR* SlotTagShort(ECalItem Kind, ECalSlot Slot)
+	static const TCHAR* SlotCategoryTag(ECalItem Kind, ECalSlot Slot)
 	{
 		if (CalyxGear::IsCoil(Kind)) return TEXT("COIL");
-		if (Kind == ECalItem::HealingSalve) return TEXT("USE");
-		switch (Slot)
-		{
-		case ECalSlot::Spear:  return TEXT("SPR");
-		case ECalSlot::Bow:    return TEXT("BOW");
-		case ECalSlot::Head:   return TEXT("HEAD");
-		case ECalSlot::Chest:  return TEXT("CHST");
-		case ECalSlot::Gloves: return TEXT("GLOV");
-		case ECalSlot::Legs:   return TEXT("LEGS");
-		case ECalSlot::Back:   return TEXT("BACK");
-		default:               return TEXT("ITEM");
-		}
+		if (Kind == ECalItem::HealingSalve) return TEXT("SALVE");
+		return SlotLabel(Slot);
 	}
 
 	static const TCHAR* WeightName(ECalWeight Weight)
@@ -332,29 +348,9 @@ namespace CalyxProfileUI
 		}
 	}
 
-	static FString ShortItemLabel(ECalItem Kind)
+	static FString FullItemName(ECalItem Kind)
 	{
-		switch (Kind)
-		{
-		case ECalItem::ArcSpear:       return TEXT("Arc-Spear");
-		case ECalItem::HunterBow:      return TEXT("Hunter Bow");
-		case ECalItem::ReedCrown:      return TEXT("Reed Crown");
-		case ECalItem::ForgeVisor:     return TEXT("Forge Visor");
-		case ECalItem::WeaverCoat:     return TEXT("Weaver Coat");
-		case ECalItem::FoundryCuirass: return TEXT("Cuirass");
-		case ECalItem::CopperGuards:   return TEXT("Copper Grd");
-		case ECalItem::BullGauntlets:  return TEXT("Bull Gaunt");
-		case ECalItem::ReedGaiters:    return TEXT("Gaiters");
-		case ECalItem::FurnaceGreaves: return TEXT("Greaves");
-		case ECalItem::ReedCharm:      return TEXT("Reed Charm");
-		case ECalItem::HoundMantle:    return TEXT("Hound Mntl");
-		case ECalItem::FocusCoil:      return TEXT("Focus Coil");
-		case ECalItem::FrostCoil:      return TEXT("Frost Coil");
-		case ECalItem::TearCoil:       return TEXT("Tear Coil");
-		case ECalItem::MendingCoil:    return TEXT("Mend Coil");
-		case ECalItem::HealingSalve:   return TEXT("Salve");
-		default:                       return FString(SafeText(CalyxGear::Info(Kind).Name));
-		}
+		return FString(SafeText(CalyxGear::Info(Kind).Name));
 	}
 
 	static FString SocketPipsText(int32 Filled, int32 Total)
@@ -389,33 +385,39 @@ namespace CalyxProfileUI
 		auto Add = [&Parts](FString S) { if (!S.IsEmpty()) Parts.Add(MoveTemp(S)); };
 		Add(FormatIntDelta(TEXT("Armor"), Saved.Armor, Draft.Armor));
 		Add(FormatIntDelta(TEXT("Power"), Saved.Power, Draft.Power));
-		Add(FormatPctDelta(TEXT("Hit"), Saved.HitScale, Draft.HitScale));
-		Add(FormatPctDelta(TEXT("Weak"), Saved.WeakScale, Draft.WeakScale));
-		Add(FormatPctDelta(TEXT("Tear"), Saved.TearScale, Draft.TearScale));
+		Add(FormatPctDelta(TEXT("Damage"), Saved.HitScale, Draft.HitScale));
+		Add(FormatPctDelta(TEXT("Weakpoint"), Saved.WeakScale, Draft.WeakScale));
+		Add(FormatPctDelta(TEXT("Part Tear"), Saved.TearScale, Draft.TearScale));
 		Add(FormatPctDelta(TEXT("Frost"), Saved.FrostScale, Draft.FrostScale));
 		Add(FormatPctDelta(TEXT("Taken"), Saved.DamageTaken, Draft.DamageTaken));
-		Add(FormatPctDelta(TEXT("Heal"), Saved.HealingScale, Draft.HealingScale));
-		Add(FormatPctDelta(TEXT("Regen"), Saved.RegenScale, Draft.RegenScale));
-		Add(FormatPctDelta(TEXT("CD"), Saved.CooldownScale, Draft.CooldownScale));
+		Add(FormatPctDelta(TEXT("Healing"), Saved.HealingScale, Draft.HealingScale));
+		Add(FormatPctDelta(TEXT("Stamina"), Saved.RegenScale, Draft.RegenScale));
+		Add(FormatPctDelta(TEXT("Cooldown"), Saved.CooldownScale, Draft.CooldownScale));
 		Add(FormatPctDelta(TEXT("Threat"), Saved.ThreatScale, Draft.ThreatScale));
 		return Parts.Num() > 0 ? FString::Join(Parts, TEXT("  \u00B7  ")) : TEXT("No stat change");
 	}
 
-	static FString BuildDerivedStatsLine(const FCalGearStats& S)
+	static FString BuildPrimaryStatsLine(const FCalGearStats& S)
+	{
+		return FString::Printf(
+			TEXT("Armor %d   \u00B7   Power %d   \u00B7   Taken %d%%   \u00B7   Weak %d%%   \u00B7   Tear %d%%   \u00B7   CD %d%%"),
+			S.Armor,
+			S.Power,
+			FMath::RoundToInt(S.DamageTaken * 100.0f),
+			FMath::RoundToInt(S.WeakScale * 100.0f),
+			FMath::RoundToInt(S.TearScale * 100.0f),
+			FMath::RoundToInt(S.CooldownScale * 100.0f));
+	}
+
+	static FString BuildSecondaryStatsLine(const FCalGearStats& S)
 	{
 		TArray<FString> Parts;
-		Parts.Add(FString::Printf(TEXT("ARMOR %d"), S.Armor));
-		Parts.Add(FString::Printf(TEXT("POWER %d"), S.Power));
-		Parts.Add(FString::Printf(TEXT("TAKEN %d%%"), FMath::RoundToInt(S.DamageTaken * 100.0f)));
-		Parts.Add(FString::Printf(TEXT("WEAK %d%%"), FMath::RoundToInt(S.WeakScale * 100.0f)));
-		Parts.Add(FString::Printf(TEXT("TEAR %d%%"), FMath::RoundToInt(S.TearScale * 100.0f)));
-		Parts.Add(FString::Printf(TEXT("CD %d%%"), FMath::RoundToInt(S.CooldownScale * 100.0f)));
-		if (FMath::Abs(S.HitScale - 1.0f) > 0.005f) Parts.Add(FString::Printf(TEXT("HIT %d%%"), FMath::RoundToInt(S.HitScale * 100.0f)));
-		if (FMath::Abs(S.FrostScale - 1.0f) > 0.005f) Parts.Add(FString::Printf(TEXT("FROST %d%%"), FMath::RoundToInt(S.FrostScale * 100.0f)));
-		if (FMath::Abs(S.HealingScale - 1.0f) > 0.005f) Parts.Add(FString::Printf(TEXT("HEAL %d%%"), FMath::RoundToInt(S.HealingScale * 100.0f)));
-		if (FMath::Abs(S.RegenScale - 1.0f) > 0.005f) Parts.Add(FString::Printf(TEXT("REGEN %d%%"), FMath::RoundToInt(S.RegenScale * 100.0f)));
-		if (FMath::Abs(S.ThreatScale - 1.0f) > 0.005f) Parts.Add(FString::Printf(TEXT("THREAT %d%%"), FMath::RoundToInt(S.ThreatScale * 100.0f)));
-		return FString::Join(Parts, TEXT("  \u00B7  "));
+		if (FMath::Abs(S.HitScale - 1.0f) > 0.005f) Parts.Add(FString::Printf(TEXT("Damage %d%%"), FMath::RoundToInt(S.HitScale * 100.0f)));
+		if (FMath::Abs(S.FrostScale - 1.0f) > 0.005f) Parts.Add(FString::Printf(TEXT("Frost %d%%"), FMath::RoundToInt(S.FrostScale * 100.0f)));
+		if (FMath::Abs(S.HealingScale - 1.0f) > 0.005f) Parts.Add(FString::Printf(TEXT("Healing %d%%"), FMath::RoundToInt(S.HealingScale * 100.0f)));
+		if (FMath::Abs(S.RegenScale - 1.0f) > 0.005f) Parts.Add(FString::Printf(TEXT("Stamina %d%%"), FMath::RoundToInt(S.RegenScale * 100.0f)));
+		if (FMath::Abs(S.ThreatScale - 1.0f) > 0.005f) Parts.Add(FString::Printf(TEXT("Threat %d%%"), FMath::RoundToInt(S.ThreatScale * 100.0f)));
+		return FString::Join(Parts, TEXT("   \u00B7   "));
 	}
 
 	static FString BuildWeaponSkillsLine(const UCalyxProfileComponent& Profile, bool bBow, int32 WeaponXP)
@@ -429,7 +431,7 @@ namespace CalyxProfileUI
 			const bool bUnlocked = Profile.AllowsSkill(bBow, Slot) || CalyxGear::SkillUnlocked(WeaponXP, Slot);
 			Skills.Add(FString::Printf(TEXT("[%d] %s %s"), Slot + 1, bUnlocked ? TEXT("\u25CF") : TEXT("\u25CB"), Name));
 		}
-		return FString::Join(Skills, TEXT("  \u00B7  "));
+		return FString::Join(Skills, TEXT("   \u00B7   "));
 	}
 
 	static FCalOutfit ApplySlotDesignOverride(const FCalOutfit& Base, ECalSlot Slot, uint8 Design)
@@ -448,6 +450,111 @@ namespace CalyxProfileUI
 		return Out;
 	}
 
+	static void BuildSocketChoices(
+		const FCalProgress& Saved,
+		const FCalItemRow& SelRow,
+		bool bUsingBow,
+		TArray<FSocketChoice>& OutChoices)
+	{
+		OutChoices.Reset();
+		const FCalGearStats SavedStats = CalyxGear::Stats(Saved, bUsingBow);
+		const FCalItemInfo& SelInfo = CalyxGear::Info(SelRow.Kind);
+
+		if (CalyxGear::IsCoil(SelRow.Kind))
+		{
+			const TCHAR* CoilName = SafeText(SelInfo.Name);
+			for (const FCalItemRow& Host : Saved.Items)
+			{
+				if (OutChoices.Num() >= MaxSocketActions) break;
+				const FCalItemInfo& HInfo = CalyxGear::Info(Host.Kind);
+				if (HInfo.Sockets <= 0) continue;
+
+				FCalProgress Test = Saved;
+				FString Err;
+				const bool bCanSock = CalyxGear::Socket(Test, Host.Id, SelRow.Id, Err);
+				const FCalGearStats Proj = bCanSock ? CalyxGear::Stats(Test, bUsingBow) : SavedStats;
+				const FString Delta = bCanSock ? BuildStatComparisonSummary(SavedStats, Proj) : (Err.IsEmpty() ? TEXT("Unavailable") : Err);
+				const TCHAR* Where = (Host.Equipped != ECalSlot::None) ? TEXT("Equipped") : TEXT("Pack");
+
+				FSocketChoice C;
+				C.bUnsocket = false;
+				C.bLegal = bCanSock;
+				C.HostId = Host.Id;
+				C.CoilId = SelRow.Id;
+				C.CoilKind = SelRow.Kind;
+				C.ProjectedStats = Proj;
+				C.DeltaOrError = Delta;
+				C.Label = FString::Printf(TEXT("Socket into %s (%s)  \u2014  %s"), SafeText(HInfo.Name), Where, *Delta);
+				C.ConfirmTitle = TEXT("CONFIRM SOCKET COIL");
+				C.ConfirmDetail = FString::Printf(TEXT("%s  \u2192  %s (%s)"), CoilName, SafeText(HInfo.Name), Where);
+				OutChoices.Add(MoveTemp(C));
+			}
+			return;
+		}
+
+		if (SelInfo.Sockets <= 0) return;
+
+		const TCHAR* HostName = SafeText(SelInfo.Name);
+		const TCHAR* HostWhere = (SelRow.Equipped != ECalSlot::None) ? TEXT("Equipped") : TEXT("Pack");
+
+		// 1. Existing socketed coils -> Unsocket back into Pack (0-based SocketIndex)
+		for (int32 SockIdx = 0; SockIdx < SelRow.Coils.Num(); ++SockIdx)
+		{
+			if (OutChoices.Num() >= MaxSocketActions) break;
+			const ECalItem SocketedKind = SelRow.Coils[SockIdx];
+			const TCHAR* CoilName = SafeText(CalyxGear::Info(SocketedKind).Name);
+
+			FCalProgress Test = Saved;
+			FString Err;
+			const bool bCanUnsock = CalyxGear::Unsocket(Test, SelRow.Id, SockIdx, Err);
+			const FCalGearStats Proj = bCanUnsock ? CalyxGear::Stats(Test, bUsingBow) : SavedStats;
+			const FString Delta = bCanUnsock ? BuildStatComparisonSummary(SavedStats, Proj) : (Err.IsEmpty() ? TEXT("Cannot remove") : Err);
+
+			FSocketChoice C;
+			C.bUnsocket = true;
+			C.bLegal = bCanUnsock;
+			C.HostId = SelRow.Id;
+			C.SocketIndex = SockIdx;
+			C.CoilKind = SocketedKind;
+			C.ProjectedStats = Proj;
+			C.DeltaOrError = Delta;
+			C.Label = FString::Printf(TEXT("Remove Socket %d: %s  \u2014  %s"), SockIdx + 1, CoilName, *Delta);
+			C.ConfirmTitle = TEXT("CONFIRM REMOVE COIL");
+			C.ConfirmDetail = FString::Printf(TEXT("Return %s (Socket %d) from %s (%s) to Pack"), CoilName, SockIdx + 1, HostName, HostWhere);
+			OutChoices.Add(MoveTemp(C));
+		}
+
+		// 2. Open sockets -> Socket a coil from Pack
+		if (SelRow.Coils.Num() < SelInfo.Sockets)
+		{
+			for (const FCalItemRow& BagItem : Saved.Items)
+			{
+				if (OutChoices.Num() >= MaxSocketActions) break;
+				if (BagItem.Equipped != ECalSlot::None || !CalyxGear::IsCoil(BagItem.Kind)) continue;
+				const TCHAR* CoilName = SafeText(CalyxGear::Info(BagItem.Kind).Name);
+
+				FCalProgress Test = Saved;
+				FString Err;
+				const bool bCanSock = CalyxGear::Socket(Test, SelRow.Id, BagItem.Id, Err);
+				const FCalGearStats Proj = bCanSock ? CalyxGear::Stats(Test, bUsingBow) : SavedStats;
+				const FString Delta = bCanSock ? BuildStatComparisonSummary(SavedStats, Proj) : (Err.IsEmpty() ? TEXT("Unavailable") : Err);
+
+				FSocketChoice C;
+				C.bUnsocket = false;
+				C.bLegal = bCanSock;
+				C.HostId = SelRow.Id;
+				C.CoilId = BagItem.Id;
+				C.CoilKind = BagItem.Kind;
+				C.ProjectedStats = Proj;
+				C.DeltaOrError = Delta;
+				C.Label = FString::Printf(TEXT("Socket %s  \u2014  %s"), CoilName, *Delta);
+				C.ConfirmTitle = TEXT("CONFIRM SOCKET COIL");
+				C.ConfirmDetail = FString::Printf(TEXT("%s  \u2192  %s (%s)"), CoilName, HostName, HostWhere);
+				OutChoices.Add(MoveTemp(C));
+			}
+		}
+	}
+
 	struct FUiSyncKey
 	{
 		bool bValid = false;
@@ -455,6 +562,7 @@ namespace CalyxProfileUI
 		int32 LocalSlot = 0;
 		int32 Revision = -1;
 		int32 ItemCount = 0;
+		int32 TotalSocketedCoils = 0;
 		int32 XP = 0;
 		int32 SpearXP = 0;
 		int32 BowXP = 0;
@@ -469,6 +577,7 @@ namespace CalyxProfileUI
 		bool bBusy = false;
 		bool bAtCamp = false;
 		bool bUsingBow = false;
+		FKey SalveKey;
 		bool bSheetOpen = false;
 		ESheetTab ActiveTab = ESheetTab::Gear;
 		bool bPreviewActive = false;
@@ -477,6 +586,11 @@ namespace CalyxProfileUI
 		ECalSlot SelectedEquipSlot = ECalSlot::None;
 		FGuid DraftItemId;
 		ECalSlot DraftSlot = ECalSlot::None;
+		ESocketActionMode SocketMode = ESocketActionMode::None;
+		int32 SocketChoiceIndex = 0;
+		FGuid PendingSocketHostId;
+		FGuid PendingSocketCoilId;
+		int32 PendingUnsocketIndex = INDEX_NONE;
 		int32 KeyboardGridIndex = 0;
 		int32 SelectedChooseSlot = 1;
 		FString CreateDraftName;
@@ -487,7 +601,9 @@ namespace CalyxProfileUI
 		int32 StylePresetIndex = 0;
 		int32 StyleFocusedRow = 0;
 		bool bSignOutConfirm = false;
+		bool bExitConfirm = false;
 		ECamPreset CamPreset = ECamPreset::Full;
+		int32 DrawerWidthPx = 668;
 
 		bool operator==(const FUiSyncKey&) const = default;
 	};
@@ -542,6 +658,7 @@ namespace CalyxProfileUI
 		FScrollBoxStyle ScrollBoxStyle;
 		FScrollBarStyle ScrollBarStyle;
 
+		// Generous, legible desktop RPG type scale (never sub-10pt).
 		FSlateFontInfo FontHero;
 		FSlateFontInfo FontTitle;
 		FSlateFontInfo FontSection;
@@ -553,39 +670,39 @@ namespace CalyxProfileUI
 		FSlateFontInfo FontMicro;
 
 		FProfileStyle()
-			: DrawerBrush(Colors.PineDeep, 3.0f, Colors.Hairline, 1.0f)
-			, PillSavedBrush(Colors.PineScrim, 3.0f, Colors.TealSoft, 1.0f)
-			, PillDraftBrush(Colors.DraftFill, 3.0f, Colors.Brass, 1.25f)
-			, CameraBarBrush(Colors.PineScrim, 3.0f, Colors.Hairline, 1.0f)
-			, WellBrush(Colors.PineWell, 2.5f, Colors.Hairline, 1.0f)
-			, CardBrush(Colors.PineCard, 2.5f, WithAlpha(Colors.Hairline, 0.75f), 1.0f)
-			, CardSavedBrush(Colors.SavedFill, 2.5f, Colors.TealSoft, 1.0f)
-			, CardDraftBrush(Colors.DraftFill, 2.5f, Colors.Brass, 1.2f)
-			, RowFocusBrush(SRGB(20, 36, 37, 0.86f), 2.0f, Colors.BrassSoft, 1.0f)
-			, NoticeInfoBrush(SRGB(13, 32, 33, 0.94f), 2.5f, Colors.TealSoft, 1.0f)
-			, NoticeDraftBrush(Colors.DraftFill, 2.5f, Colors.BrassSoft, 1.0f)
-			, NoticeErrorBrush(Colors.EmberFill, 2.5f, Colors.EmberSoft, 1.0f)
-			, BadgeLocalBrush(SRGB(16, 46, 44, 0.90f), 2.0f, Colors.TealSoft, 1.0f)
-			, BadgeDraftBrush(SRGB(52, 38, 16, 0.94f), 2.0f, Colors.Brass, 1.0f)
-			, BadgeSavedBrush(SRGB(14, 48, 44, 0.92f), 2.0f, Colors.TealSoft, 1.0f)
+			: DrawerBrush(Colors.PineDeep, 4.0f, Colors.Hairline, 1.0f)
+			, PillSavedBrush(Colors.PineScrim, 4.0f, Colors.TealSoft, 1.15f)
+			, PillDraftBrush(Colors.DraftFill, 4.0f, Colors.Brass, 1.35f)
+			, CameraBarBrush(Colors.PineScrim, 4.0f, Colors.Hairline, 1.0f)
+			, WellBrush(Colors.PineWell, 3.0f, Colors.Hairline, 1.0f)
+			, CardBrush(Colors.PineCard, 3.0f, WithAlpha(Colors.Hairline, 0.80f), 1.0f)
+			, CardSavedBrush(Colors.SavedFill, 3.0f, Colors.TealSoft, 1.15f)
+			, CardDraftBrush(Colors.DraftFill, 3.0f, Colors.Brass, 1.35f)
+			, RowFocusBrush(SRGB(22, 40, 41, 0.92f), 3.0f, Colors.Brass, 1.2f)
+			, NoticeInfoBrush(SRGB(14, 34, 35, 0.95f), 3.0f, Colors.TealSoft, 1.0f)
+			, NoticeDraftBrush(Colors.DraftFill, 3.0f, Colors.BrassSoft, 1.15f)
+			, NoticeErrorBrush(Colors.EmberFill, 3.0f, Colors.EmberSoft, 1.15f)
+			, BadgeLocalBrush(SRGB(16, 48, 46, 0.94f), 2.5f, Colors.TealSoft, 1.0f)
+			, BadgeDraftBrush(SRGB(56, 40, 16, 0.96f), 2.5f, Colors.Brass, 1.15f)
+			, BadgeSavedBrush(SRGB(14, 50, 46, 0.94f), 2.5f, Colors.TealSoft, 1.0f)
 			, SwatchFrameBrush(FLinearColor::Transparent, 2.0f, Colors.HairlineHi, 1.0f)
-			, SwatchActiveFrameBrush(FLinearColor::Transparent, 2.0f, Colors.BrassBright, 1.5f)
+			, SwatchActiveFrameBrush(FLinearColor::Transparent, 2.0f, Colors.BrassBright, 1.8f)
 			, BrassRuleBrush(Colors.Brass)
 			, TealRuleBrush(Colors.Teal)
 			, EmberRuleBrush(Colors.Ember)
 			, HairlineRuleBrush(Colors.Hairline)
-			, BarTrackBrush(SRGB(6, 12, 13, 0.95f))
+			, BarTrackBrush(SRGB(6, 12, 13, 0.96f))
 			, BarFillTealBrush(Colors.Teal)
 			, WhiteBrush(FLinearColor::White)
-			, FontHero(FCoreStyle::GetDefaultFontStyle("Bold", 13))
-			, FontTitle(FCoreStyle::GetDefaultFontStyle("Bold", 10.5f))
-			, FontSection(FCoreStyle::GetDefaultFontStyle("Bold", 8.5f))
-			, FontBody(FCoreStyle::GetDefaultFontStyle("Regular", 9.2f))
-			, FontBodyBold(FCoreStyle::GetDefaultFontStyle("Bold", 9.2f))
-			, FontSmall(FCoreStyle::GetDefaultFontStyle("Regular", 8.4f))
-			, FontSmallBold(FCoreStyle::GetDefaultFontStyle("Bold", 8.4f))
-			, FontLabel(FCoreStyle::GetDefaultFontStyle("Bold", 7.8f))
-			, FontMicro(FCoreStyle::GetDefaultFontStyle("Regular", 7.4f))
+			, FontHero(FCoreStyle::GetDefaultFontStyle("Bold", 19.0f))
+			, FontTitle(FCoreStyle::GetDefaultFontStyle("Bold", 14.5f))
+			, FontSection(FCoreStyle::GetDefaultFontStyle("Bold", 11.5f))
+			, FontBody(FCoreStyle::GetDefaultFontStyle("Regular", 12.2f))
+			, FontBodyBold(FCoreStyle::GetDefaultFontStyle("Bold", 12.5f))
+			, FontSmall(FCoreStyle::GetDefaultFontStyle("Regular", 11.0f))
+			, FontSmallBold(FCoreStyle::GetDefaultFontStyle("Bold", 11.2f))
+			, FontLabel(FCoreStyle::GetDefaultFontStyle("Bold", 10.5f))
+			, FontMicro(FCoreStyle::GetDefaultFontStyle("Regular", 10.0f))
 		{
 			auto MakeBtn = [this](
 				const FLinearColor& Fill,
@@ -593,36 +710,36 @@ namespace CalyxProfileUI
 				const FLinearColor& Outline,
 				const FLinearColor& HoverOutline,
 				const FMargin& Pad,
-				float Radius = 2.5f,
+				float Radius = 3.0f,
 				float OutlineW = 1.0f)
 			{
 				FButtonStyle S;
 				S.SetNormal(FSlateRoundedBoxBrush(Fill, Radius, Outline, OutlineW));
 				S.SetHovered(FSlateRoundedBoxBrush(HoverFill, Radius, HoverOutline, OutlineW));
 				S.SetPressed(FSlateRoundedBoxBrush(Colors.PinePressed, Radius, HoverOutline, OutlineW));
-				S.SetDisabled(FSlateRoundedBoxBrush(WithAlpha(Colors.PineWell, 0.50f), Radius, WithAlpha(Colors.Hairline, 0.30f), 1.0f));
+				S.SetDisabled(FSlateRoundedBoxBrush(WithAlpha(Colors.PineWell, 0.52f), Radius, WithAlpha(Colors.Hairline, 0.30f), 1.0f));
 				S.SetNormalPadding(Pad);
 				S.SetPressedPadding(FMargin(Pad.Left, Pad.Top + 0.5f, Pad.Right, FMath::Max(0.0f, Pad.Bottom - 0.5f)));
 				return S;
 			};
 
-			const FMargin StdPad(8.0f, 4.0f);
-			const FMargin CompactPad(6.0f, 2.5f);
+			const FMargin StdPad(11.0f, 6.0f);
+			const FMargin CompactPad(8.0f, 4.0f);
 
 			SubtleButtonStyle       = MakeBtn(Colors.PineWell, Colors.PineHover, Colors.Hairline, Colors.HairlineHi, StdPad);
-			BrassButtonStyle        = MakeBtn(SRGB(40, 32, 18, 0.94f), SRGB(56, 44, 24, 0.98f), Colors.BrassSoft, Colors.Brass, StdPad);
-			TealButtonStyle         = MakeBtn(SRGB(16, 56, 52, 0.94f), SRGB(22, 76, 70, 0.98f), Colors.TealSoft, Colors.Teal, StdPad);
-			EmberButtonStyle        = MakeBtn(SRGB(48, 20, 18, 0.92f), SRGB(68, 28, 24, 0.98f), Colors.EmberSoft, Colors.Ember, StdPad);
-			TabActiveButtonStyle    = MakeBtn(SRGB(18, 52, 49, 0.96f), SRGB(22, 64, 60, 0.98f), Colors.Teal, Colors.TealBright, FMargin(10.0f, 4.0f), 2.5f, 1.15f);
-			TabIdleButtonStyle      = MakeBtn(Colors.PineWell, Colors.PineHover, Colors.Hairline, Colors.HairlineHi, FMargin(10.0f, 4.0f));
-			SlotButtonStyle         = MakeBtn(Colors.PineCard, Colors.PineHover, WithAlpha(Colors.Hairline, 0.65f), Colors.BrassSoft, FMargin(6.0f, 8.0f));
-			SlotSelectedButtonStyle = MakeBtn(Colors.SavedFill, SRGB(18, 50, 48, 0.96f), Colors.Teal, Colors.TealBright, FMargin(6.0f, 8.0f), 2.5f, 1.35f);
-			CellButtonStyle         = MakeBtn(Colors.PineWell, Colors.PineHover, WithAlpha(Colors.Hairline, 0.50f), Colors.HairlineHi, FMargin(4.0f, 3.0f), 2.0f);
-			CellSelectedButtonStyle = MakeBtn(SRGB(18, 36, 37, 0.96f), SRGB(24, 46, 47, 0.98f), Colors.IvorySoft, Colors.Ivory, FMargin(4.0f, 3.0f), 2.0f, 1.35f);
-			CellDraftButtonStyle    = MakeBtn(Colors.DraftFill, SRGB(52, 40, 20, 0.98f), Colors.Brass, Colors.BrassBright, FMargin(4.0f, 3.0f), 2.0f, 1.35f);
-			CellSavedButtonStyle    = MakeBtn(Colors.SavedFill, SRGB(18, 46, 44, 0.96f), Colors.TealSoft, Colors.Teal, FMargin(4.0f, 3.0f), 2.0f, 1.15f);
-			StepButtonStyle         = MakeBtn(Colors.PineWell, Colors.PineHover, Colors.Hairline, Colors.Brass, CompactPad, 2.0f);
-			SwatchButtonStyle       = MakeBtn(FLinearColor::Transparent, WithAlpha(Colors.Ivory, 0.14f), FLinearColor::Transparent, Colors.Ivory, FMargin(1.0f), 2.0f);
+			BrassButtonStyle        = MakeBtn(SRGB(44, 34, 18, 0.95f), SRGB(62, 48, 25, 0.98f), Colors.BrassSoft, Colors.Brass, StdPad);
+			TealButtonStyle         = MakeBtn(SRGB(16, 60, 56, 0.96f), SRGB(22, 82, 76, 0.99f), Colors.TealSoft, Colors.TealBright, StdPad, 3.0f, 1.15f);
+			EmberButtonStyle        = MakeBtn(SRGB(52, 22, 19, 0.94f), SRGB(74, 30, 25, 0.98f), Colors.EmberSoft, Colors.Ember, StdPad);
+			TabActiveButtonStyle    = MakeBtn(SRGB(18, 56, 52, 0.97f), SRGB(22, 70, 65, 0.99f), Colors.Teal, Colors.TealBright, FMargin(12.0f, 6.0f), 3.0f, 1.25f);
+			TabIdleButtonStyle      = MakeBtn(Colors.PineWell, Colors.PineHover, Colors.Hairline, Colors.HairlineHi, FMargin(12.0f, 6.0f));
+			SlotButtonStyle         = MakeBtn(Colors.PineCard, Colors.PineHover, WithAlpha(Colors.Hairline, 0.75f), Colors.Brass, FMargin(8.0f, 10.0f));
+			SlotSelectedButtonStyle = MakeBtn(Colors.SavedFill, SRGB(18, 54, 51, 0.98f), Colors.Teal, Colors.TealBright, FMargin(8.0f, 10.0f), 3.0f, 1.5f);
+			CellButtonStyle         = MakeBtn(Colors.PineWell, Colors.PineHover, WithAlpha(Colors.Hairline, 0.55f), Colors.BrassSoft, FMargin(6.0f, 5.0f), 2.5f);
+			CellSelectedButtonStyle = MakeBtn(SRGB(20, 38, 39, 0.97f), SRGB(26, 50, 51, 0.99f), Colors.IvorySoft, Colors.Ivory, FMargin(6.0f, 5.0f), 2.5f, 1.45f);
+			CellDraftButtonStyle    = MakeBtn(Colors.DraftFill, SRGB(56, 42, 20, 0.98f), Colors.Brass, Colors.BrassBright, FMargin(6.0f, 5.0f), 2.5f, 1.5f);
+			CellSavedButtonStyle    = MakeBtn(Colors.SavedFill, SRGB(18, 48, 46, 0.97f), Colors.TealSoft, Colors.Teal, FMargin(6.0f, 5.0f), 2.5f, 1.2f);
+			StepButtonStyle         = MakeBtn(Colors.PineWell, Colors.PineHover, Colors.Hairline, Colors.Brass, CompactPad, 2.5f);
+			SwatchButtonStyle       = MakeBtn(FLinearColor::Transparent, WithAlpha(Colors.Ivory, 0.16f), FLinearColor::Transparent, Colors.Ivory, FMargin(1.5f), 2.0f);
 
 			FTextBlockStyle InputTextStyle = FTextBlockStyle::GetDefault();
 			InputTextStyle
@@ -632,15 +749,15 @@ namespace CalyxProfileUI
 
 			InputStyle = FCoreStyle::Get().GetWidgetStyle<FEditableTextBoxStyle>("NormalEditableTextBox");
 			InputStyle
-				.SetBackgroundImageNormal(FSlateRoundedBoxBrush(Colors.PineWell, 2.5f, Colors.HairlineHi, 1.0f))
-				.SetBackgroundImageHovered(FSlateRoundedBoxBrush(Colors.PineWell, 2.5f, Colors.BrassSoft, 1.0f))
-				.SetBackgroundImageFocused(FSlateRoundedBoxBrush(Colors.PineWell, 2.5f, Colors.Teal, 1.35f))
-				.SetBackgroundImageReadOnly(FSlateRoundedBoxBrush(Colors.PineDeep, 2.5f, Colors.Hairline, 1.0f))
+				.SetBackgroundImageNormal(FSlateRoundedBoxBrush(Colors.PineWell, 3.0f, Colors.HairlineHi, 1.0f))
+				.SetBackgroundImageHovered(FSlateRoundedBoxBrush(Colors.PineWell, 3.0f, Colors.BrassSoft, 1.15f))
+				.SetBackgroundImageFocused(FSlateRoundedBoxBrush(Colors.PineWell, 3.0f, Colors.Teal, 1.5f))
+				.SetBackgroundImageReadOnly(FSlateRoundedBoxBrush(Colors.PineDeep, 3.0f, Colors.Hairline, 1.0f))
 				.SetBackgroundColor(FLinearColor::White)
 				.SetForegroundColor(Colors.Ivory)
 				.SetFocusedForegroundColor(Colors.Ivory)
 				.SetReadOnlyForegroundColor(Colors.IvoryMuted)
-				.SetPadding(FMargin(9.0f, 5.0f))
+				.SetPadding(FMargin(11.0f, 7.0f))
 				.SetTextStyle(InputTextStyle);
 
 			ScrollBoxStyle = FScrollBoxStyle::GetDefault();
@@ -653,14 +770,14 @@ namespace CalyxProfileUI
 			ScrollBarStyle = FScrollBarStyle::GetDefault();
 			ScrollBarStyle
 				.SetHorizontalBackgroundImage(NoBrush)
-				.SetVerticalBackgroundImage(FSlateRoundedBoxBrush(SRGB(7, 14, 15, 0.55f), 2.0f))
+				.SetVerticalBackgroundImage(FSlateRoundedBoxBrush(SRGB(7, 14, 15, 0.55f), 2.5f))
 				.SetVerticalTopSlotImage(NoBrush)
 				.SetVerticalBottomSlotImage(NoBrush)
 				.SetHorizontalTopSlotImage(NoBrush)
 				.SetHorizontalBottomSlotImage(NoBrush)
-				.SetNormalThumbImage(FSlateRoundedBoxBrush(WithAlpha(Colors.Brass, 0.45f), 2.0f))
-				.SetHoveredThumbImage(FSlateRoundedBoxBrush(WithAlpha(Colors.Brass, 0.75f), 2.0f))
-				.SetDraggedThumbImage(FSlateRoundedBoxBrush(Colors.Brass, 2.0f));
+				.SetNormalThumbImage(FSlateRoundedBoxBrush(WithAlpha(Colors.Brass, 0.50f), 2.5f))
+				.SetHoveredThumbImage(FSlateRoundedBoxBrush(WithAlpha(Colors.Brass, 0.80f), 2.5f))
+				.SetDraggedThumbImage(FSlateRoundedBoxBrush(Colors.Brass, 2.5f));
 		}
 	};
 }
@@ -681,6 +798,8 @@ struct FCalyxProfilePanel::FImpl
 	bool bCursorWasFreeBeforeOpen = false;
 	bool bSignOutConfirm = false;
 	double SignOutConfirmUntil = 0.0;
+	bool bExitConfirm = false;
+	double ExitConfirmUntil = 0.0;
 	uint64 LastConsumedFrame = 0;
 
 	// Choose state
@@ -710,20 +829,34 @@ struct FCalyxProfilePanel::FImpl
 	int32 StyleFocusedRow = 0;
 	bool bPreviewActive = false;
 
-	// Pending commit tracking for automatic EndPreview on confirm/failure
+	// Explicit Coil Socket / Unsocket selection & confirmation state (mouse + keyboard)
+	CalyxProfileUI::ESocketActionMode SocketMode = CalyxProfileUI::ESocketActionMode::None;
+	int32 SocketChoiceIndex = 0;
+	FGuid PendingSocketHostId;
+	FGuid PendingSocketCoilId;
+	int32 PendingUnsocketIndex = INDEX_NONE;
+
+	// Transaction completion tracking (covers sync standalone + async server commits cleanly)
 	bool bWasBusy = false;
+	bool bActionSubmitted = false;
+	int32 LastObservedRevision = -1;
 	ECalProfileStep LastStep = ECalProfileStep::Guest;
 
 	// Local notice for client-side feedback
 	FString LocalNotice;
 	bool bLocalNoticeError = false;
 
-	// Preview camera state (never moves the pawn)
+	// Preview camera state (owned with PreviewCamera; do not alter framing behavior)
 	float OrbitYaw = 18.0f;
 	float OrbitPitch = 4.0f;
 	float ZoomTarget = 0.0f; // 0 = Full, 0.5 = Torso, 1.0 = Face
 	float ZoomCurrent = 0.0f;
 	CalyxProfileUI::ECamPreset CamPreset = CalyxProfileUI::ECamPreset::Full;
+
+	// Responsive layout metrics
+	float CurrentDrawerWidth = CalyxProfileUI::DefaultDrawerWidth;
+	float CurrentViewportScale = 1.0f;
+	float CurrentDrawerMaxHeight = 960.0f;
 
 	// Helpers
 	bool ShouldEnableForController(const ACalyxController& PC) const;
@@ -732,7 +865,8 @@ struct FCalyxProfilePanel::FImpl
 	UCalyxProfileComponent* ResolveProfile(const ACalyxController& PC) const;
 	bool IsExternalSlateFocusBlocking() const;
 	int32 ResolveSlateUserIndex(const ACalyxController& PC) const;
-	float ComputePanelScale(const ACalyxController& PC) const;
+	float GetUserUiScale(const ACalyxController& PC) const;
+	void UpdateResponsiveMetrics(const ACalyxController& PC);
 
 	void AcquireCursor(ACalyxController& PC);
 	void ReleaseCursor(ACalyxController& PC, bool bForceLockGame = false);
@@ -745,7 +879,9 @@ struct FCalyxProfilePanel::FImpl
 
 	void OpenSheet(ACalyxController& PC, CalyxProfileUI::ESheetTab Tab, bool bFocusBag);
 	void CloseSheet(ACalyxController& PC, bool bRestoreCursor);
+	void ResetSocketFlow();
 	void ClearDraftAndEndPreview(UCalyxProfileComponent* Profile);
+	void FinishSubmittedActionIfReady(UCalyxProfileComponent* Profile);
 	void ApplyCreatePreview(UCalyxProfileComponent* Profile);
 	void ApplyStyleDraftPreview(UCalyxProfileComponent* Profile);
 	void SelectGearItem(UCalyxProfileComponent* Profile, const FGuid& ItemId, bool bAutoPreviewArmor);
@@ -762,6 +898,9 @@ struct FCalyxProfilePanel::FImpl
 
 	void OnChooseSlotClicked(int32 SlotNum);
 	void OnChooseOpenClicked();
+	void OnChooseSettingsClicked();
+	void OnChooseExitClicked();
+	void OnChooseExitCancelClicked();
 	void OnCreateNameChanged(const FString& NewText);
 	void OnCreateSubmit();
 	void OnCreateBackToSlots();
@@ -785,7 +924,10 @@ struct FCalyxProfilePanel::FImpl
 	void OnPreviewUnequipClicked();
 	void OnConfirmUnequipClicked();
 	void OnCancelPreviewClicked();
-	void OnSocketActionClicked(FGuid HostId, FGuid CoilId);
+	void OnBeginSocketPicker();
+	void OnSocketChoiceClicked(int32 ChoiceIndex);
+	void OnConfirmSocketFlowClicked();
+	void OnCancelSocketFlowClicked();
 	void OnUseSalveClicked();
 	void OnSaveStyleClicked();
 	void OnRevertStyleClicked();
@@ -905,7 +1047,7 @@ struct FCalyxProfileLookWidgets
 			TSharedPtr<SButton> Btn;
 			PresetStrip->AddSlot()
 				.FillWidth(1.0f)
-				.Padding(FMargin(i == 0 ? 0.0f : 3.0f, 0.0f, 0.0f, 0.0f))
+				.Padding(FMargin(i == 0 ? 0.0f : 4.0f, 0.0f, 0.0f, 0.0f))
 				[
 					SAssignNew(Btn, SButton)
 					.ButtonStyle(&Style.SubtleButtonStyle)
@@ -922,7 +1064,7 @@ struct FCalyxProfileLookWidgets
 						[
 							SNew(STextBlock)
 							.Text(FText::FromString(CalyxProfileUI::KinPresets[i].Name))
-							.Font(Style.FontMicro)
+							.Font(Style.FontLabel)
 							.ColorAndOpacity(P.IvorySoft)
 						]
 					]
@@ -932,16 +1074,16 @@ struct FCalyxProfileLookWidgets
 
 		Root->AddSlot()
 			.AutoHeight()
-			.Padding(FMargin(0.0f, 0.0f, 0.0f, 4.0f))
+			.Padding(FMargin(0.0f, 0.0f, 0.0f, 6.0f))
 			[
 				SAssignNew(PresetRowBorder, SBorder)
 				.BorderImage(&Style.CardBrush)
-				.Padding(FMargin(7.0f, 5.0f))
+				.Padding(FMargin(10.0f, 8.0f))
 				[
 					SNew(SVerticalBox)
 					+ SVerticalBox::Slot()
 					.AutoHeight()
-					.Padding(FMargin(0.0f, 0.0f, 0.0f, 4.0f))
+					.Padding(FMargin(0.0f, 0.0f, 0.0f, 6.0f))
 					[
 						SNew(SHorizontalBox)
 						+ SHorizontalBox::Slot()
@@ -950,17 +1092,17 @@ struct FCalyxProfileLookWidgets
 						[
 							SNew(STextBlock)
 							.Text(FText::FromString(TEXT("KIN PRESETS")))
-							.Font(Style.FontLabel)
+							.Font(Style.FontSection)
 							.ColorAndOpacity(P.Brass)
 						]
 						+ SHorizontalBox::Slot()
 						.FillWidth(1.0f)
 						.VAlign(VAlign_Center)
-						.Padding(FMargin(8.0f, 0.0f, 0.0f, 0.0f))
+						.Padding(FMargin(10.0f, 0.0f, 0.0f, 0.0f))
 						[
 							SAssignNew(PresetNameText, STextBlock)
 							.Text(FText::FromString(TEXT("Sunreach (1/20)")))
-							.Font(Style.FontMicro)
+							.Font(Style.FontSmall)
 							.ColorAndOpacity(P.IvoryMuted)
 						]
 						+ SHorizontalBox::Slot()
@@ -978,7 +1120,7 @@ struct FCalyxProfileLookWidgets
 							[
 								SNew(STextBlock)
 								.Text(FText::FromString(TEXT("NEXT KIN \u25B6")))
-								.Font(Style.FontMicro)
+								.Font(Style.FontLabel)
 								.ColorAndOpacity(P.BrassBright)
 							]
 						]
@@ -1001,7 +1143,7 @@ struct FCalyxProfileLookWidgets
 				.VAlign(VAlign_Center)
 				[
 					SNew(SBox)
-					.WidthOverride(74.0f)
+					.WidthOverride(94.0f)
 					[
 						SNew(STextBlock)
 						.Text(FText::FromString(Label))
@@ -1015,11 +1157,11 @@ struct FCalyxProfileLookWidgets
 				Line->AddSlot()
 					.AutoWidth()
 					.VAlign(VAlign_Center)
-					.Padding(FMargin(0.0f, 0.0f, 6.0f, 0.0f))
+					.Padding(FMargin(0.0f, 0.0f, 8.0f, 0.0f))
 					[
 						SNew(SBox)
-						.WidthOverride(14.0f)
-						.HeightOverride(12.0f)
+						.WidthOverride(18.0f)
+						.HeightOverride(16.0f)
 						[
 							SNew(SBorder)
 							.BorderImage(&Style.SwatchFrameBrush)
@@ -1039,11 +1181,11 @@ struct FCalyxProfileLookWidgets
 				.VAlign(VAlign_Center)
 				[
 					SNew(SBox)
-					.WidthOverride(Swatches ? 76.0f : 112.0f)
+					.WidthOverride(Swatches ? 92.0f : 124.0f)
 					.Clipping(EWidgetClipping::ClipToBounds)
 					[
 						SAssignNew(Row.ValueText, STextBlock)
-						.Font(Style.FontSmallBold)
+						.Font(Style.FontBodyBold)
 						.ColorAndOpacity(P.Ivory)
 					]
 				];
@@ -1059,7 +1201,7 @@ struct FCalyxProfileLookWidgets
 					SwatchStrip->AddSlot()
 						.AutoWidth()
 						.VAlign(VAlign_Center)
-						.Padding(FMargin(1.5f, 0.0f))
+						.Padding(FMargin(2.0f, 0.0f))
 						[
 							SAssignNew(SBtn, SButton)
 							.ButtonStyle(&Style.SwatchButtonStyle)
@@ -1073,11 +1215,11 @@ struct FCalyxProfileLookWidgets
 							[
 								SAssignNew(SBorderW, SBorder)
 								.BorderImage(&Style.SwatchFrameBrush)
-								.Padding(1.0f)
+								.Padding(1.5f)
 								[
 									SNew(SBox)
-									.WidthOverride(12.0f)
-									.HeightOverride(11.0f)
+									.WidthOverride(16.0f)
+									.HeightOverride(14.0f)
 									[
 										SNew(SBorder)
 										.BorderImage(&Style.WhiteBrush)
@@ -1094,7 +1236,7 @@ struct FCalyxProfileLookWidgets
 					.FillWidth(1.0f)
 					.VAlign(VAlign_Center)
 					.HAlign(HAlign_Right)
-					.Padding(FMargin(4.0f, 0.0f, 6.0f, 0.0f))
+					.Padding(FMargin(6.0f, 0.0f, 8.0f, 0.0f))
 					[
 						SwatchStrip
 					];
@@ -1106,7 +1248,7 @@ struct FCalyxProfileLookWidgets
 					.VAlign(VAlign_Center)
 					[
 						SAssignNew(Row.CountText, STextBlock)
-						.Font(Style.FontMicro)
+						.Font(Style.FontSmall)
 						.ColorAndOpacity(P.IvoryMuted)
 					];
 			}
@@ -1114,7 +1256,7 @@ struct FCalyxProfileLookWidgets
 			Line->AddSlot()
 				.AutoWidth()
 				.VAlign(VAlign_Center)
-				.Padding(FMargin(0.0f, 0.0f, 3.0f, 0.0f))
+				.Padding(FMargin(0.0f, 0.0f, 4.0f, 0.0f))
 				[
 					SAssignNew(Row.PrevBtn, SButton)
 					.ButtonStyle(&Style.StepButtonStyle)
@@ -1127,7 +1269,7 @@ struct FCalyxProfileLookWidgets
 					[
 						SNew(STextBlock)
 						.Text(FText::FromString(TEXT("\u25C0")))
-						.Font(Style.FontMicro)
+						.Font(Style.FontLabel)
 						.ColorAndOpacity(P.IvorySoft)
 					]
 				];
@@ -1147,18 +1289,18 @@ struct FCalyxProfileLookWidgets
 					[
 						SNew(STextBlock)
 						.Text(FText::FromString(TEXT("\u25B6")))
-						.Font(Style.FontMicro)
+						.Font(Style.FontLabel)
 						.ColorAndOpacity(P.IvorySoft)
 					]
 				];
 
 			Root->AddSlot()
 				.AutoHeight()
-				.Padding(FMargin(0.0f, 1.5f))
+				.Padding(FMargin(0.0f, 2.0f))
 				[
 					SAssignNew(Row.RowBorder, SBorder)
 					.BorderImage(&Style.CardBrush)
-					.Padding(FMargin(7.0f, 3.5f))
+					.Padding(FMargin(10.0f, 5.0f))
 					[
 						Line
 					]
@@ -1183,11 +1325,11 @@ struct FCalyxProfileLookWidgets
 		FTraitRow HelmetRow;
 		Root->AddSlot()
 			.AutoHeight()
-			.Padding(FMargin(0.0f, 3.0f, 0.0f, 0.0f))
+			.Padding(FMargin(0.0f, 4.0f, 0.0f, 0.0f))
 			[
 				SAssignNew(HelmetRow.RowBorder, SBorder)
 				.BorderImage(&Style.CardBrush)
-				.Padding(FMargin(7.0f, 4.5f))
+				.Padding(FMargin(10.0f, 6.0f))
 				[
 					SNew(SHorizontalBox)
 					+ SHorizontalBox::Slot()
@@ -1195,18 +1337,18 @@ struct FCalyxProfileLookWidgets
 					.VAlign(VAlign_Center)
 					[
 						SNew(STextBlock)
-						.Text(FText::FromString(TEXT("HEADGEAR VISIBILITY")))
+						.Text(FText::FromString(TEXT("HELMET")))
 						.Font(Style.FontLabel)
 						.ColorAndOpacity(P.IvorySoft)
 					]
 					+ SHorizontalBox::Slot()
 					.FillWidth(1.0f)
 					.VAlign(VAlign_Center)
-					.Padding(FMargin(8.0f, 0.0f, 0.0f, 0.0f))
+					.Padding(FMargin(10.0f, 0.0f, 0.0f, 0.0f))
 					[
 						SNew(STextBlock)
-						.Text(FText::FromString(TEXT("Stats always kept \u00B7 Works anywhere [H]")))
-						.Font(Style.FontMicro)
+						.Text(FText::FromString(TEXT("Stats preserved  \u00B7  Toggle anywhere [H]")))
+						.Font(Style.FontSmall)
 						.ColorAndOpacity(P.IvoryMuted)
 					]
 					+ SHorizontalBox::Slot()
@@ -1223,7 +1365,7 @@ struct FCalyxProfileLookWidgets
 						})
 						[
 							SAssignNew(HideHelmetText, STextBlock)
-							.Text(FText::FromString(TEXT("HELMET SHOWN")))
+							.Text(FText::FromString(TEXT("SHOWN")))
 							.Font(Style.FontLabel)
 							.ColorAndOpacity(P.TealBright)
 						]
@@ -1320,7 +1462,7 @@ struct FCalyxProfileLookWidgets
 		}
 		if (HideHelmetText.IsValid())
 		{
-			HideHelmetText->SetText(FText::FromString(Look.bHideHelmet ? TEXT("HELMET HIDDEN") : TEXT("HELMET SHOWN")));
+			HideHelmetText->SetText(FText::FromString(Look.bHideHelmet ? TEXT("HIDDEN") : TEXT("SHOWN")));
 			HideHelmetText->SetColorAndOpacity(Look.bHideHelmet ? P.BrassBright : P.TealBright);
 		}
 	}
@@ -1354,7 +1496,7 @@ public:
 		const CalyxProfileUI::FPalette& P = Style.Colors;
 
 		// Build 5x4 Choose Slot Grid
-		TSharedRef<SUniformGridPanel> SlotGrid = SNew(SUniformGridPanel).SlotPadding(FMargin(2.5f));
+		TSharedRef<SUniformGridPanel> SlotGrid = SNew(SUniformGridPanel).SlotPadding(FMargin(4.0f));
 		ChooseSlotButtons.Empty();
 		ChooseSlotLabels.Empty();
 		for (int32 i = 0; i < CalyxProfileUI::SlotCount; ++i)
@@ -1373,24 +1515,30 @@ public:
 					return FReply::Handled();
 				})
 				[
-					SNew(SVerticalBox)
-					+ SVerticalBox::Slot()
-					.AutoHeight()
-					.HAlign(HAlign_Center)
+					SNew(SBox)
+					.MinDesiredHeight(52.0f)
+					.VAlign(VAlign_Center)
 					[
-						SNew(STextBlock)
-						.Text(FText::FromString(TEXT("SLOT")))
-						.Font(Style.FontMicro)
-						.ColorAndOpacity(P.IvoryMuted)
-					]
-					+ SVerticalBox::Slot()
-					.AutoHeight()
-					.HAlign(HAlign_Center)
-					[
-						SAssignNew(Txt, STextBlock)
-						.Text(FText::FromString(FString::Printf(TEXT("%d"), SlotNum)))
-						.Font(Style.FontTitle)
-						.ColorAndOpacity(P.Ivory)
+						SNew(SVerticalBox)
+						+ SVerticalBox::Slot()
+						.AutoHeight()
+						.HAlign(HAlign_Center)
+						[
+							SNew(STextBlock)
+							.Text(FText::FromString(TEXT("SLOT")))
+							.Font(Style.FontMicro)
+							.ColorAndOpacity(P.IvoryMuted)
+						]
+						+ SVerticalBox::Slot()
+						.AutoHeight()
+						.HAlign(HAlign_Center)
+						.Padding(FMargin(0.0f, 1.0f, 0.0f, 0.0f))
+						[
+							SAssignNew(Txt, STextBlock)
+							.Text(FText::FromString(FString::Printf(TEXT("%d"), SlotNum)))
+							.Font(Style.FontTitle)
+							.ColorAndOpacity(P.Ivory)
+						]
 					]
 				]
 			];
@@ -1407,14 +1555,14 @@ public:
 			TSharedPtr<STextBlock> Val;
 			ReadyArmorBox->AddSlot()
 				.AutoHeight()
-				.Padding(FMargin(0.0f, 1.5f))
+				.Padding(FMargin(0.0f, 3.0f))
 				[
 					SNew(SHorizontalBox)
 					+ SHorizontalBox::Slot()
 					.AutoWidth()
 					[
 						SNew(SBox)
-						.WidthOverride(68.0f)
+						.WidthOverride(82.0f)
 						[
 							SNew(STextBlock)
 							.Text(FText::FromString(CalyxProfileUI::SlotLabel(ArmorSlots[i])))
@@ -1426,14 +1574,15 @@ public:
 					.FillWidth(1.0f)
 					[
 						SAssignNew(Val, STextBlock)
-						.Font(Style.FontSmallBold)
+						.Font(Style.FontBodyBold)
 						.ColorAndOpacity(P.IvorySoft)
+						.AutoWrapText(true)
 					]
 				];
 			ReadyArmorTexts.Add(Val);
 		}
 
-		// Build Playing Equipment Paperdoll (2 Weapons + 5 Armor)
+		// Build Playing Equipment Paperdoll (2 Weapons + 5 Armor — full names, no truncation)
 		auto BuildEquipCard = [&](ECalSlot Slot, float MinHeight) -> TSharedRef<SWidget>
 		{
 			FEquipSlotWidget W;
@@ -1449,7 +1598,6 @@ public:
 				[
 					SNew(SBox)
 					.MinDesiredHeight(MinHeight)
-					.Clipping(EWidgetClipping::ClipToBounds)
 					[
 						SNew(SVerticalBox)
 						+ SVerticalBox::Slot()
@@ -1474,16 +1622,17 @@ public:
 							]
 						]
 						+ SVerticalBox::Slot()
-						.AutoHeight()
-						.Padding(FMargin(0.0f, 2.0f, 0.0f, 0.0f))
+						.FillHeight(1.0f)
+						.VAlign(VAlign_Center)
+						.Padding(FMargin(0.0f, 3.0f, 0.0f, 2.0f))
 						[
 							SAssignNew(W.NameText, STextBlock)
 							.Font(Style.FontSmallBold)
 							.ColorAndOpacity(P.Ivory)
+							.AutoWrapText(true)
 						]
 						+ SVerticalBox::Slot()
 						.AutoHeight()
-						.Padding(FMargin(0.0f, 1.0f, 0.0f, 0.0f))
 						[
 							SAssignNew(W.SubText, STextBlock)
 							.Font(Style.FontMicro)
@@ -1497,22 +1646,22 @@ public:
 
 		EquipSlots.Empty();
 		TSharedRef<SHorizontalBox> WeaponsRow = SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(FMargin(0.0f, 0.0f, 3.0f, 0.0f))[ BuildEquipCard(ECalSlot::Spear, 44.0f) ]
-			+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(FMargin(3.0f, 0.0f, 0.0f, 0.0f))[ BuildEquipCard(ECalSlot::Bow, 44.0f) ];
+			+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(FMargin(0.0f, 0.0f, 4.0f, 0.0f))[ BuildEquipCard(ECalSlot::Spear, 56.0f) ]
+			+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(FMargin(4.0f, 0.0f, 0.0f, 0.0f))[ BuildEquipCard(ECalSlot::Bow, 56.0f) ];
 
 		TSharedRef<SHorizontalBox> ArmorRow = SNew(SHorizontalBox);
 		for (int32 i = 0; i < 5; ++i)
 		{
 			ArmorRow->AddSlot()
 				.FillWidth(1.0f)
-				.Padding(FMargin(i == 0 ? 0.0f : 3.0f, 0.0f, 0.0f, 0.0f))
+				.Padding(FMargin(i == 0 ? 0.0f : 4.0f, 0.0f, 0.0f, 0.0f))
 				[
-					BuildEquipCard(ArmorSlots[i], 50.0f)
+					BuildEquipCard(ArmorSlots[i], 70.0f)
 				];
 		}
 
-		// Build 24-Slot Inventory Grid (6 cols x 4 rows)
-		TSharedRef<SUniformGridPanel> BagGrid = SNew(SUniformGridPanel).SlotPadding(FMargin(2.0f));
+		// Build 24-Slot Pack Grid (6 cols x 4 rows — roomy cells, full wrapped item names)
+		TSharedRef<SUniformGridPanel> BagGrid = SNew(SUniformGridPanel).SlotPadding(FMargin(3.0f));
 		BagCells.Empty();
 		for (int32 i = 0; i < CalyxGear::BagSize; ++i)
 		{
@@ -1529,8 +1678,7 @@ public:
 				})
 				[
 					SNew(SBox)
-					.HeightOverride(44.0f)
-					.Clipping(EWidgetClipping::ClipToBounds)
+					.MinDesiredHeight(58.0f)
 					[
 						SNew(SVerticalBox)
 						+ SVerticalBox::Slot()
@@ -1556,10 +1704,12 @@ public:
 						+ SVerticalBox::Slot()
 						.FillHeight(1.0f)
 						.VAlign(VAlign_Center)
+						.Padding(FMargin(0.0f, 2.0f))
 						[
 							SAssignNew(Cell.NameText, STextBlock)
 							.Font(Style.FontLabel)
 							.ColorAndOpacity(P.Ivory)
+							.AutoWrapText(true)
 						]
 						+ SVerticalBox::Slot()
 						.AutoHeight()
@@ -1574,18 +1724,17 @@ public:
 			BagCells.Add(MoveTemp(Cell));
 		}
 
-		// Build pooled Socket Action buttons inside Inspector
+		// Build pooled Socket / Unsocket Action buttons inside Inspector (always route through explicit confirmation)
 		TSharedRef<SVerticalBox> SocketActionsBox = SNew(SVerticalBox);
 		SocketActionBtns.Empty();
 		SocketActionTexts.Empty();
-		SocketActionPairs.SetNum(CalyxProfileUI::MaxSocketActions);
 		for (int32 i = 0; i < CalyxProfileUI::MaxSocketActions; ++i)
 		{
 			TSharedPtr<SButton> Btn;
 			TSharedPtr<STextBlock> Txt;
 			SocketActionsBox->AddSlot()
 				.AutoHeight()
-				.Padding(FMargin(0.0f, 2.0f, 0.0f, 0.0f))
+				.Padding(FMargin(0.0f, 4.0f, 0.0f, 0.0f))
 				[
 					SAssignNew(Btn, SButton)
 					.ButtonStyle(&Style.TealButtonStyle)
@@ -1593,16 +1742,14 @@ public:
 					.Visibility(EVisibility::Collapsed)
 					.OnClicked_Lambda([this, i]()
 					{
-						if (Owner && SocketActionPairs.IsValidIndex(i))
-						{
-							Owner->OnSocketActionClicked(SocketActionPairs[i].Key, SocketActionPairs[i].Value);
-						}
+						if (Owner) Owner->OnSocketChoiceClicked(i);
 						return FReply::Handled();
 					})
 					[
 						SAssignNew(Txt, STextBlock)
-						.Font(Style.FontLabel)
+						.Font(Style.FontSmallBold)
 						.ColorAndOpacity(P.Ivory)
+						.AutoWrapText(true)
 					]
 				];
 			SocketActionBtns.Add(Btn);
@@ -1631,22 +1778,22 @@ public:
 				+ SOverlay::Slot()
 				.HAlign(HAlign_Left)
 				.VAlign(VAlign_Top)
-				.Padding(FMargin(24.0f, 20.0f, 0.0f, 0.0f))
+				.Padding(FMargin(28.0f, 22.0f, 0.0f, 0.0f))
 				[
 					SAssignNew(StageStatusPill, SBorder)
 					.BorderImage(&Style.PillSavedBrush)
-					.Padding(FMargin(11.0f, 6.0f))
+					.Padding(FMargin(14.0f, 8.0f))
 					.Visibility(EVisibility::Collapsed)
 					[
 						SNew(SHorizontalBox)
 						+ SHorizontalBox::Slot()
 						.AutoWidth()
 						.VAlign(VAlign_Center)
-						.Padding(FMargin(0.0f, 0.0f, 7.0f, 0.0f))
+						.Padding(FMargin(0.0f, 0.0f, 8.0f, 0.0f))
 						[
 							SAssignNew(StageStatusGlyph, STextBlock)
 							.Text(FText::FromString(TEXT("\u25C6")))
-							.Font(Style.FontSmallBold)
+							.Font(Style.FontBodyBold)
 							.ColorAndOpacity(P.TealBright)
 						]
 						+ SHorizontalBox::Slot()
@@ -1654,7 +1801,7 @@ public:
 						.VAlign(VAlign_Center)
 						[
 							SAssignNew(StageStatusTitle, STextBlock)
-							.Font(Style.FontBodyBold)
+							.Font(Style.FontTitle)
 							.ColorAndOpacity(P.Ivory)
 							.ShadowOffset(FVector2D(1.0f, 1.0f))
 							.ShadowColorAndOpacity(P.Shadow)
@@ -1662,11 +1809,11 @@ public:
 						+ SHorizontalBox::Slot()
 						.AutoWidth()
 						.VAlign(VAlign_Center)
-						.Padding(FMargin(9.0f, 0.0f, 0.0f, 0.0f))
+						.Padding(FMargin(12.0f, 0.0f, 0.0f, 0.0f))
 						[
 							SAssignNew(StageStatusBadgeBorder, SBorder)
 							.BorderImage(&Style.BadgeSavedBrush)
-							.Padding(FMargin(6.0f, 2.0f))
+							.Padding(FMargin(8.0f, 3.0f))
 							[
 								SAssignNew(StageStatusBadgeText, STextBlock)
 								.Font(Style.FontLabel)
@@ -1676,19 +1823,19 @@ public:
 					]
 				]
 
-				// Layer 1B: Bottom-Left Unobtrusive 3D Preview Camera Bar
+				// Layer 1B: Bottom-Left Legible 3D Preview Camera Bar
 				+ SOverlay::Slot()
 				.HAlign(HAlign_Left)
 				.VAlign(VAlign_Bottom)
-				.Padding(FMargin(24.0f, 0.0f, 0.0f, 20.0f))
+				.Padding(FMargin(28.0f, 0.0f, 0.0f, 22.0f))
 				[
 					SAssignNew(CameraBarBorder, SBorder)
 					.BorderImage(&Style.CameraBarBrush)
-					.Padding(FMargin(8.0f, 5.0f))
+					.Padding(FMargin(10.0f, 6.0f))
 					.Visibility(EVisibility::Collapsed)
 					[
 						SNew(SHorizontalBox)
-						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.0f, 0.0f, 3.0f, 0.0f))
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.0f, 0.0f, 4.0f, 0.0f))
 						[
 							SAssignNew(CamFullBtn, SButton)
 							.ButtonStyle(&Style.TealButtonStyle)
@@ -1696,7 +1843,7 @@ public:
 							.OnClicked_Lambda([this]() { if (Owner) Owner->OnSetCameraPreset(CalyxProfileUI::ECamPreset::Full); return FReply::Handled(); })
 							[ SNew(STextBlock).Text(FText::FromString(TEXT("FULL"))).Font(Style.FontLabel).ColorAndOpacity(P.Ivory) ]
 						]
-						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.0f, 0.0f, 3.0f, 0.0f))
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.0f, 0.0f, 4.0f, 0.0f))
 						[
 							SAssignNew(CamTorsoBtn, SButton)
 							.ButtonStyle(&Style.SubtleButtonStyle)
@@ -1704,7 +1851,7 @@ public:
 							.OnClicked_Lambda([this]() { if (Owner) Owner->OnSetCameraPreset(CalyxProfileUI::ECamPreset::Torso); return FReply::Handled(); })
 							[ SNew(STextBlock).Text(FText::FromString(TEXT("TORSO"))).Font(Style.FontLabel).ColorAndOpacity(P.IvorySoft) ]
 						]
-						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.0f, 0.0f, 8.0f, 0.0f))
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.0f, 0.0f, 10.0f, 0.0f))
 						[
 							SAssignNew(CamFaceBtn, SButton)
 							.ButtonStyle(&Style.SubtleButtonStyle)
@@ -1712,39 +1859,39 @@ public:
 							.OnClicked_Lambda([this]() { if (Owner) Owner->OnSetCameraPreset(CalyxProfileUI::ECamPreset::Face); return FReply::Handled(); })
 							[ SNew(STextBlock).Text(FText::FromString(TEXT("FACE"))).Font(Style.FontLabel).ColorAndOpacity(P.IvorySoft) ]
 						]
-						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.0f, 0.0f, 3.0f, 0.0f))
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.0f, 0.0f, 4.0f, 0.0f))
 						[
 							SNew(SButton)
 							.ButtonStyle(&Style.StepButtonStyle)
 							.IsFocusable(false)
 							.OnClicked_Lambda([this]() { if (Owner) Owner->OnNudgeOrbit(-30.0f); return FReply::Handled(); })
-							[ SNew(STextBlock).Text(FText::FromString(TEXT("\u25C0 TURN"))).Font(Style.FontMicro).ColorAndOpacity(P.IvorySoft) ]
+							[ SNew(STextBlock).Text(FText::FromString(TEXT("\u25C0"))).Font(Style.FontLabel).ColorAndOpacity(P.IvorySoft) ]
 						]
-						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.0f, 0.0f, 8.0f, 0.0f))
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.0f, 0.0f, 10.0f, 0.0f))
 						[
 							SNew(SButton)
 							.ButtonStyle(&Style.StepButtonStyle)
 							.IsFocusable(false)
 							.OnClicked_Lambda([this]() { if (Owner) Owner->OnNudgeOrbit(+30.0f); return FReply::Handled(); })
-							[ SNew(STextBlock).Text(FText::FromString(TEXT("TURN \u25B6"))).Font(Style.FontMicro).ColorAndOpacity(P.IvorySoft) ]
+							[ SNew(STextBlock).Text(FText::FromString(TEXT("\u25B6"))).Font(Style.FontLabel).ColorAndOpacity(P.IvorySoft) ]
 						]
-						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.0f, 0.0f, 3.0f, 0.0f))
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.0f, 0.0f, 4.0f, 0.0f))
 						[
 							SNew(SButton)
 							.ButtonStyle(&Style.StepButtonStyle)
 							.IsFocusable(false)
 							.OnClicked_Lambda([this]() { if (Owner) Owner->OnNudgeZoom(-0.25f); return FReply::Handled(); })
-							[ SNew(STextBlock).Text(FText::FromString(TEXT("\u2212"))).Font(Style.FontLabel).ColorAndOpacity(P.IvorySoft) ]
+							[ SNew(STextBlock).Text(FText::FromString(TEXT("\u2212"))).Font(Style.FontSmallBold).ColorAndOpacity(P.IvorySoft) ]
 						]
-						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.0f, 0.0f, 8.0f, 0.0f))
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.0f, 0.0f, 10.0f, 0.0f))
 						[
 							SNew(SButton)
 							.ButtonStyle(&Style.StepButtonStyle)
 							.IsFocusable(false)
 							.OnClicked_Lambda([this]() { if (Owner) Owner->OnNudgeZoom(+0.25f); return FReply::Handled(); })
-							[ SNew(STextBlock).Text(FText::FromString(TEXT("+"))).Font(Style.FontLabel).ColorAndOpacity(P.IvorySoft) ]
+							[ SNew(STextBlock).Text(FText::FromString(TEXT("+"))).Font(Style.FontSmallBold).ColorAndOpacity(P.IvorySoft) ]
 						]
-						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.0f, 0.0f, 8.0f, 0.0f))
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.0f, 0.0f, 10.0f, 0.0f))
 						[
 							SAssignNew(CamHelmetBtn, SButton)
 							.ButtonStyle(&Style.SubtleButtonStyle)
@@ -1753,28 +1900,29 @@ public:
 							[
 								SAssignNew(CamHelmetText, STextBlock)
 								.Text(FText::FromString(TEXT("HELMET: SHOWN")))
-								.Font(Style.FontMicro)
+								.Font(Style.FontLabel)
 								.ColorAndOpacity(P.IvorySoft)
 							]
 						]
 						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 						[
 							SNew(STextBlock)
-							.Text(FText::FromString(TEXT("Drag / A\u00B7D turn \u00B7 Wheel / V zoom")))
+							.Text(FText::FromString(TEXT("Drag / A\u00B7D turn  \u00B7  Wheel / V zoom")))
 							.Font(Style.FontMicro)
 							.ColorAndOpacity(P.IvoryMuted)
 						]
 					]
 				]
 
-				// Layer 1C: Right-Side Drawer (leaves ~68-72% of viewport open on the left for the real 3D Seeker)
+				// Layer 1C: Right-Side Drawer (~34-40% width, centered vertically with zero dead void, scrolls cleanly on 540p/high scale)
 				+ SOverlay::Slot()
 				.HAlign(HAlign_Right)
-				.VAlign(VAlign_Fill)
-				.Padding(FMargin(0.0f, 20.0f, 24.0f, 20.0f))
+				.VAlign(VAlign_Center)
+				.Padding(FMargin(0.0f, 18.0f, 24.0f, 18.0f))
 				[
 					SAssignNew(DrawerRootBox, SBox)
-					.WidthOverride(CalyxProfileUI::DrawerWidth)
+					.WidthOverride(CalyxProfileUI::DefaultDrawerWidth)
+					.MaxDesiredHeight(960.0f)
 					[
 						SNew(SBorder)
 						.BorderImage(&Style.DrawerBrush)
@@ -1787,7 +1935,7 @@ public:
 							.AutoHeight()
 							[
 								SNew(SBox)
-								.HeightOverride(2.5f)
+								.HeightOverride(3.0f)
 								[
 									SAssignNew(TopRuleBorder, SBorder)
 									.BorderImage(&Style.BrassRuleBrush)
@@ -1798,17 +1946,17 @@ public:
 							// Shared Drawer Header
 							+ SVerticalBox::Slot()
 							.AutoHeight()
-							.Padding(FMargin(12.0f, 8.0f, 10.0f, 7.0f))
+							.Padding(FMargin(16.0f, 12.0f, 14.0f, 10.0f))
 							[
 								SNew(SHorizontalBox)
 								+ SHorizontalBox::Slot()
 								.AutoWidth()
 								.VAlign(VAlign_Center)
-								.Padding(FMargin(0.0f, 0.0f, 7.0f, 0.0f))
+								.Padding(FMargin(0.0f, 0.0f, 9.0f, 0.0f))
 								[
 									SNew(STextBlock)
 									.Text(FText::FromString(TEXT("\u25C6")))
-									.Font(Style.FontSmallBold)
+									.Font(Style.FontBodyBold)
 									.ColorAndOpacity(P.Brass)
 								]
 								+ SHorizontalBox::Slot()
@@ -1823,11 +1971,11 @@ public:
 								+ SHorizontalBox::Slot()
 								.AutoWidth()
 								.VAlign(VAlign_Center)
-								.Padding(FMargin(8.0f, 0.0f, 0.0f, 0.0f))
+								.Padding(FMargin(10.0f, 0.0f, 0.0f, 0.0f))
 								[
 									SAssignNew(HeaderBadgeBorder, SBorder)
 									.BorderImage(&Style.BadgeLocalBrush)
-									.Padding(FMargin(6.0f, 2.0f))
+									.Padding(FMargin(8.0f, 3.0f))
 									[
 										SAssignNew(HeaderBadgeText, STextBlock)
 										.Text(FText::FromString(TEXT("ON THIS PC")))
@@ -1849,23 +1997,23 @@ public:
 										SNew(STextBlock)
 										.Text(FText::FromString(TEXT("CLOSE [ESC]")))
 										.Font(Style.FontLabel)
-										.ColorAndOpacity(P.IvoryMuted)
+										.ColorAndOpacity(P.IvorySoft)
 									]
 								]
 							]
 
-							// Playing Tab Bar (Gear & Bag vs Appearance, Tab key switches)
+							// Playing Tab Bar (Gear & Pack vs Appearance, Tab key switches)
 							+ SVerticalBox::Slot()
 							.AutoHeight()
 							[
 								SAssignNew(PlayingTabBarBox, SBox)
-								.Padding(FMargin(12.0f, 0.0f, 12.0f, 7.0f))
+								.Padding(FMargin(16.0f, 0.0f, 16.0f, 10.0f))
 								.Visibility(EVisibility::Collapsed)
 								[
 									SNew(SHorizontalBox)
 									+ SHorizontalBox::Slot()
 									.AutoWidth()
-									.Padding(FMargin(0.0f, 0.0f, 6.0f, 0.0f))
+									.Padding(FMargin(0.0f, 0.0f, 8.0f, 0.0f))
 									[
 										SAssignNew(TabGearBtn, SButton)
 										.ButtonStyle(&Style.TabActiveButtonStyle)
@@ -1873,14 +2021,14 @@ public:
 										.OnClicked_Lambda([this]() { if (Owner) Owner->OnSwitchTab(CalyxProfileUI::ESheetTab::Gear); return FReply::Handled(); })
 										[
 											SNew(STextBlock)
-											.Text(FText::FromString(TEXT("GEAR & BAG")))
-											.Font(Style.FontLabel)
+											.Text(FText::FromString(TEXT("GEAR & PACK")))
+											.Font(Style.FontSection)
 											.ColorAndOpacity(P.Ivory)
 										]
 									]
 									+ SHorizontalBox::Slot()
 									.AutoWidth()
-									.Padding(FMargin(0.0f, 0.0f, 8.0f, 0.0f))
+									.Padding(FMargin(0.0f, 0.0f, 10.0f, 0.0f))
 									[
 										SAssignNew(TabStyleBtn, SButton)
 										.ButtonStyle(&Style.TabIdleButtonStyle)
@@ -1889,7 +2037,7 @@ public:
 										[
 											SAssignNew(TabStyleText, STextBlock)
 											.Text(FText::FromString(TEXT("APPEARANCE")))
-											.Font(Style.FontLabel)
+											.Font(Style.FontSection)
 											.ColorAndOpacity(P.IvorySoft)
 										]
 									]
@@ -1909,10 +2057,10 @@ public:
 									[
 										SAssignNew(CampBadgeBorder, SBorder)
 										.BorderImage(&Style.BadgeSavedBrush)
-										.Padding(FMargin(6.0f, 2.0f))
+										.Padding(FMargin(8.0f, 3.0f))
 										[
 											SAssignNew(CampBadgeText, STextBlock)
-											.Font(Style.FontMicro)
+											.Font(Style.FontLabel)
 											.ColorAndOpacity(P.TealBright)
 										]
 									]
@@ -1930,18 +2078,18 @@ public:
 							// Shared Notice Banner (server errors, validation, busy status)
 							+ SVerticalBox::Slot()
 							.AutoHeight()
-							.Padding(FMargin(12.0f, 6.0f, 12.0f, 0.0f))
+							.Padding(FMargin(16.0f, 8.0f, 16.0f, 0.0f))
 							[
 								SAssignNew(NoticeBorder, SBorder)
 								.BorderImage(&Style.NoticeInfoBrush)
-								.Padding(FMargin(9.0f, 5.5f))
+								.Padding(FMargin(11.0f, 7.0f))
 								.Visibility(EVisibility::Collapsed)
 								[
 									SNew(SHorizontalBox)
 									+ SHorizontalBox::Slot()
 									.AutoWidth()
 									.VAlign(VAlign_Top)
-									.Padding(FMargin(0.0f, 1.0f, 6.0f, 0.0f))
+									.Padding(FMargin(0.0f, 1.0f, 8.0f, 0.0f))
 									[
 										SAssignNew(NoticeGlyph, STextBlock)
 										.Text(FText::FromString(TEXT("\u25C6")))
@@ -1953,61 +2101,63 @@ public:
 									.VAlign(VAlign_Center)
 									[
 										SAssignNew(NoticeText, STextBlock)
-										.Font(Style.FontSmall)
+										.Font(Style.FontBody)
 										.ColorAndOpacity(P.Ivory)
 										.AutoWrapText(true)
 									]
 								]
 							]
 
-							// Scrollable Main Body (fits without scrolling at 720p & 1080p, scrolls gracefully if needed)
+							// Scrollable Main Body
 							+ SVerticalBox::Slot()
 							.FillHeight(1.0f)
-							.Padding(FMargin(12.0f, 8.0f, 8.0f, 6.0f))
+							.Padding(FMargin(16.0f, 12.0f, 12.0f, 10.0f))
 							[
 								SAssignNew(BodyScrollBox, SScrollBox)
 								.Style(&Style.ScrollBoxStyle)
 								.ScrollBarStyle(&Style.ScrollBarStyle)
-								.ScrollBarThickness(FVector2f(4.0f, 4.0f))
-								.ScrollBarPadding(FMargin(4.0f, 0.0f, 0.0f, 0.0f))
+								.ScrollBarThickness(FVector2f(5.0f, 5.0f))
+								.ScrollBarPadding(FMargin(5.0f, 0.0f, 0.0f, 0.0f))
 								.ConsumeMouseWheel(EConsumeMouseWheel::WhenScrollingPossible)
 
-								// ---------------- CHOOSE (1-20 local slots)
+								// ---------------- CHOOSE (1-20 local slots + Settings + Exit)
 								+ SScrollBox::Slot()
 								[
 									SAssignNew(ChoosePanel, SVerticalBox)
 									.Visibility(EVisibility::Collapsed)
 									+ SVerticalBox::Slot()
 									.AutoHeight()
-									.Padding(FMargin(0.0f, 0.0f, 0.0f, 8.0f))
+									.Padding(FMargin(0.0f, 0.0f, 0.0f, 10.0f))
 									[
-										SNew(SBorder)
-										.BorderImage(&Style.CardBrush)
-										.Padding(FMargin(10.0f, 8.0f))
-										[
-											SNew(SVerticalBox)
-											+ SVerticalBox::Slot().AutoHeight()
-											[
-												SNew(STextBlock)
-												.Text(FText::FromString(TEXT("PRIVATE LOCAL SAVE SLOTS \u00B7 ON THIS PC")))
-												.Font(Style.FontSection)
-												.ColorAndOpacity(P.BrassBright)
-											]
-											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 3.0f, 0.0f, 0.0f))
-											[
-												SNew(STextBlock)
-												.Text(FText::FromString(TEXT("Pick a local slot (1\u201320) to resume an existing Seeker or create a new one. Saved privately on this computer.")))
-												.Font(Style.FontSmall)
-												.ColorAndOpacity(P.IvorySoft)
-												.AutoWrapText(true)
-											]
-										]
+										SNew(STextBlock)
+										.Text(FText::FromString(TEXT("Select a local save slot (1\u201320) stored privately on this PC to continue or create a Seeker.")))
+										.Font(Style.FontBody)
+										.ColorAndOpacity(P.IvorySoft)
+										.AutoWrapText(true)
+									]
+									+ SVerticalBox::Slot()
+									.AutoHeight()
+									.Padding(FMargin(0.0f, 0.0f, 0.0f, 14.0f))
+									[
+										SlotGrid
 									]
 									+ SVerticalBox::Slot()
 									.AutoHeight()
 									.Padding(FMargin(0.0f, 0.0f, 0.0f, 10.0f))
 									[
-										SlotGrid
+										SAssignNew(ChooseOpenBtn, SButton)
+										.ButtonStyle(&Style.TealButtonStyle)
+										.IsFocusable(false)
+										.OnClicked_Lambda([this]() { if (Owner) Owner->OnChooseOpenClicked(); return FReply::Handled(); })
+										[
+											SNew(SBox).HAlign(HAlign_Center).Padding(FMargin(0.0f, 6.0f))
+											[
+												SAssignNew(ChooseOpenText, STextBlock)
+												.Text(FText::FromString(TEXT("OPEN SLOT 1  [ENTER]")))
+												.Font(Style.FontTitle)
+												.ColorAndOpacity(P.Ivory)
+											]
+										]
 									]
 									+ SVerticalBox::Slot()
 									.AutoHeight()
@@ -2015,30 +2165,59 @@ public:
 										SNew(SHorizontalBox)
 										+ SHorizontalBox::Slot()
 										.FillWidth(1.0f)
+										.Padding(FMargin(0.0f, 0.0f, 5.0f, 0.0f))
 										[
-											SAssignNew(ChooseOpenBtn, SButton)
-											.ButtonStyle(&Style.TealButtonStyle)
+											SAssignNew(ChooseSettingsBtn, SButton)
+											.ButtonStyle(&Style.BrassButtonStyle)
 											.IsFocusable(false)
-											.OnClicked_Lambda([this]() { if (Owner) Owner->OnChooseOpenClicked(); return FReply::Handled(); })
+											.OnClicked_Lambda([this]() { if (Owner) Owner->OnChooseSettingsClicked(); return FReply::Handled(); })
 											[
 												SNew(SBox).HAlign(HAlign_Center).Padding(FMargin(0.0f, 4.0f))
 												[
-													SAssignNew(ChooseOpenText, STextBlock)
-													.Text(FText::FromString(TEXT("OPEN SLOT 1  [ENTER]")))
-													.Font(Style.FontTitle)
-													.ColorAndOpacity(P.Ivory)
+													SNew(STextBlock)
+													.Text(FText::FromString(TEXT("SETTINGS  [F10]")))
+													.Font(Style.FontSection)
+													.ColorAndOpacity(P.BrassBright)
 												]
 											]
 										]
-									]
-									+ SVerticalBox::Slot()
-									.AutoHeight()
-									.Padding(FMargin(2.0f, 7.0f, 0.0f, 0.0f))
-									[
-										SNew(STextBlock)
-										.Text(FText::FromString(TEXT("Arrows / WASD choose slot \u00B7 Enter or double-click opens slot")))
-										.Font(Style.FontMicro)
-										.ColorAndOpacity(P.IvoryMuted)
+										+ SHorizontalBox::Slot()
+										.AutoWidth()
+										.Padding(FMargin(0.0f, 0.0f, 5.0f, 0.0f))
+										[
+											SAssignNew(ChooseExitCancelBtn, SButton)
+											.ButtonStyle(&Style.SubtleButtonStyle)
+											.IsFocusable(false)
+											.Visibility(EVisibility::Collapsed)
+											.OnClicked_Lambda([this]() { if (Owner) Owner->OnChooseExitCancelClicked(); return FReply::Handled(); })
+											[
+												SNew(SBox).HAlign(HAlign_Center).Padding(FMargin(6.0f, 4.0f))
+												[
+													SNew(STextBlock)
+													.Text(FText::FromString(TEXT("CANCEL")))
+													.Font(Style.FontSection)
+													.ColorAndOpacity(P.IvorySoft)
+												]
+											]
+										]
+										+ SHorizontalBox::Slot()
+										.FillWidth(1.0f)
+										.Padding(FMargin(5.0f, 0.0f, 0.0f, 0.0f))
+										[
+											SAssignNew(ChooseExitBtn, SButton)
+											.ButtonStyle(&Style.EmberButtonStyle)
+											.IsFocusable(false)
+											.OnClicked_Lambda([this]() { if (Owner) Owner->OnChooseExitClicked(); return FReply::Handled(); })
+											[
+												SNew(SBox).HAlign(HAlign_Center).Padding(FMargin(0.0f, 4.0f))
+												[
+													SAssignNew(ChooseExitText, STextBlock)
+													.Text(FText::FromString(TEXT("EXIT GAME")))
+													.Font(Style.FontSection)
+													.ColorAndOpacity(P.EmberBright)
+												]
+											]
+										]
 									]
 								]
 
@@ -2049,11 +2228,11 @@ public:
 									.Visibility(EVisibility::Collapsed)
 									+ SVerticalBox::Slot()
 									.AutoHeight()
-									.Padding(FMargin(0.0f, 18.0f, 0.0f, 0.0f))
+									.Padding(FMargin(0.0f, 12.0f, 0.0f, 12.0f))
 									[
 										SNew(SBorder)
 										.BorderImage(&Style.CardSavedBrush)
-										.Padding(FMargin(14.0f, 14.0f))
+										.Padding(FMargin(16.0f, 16.0f))
 										[
 											SNew(SVerticalBox)
 											+ SVerticalBox::Slot().AutoHeight()
@@ -2063,11 +2242,11 @@ public:
 												.Font(Style.FontTitle)
 												.ColorAndOpacity(P.TealBright)
 											]
-											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 5.0f, 0.0f, 0.0f))
+											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 6.0f, 0.0f, 0.0f))
 											[
 												SNew(STextBlock)
-												.Text(FText::FromString(TEXT("Synchronizing character state on this PC.")))
-												.Font(Style.FontSmall)
+												.Text(FText::FromString(TEXT("Loading saved Seeker on this PC.")))
+												.Font(Style.FontBody)
 												.ColorAndOpacity(P.IvorySoft)
 											]
 										]
@@ -2081,11 +2260,11 @@ public:
 									.Visibility(EVisibility::Collapsed)
 									+ SVerticalBox::Slot()
 									.AutoHeight()
-									.Padding(FMargin(0.0f, 10.0f, 0.0f, 10.0f))
+									.Padding(FMargin(0.0f, 6.0f, 0.0f, 12.0f))
 									[
 										SNew(SBorder)
 										.BorderImage(&Style.NoticeErrorBrush)
-										.Padding(FMargin(12.0f, 10.0f))
+										.Padding(FMargin(14.0f, 12.0f))
 										[
 											SNew(SVerticalBox)
 											+ SVerticalBox::Slot().AutoHeight()
@@ -2095,7 +2274,7 @@ public:
 												.Font(Style.FontTitle)
 												.ColorAndOpacity(P.EmberBright)
 											]
-											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 5.0f, 0.0f, 0.0f))
+											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 6.0f, 0.0f, 0.0f))
 											[
 												SAssignNew(FailedMessageText, STextBlock)
 												.Font(Style.FontBody)
@@ -2110,14 +2289,14 @@ public:
 										SNew(SHorizontalBox)
 										+ SHorizontalBox::Slot()
 										.FillWidth(1.0f)
-										.Padding(FMargin(0.0f, 0.0f, 6.0f, 0.0f))
+										.Padding(FMargin(0.0f, 0.0f, 8.0f, 0.0f))
 										[
 											SAssignNew(FailedRetryBtn, SButton)
 											.ButtonStyle(&Style.TealButtonStyle)
 											.IsFocusable(false)
 											.OnClicked_Lambda([this]() { if (Owner) Owner->OnFailedRetry(); return FReply::Handled(); })
 											[
-												SNew(SBox).HAlign(HAlign_Center).Padding(FMargin(0.0f, 3.0f))
+												SNew(SBox).HAlign(HAlign_Center).Padding(FMargin(0.0f, 5.0f))
 												[
 													SNew(STextBlock)
 													.Text(FText::FromString(TEXT("RETRY  [ENTER]")))
@@ -2134,11 +2313,11 @@ public:
 											.IsFocusable(false)
 											.OnClicked_Lambda([this]() { if (Owner) Owner->OnFailedSignOut(); return FReply::Handled(); })
 											[
-												SNew(SBox).HAlign(HAlign_Center).Padding(FMargin(8.0f, 3.0f))
+												SNew(SBox).HAlign(HAlign_Center).Padding(FMargin(10.0f, 5.0f))
 												[
 													SNew(STextBlock)
-													.Text(FText::FromString(TEXT("CHANGE SLOT  [ESC]")))
-													.Font(Style.FontLabel)
+													.Text(FText::FromString(TEXT("CHANGE SLOT [ESC]")))
+													.Font(Style.FontSection)
 													.ColorAndOpacity(P.IvorySoft)
 												]
 											]
@@ -2153,11 +2332,11 @@ public:
 									.Visibility(EVisibility::Collapsed)
 									+ SVerticalBox::Slot()
 									.AutoHeight()
-									.Padding(FMargin(0.0f, 0.0f, 0.0f, 6.0f))
+									.Padding(FMargin(0.0f, 0.0f, 0.0f, 8.0f))
 									[
 										SNew(SBorder)
 										.BorderImage(&Style.WellBrush)
-										.Padding(FMargin(9.0f, 7.0f))
+										.Padding(FMargin(11.0f, 9.0f))
 										[
 											SNew(SVerticalBox)
 											+ SVerticalBox::Slot().AutoHeight()
@@ -2167,18 +2346,18 @@ public:
 												[
 													SNew(STextBlock)
 													.Text(FText::FromString(TEXT("SEEKER NAME")))
-													.Font(Style.FontLabel)
+													.Font(Style.FontSection)
 													.ColorAndOpacity(P.BrassBright)
 												]
 												+ SHorizontalBox::Slot().FillWidth(1.0f).HAlign(HAlign_Right).VAlign(VAlign_Center)
 												[
 													SNew(STextBlock)
-													.Text(FText::FromString(TEXT("3\u201320 letters \u00B7 [N] to edit")))
+													.Text(FText::FromString(TEXT("3\u201320 letters  \u00B7  [N] Edit")))
 													.Font(Style.FontMicro)
 													.ColorAndOpacity(P.IvoryMuted)
 												]
 											]
-											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 4.0f, 0.0f, 3.0f))
+											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 5.0f, 0.0f, 4.0f))
 											[
 												SAssignNew(CreateNameInput, SEditableTextBox)
 												.Style(&Style.InputStyle)
@@ -2192,7 +2371,7 @@ public:
 											+ SVerticalBox::Slot().AutoHeight()
 											[
 												SAssignNew(CreateNameHintText, STextBlock)
-												.Font(Style.FontMicro)
+												.Font(Style.FontSmall)
 												.ColorAndOpacity(P.IvoryMuted)
 											]
 										]
@@ -2204,18 +2383,13 @@ public:
 									]
 									+ SVerticalBox::Slot()
 									.AutoHeight()
-									.Padding(FMargin(0.0f, 6.0f, 0.0f, 6.0f))
+									.Padding(FMargin(2.0f, 8.0f, 2.0f, 8.0f))
 									[
-										SNew(SBorder)
-										.BorderImage(&Style.WellBrush)
-										.Padding(FMargin(8.0f, 5.0f))
-										[
-											SNew(STextBlock)
-											.Text(FText::FromString(TEXT("Starter kit: Arc-Spear, Hunter Bow, woven trail kit & Healing Salves. Form stays intact if a name is taken.")))
-											.Font(Style.FontMicro)
-											.ColorAndOpacity(P.IvoryMuted)
-											.AutoWrapText(true)
-										]
+										SNew(STextBlock)
+										.Text(FText::FromString(TEXT("Starts with Arc-Spear, Hunter Bow, woven trail gear & Healing Salves.")))
+										.Font(Style.FontSmall)
+										.ColorAndOpacity(P.IvoryMuted)
+										.AutoWrapText(true)
 									]
 									+ SVerticalBox::Slot()
 									.AutoHeight()
@@ -2223,14 +2397,14 @@ public:
 										SNew(SHorizontalBox)
 										+ SHorizontalBox::Slot()
 										.FillWidth(1.0f)
-										.Padding(FMargin(0.0f, 0.0f, 6.0f, 0.0f))
+										.Padding(FMargin(0.0f, 0.0f, 8.0f, 0.0f))
 										[
 											SAssignNew(CreateSubmitBtn, SButton)
 											.ButtonStyle(&Style.TealButtonStyle)
 											.IsFocusable(false)
 											.OnClicked_Lambda([this]() { if (Owner) Owner->OnCreateSubmit(); return FReply::Handled(); })
 											[
-												SNew(SBox).HAlign(HAlign_Center).Padding(FMargin(0.0f, 4.0f))
+												SNew(SBox).HAlign(HAlign_Center).Padding(FMargin(0.0f, 6.0f))
 												[
 													SAssignNew(CreateSubmitText, STextBlock)
 													.Text(FText::FromString(TEXT("CREATE SEEKER  [ENTER]")))
@@ -2247,11 +2421,11 @@ public:
 											.IsFocusable(false)
 											.OnClicked_Lambda([this]() { if (Owner) Owner->OnCreateBackToSlots(); return FReply::Handled(); })
 											[
-												SNew(SBox).HAlign(HAlign_Center).Padding(FMargin(8.0f, 4.0f))
+												SNew(SBox).HAlign(HAlign_Center).Padding(FMargin(10.0f, 6.0f))
 												[
 													SNew(STextBlock)
 													.Text(FText::FromString(TEXT("SLOTS [ESC]")))
-													.Font(Style.FontLabel)
+													.Font(Style.FontSection)
 													.ColorAndOpacity(P.IvorySoft)
 												]
 											]
@@ -2266,11 +2440,11 @@ public:
 									.Visibility(EVisibility::Collapsed)
 									+ SVerticalBox::Slot()
 									.AutoHeight()
-									.Padding(FMargin(0.0f, 0.0f, 0.0f, 8.0f))
+									.Padding(FMargin(0.0f, 0.0f, 0.0f, 10.0f))
 									[
 										SNew(SBorder)
 										.BorderImage(&Style.CardSavedBrush)
-										.Padding(FMargin(11.0f, 9.0f))
+										.Padding(FMargin(14.0f, 12.0f))
 										[
 											SNew(SVerticalBox)
 											+ SVerticalBox::Slot().AutoHeight()
@@ -2289,11 +2463,11 @@ public:
 													.ColorAndOpacity(P.BrassBright)
 												]
 											]
-											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 5.0f, 0.0f, 3.0f))
+											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 8.0f, 0.0f, 5.0f))
 											[
-												SNew(SBox)
-												.WidthOverride(CalyxProfileUI::XpBarWidth)
-												.HeightOverride(5.0f)
+												SAssignNew(ReadyXpTrackBox, SBox)
+												.WidthOverride(600.0f)
+												.HeightOverride(6.0f)
 												[
 													SNew(SBorder)
 													.BorderImage(&Style.BarTrackBrush)
@@ -2311,41 +2485,41 @@ public:
 											+ SVerticalBox::Slot().AutoHeight()
 											[
 												SAssignNew(ReadyXpDetailText, STextBlock)
-												.Font(Style.FontMicro)
-												.ColorAndOpacity(P.IvoryMuted)
+												.Font(Style.FontSmall)
+												.ColorAndOpacity(P.IvorySoft)
 											]
 										]
 									]
 									+ SVerticalBox::Slot()
 									.AutoHeight()
-									.Padding(FMargin(0.0f, 0.0f, 0.0f, 8.0f))
+									.Padding(FMargin(0.0f, 0.0f, 0.0f, 12.0f))
 									[
 										SNew(SBorder)
 										.BorderImage(&Style.CardBrush)
-										.Padding(FMargin(10.0f, 8.0f))
+										.Padding(FMargin(14.0f, 11.0f))
 										[
 											SNew(SVerticalBox)
 											+ SVerticalBox::Slot().AutoHeight()
 											[
 												SNew(STextBlock)
-												.Text(FText::FromString(TEXT("SAVED OUTFIT & KIT")))
-												.Font(Style.FontLabel)
+												.Text(FText::FromString(TEXT("OUTFIT & WEAPONS")))
+												.Font(Style.FontSection)
 												.ColorAndOpacity(P.Brass)
 											]
-											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 4.0f, 0.0f, 5.0f))
+											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 6.0f, 0.0f, 8.0f))
 											[
 												SAssignNew(ReadyWeaponsText, STextBlock)
-												.Font(Style.FontSmallBold)
+												.Font(Style.FontBodyBold)
 												.ColorAndOpacity(P.TealBright)
 											]
 											+ SVerticalBox::Slot().AutoHeight()
 											[
 												ReadyArmorBox
 											]
-											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 6.0f, 0.0f, 0.0f))
+											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 8.0f, 0.0f, 0.0f))
 											[
 												SAssignNew(ReadyStatsText, STextBlock)
-												.Font(Style.FontMicro)
+												.Font(Style.FontSmall)
 												.ColorAndOpacity(P.IvoryMuted)
 												.AutoWrapText(true)
 											]
@@ -2357,14 +2531,14 @@ public:
 										SNew(SHorizontalBox)
 										+ SHorizontalBox::Slot()
 										.FillWidth(1.0f)
-										.Padding(FMargin(0.0f, 0.0f, 6.0f, 0.0f))
+										.Padding(FMargin(0.0f, 0.0f, 8.0f, 0.0f))
 										[
 											SAssignNew(ReadyEnterBtn, SButton)
 											.ButtonStyle(&Style.TealButtonStyle)
 											.IsFocusable(false)
 											.OnClicked_Lambda([this]() { if (Owner) Owner->OnReadyEnter(); return FReply::Handled(); })
 											[
-												SNew(SBox).HAlign(HAlign_Center).Padding(FMargin(0.0f, 5.0f))
+												SNew(SBox).HAlign(HAlign_Center).Padding(FMargin(0.0f, 7.0f))
 												[
 													SNew(STextBlock)
 													.Text(FText::FromString(TEXT("ENTER WORLD  [ENTER]")))
@@ -2381,11 +2555,11 @@ public:
 											.IsFocusable(false)
 											.OnClicked_Lambda([this]() { if (Owner) Owner->OnReadyChangeSlot(); return FReply::Handled(); })
 											[
-												SNew(SBox).HAlign(HAlign_Center).Padding(FMargin(8.0f, 5.0f))
+												SNew(SBox).HAlign(HAlign_Center).Padding(FMargin(10.0f, 7.0f))
 												[
 													SNew(STextBlock)
 													.Text(FText::FromString(TEXT("CHANGE SLOT [ESC]")))
-													.Font(Style.FontLabel)
+													.Font(Style.FontSection)
 													.ColorAndOpacity(P.IvorySoft)
 												]
 											]
@@ -2393,20 +2567,20 @@ public:
 									]
 								]
 
-								// ---------------- PLAYING: GEAR & INVENTORY
+								// ---------------- PLAYING: GEAR & PACK
 								+ SScrollBox::Slot()
 								[
 									SAssignNew(PlayingGearPanel, SVerticalBox)
 									.Visibility(EVisibility::Collapsed)
 
-									// Identity + XP + Currencies + Weapon Mastery Strip
+									// Identity + XP + Currencies + Weapon Mastery Card
 									+ SVerticalBox::Slot()
 									.AutoHeight()
-									.Padding(FMargin(0.0f, 0.0f, 0.0f, 6.0f))
+									.Padding(FMargin(0.0f, 0.0f, 0.0f, 10.0f))
 									[
 										SNew(SBorder)
 										.BorderImage(&Style.CardBrush)
-										.Padding(FMargin(9.0f, 6.0f))
+										.Padding(FMargin(12.0f, 9.0f))
 										[
 											SNew(SVerticalBox)
 											+ SVerticalBox::Slot().AutoHeight()
@@ -2418,24 +2592,24 @@ public:
 													.Font(Style.FontTitle)
 													.ColorAndOpacity(P.Ivory)
 												]
-												+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(7.0f, 0.0f, 0.0f, 0.0f))
+												+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(10.0f, 0.0f, 0.0f, 0.0f))
 												[
 													SAssignNew(GearLevelText, STextBlock)
-													.Font(Style.FontSmallBold)
+													.Font(Style.FontBodyBold)
 													.ColorAndOpacity(P.BrassBright)
 												]
 												+ SHorizontalBox::Slot().FillWidth(1.0f).HAlign(HAlign_Right).VAlign(VAlign_Center)
 												[
 													SAssignNew(GearCurrencyText, STextBlock)
-													.Font(Style.FontLabel)
+													.Font(Style.FontSection)
 													.ColorAndOpacity(P.Brass)
 												]
 											]
-											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 4.0f, 0.0f, 3.0f))
+											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 6.0f, 0.0f, 5.0f))
 											[
-												SNew(SBox)
-												.WidthOverride(CalyxProfileUI::XpBarWidth)
-												.HeightOverride(4.0f)
+												SAssignNew(GearXpTrackBox, SBox)
+												.WidthOverride(600.0f)
+												.HeightOverride(5.0f)
 												[
 													SNew(SBorder)
 													.BorderImage(&Style.BarTrackBrush)
@@ -2453,7 +2627,7 @@ public:
 											+ SVerticalBox::Slot().AutoHeight()
 											[
 												SAssignNew(GearMasteryText, STextBlock)
-												.Font(Style.FontMicro)
+												.Font(Style.FontSmall)
 												.ColorAndOpacity(P.IvorySoft)
 											]
 										]
@@ -2462,49 +2636,49 @@ public:
 									// Equipped Weapons & Armor
 									+ SVerticalBox::Slot()
 									.AutoHeight()
-									.Padding(FMargin(0.0f, 0.0f, 0.0f, 3.0f))
+									.Padding(FMargin(0.0f, 0.0f, 0.0f, 5.0f))
 									[
 										SNew(SHorizontalBox)
-										+ SHorizontalBox::Slot().AutoWidth()
+										+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 										[
 											SNew(STextBlock)
-											.Text(FText::FromString(TEXT("EQUIPPED  \u00B7  2 WEAPONS & 5 ARMOR")))
-											.Font(Style.FontLabel)
-											.ColorAndOpacity(P.IvoryMuted)
+											.Text(FText::FromString(TEXT("EQUIPPED")))
+											.Font(Style.FontSection)
+											.ColorAndOpacity(P.Brass)
 										]
-										+ SHorizontalBox::Slot().FillWidth(1.0f).HAlign(HAlign_Right)
+										+ SHorizontalBox::Slot().FillWidth(1.0f).HAlign(HAlign_Right).VAlign(VAlign_Center)
 										[
 											SAssignNew(GearEquipStateHint, STextBlock)
-											.Font(Style.FontMicro)
+											.Font(Style.FontLabel)
 											.ColorAndOpacity(P.TealBright)
 										]
 									]
-									+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 0.0f, 0.0f, 4.0f))[ WeaponsRow ]
-									+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 0.0f, 0.0f, 7.0f))[ ArmorRow ]
+									+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 0.0f, 0.0f, 6.0f))[ WeaponsRow ]
+									+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 0.0f, 0.0f, 10.0f))[ ArmorRow ]
 
-									// 24-Slot Inventory Bag
+									// 24-Slot Pack
 									+ SVerticalBox::Slot()
 									.AutoHeight()
-									.Padding(FMargin(0.0f, 0.0f, 0.0f, 3.0f))
+									.Padding(FMargin(0.0f, 0.0f, 0.0f, 5.0f))
 									[
 										SNew(SHorizontalBox)
-										+ SHorizontalBox::Slot().AutoWidth()
+										+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 										[
 											SNew(STextBlock)
-											.Text(FText::FromString(TEXT("INVENTORY BAG")))
-											.Font(Style.FontLabel)
-											.ColorAndOpacity(P.IvoryMuted)
+											.Text(FText::FromString(TEXT("PACK")))
+											.Font(Style.FontSection)
+											.ColorAndOpacity(P.Brass)
 										]
-										+ SHorizontalBox::Slot().FillWidth(1.0f).HAlign(HAlign_Right)
+										+ SHorizontalBox::Slot().FillWidth(1.0f).HAlign(HAlign_Right).VAlign(VAlign_Center)
 										[
 											SAssignNew(GearBagCountText, STextBlock)
-											.Font(Style.FontMicro)
+											.Font(Style.FontLabel)
 											.ColorAndOpacity(P.IvorySoft)
 										]
 									]
 									+ SVerticalBox::Slot()
 									.AutoHeight()
-									.Padding(FMargin(0.0f, 0.0f, 0.0f, 7.0f))
+									.Padding(FMargin(0.0f, 0.0f, 0.0f, 10.0f))
 									[
 										BagGrid
 									]
@@ -2512,11 +2686,11 @@ public:
 									// Item Inspector + Comparative Stats + Draft/Saved Actions
 									+ SVerticalBox::Slot()
 									.AutoHeight()
-									.Padding(FMargin(0.0f, 0.0f, 0.0f, 6.0f))
+									.Padding(FMargin(0.0f, 0.0f, 0.0f, 8.0f))
 									[
 										SAssignNew(InspectorBorder, SBorder)
 										.BorderImage(&Style.CardBrush)
-										.Padding(FMargin(9.0f, 7.0f))
+										.Padding(FMargin(12.0f, 10.0f))
 										[
 											SNew(SVerticalBox)
 											+ SVerticalBox::Slot().AutoHeight()
@@ -2525,66 +2699,67 @@ public:
 												+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
 												[
 													SAssignNew(InspNameText, STextBlock)
-													.Text(FText::FromString(TEXT("Select an equipped piece or bag item")))
-													.Font(Style.FontBodyBold)
+													.Text(FText::FromString(TEXT("Select an item to inspect")))
+													.Font(Style.FontTitle)
 													.ColorAndOpacity(P.Ivory)
+													.AutoWrapText(true)
 												]
-												+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+												+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(8.0f, 0.0f, 0.0f, 0.0f))
 												[
 													SAssignNew(InspStateBadgeBorder, SBorder)
 													.BorderImage(&Style.BadgeSavedBrush)
-													.Padding(FMargin(6.0f, 1.5f))
+													.Padding(FMargin(8.0f, 3.0f))
 													.Visibility(EVisibility::Collapsed)
 													[
 														SAssignNew(InspStateBadgeText, STextBlock)
-														.Font(Style.FontMicro)
+														.Font(Style.FontLabel)
 														.ColorAndOpacity(P.TealBright)
 													]
 												]
 											]
-											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 2.0f, 0.0f, 0.0f))
+											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 4.0f, 0.0f, 0.0f))
 											[
 												SAssignNew(InspMetaText, STextBlock)
-												.Font(Style.FontMicro)
+												.Font(Style.FontSmall)
 												.ColorAndOpacity(P.IvoryMuted)
 												.AutoWrapText(true)
 											]
-											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 3.0f, 0.0f, 0.0f))
+											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 4.0f, 0.0f, 0.0f))
 											[
 												SAssignNew(InspSocketsText, STextBlock)
-												.Font(Style.FontMicro)
+												.Font(Style.FontSmall)
 												.ColorAndOpacity(P.TealBright)
-												.AutoWrapText(true)
-												.Visibility(EVisibility::Collapsed)
-											]
-											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 3.0f, 0.0f, 0.0f))
-											[
-												SAssignNew(InspSkillsText, STextBlock)
-												.Font(Style.FontMicro)
-												.ColorAndOpacity(P.IvorySoft)
 												.AutoWrapText(true)
 												.Visibility(EVisibility::Collapsed)
 											]
 											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 4.0f, 0.0f, 0.0f))
 											[
-												SAssignNew(InspCompareText, STextBlock)
-												.Font(Style.FontSmallBold)
-												.ColorAndOpacity(P.BrassBright)
-												.AutoWrapText(true)
-												.Visibility(EVisibility::Collapsed)
-											]
-											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 3.0f, 0.0f, 0.0f))
-											[
-												SAssignNew(InspReqErrorText, STextBlock)
+												SAssignNew(InspSkillsText, STextBlock)
 												.Font(Style.FontSmall)
-												.ColorAndOpacity(P.EmberBright)
+												.ColorAndOpacity(P.IvorySoft)
 												.AutoWrapText(true)
 												.Visibility(EVisibility::Collapsed)
 											]
 											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 6.0f, 0.0f, 0.0f))
 											[
+												SAssignNew(InspCompareText, STextBlock)
+												.Font(Style.FontBodyBold)
+												.ColorAndOpacity(P.BrassBright)
+												.AutoWrapText(true)
+												.Visibility(EVisibility::Collapsed)
+											]
+											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 4.0f, 0.0f, 0.0f))
+											[
+												SAssignNew(InspReqErrorText, STextBlock)
+												.Font(Style.FontBody)
+												.ColorAndOpacity(P.EmberBright)
+												.AutoWrapText(true)
+												.Visibility(EVisibility::Collapsed)
+											]
+											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 8.0f, 0.0f, 0.0f))
+											[
 												SNew(SHorizontalBox)
-												+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(0.0f, 0.0f, 5.0f, 0.0f))
+												+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(0.0f, 0.0f, 8.0f, 0.0f))
 												[
 													SAssignNew(InspPrimaryBtn, SButton)
 													.ButtonStyle(&Style.TealButtonStyle)
@@ -2600,11 +2775,11 @@ public:
 													})
 													[
 														SAssignNew(InspPrimaryText, STextBlock)
-														.Font(Style.FontLabel)
+														.Font(Style.FontSection)
 														.ColorAndOpacity(P.Ivory)
 													]
 												]
-												+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(0.0f, 0.0f, 5.0f, 0.0f))
+												+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(0.0f, 0.0f, 8.0f, 0.0f))
 												[
 													SAssignNew(InspSecondaryBtn, SButton)
 													.ButtonStyle(&Style.BrassButtonStyle)
@@ -2619,40 +2794,115 @@ public:
 													})
 													[
 														SAssignNew(InspSecondaryText, STextBlock)
-														.Font(Style.FontLabel)
+														.Font(Style.FontSection)
 														.ColorAndOpacity(P.BrassBright)
 													]
 												]
 											]
-											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 3.0f, 0.0f, 0.0f))
+											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 6.0f, 0.0f, 0.0f))
+											[
+												SAssignNew(SocketSectionHeaderText, STextBlock)
+												.Font(Style.FontLabel)
+												.ColorAndOpacity(P.Brass)
+												.Visibility(EVisibility::Collapsed)
+											]
+											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 2.0f, 0.0f, 0.0f))
 											[
 												SocketActionsBox
+											]
+											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 8.0f, 0.0f, 0.0f))
+											[
+												SAssignNew(SocketConfirmBorder, SBorder)
+												.BorderImage(&Style.CardDraftBrush)
+												.Padding(FMargin(10.0f, 8.0f))
+												.Visibility(EVisibility::Collapsed)
+												[
+													SNew(SVerticalBox)
+													+ SVerticalBox::Slot().AutoHeight()
+													[
+														SAssignNew(SocketConfirmTitleText, STextBlock)
+														.Font(Style.FontSection)
+														.ColorAndOpacity(P.BrassBright)
+													]
+													+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 3.0f, 0.0f, 0.0f))
+													[
+														SAssignNew(SocketConfirmDetailText, STextBlock)
+														.Font(Style.FontBodyBold)
+														.ColorAndOpacity(P.Ivory)
+														.AutoWrapText(true)
+													]
+													+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 3.0f, 0.0f, 7.0f))
+													[
+														SAssignNew(SocketConfirmDeltaText, STextBlock)
+														.Font(Style.FontSmall)
+														.ColorAndOpacity(P.BrassBright)
+														.AutoWrapText(true)
+													]
+													+ SVerticalBox::Slot().AutoHeight()
+													[
+														SNew(SHorizontalBox)
+														+ SHorizontalBox::Slot().AutoWidth().Padding(FMargin(0.0f, 0.0f, 8.0f, 0.0f))
+														[
+															SAssignNew(SocketConfirmBtn, SButton)
+															.ButtonStyle(&Style.TealButtonStyle)
+															.IsFocusable(false)
+															.OnClicked_Lambda([this]() { if (Owner) Owner->OnConfirmSocketFlowClicked(); return FReply::Handled(); })
+															[
+																SAssignNew(SocketConfirmBtnText, STextBlock)
+																.Text(FText::FromString(TEXT("CONFIRM  [ENTER]")))
+																.Font(Style.FontSection)
+																.ColorAndOpacity(P.Ivory)
+															]
+														]
+														+ SHorizontalBox::Slot().AutoWidth()
+														[
+															SAssignNew(SocketCancelBtn, SButton)
+															.ButtonStyle(&Style.SubtleButtonStyle)
+															.IsFocusable(false)
+															.OnClicked_Lambda([this]() { if (Owner) Owner->OnCancelSocketFlowClicked(); return FReply::Handled(); })
+															[
+																SNew(STextBlock)
+																.Text(FText::FromString(TEXT("CANCEL  [ESC]")))
+																.Font(Style.FontSection)
+																.ColorAndOpacity(P.IvorySoft)
+															]
+														]
+													]
+												]
 											]
 										]
 									]
 
-									// Always-visible Derived Combat Stats Strip
+									// Derived Combat Stats Card (clean 2-line hierarchy)
 									+ SVerticalBox::Slot()
 									.AutoHeight()
 									[
 										SNew(SBorder)
 										.BorderImage(&Style.WellBrush)
-										.Padding(FMargin(8.0f, 5.0f))
+										.Padding(FMargin(12.0f, 8.0f))
 										[
 											SNew(SVerticalBox)
 											+ SVerticalBox::Slot().AutoHeight()
 											[
 												SAssignNew(GearStatsTitle, STextBlock)
-												.Text(FText::FromString(TEXT("ACTIVE STATS (SAVED)")))
-												.Font(Style.FontMicro)
-												.ColorAndOpacity(P.IvoryMuted)
+												.Text(FText::FromString(TEXT("STATS")))
+												.Font(Style.FontLabel)
+												.ColorAndOpacity(P.Brass)
 											]
-											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 2.0f, 0.0f, 0.0f))
+											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 4.0f, 0.0f, 0.0f))
 											[
-												SAssignNew(GearStatsText, STextBlock)
-												.Font(Style.FontMicro)
-												.ColorAndOpacity(P.IvorySoft)
+												SAssignNew(GearStatsPrimaryText, STextBlock)
+												.Font(Style.FontSmallBold)
+												.ColorAndOpacity(P.Ivory)
 												.AutoWrapText(true)
+											]
+											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 3.0f, 0.0f, 0.0f))
+											[
+												SAssignNew(GearStatsSecondaryText, STextBlock)
+												.Font(Style.FontSmall)
+												.ColorAndOpacity(P.IvoryMuted)
+												.AutoWrapText(true)
+												.Visibility(EVisibility::Collapsed)
 											]
 										]
 									]
@@ -2665,14 +2915,14 @@ public:
 									.Visibility(EVisibility::Collapsed)
 									+ SVerticalBox::Slot()
 									.AutoHeight()
-									.Padding(FMargin(0.0f, 0.0f, 0.0f, 6.0f))
+									.Padding(FMargin(0.0f, 0.0f, 0.0f, 8.0f))
 									[
 										SAssignNew(StyleCampNoticeBorder, SBorder)
 										.BorderImage(&Style.NoticeInfoBrush)
-										.Padding(FMargin(9.0f, 6.0f))
+										.Padding(FMargin(11.0f, 8.0f))
 										[
 											SAssignNew(StyleCampNoticeText, STextBlock)
-											.Font(Style.FontSmall)
+											.Font(Style.FontBody)
 											.ColorAndOpacity(P.IvorySoft)
 											.AutoWrapText(true)
 										]
@@ -2684,19 +2934,19 @@ public:
 									]
 									+ SVerticalBox::Slot()
 									.AutoHeight()
-									.Padding(FMargin(0.0f, 8.0f, 0.0f, 0.0f))
+									.Padding(FMargin(0.0f, 10.0f, 0.0f, 0.0f))
 									[
 										SNew(SHorizontalBox)
 										+ SHorizontalBox::Slot()
 										.FillWidth(1.0f)
-										.Padding(FMargin(0.0f, 0.0f, 6.0f, 0.0f))
+										.Padding(FMargin(0.0f, 0.0f, 8.0f, 0.0f))
 										[
 											SAssignNew(StyleSaveBtn, SButton)
 											.ButtonStyle(&Style.TealButtonStyle)
 											.IsFocusable(false)
 											.OnClicked_Lambda([this]() { if (Owner) Owner->OnSaveStyleClicked(); return FReply::Handled(); })
 											[
-												SNew(SBox).HAlign(HAlign_Center).Padding(FMargin(0.0f, 4.0f))
+												SNew(SBox).HAlign(HAlign_Center).Padding(FMargin(0.0f, 6.0f))
 												[
 													SAssignNew(StyleSaveText, STextBlock)
 													.Text(FText::FromString(TEXT("SAVE APPEARANCE  [ENTER]")))
@@ -2713,11 +2963,11 @@ public:
 											.IsFocusable(false)
 											.OnClicked_Lambda([this]() { if (Owner) Owner->OnRevertStyleClicked(); return FReply::Handled(); })
 											[
-												SNew(SBox).HAlign(HAlign_Center).Padding(FMargin(8.0f, 4.0f))
+												SNew(SBox).HAlign(HAlign_Center).Padding(FMargin(10.0f, 6.0f))
 												[
 													SNew(STextBlock)
 													.Text(FText::FromString(TEXT("REVERT [R]")))
-													.Font(Style.FontLabel)
+													.Font(Style.FontSection)
 													.ColorAndOpacity(P.BrassBright)
 												]
 											]
@@ -2734,10 +2984,10 @@ public:
 								[ SNew(SBorder).BorderImage(&Style.HairlineRuleBrush).Padding(0.0f) ]
 							]
 
-							// Shared Footer (keyboard legend + deliberate 2-step Sign Out in Playing)
+							// Shared Footer (clean keyboard hints + deliberate 2-step Sign Out in Playing)
 							+ SVerticalBox::Slot()
 							.AutoHeight()
-							.Padding(FMargin(12.0f, 6.0f, 10.0f, 7.0f))
+							.Padding(FMargin(16.0f, 9.0f, 14.0f, 10.0f))
 							[
 								SNew(SHorizontalBox)
 								+ SHorizontalBox::Slot()
@@ -2747,11 +2997,12 @@ public:
 									SAssignNew(FooterHintText, STextBlock)
 									.Font(Style.FontMicro)
 									.ColorAndOpacity(P.IvoryMuted)
+									.AutoWrapText(true)
 								]
 								+ SHorizontalBox::Slot()
 								.AutoWidth()
 								.VAlign(VAlign_Center)
-								.Padding(FMargin(6.0f, 0.0f, 0.0f, 0.0f))
+								.Padding(FMargin(8.0f, 0.0f, 0.0f, 0.0f))
 								[
 									SAssignNew(SignOutCancelBtn, SButton)
 									.ButtonStyle(&Style.SubtleButtonStyle)
@@ -2761,14 +3012,14 @@ public:
 									[
 										SNew(STextBlock)
 										.Text(FText::FromString(TEXT("KEEP PLAYING")))
-										.Font(Style.FontMicro)
+										.Font(Style.FontLabel)
 										.ColorAndOpacity(P.IvorySoft)
 									]
 								]
 								+ SHorizontalBox::Slot()
 								.AutoWidth()
 								.VAlign(VAlign_Center)
-								.Padding(FMargin(4.0f, 0.0f, 0.0f, 0.0f))
+								.Padding(FMargin(6.0f, 0.0f, 0.0f, 0.0f))
 								[
 									SAssignNew(SignOutBtn, SButton)
 									.ButtonStyle(&Style.SubtleButtonStyle)
@@ -2779,7 +3030,7 @@ public:
 										SAssignNew(SignOutBtnText, STextBlock)
 										.Text(FText::FromString(TEXT("SIGN OUT")))
 										.Font(Style.FontLabel)
-										.ColorAndOpacity(P.IvoryMuted)
+										.ColorAndOpacity(P.IvorySoft)
 									]
 								]
 							]
@@ -2811,7 +3062,7 @@ public:
 			return SCompoundWidget::OnPreviewKeyDown(MyGeometry, InKeyEvent);
 		}
 
-		// Tab inside open Playing sheet switches between Gear & Bag and Appearance.
+		// Tab inside open Playing sheet switches between Gear & Pack and Appearance.
 		if (Key == EKeys::Tab && !InKeyEvent.IsRepeat() && Owner->bSheetOpen)
 		{
 			const CalyxProfileUI::ESheetTab Next = (Owner->ActiveTab == CalyxProfileUI::ESheetTab::Gear)
@@ -2824,7 +3075,8 @@ public:
 
 		if (Key == EKeys::Escape && !InKeyEvent.IsRepeat() && Owner->bSheetOpen)
 		{
-			if (Owner->bSignOutConfirm) Owner->OnSignOutCancelClicked();
+			if (Owner->SocketMode != CalyxProfileUI::ESocketActionMode::None) Owner->OnCancelSocketFlowClicked();
+			else if (Owner->bSignOutConfirm) Owner->OnSignOutCancelClicked();
 			else Owner->OnCloseSheetClicked();
 			Owner->MarkInputConsumedThisFrame();
 			return FReply::Handled();
@@ -2833,7 +3085,27 @@ public:
 		return SCompoundWidget::OnPreviewKeyDown(MyGeometry, InKeyEvent);
 	}
 
-	void SetScale(float NewScale) { CurrentScale = NewScale; }
+	void UpdateLayoutMetrics(float NewScale, float NewDrawerWidth, float NewDrawerMaxHeight)
+	{
+		CurrentScale = NewScale;
+		const float ClampedW = FMath::Clamp(NewDrawerWidth, 480.0f, 700.0f);
+		const float ClampedH = FMath::Max(320.0f, NewDrawerMaxHeight);
+		if (!FMath::IsNearlyEqual(DrawerWidthCached, ClampedW, 1.0f))
+		{
+			DrawerWidthCached = ClampedW;
+			if (DrawerRootBox.IsValid()) DrawerRootBox->SetWidthOverride(ClampedW);
+			const float TrackW = FMath::Max(220.0f, ClampedW - 60.0f);
+			if (ReadyXpTrackBox.IsValid()) ReadyXpTrackBox->SetWidthOverride(TrackW);
+			if (GearXpTrackBox.IsValid()) GearXpTrackBox->SetWidthOverride(TrackW);
+			if (ReadyXpFillBox.IsValid()) ReadyXpFillBox->SetWidthOverride(TrackW * ReadyXpFrac);
+			if (GearXpFillBox.IsValid()) GearXpFillBox->SetWidthOverride(TrackW * GearXpFrac);
+		}
+		if (!FMath::IsNearlyEqual(DrawerMaxHeightCached, ClampedH, 1.0f))
+		{
+			DrawerMaxHeightCached = ClampedH;
+			if (DrawerRootBox.IsValid()) DrawerRootBox->SetMaxDesiredHeight(ClampedH);
+		}
+	}
 
 	bool IsCreateNameFocused() const
 	{
@@ -2903,7 +3175,7 @@ public:
 			return;
 		}
 
-		// Dirty-check snapshot so idle frames while orbiting the 3D Seeker allocate nothing.
+		// Dirty-check snapshot so idle frames while orbiting allocate nothing.
 		const FCalProgress& Saved = Profile.Progress();
 		CalyxProfileUI::FUiSyncKey Key;
 		Key.bValid = true;
@@ -2911,6 +3183,9 @@ public:
 		Key.LocalSlot = Profile.LocalSlot();
 		Key.Revision = Saved.Revision;
 		Key.ItemCount = Saved.Items.Num();
+		int32 SocketedCount = 0;
+		for (const FCalItemRow& Item : Saved.Items) SocketedCount += Item.Coils.Num();
+		Key.TotalSocketedCoils = SocketedCount;
 		Key.XP = Saved.XP;
 		Key.SpearXP = Saved.SpearXP;
 		Key.BowXP = Saved.BowXP;
@@ -2925,6 +3200,7 @@ public:
 		Key.bBusy = Profile.Busy();
 		Key.bAtCamp = Profile.AtCamp();
 		Key.bUsingBow = bUsingBow;
+		Key.SalveKey = CalyxPrefs::Get(Profile.GetWorld()).Key(ECalBind::Salve);
 		Key.bSheetOpen = State.bSheetOpen;
 		Key.ActiveTab = State.ActiveTab;
 		Key.bPreviewActive = State.bPreviewActive;
@@ -2933,6 +3209,11 @@ public:
 		Key.SelectedEquipSlot = State.SelectedEquipSlot;
 		Key.DraftItemId = State.DraftItemId;
 		Key.DraftSlot = State.DraftSlot;
+		Key.SocketMode = State.SocketMode;
+		Key.SocketChoiceIndex = State.SocketChoiceIndex;
+		Key.PendingSocketHostId = State.PendingSocketHostId;
+		Key.PendingSocketCoilId = State.PendingSocketCoilId;
+		Key.PendingUnsocketIndex = State.PendingUnsocketIndex;
 		Key.KeyboardGridIndex = State.KeyboardGridIndex;
 		Key.SelectedChooseSlot = State.SelectedChooseSlot;
 		Key.CreateDraftName = State.CreateDraftName;
@@ -2943,7 +3224,9 @@ public:
 		Key.StylePresetIndex = State.StylePresetIndex;
 		Key.StyleFocusedRow = State.StyleFocusedRow;
 		Key.bSignOutConfirm = State.bSignOutConfirm;
+		Key.bExitConfirm = State.bExitConfirm;
 		Key.CamPreset = State.CamPreset;
+		Key.DrawerWidthPx = FMath::RoundToInt(DrawerWidthCached);
 
 		if (Key == LastSyncKey)
 		{
@@ -2984,10 +3267,10 @@ public:
 			{
 				StageStatusPill->SetBorderImage(&Style.PillDraftBrush);
 				StageStatusGlyph->SetColorAndOpacity(P.BrassBright);
-				const FString ShownName = State.CreateDraftName.IsEmpty() ? TEXT("Unnamed Seeker") : State.CreateDraftName;
+				const FString ShownName = State.CreateDraftName.IsEmpty() ? TEXT("New Seeker") : State.CreateDraftName;
 				StageStatusTitle->SetText(FText::FromString(ShownName));
 				StageStatusBadgeBorder->SetBorderImage(&Style.BadgeDraftBrush);
-				StageStatusBadgeText->SetText(FText::FromString(TEXT("NEW DRAFT \u00B7 UNSAVED")));
+				StageStatusBadgeText->SetText(FText::FromString(TEXT("NEW SEEKER")));
 				StageStatusBadgeText->SetColorAndOpacity(P.BrassBright);
 			}
 			else if (Step == ECalProfileStep::Ready)
@@ -2996,7 +3279,7 @@ public:
 				StageStatusGlyph->SetColorAndOpacity(P.TealBright);
 				StageStatusTitle->SetText(FText::FromString(Saved.Name));
 				StageStatusBadgeBorder->SetBorderImage(&Style.BadgeSavedBrush);
-				StageStatusBadgeText->SetText(FText::FromString(FString::Printf(TEXT("LV %d \u00B7 SAVED"), CalyxGear::Level(Saved.XP))));
+				StageStatusBadgeText->SetText(FText::FromString(FString::Printf(TEXT("LV %d"), CalyxGear::Level(Saved.XP))));
 				StageStatusBadgeText->SetColorAndOpacity(P.TealBright);
 			}
 			else if (bDraftActive)
@@ -3005,7 +3288,7 @@ public:
 				StageStatusGlyph->SetColorAndOpacity(P.BrassBright);
 				StageStatusTitle->SetText(FText::FromString(Saved.Name));
 				StageStatusBadgeBorder->SetBorderImage(&Style.BadgeDraftBrush);
-				StageStatusBadgeText->SetText(FText::FromString(TEXT("DRAFT PREVIEW \u00B7 UNSAVED  [R] REVERT")));
+				StageStatusBadgeText->SetText(FText::FromString(TEXT("PREVIEW  \u00B7  [R] REVERT")));
 				StageStatusBadgeText->SetColorAndOpacity(P.BrassBright);
 			}
 			else
@@ -3014,7 +3297,7 @@ public:
 				StageStatusGlyph->SetColorAndOpacity(P.TealBright);
 				StageStatusTitle->SetText(FText::FromString(Saved.Name));
 				StageStatusBadgeBorder->SetBorderImage(&Style.BadgeSavedBrush);
-				StageStatusBadgeText->SetText(FText::FromString(bBusy ? TEXT("SAVING...") : TEXT("SAVED OUTFIT")));
+				StageStatusBadgeText->SetText(FText::FromString(bBusy ? TEXT("SAVING...") : TEXT("EQUIPPED")));
 				StageStatusBadgeText->SetColorAndOpacity(bBusy ? P.BrassBright : P.TealBright);
 			}
 		}
@@ -3039,7 +3322,7 @@ public:
 		case ECalProfileStep::Create:  HeaderTitleText->SetText(FText::FromString(TEXT("CREATE SEEKER"))); break;
 		case ECalProfileStep::Ready:   HeaderTitleText->SetText(FText::FromString(TEXT("SEEKER READY"))); break;
 		case ECalProfileStep::Failed:  HeaderTitleText->SetText(FText::FromString(TEXT("PROFILE ERROR"))); break;
-		case ECalProfileStep::Playing: HeaderTitleText->SetText(FText::FromString(TEXT("CHARACTER & BAG"))); break;
+		case ECalProfileStep::Playing: HeaderTitleText->SetText(FText::FromString(TEXT("CHARACTER"))); break;
 		default: break;
 		}
 
@@ -3061,7 +3344,7 @@ public:
 		}
 		else if (bBusy && Step != ECalProfileStep::Loading)
 		{
-			BannerMsg = TEXT("Saving changes on this PC...");
+			BannerMsg = TEXT("Saving changes...");
 			bBannerError = false;
 		}
 
@@ -3100,7 +3383,7 @@ public:
 		else if (Step == ECalProfileStep::Failed)
 		{
 			const FString Err = Profile.Notice().IsEmpty()
-				? TEXT("Could not open or commit this local profile. Retry or pick another slot.")
+				? TEXT("Could not open or save this local profile. Retry or pick another slot.")
 				: Profile.Notice();
 			FailedMessageText->SetText(FText::FromString(Err));
 			FailedRetryBtn->SetEnabled(!bBusy);
@@ -3162,6 +3445,9 @@ private:
 		}
 		ChooseOpenBtn->SetEnabled(!bBusy);
 		ChooseOpenText->SetText(FText::FromString(FString::Printf(TEXT("OPEN SLOT %d  [ENTER]"), State.SelectedChooseSlot)));
+		ChooseSettingsBtn->SetEnabled(!bBusy);
+		ChooseExitCancelBtn->SetVisibility(State.bExitConfirm ? EVisibility::Visible : EVisibility::Collapsed);
+		ChooseExitText->SetText(FText::FromString(State.bExitConfirm ? TEXT("CONFIRM EXIT") : TEXT("EXIT GAME")));
 	}
 
 	void SyncCreate(const FCalyxProfilePanel::FImpl& State, bool bBusy)
@@ -3178,7 +3464,7 @@ private:
 		}
 		else if (bNameOk)
 		{
-			CreateNameHintText->SetText(FText::FromString(FString::Printf(TEXT("\u2713 Valid name: %s"), *Clean)));
+			CreateNameHintText->SetText(FText::FromString(FString::Printf(TEXT("\u2713 %s"), *Clean)));
 			CreateNameHintText->SetColorAndOpacity(P.TealBright);
 		}
 		else
@@ -3198,22 +3484,24 @@ private:
 		const int32 Lv = CalyxGear::Level(Saved.XP);
 		const int32 CurXp = CalyxGear::LevelXP(Lv);
 		const int32 NextXp = (Lv < CalyxGear::MaxLevel) ? CalyxGear::LevelXP(Lv + 1) : CurXp;
-		const float XpFrac = (Lv >= CalyxGear::MaxLevel || NextXp <= CurXp)
+		ReadyXpFrac = (Lv >= CalyxGear::MaxLevel || NextXp <= CurXp)
 			? 1.0f
 			: FMath::Clamp(float(Saved.XP - CurXp) / float(NextXp - CurXp), 0.0f, 1.0f);
-		if (ReadyXpFillBox.IsValid()) ReadyXpFillBox->SetWidthOverride(CalyxProfileUI::XpBarWidth * XpFrac);
+		const float TrackW = FMath::Max(220.0f, DrawerWidthCached - 60.0f);
+		if (ReadyXpTrackBox.IsValid()) ReadyXpTrackBox->SetWidthOverride(TrackW);
+		if (ReadyXpFillBox.IsValid()) ReadyXpFillBox->SetWidthOverride(TrackW * ReadyXpFrac);
 
 		ReadyNameText->SetText(FText::FromString(Saved.Name));
 		ReadyLevelText->SetText(FText::FromString(FString::Printf(TEXT("LV %d"), Lv)));
 		ReadyXpDetailText->SetText(FText::FromString(Lv >= CalyxGear::MaxLevel
-			? FString::Printf(TEXT("MAX LEVEL  \u00B7  %d Shards  \u00B7  %d Salvage  \u00B7  Bag %d/%d"), Saved.Shards, Saved.Salvage, CalyxGear::BagCount(Saved), CalyxGear::BagSize)
-			: FString::Printf(TEXT("XP %d / %d  \u00B7  %d Shards  \u00B7  %d Salvage  \u00B7  Bag %d/%d"), Saved.XP, NextXp, Saved.Shards, Saved.Salvage, CalyxGear::BagCount(Saved), CalyxGear::BagSize)));
+			? FString::Printf(TEXT("Max Level   \u00B7   %d Shards   \u00B7   %d Salvage   \u00B7   Pack %d/%d"), Saved.Shards, Saved.Salvage, CalyxGear::BagCount(Saved), CalyxGear::BagSize)
+			: FString::Printf(TEXT("%d / %d XP   \u00B7   %d Shards   \u00B7   %d Salvage   \u00B7   Pack %d/%d"), Saved.XP, NextXp, Saved.Shards, Saved.Salvage, CalyxGear::BagCount(Saved), CalyxGear::BagSize)));
 
 		ReadyWeaponsText->SetText(FText::FromString(FString::Printf(
-			TEXT("Arc-Spear M.%d  \u00B7  Hunter Bow M.%d%s"),
+			TEXT("Arc-Spear M.%d   \u00B7   Hunter Bow M.%d%s"),
 			CalyxGear::Mastery(Saved.SpearXP),
 			CalyxGear::Mastery(Saved.BowXP),
-			Saved.Look.bHideHelmet ? TEXT("  \u00B7  Helmet Hidden") : TEXT(""))));
+			Saved.Look.bHideHelmet ? TEXT("   \u00B7   Helmet Hidden") : TEXT(""))));
 
 		static const ECalSlot ArmorSlots[5] = { ECalSlot::Head, ECalSlot::Chest, ECalSlot::Gloves, ECalSlot::Legs, ECalSlot::Back };
 		for (int32 i = 0; i < 5; ++i)
@@ -3222,7 +3510,7 @@ private:
 			if (Row)
 			{
 				const FCalItemInfo& Info = CalyxGear::Info(Row->Kind);
-				FString Line = FString::Printf(TEXT("%s  (%s, +%d Arm)"), CalyxProfileUI::SafeText(Info.Name), CalyxProfileUI::WeightName(Info.Weight), Info.Armor);
+				FString Line = FString::Printf(TEXT("%s  (%s, +%d Armor)"), CalyxProfileUI::SafeText(Info.Name), CalyxProfileUI::WeightName(Info.Weight), Info.Armor);
 				if (Info.Sockets > 0)
 				{
 					Line += FString::Printf(TEXT("  %s"), *CalyxProfileUI::SocketPipsText(Row->Coils.Num(), Info.Sockets));
@@ -3238,7 +3526,7 @@ private:
 		}
 
 		const FCalGearStats Stats = CalyxGear::Stats(Saved, bUsingBow);
-		ReadyStatsText->SetText(FText::FromString(CalyxProfileUI::BuildDerivedStatsLine(Stats)));
+		ReadyStatsText->SetText(FText::FromString(CalyxProfileUI::BuildPrimaryStatsLine(Stats)));
 
 		ReadyEnterBtn->SetEnabled(!bBusy);
 		ReadyChangeSlotBtn->SetEnabled(!bBusy);
@@ -3270,16 +3558,18 @@ private:
 		const int32 Lv = CalyxGear::Level(Saved.XP);
 		const int32 CurXp = CalyxGear::LevelXP(Lv);
 		const int32 NextXp = (Lv < CalyxGear::MaxLevel) ? CalyxGear::LevelXP(Lv + 1) : CurXp;
-		const float XpFrac = (Lv >= CalyxGear::MaxLevel || NextXp <= CurXp)
+		GearXpFrac = (Lv >= CalyxGear::MaxLevel || NextXp <= CurXp)
 			? 1.0f
 			: FMath::Clamp(float(Saved.XP - CurXp) / float(NextXp - CurXp), 0.0f, 1.0f);
-		if (GearXpFillBox.IsValid()) GearXpFillBox->SetWidthOverride(CalyxProfileUI::XpBarWidth * XpFrac);
+		const float TrackW = FMath::Max(220.0f, DrawerWidthCached - 60.0f);
+		if (GearXpTrackBox.IsValid()) GearXpTrackBox->SetWidthOverride(TrackW);
+		if (GearXpFillBox.IsValid()) GearXpFillBox->SetWidthOverride(TrackW * GearXpFrac);
 
 		GearNameText->SetText(FText::FromString(Saved.Name));
 		GearLevelText->SetText(FText::FromString(Lv >= CalyxGear::MaxLevel
 			? FString::Printf(TEXT("LV %d MAX"), Lv)
-			: FString::Printf(TEXT("LV %d  (%d/%d XP)"), Lv, Saved.XP, NextXp)));
-		GearCurrencyText->SetText(FText::FromString(FString::Printf(TEXT("%d SHARDS  \u00B7  %d SALVAGE"), Saved.Shards, Saved.Salvage)));
+			: FString::Printf(TEXT("LV %d  (%d / %d XP)"), Lv, Saved.XP, NextXp)));
+		GearCurrencyText->SetText(FText::FromString(FString::Printf(TEXT("%d Shards  \u00B7  %d Salvage"), Saved.Shards, Saved.Salvage)));
 
 		auto SkillPips = [&Profile](bool bBow, int32 WeaponXP)
 		{
@@ -3292,12 +3582,12 @@ private:
 			return S;
 		};
 		GearMasteryText->SetText(FText::FromString(FString::Printf(
-			TEXT("SPEAR M.%d %s   \u00B7   BOW M.%d %s   \u00B7   [5] SALVE"),
+			TEXT("Arc-Spear M.%d %s    \u00B7    Hunter Bow M.%d %s"),
 			CalyxGear::Mastery(Saved.SpearXP), *SkillPips(false, Saved.SpearXP),
 			CalyxGear::Mastery(Saved.BowXP), *SkillPips(true, Saved.BowXP))));
 
 		const bool bHasEquipDraft = (State.DraftKind == CalyxProfileUI::EDraftKind::EquipItem || State.DraftKind == CalyxProfileUI::EDraftKind::UnequipSlot) && State.bPreviewActive;
-		GearEquipStateHint->SetText(FText::FromString(bHasEquipDraft ? TEXT("AMBER = DRAFT PREVIEW (UNSAVED)") : TEXT("TEAL = SAVED EQUIPPED")));
+		GearEquipStateHint->SetText(FText::FromString(bHasEquipDraft ? TEXT("PREVIEWING DRAFT") : TEXT("SAVED")));
 		GearEquipStateHint->SetColorAndOpacity(bHasEquipDraft ? P.BrassBright : P.TealBright);
 
 		ECalSlot DraftAffectedSlot = ECalSlot::None;
@@ -3309,11 +3599,14 @@ private:
 			}
 			else if (const FCalItemRow* DraftRow = CalyxGear::Find(Saved, State.DraftItemId))
 			{
-				DraftAffectedSlot = CalyxGear::Info(DraftRow->Kind).Slot;
+				if (DraftRow->Equipped == ECalSlot::None)
+				{
+					DraftAffectedSlot = CalyxGear::Info(DraftRow->Kind).Slot;
+				}
 			}
 		}
 
-		// Sync 7 equipped slots
+		// Sync 7 equipped slots (full item names, zero truncation)
 		for (int32 i = 0; i < EquipSlots.Num(); ++i)
 		{
 			FEquipSlotWidget& W = EquipSlots[i];
@@ -3331,7 +3624,7 @@ private:
 			if (WornRow)
 			{
 				const FCalItemInfo& Info = CalyxGear::Info(WornRow->Kind);
-				W.NameText->SetText(FText::FromString(CalyxProfileUI::ShortItemLabel(WornRow->Kind)));
+				W.NameText->SetText(FText::FromString(CalyxProfileUI::FullItemName(WornRow->Kind)));
 				W.NameText->SetColorAndOpacity(CalyxProfileUI::RarityColor(P, Info.Rarity));
 				if (bIsDraftSlot)
 				{
@@ -3351,15 +3644,15 @@ private:
 
 				if (bIsWeapon)
 				{
-					W.SubText->SetText(FText::FromString(FString::Printf(TEXT("Pwr %d  %s"), Info.Power, *CalyxProfileUI::SocketPipsText(WornRow->Coils.Num(), Info.Sockets))));
+					W.SubText->SetText(FText::FromString(FString::Printf(TEXT("%d PWR  %s"), Info.Power, *CalyxProfileUI::SocketPipsText(WornRow->Coils.Num(), Info.Sockets))));
 				}
 				else if (Info.Sockets > 0)
 				{
-					W.SubText->SetText(FText::FromString(FString::Printf(TEXT("Arm %d %s"), Info.Armor, *CalyxProfileUI::SocketPipsText(WornRow->Coils.Num(), Info.Sockets))));
+					W.SubText->SetText(FText::FromString(FString::Printf(TEXT("%d ARM %s"), Info.Armor, *CalyxProfileUI::SocketPipsText(WornRow->Coils.Num(), Info.Sockets))));
 				}
 				else
 				{
-					W.SubText->SetText(FText::FromString(FString::Printf(TEXT("Arm %d"), Info.Armor)));
+					W.SubText->SetText(FText::FromString(FString::Printf(TEXT("%d ARM"), Info.Armor)));
 				}
 			}
 			else
@@ -3372,7 +3665,7 @@ private:
 			}
 		}
 
-		// Collect bag items in deterministic order
+		// Collect pack items in deterministic order
 		TArray<const FCalItemRow*> BagRows;
 		BagRows.Reserve(CalyxGear::BagSize);
 		for (const FCalItemRow& Row : Saved.Items)
@@ -3383,7 +3676,7 @@ private:
 			}
 		}
 
-		GearBagCountText->SetText(FText::FromString(FString::Printf(TEXT("%d / %d SLOTS"), BagRows.Num(), CalyxGear::BagSize)));
+		GearBagCountText->SetText(FText::FromString(FString::Printf(TEXT("%d / %d"), BagRows.Num(), CalyxGear::BagSize)));
 
 		for (int32 i = 0; i < BagCells.Num(); ++i)
 		{
@@ -3400,7 +3693,7 @@ private:
 				else if (bIsSelected) Cell.Button->SetButtonStyle(&Style.CellSelectedButtonStyle);
 				else Cell.Button->SetButtonStyle(&Style.CellButtonStyle);
 
-				Cell.TopLeftText->SetText(FText::FromString(CalyxProfileUI::SlotTagShort(Row.Kind, Info.Slot)));
+				Cell.TopLeftText->SetText(FText::FromString(CalyxProfileUI::SlotCategoryTag(Row.Kind, Info.Slot)));
 				Cell.TopLeftText->SetColorAndOpacity(bIsDraftItem ? P.BrassBright : P.IvoryMuted);
 
 				if (Row.Quantity > 1)
@@ -3423,7 +3716,7 @@ private:
 					Cell.TopRightText->SetText(FText::GetEmpty());
 				}
 
-				Cell.NameText->SetText(FText::FromString(CalyxProfileUI::ShortItemLabel(Row.Kind)));
+				Cell.NameText->SetText(FText::FromString(CalyxProfileUI::FullItemName(Row.Kind)));
 				Cell.NameText->SetColorAndOpacity(bMeetsLevel ? CalyxProfileUI::RarityColor(P, Info.Rarity) : P.EmberBright);
 
 				if (bIsDraftItem)
@@ -3433,22 +3726,22 @@ private:
 				}
 				else if (!bMeetsLevel)
 				{
-					Cell.BottomText->SetText(FText::FromString(FString::Printf(TEXT("Req Lv%d"), Info.Level)));
+					Cell.BottomText->SetText(FText::FromString(FString::Printf(TEXT("Req Lv %d"), Info.Level)));
 					Cell.BottomText->SetColorAndOpacity(P.EmberBright);
 				}
 				else if (Info.Armor > 0)
 				{
-					Cell.BottomText->SetText(FText::FromString(FString::Printf(TEXT("+%d Arm"), Info.Armor)));
+					Cell.BottomText->SetText(FText::FromString(FString::Printf(TEXT("+%d ARM"), Info.Armor)));
 					Cell.BottomText->SetColorAndOpacity(P.IvoryMuted);
 				}
 				else if (Info.Power > 0)
 				{
-					Cell.BottomText->SetText(FText::FromString(FString::Printf(TEXT("+%d Pwr"), Info.Power)));
+					Cell.BottomText->SetText(FText::FromString(FString::Printf(TEXT("+%d PWR"), Info.Power)));
 					Cell.BottomText->SetColorAndOpacity(P.IvoryMuted);
 				}
 				else if (Row.Kind == ECalItem::HealingSalve)
 				{
-					Cell.BottomText->SetText(FText::FromString(FString::Printf(TEXT("+%d HP"), CalyxGear::SalveHeal)));
+					Cell.BottomText->SetText(FText::FromString(FString::Printf(TEXT("+%d HP"), CalyxGear::SalveAmount(Profile.Stats(bUsingBow)))));
 					Cell.BottomText->SetColorAndOpacity(P.TealBright);
 				}
 				else if (CalyxGear::IsCoil(Row.Kind))
@@ -3468,7 +3761,7 @@ private:
 				Cell.TopLeftText->SetText(FText::GetEmpty());
 				Cell.TopRightText->SetText(FText::GetEmpty());
 				Cell.NameText->SetText(FText::FromString(TEXT("\u00B7")));
-				Cell.NameText->SetColorAndOpacity(CalyxProfileUI::WithAlpha(P.IvoryMuted, 0.32f));
+				Cell.NameText->SetColorAndOpacity(CalyxProfileUI::WithAlpha(P.IvoryMuted, 0.28f));
 				Cell.BottomText->SetText(FText::GetEmpty());
 			}
 		}
@@ -3495,6 +3788,8 @@ private:
 		InspSkillsText->SetVisibility(EVisibility::Collapsed);
 		InspCompareText->SetVisibility(EVisibility::Collapsed);
 		InspReqErrorText->SetVisibility(EVisibility::Collapsed);
+		SocketSectionHeaderText->SetVisibility(EVisibility::Collapsed);
+		SocketConfirmBorder->SetVisibility(EVisibility::Collapsed);
 		for (int32 i = 0; i < SocketActionBtns.Num(); ++i)
 		{
 			SocketActionBtns[i]->SetVisibility(EVisibility::Collapsed);
@@ -3506,18 +3801,35 @@ private:
 			SelRow = CalyxGear::Worn(Saved, State.SelectedEquipSlot);
 		}
 
+		auto SyncStatsCard = [&](const FCalGearStats& StatsToShow, bool bDraftStats)
+		{
+			GearStatsTitle->SetText(FText::FromString(bDraftStats ? TEXT("STATS  \u00B7  PREVIEW") : TEXT("STATS")));
+			GearStatsTitle->SetColorAndOpacity(bDraftStats ? P.BrassBright : P.Brass);
+			GearStatsPrimaryText->SetText(FText::FromString(CalyxProfileUI::BuildPrimaryStatsLine(StatsToShow)));
+			GearStatsPrimaryText->SetColorAndOpacity(bDraftStats ? P.BrassBright : P.Ivory);
+			const FString Secondary = CalyxProfileUI::BuildSecondaryStatsLine(StatsToShow);
+			if (Secondary.IsEmpty())
+			{
+				GearStatsSecondaryText->SetVisibility(EVisibility::Collapsed);
+			}
+			else
+			{
+				GearStatsSecondaryText->SetVisibility(EVisibility::Visible);
+				GearStatsSecondaryText->SetText(FText::FromString(Secondary));
+				GearStatsSecondaryText->SetColorAndOpacity(bDraftStats ? P.Brass : P.IvoryMuted);
+			}
+		};
+
 		if (!SelRow)
 		{
 			InspectorBorder->SetBorderImage(&Style.CardBrush);
 			InspNameText->SetText(FText::FromString(State.SelectedEquipSlot != ECalSlot::None
-				? FString::Printf(TEXT("%s \u2014 Base Layer"), CalyxProfileUI::SlotLabel(State.SelectedEquipSlot))
-				: TEXT("Select an equipped piece or bag item to inspect and try on")));
+				? FString::Printf(TEXT("%s  \u2014  Base Layer"), CalyxProfileUI::SlotLabel(State.SelectedEquipSlot))
+				: TEXT("Select an item to inspect")));
 			InspNameText->SetColorAndOpacity(P.IvorySoft);
 			InspStateBadgeBorder->SetVisibility(EVisibility::Collapsed);
-			InspMetaText->SetText(FText::FromString(TEXT("Click any bag armor to preview its 3D fit and stat changes before confirming.")));
-			GearStatsTitle->SetText(FText::FromString(TEXT("ACTIVE STATS (SAVED)")));
-			GearStatsTitle->SetColorAndOpacity(P.TealBright);
-			GearStatsText->SetText(FText::FromString(CalyxProfileUI::BuildDerivedStatsLine(SavedStats)));
+			InspMetaText->SetText(FText::FromString(TEXT("Select any armor in your pack to preview its fit and stat changes before confirming.")));
+			SyncStatsCard(SavedStats, false);
 			return;
 		}
 
@@ -3525,31 +3837,45 @@ private:
 		const bool bEquipped = (SelRow->Equipped != ECalSlot::None);
 		const bool bIsCoil = CalyxGear::IsCoil(SelRow->Kind);
 		const bool bIsSalve = (SelRow->Kind == ECalItem::HealingSalve);
-		const bool bIsPreviewingThis = State.bPreviewActive
-			&& ((State.DraftKind == CalyxProfileUI::EDraftKind::EquipItem && State.DraftItemId == SelRow->Id)
-				|| (State.DraftKind == CalyxProfileUI::EDraftKind::UnequipSlot && bEquipped && State.DraftSlot == SelRow->Equipped));
+
+		// Strict draft classification: an EquipItem draft can never masquerade as a Removal draft once equipped.
+		const bool bIsPreviewingEquip = State.bPreviewActive
+			&& !bEquipped
+			&& State.DraftKind == CalyxProfileUI::EDraftKind::EquipItem
+			&& State.DraftItemId == SelRow->Id;
+		const bool bIsPreviewingRemove = State.bPreviewActive
+			&& bEquipped
+			&& State.DraftKind == CalyxProfileUI::EDraftKind::UnequipSlot
+			&& State.DraftSlot == SelRow->Equipped;
+		const bool bIsPreviewingThis = bIsPreviewingEquip || bIsPreviewingRemove;
 
 		InspectorBorder->SetBorderImage(bIsPreviewingThis ? &Style.CardDraftBrush : (bEquipped ? &Style.CardSavedBrush : &Style.CardBrush));
 		InspNameText->SetText(FText::FromString(CalyxProfileUI::SafeText(Info.Name)));
 		InspNameText->SetColorAndOpacity(CalyxProfileUI::RarityColor(P, Info.Rarity));
 
 		InspStateBadgeBorder->SetVisibility(EVisibility::Visible);
-		if (bIsPreviewingThis)
+		if (bIsPreviewingEquip)
 		{
 			InspStateBadgeBorder->SetBorderImage(&Style.BadgeDraftBrush);
-			InspStateBadgeText->SetText(FText::FromString(bEquipped ? TEXT("DRAFT: REMOVING") : TEXT("DRAFT: TRYING ON")));
+			InspStateBadgeText->SetText(FText::FromString(TEXT("PREVIEWING")));
+			InspStateBadgeText->SetColorAndOpacity(P.BrassBright);
+		}
+		else if (bIsPreviewingRemove)
+		{
+			InspStateBadgeBorder->SetBorderImage(&Style.BadgeDraftBrush);
+			InspStateBadgeText->SetText(FText::FromString(TEXT("PREVIEWING REMOVAL")));
 			InspStateBadgeText->SetColorAndOpacity(P.BrassBright);
 		}
 		else if (bEquipped)
 		{
 			InspStateBadgeBorder->SetBorderImage(&Style.BadgeSavedBrush);
-			InspStateBadgeText->SetText(FText::FromString(TEXT("SAVED \u00B7 EQUIPPED")));
+			InspStateBadgeText->SetText(FText::FromString(TEXT("EQUIPPED")));
 			InspStateBadgeText->SetColorAndOpacity(P.TealBright);
 		}
 		else
 		{
 			InspStateBadgeBorder->SetBorderImage(&Style.WellBrush);
-			InspStateBadgeText->SetText(FText::FromString(TEXT("IN BAG")));
+			InspStateBadgeText->SetText(FText::FromString(TEXT("IN PACK")));
 			InspStateBadgeText->SetColorAndOpacity(P.IvoryMuted);
 		}
 
@@ -3558,10 +3884,10 @@ private:
 		Meta.Add(CalyxProfileUI::RarityName(Info.Rarity));
 		if (Info.Slot != ECalSlot::None) Meta.Add(CalyxProfileUI::SlotLabel(Info.Slot));
 		if (Info.Weight != ECalWeight::None) Meta.Add(FString::Printf(TEXT("%s Armor"), CalyxProfileUI::WeightName(Info.Weight)));
-		Meta.Add(FString::Printf(TEXT("Req Lv %d%s"), Info.Level, PlayerLevel >= Info.Level ? TEXT("") : TEXT(" (Unmet)")));
+		Meta.Add(FString::Printf(TEXT("Level %d%s"), Info.Level, PlayerLevel >= Info.Level ? TEXT("") : TEXT(" (Required)")));
 		if (Info.Armor > 0) Meta.Add(FString::Printf(TEXT("Armor %d"), Info.Armor));
 		if (Info.Power > 0) Meta.Add(FString::Printf(TEXT("Power %d"), Info.Power));
-		if (SelRow->Quantity > 1) Meta.Add(FString::Printf(TEXT("Stack %d"), SelRow->Quantity));
+		if (SelRow->Quantity > 1) Meta.Add(FString::Printf(TEXT("Qty %d"), SelRow->Quantity));
 		InspMetaText->SetText(FText::FromString(FString::Join(Meta, TEXT("  \u00B7  "))));
 
 		// Socket readout
@@ -3586,7 +3912,7 @@ private:
 			const int32 WeaponXP = bItemBow ? Saved.BowXP : Saved.SpearXP;
 			InspSkillsText->SetVisibility(EVisibility::Visible);
 			InspSkillsText->SetText(FText::FromString(FString::Printf(
-				TEXT("Mastery Lv %d  \u00B7  %s"),
+				TEXT("Mastery %d  \u00B7  %s"),
 				CalyxGear::Mastery(WeaponXP),
 				*CalyxProfileUI::BuildWeaponSkillsLine(Profile, bItemBow, WeaponXP))));
 		}
@@ -3598,7 +3924,8 @@ private:
 		if (bIsSalve)
 		{
 			InspCompareText->SetVisibility(EVisibility::Visible);
-			InspCompareText->SetText(FText::FromString(FString::Printf(TEXT("Restores %d HP immediately when wounded (Quick Key [5])."), CalyxGear::SalveHeal)));
+			const FString SalveKey = CalyxPrefs::Get(Profile.GetWorld()).KeyLabel(ECalBind::Salve);
+			InspCompareText->SetText(FText::FromString(FString::Printf(TEXT("Restores up to %d HP."), CalyxGear::SalveAmount(SavedStats))));
 			InspCompareText->SetColorAndOpacity(P.TealBright);
 
 			FCalProgress TestSalve = Saved;
@@ -3608,7 +3935,7 @@ private:
 			InspPrimaryBtn->SetVisibility(EVisibility::Visible);
 			InspPrimaryBtn->SetEnabled(!bBusy && bSalveOk);
 			InspPrimaryBtn->SetButtonStyle(&Style.TealButtonStyle);
-			InspPrimaryText->SetText(FText::FromString(TEXT("USE SALVE  [5]")));
+			InspPrimaryText->SetText(FText::FromString(FString::Printf(TEXT("USE SALVE  [%s]"), *SalveKey)));
 			if (!bSalveOk && !SalveErr.IsEmpty())
 			{
 				InspReqErrorText->SetVisibility(EVisibility::Visible);
@@ -3617,37 +3944,7 @@ private:
 		}
 		else if (bIsCoil)
 		{
-			int32 ActionIdx = 0;
-			for (const FCalItemRow& Host : Saved.Items)
-			{
-				if (ActionIdx >= SocketActionBtns.Num()) break;
-				const FCalItemInfo& HInfo = CalyxGear::Info(Host.Kind);
-				if (HInfo.Sockets <= 0) continue;
-
-				FCalProgress Test = Saved;
-				FString Err;
-				const bool bCanSock = CalyxGear::Socket(Test, Host.Id, SelRow->Id, Err);
-				const FString Delta = bCanSock
-					? CalyxProfileUI::BuildStatComparisonSummary(SavedStats, CalyxGear::Stats(Test, bUsingBow))
-					: Err;
-
-				SocketActionPairs[ActionIdx] = TPair<FGuid, FGuid>(Host.Id, SelRow->Id);
-				SocketActionBtns[ActionIdx]->SetVisibility(EVisibility::Visible);
-				SocketActionBtns[ActionIdx]->SetEnabled(!bBusy && bCanSock);
-				SocketActionBtns[ActionIdx]->SetButtonStyle(bCanSock ? &Style.TealButtonStyle : &Style.SubtleButtonStyle);
-				SocketActionTexts[ActionIdx]->SetText(FText::FromString(FString::Printf(
-					TEXT("SOCKET INTO %s%s  \u2014  %s"),
-					CalyxProfileUI::SafeText(HInfo.Name),
-					Host.Equipped != ECalSlot::None ? TEXT(" [WORN]") : TEXT(" [BAG]"),
-					*Delta)));
-				SocketActionTexts[ActionIdx]->SetColorAndOpacity(bCanSock ? P.Ivory : P.IvoryMuted);
-				++ActionIdx;
-			}
-			if (ActionIdx == 0)
-			{
-				InspReqErrorText->SetVisibility(EVisibility::Visible);
-				InspReqErrorText->SetText(FText::FromString(TEXT("No socketable weapons or chest armor available.")));
-			}
+			// Socket destinations and explicit confirmation are rendered via BuildSocketChoices below.
 		}
 		else if (!bEquipped && Info.Slot != ECalSlot::None)
 		{
@@ -3660,7 +3957,7 @@ private:
 				ActiveShownStats = CalyxGear::Stats(Candidate, bUsingBow);
 				bShowingDraftStats = true;
 				InspCompareText->SetVisibility(EVisibility::Visible);
-				InspCompareText->SetText(FText::FromString(FString::Printf(TEXT("IF EQUIPPED:  %s"), *CalyxProfileUI::BuildStatComparisonSummary(SavedStats, ActiveShownStats))));
+				InspCompareText->SetText(FText::FromString(FString::Printf(TEXT("If equipped:  %s"), *CalyxProfileUI::BuildStatComparisonSummary(SavedStats, ActiveShownStats))));
 				InspCompareText->SetColorAndOpacity(P.BrassBright);
 			}
 			else if (!EquipErr.IsEmpty())
@@ -3673,9 +3970,9 @@ private:
 			InspPrimaryBtn->SetVisibility(EVisibility::Visible);
 			InspPrimaryBtn->SetEnabled(!bBusy && bCanEquip);
 			InspPrimaryBtn->SetButtonStyle(bCanEquip ? &Style.TealButtonStyle : &Style.SubtleButtonStyle);
-			InspPrimaryText->SetText(FText::FromString(bIsPreviewingThis ? TEXT("CONFIRM EQUIP  [ENTER]") : TEXT("EQUIP  [ENTER]")));
+			InspPrimaryText->SetText(FText::FromString(bIsPreviewingEquip ? TEXT("CONFIRM EQUIP  [ENTER]") : TEXT("EQUIP  [ENTER]")));
 
-			if (bIsPreviewingThis)
+			if (bIsPreviewingEquip)
 			{
 				SecondaryBtnAction = 1;
 				InspSecondaryBtn->SetVisibility(EVisibility::Visible);
@@ -3692,64 +3989,144 @@ private:
 			if (bCanUnequip)
 			{
 				const FCalGearStats IfRemoved = CalyxGear::Stats(Candidate, bUsingBow);
-				if (bIsPreviewingThis)
+				if (bIsPreviewingRemove)
 				{
 					ActiveShownStats = IfRemoved;
 					bShowingDraftStats = true;
+					InspCompareText->SetVisibility(EVisibility::Visible);
+					InspCompareText->SetText(FText::FromString(FString::Printf(TEXT("If removed:  %s"), *CalyxProfileUI::BuildStatComparisonSummary(SavedStats, IfRemoved))));
+					InspCompareText->SetColorAndOpacity(P.BrassBright);
 				}
-				InspCompareText->SetVisibility(EVisibility::Visible);
-				InspCompareText->SetText(FText::FromString(FString::Printf(TEXT("IF REMOVED:  %s"), *CalyxProfileUI::BuildStatComparisonSummary(SavedStats, IfRemoved))));
-				InspCompareText->SetColorAndOpacity(bIsPreviewingThis ? P.BrassBright : P.IvorySoft);
 
 				PrimaryBtnAction = 2;
 				InspPrimaryBtn->SetVisibility(EVisibility::Visible);
 				InspPrimaryBtn->SetEnabled(!bBusy);
 				InspPrimaryBtn->SetButtonStyle(&Style.EmberButtonStyle);
-				InspPrimaryText->SetText(FText::FromString(bIsPreviewingThis ? TEXT("CONFIRM REMOVE  [ENTER]") : TEXT("UNEQUIP")));
+				InspPrimaryText->SetText(FText::FromString(bIsPreviewingRemove ? TEXT("CONFIRM REMOVE  [ENTER]") : TEXT("UNEQUIP")));
 
-				SecondaryBtnAction = bIsPreviewingThis ? 1 : 2;
+				SecondaryBtnAction = bIsPreviewingRemove ? 1 : 2;
 				InspSecondaryBtn->SetVisibility(EVisibility::Visible);
 				InspSecondaryBtn->SetEnabled(!bBusy);
-				InspSecondaryText->SetText(FText::FromString(bIsPreviewingThis ? TEXT("CANCEL PREVIEW  [R]") : TEXT("PREVIEW REMOVE")));
-			}
-			else if (!UnequipErr.IsEmpty())
-			{
-				InspCompareText->SetVisibility(EVisibility::Visible);
-				InspCompareText->SetText(FText::FromString(UnequipErr));
-				InspCompareText->SetColorAndOpacity(P.IvoryMuted);
+				InspSecondaryText->SetText(FText::FromString(bIsPreviewingRemove ? TEXT("CANCEL PREVIEW  [R]") : TEXT("PREVIEW REMOVE")));
 			}
 		}
 
-		// Any host item (equipped or in bag) with open sockets lists available bag coils directly.
-		if (!bIsCoil && Info.Sockets > SelRow->Coils.Num())
+		// Explicit Socket / Unsocket choice list + Confirmation card (both mouse and keyboard require explicit confirm)
+		TArray<CalyxProfileUI::FSocketChoice> SocketChoices;
+		if (bIsCoil || Info.Sockets > 0)
 		{
-			int32 ActionIdx = 0;
-			for (const FCalItemRow& BagItem : Saved.Items)
+			CalyxProfileUI::BuildSocketChoices(Saved, *SelRow, bUsingBow, SocketChoices);
+		}
+
+		if (bIsCoil && SocketChoices.Num() == 0)
+		{
+			InspReqErrorText->SetVisibility(EVisibility::Visible);
+			InspReqErrorText->SetText(FText::FromString(TEXT("No socketable weapon or chest armor available.")));
+		}
+		else if (SocketChoices.Num() > 0)
+		{
+			const bool bPicking = (State.SocketMode == CalyxProfileUI::ESocketActionMode::PickChoice);
+			const bool bConfirming = (State.SocketMode == CalyxProfileUI::ESocketActionMode::ConfirmSocket
+				|| State.SocketMode == CalyxProfileUI::ESocketActionMode::ConfirmUnsocket);
+			const int32 HighlightIdx = FMath::Clamp(State.SocketChoiceIndex, 0, SocketChoices.Num() - 1);
+
+			SocketSectionHeaderText->SetVisibility(EVisibility::Visible);
+			if (bPicking)
 			{
-				if (ActionIdx >= SocketActionBtns.Num()) break;
-				if (BagItem.Equipped != ECalSlot::None || !CalyxGear::IsCoil(BagItem.Kind)) continue;
-				FCalProgress Test = Saved;
-				FString Err;
-				const bool bCanSock = CalyxGear::Socket(Test, SelRow->Id, BagItem.Id, Err);
-				const FString Delta = bCanSock
-					? CalyxProfileUI::BuildStatComparisonSummary(SavedStats, CalyxGear::Stats(Test, bUsingBow))
-					: Err;
-				SocketActionPairs[ActionIdx] = TPair<FGuid, FGuid>(SelRow->Id, BagItem.Id);
-				SocketActionBtns[ActionIdx]->SetVisibility(EVisibility::Visible);
-				SocketActionBtns[ActionIdx]->SetEnabled(!bBusy && bCanSock);
-				SocketActionBtns[ActionIdx]->SetButtonStyle(bCanSock ? &Style.TealButtonStyle : &Style.SubtleButtonStyle);
-				SocketActionTexts[ActionIdx]->SetText(FText::FromString(FString::Printf(
-					TEXT("SOCKET %s  \u2014  %s"), CalyxProfileUI::SafeText(CalyxGear::Info(BagItem.Kind).Name), *Delta)));
-				SocketActionTexts[ActionIdx]->SetColorAndOpacity(bCanSock ? P.Ivory : P.IvoryMuted);
-				++ActionIdx;
+				SocketSectionHeaderText->SetText(FText::FromString(bIsCoil
+					? TEXT("SELECT DESTINATION  \u00B7  \u2191\u2193 CHOOSE  \u00B7  [ENTER] CONFIRM  \u00B7  [ESC] CANCEL")
+					: TEXT("SELECT COIL ACTION  \u00B7  \u2191\u2193 CHOOSE  \u00B7  [ENTER] CONFIRM  \u00B7  [ESC] CANCEL")));
+				SocketSectionHeaderText->SetColorAndOpacity(P.BrassBright);
+			}
+			else if (bConfirming)
+			{
+				SocketSectionHeaderText->SetText(FText::FromString(TEXT("REVIEW & CONFIRM BELOW")));
+				SocketSectionHeaderText->SetColorAndOpacity(P.BrassBright);
+			}
+			else if (bIsCoil)
+			{
+				SocketSectionHeaderText->SetText(FText::FromString(TEXT("CHOOSE DESTINATION  \u00B7  CLICK OR [ENTER]")));
+				SocketSectionHeaderText->SetColorAndOpacity(P.Brass);
+			}
+			else
+			{
+				const bool bIsWeaponHost = (Info.Slot == ECalSlot::Spear || Info.Slot == ECalSlot::Bow);
+				SocketSectionHeaderText->SetText(FText::FromString(bIsWeaponHost
+					? TEXT("COIL SOCKETS  \u00B7  CLICK OR [ENTER / U]")
+					: TEXT("COIL SOCKETS  \u00B7  CLICK OR [U]")));
+				SocketSectionHeaderText->SetColorAndOpacity(P.Brass);
+			}
+
+			for (int32 i = 0; i < SocketChoices.Num() && i < SocketActionBtns.Num(); ++i)
+			{
+				const CalyxProfileUI::FSocketChoice& Choice = SocketChoices[i];
+				const bool bIsFocusedChoice = (bPicking || bConfirming) && (i == HighlightIdx);
+				SocketActionBtns[i]->SetVisibility(EVisibility::Visible);
+				SocketActionBtns[i]->SetEnabled(!bBusy && Choice.bLegal);
+
+				if (bIsFocusedChoice)
+				{
+					SocketActionBtns[i]->SetButtonStyle(&Style.BrassButtonStyle);
+				}
+				else if (!Choice.bLegal)
+				{
+					SocketActionBtns[i]->SetButtonStyle(&Style.SubtleButtonStyle);
+				}
+				else if (Choice.bUnsocket)
+				{
+					SocketActionBtns[i]->SetButtonStyle(&Style.EmberButtonStyle);
+				}
+				else
+				{
+					SocketActionBtns[i]->SetButtonStyle(&Style.TealButtonStyle);
+				}
+
+				const FString RowText = bIsFocusedChoice
+					? FString::Printf(TEXT("\u25B6  %s"), *Choice.Label)
+					: Choice.Label;
+				SocketActionTexts[i]->SetText(FText::FromString(RowText));
+				SocketActionTexts[i]->SetColorAndOpacity(
+					bIsFocusedChoice ? P.BrassBright : (Choice.bLegal ? (Choice.bUnsocket ? P.EmberBright : P.Ivory) : P.IvoryMuted));
+			}
+
+			// Preview projected stats of focused/confirmed coil choice in the bottom Stats card.
+			if ((bPicking || bConfirming) && SocketChoices.IsValidIndex(HighlightIdx) && SocketChoices[HighlightIdx].bLegal)
+			{
+				ActiveShownStats = SocketChoices[HighlightIdx].ProjectedStats;
+				bShowingDraftStats = true;
+			}
+
+			// Explicit Confirmation Card (never mutates until user confirms here)
+			if (bConfirming)
+			{
+				const CalyxProfileUI::FSocketChoice* Matched = nullptr;
+				for (const CalyxProfileUI::FSocketChoice& Choice : SocketChoices)
+				{
+					const bool bSame = (State.SocketMode == CalyxProfileUI::ESocketActionMode::ConfirmUnsocket)
+						? (Choice.bUnsocket && Choice.HostId == State.PendingSocketHostId && Choice.SocketIndex == State.PendingUnsocketIndex)
+						: (!Choice.bUnsocket && Choice.HostId == State.PendingSocketHostId && Choice.CoilId == State.PendingSocketCoilId);
+					if (bSame)
+					{
+						Matched = &Choice;
+						break;
+					}
+				}
+				if (Matched)
+				{
+					SocketConfirmBorder->SetVisibility(EVisibility::Visible);
+					SocketConfirmTitleText->SetText(FText::FromString(Matched->ConfirmTitle));
+					SocketConfirmDetailText->SetText(FText::FromString(Matched->ConfirmDetail));
+					SocketConfirmDeltaText->SetText(FText::FromString(Matched->DeltaOrError));
+					SocketConfirmDeltaText->SetColorAndOpacity(Matched->bLegal ? P.BrassBright : P.EmberBright);
+					SocketConfirmBtn->SetEnabled(!bBusy && Matched->bLegal);
+					SocketConfirmBtn->SetButtonStyle(Matched->bUnsocket ? &Style.EmberButtonStyle : &Style.TealButtonStyle);
+					SocketConfirmBtnText->SetText(FText::FromString(Matched->bUnsocket ? TEXT("CONFIRM REMOVE  [ENTER]") : TEXT("CONFIRM SOCKET  [ENTER]")));
+					SocketCancelBtn->SetEnabled(!bBusy);
+				}
 			}
 		}
 
-		GearStatsTitle->SetText(FText::FromString(bShowingDraftStats
-			? TEXT("PROJECTED STATS (DRAFT PREVIEW \u2014 UNSAVED)")
-			: TEXT("ACTIVE STATS (SAVED)")));
-		GearStatsTitle->SetColorAndOpacity(bShowingDraftStats ? P.BrassBright : P.TealBright);
-		GearStatsText->SetText(FText::FromString(CalyxProfileUI::BuildDerivedStatsLine(ActiveShownStats)));
+		SyncStatsCard(ActiveShownStats, bShowingDraftStats);
 	}
 
 	void SyncPlayingStyle(
@@ -3767,14 +4144,14 @@ private:
 		{
 			StyleCampNoticeBorder->SetBorderImage(bHasStyleChanges ? &Style.NoticeDraftBrush : &Style.NoticeInfoBrush);
 			StyleCampNoticeText->SetText(FText::FromString(bHasStyleChanges
-				? TEXT("Sunreach Camp loom active \u2014 previewing unsaved draft appearance. Save to commit or Revert to cancel.")
-				: TEXT("Sunreach Camp loom active \u2014 restyle build, face, hair, markings or cloth dye freely without resetting gear.")));
+				? TEXT("Previewing unsaved look at Sunreach Camp. Save to keep or Revert to cancel.")
+				: TEXT("At Sunreach Camp \u2014 restyle build, face, hair, markings, or cloth dye anytime.")));
 			StyleCampNoticeText->SetColorAndOpacity(bHasStyleChanges ? P.BrassBright : P.IvorySoft);
 		}
 		else
 		{
 			StyleCampNoticeBorder->SetBorderImage(&Style.WellBrush);
-			StyleCampNoticeText->SetText(FText::FromString(TEXT("Visit the Sunreach Camp loom to change build, face, hair, markings or cloth dye. Hide Helmet works anywhere.")));
+			StyleCampNoticeText->SetText(FText::FromString(TEXT("Visit the Sunreach Camp loom to change build, face, hair, markings, or cloth dye. Helmet visibility toggles anywhere.")));
 			StyleCampNoticeText->SetColorAndOpacity(P.IvoryMuted);
 		}
 
@@ -3794,21 +4171,32 @@ private:
 		switch (Step)
 		{
 		case ECalProfileStep::Choose:
-			FooterHintText->SetText(FText::FromString(TEXT("On this PC \u00B7 Slots 1\u201320 \u00B7 Enter to open")));
+			FooterHintText->SetText(FText::FromString(TEXT("Arrows / WASD Select  \u00B7  Enter or Double-Click Open")));
 			break;
 		case ECalProfileStep::Create:
-			FooterHintText->SetText(FText::FromString(TEXT("\u2191\u2193 trait \u00B7 \u2190\u2192 change \u00B7 N name \u00B7 A/D turn \u00B7 Enter create")));
+			FooterHintText->SetText(FText::FromString(TEXT("\u2191\u2193 Trait  \u00B7  \u2190\u2192 Change  \u00B7  N Name  \u00B7  A/D Turn  \u00B7  Enter Create")));
 			break;
 		case ECalProfileStep::Ready:
-			FooterHintText->SetText(FText::FromString(TEXT("A/D or drag to inspect \u00B7 Enter world \u00B7 Esc change slot")));
+			FooterHintText->SetText(FText::FromString(TEXT("A/D or Drag Inspect  \u00B7  Enter World  \u00B7  Esc Slots")));
 			break;
 		case ECalProfileStep::Failed:
-			FooterHintText->SetText(FText::FromString(TEXT("Enter retry \u00B7 Esc change slot")));
+			FooterHintText->SetText(FText::FromString(TEXT("Enter Retry  \u00B7  Esc Change Slot")));
 			break;
 		case ECalProfileStep::Playing:
-			FooterHintText->SetText(FText::FromString(State.ActiveTab == CalyxProfileUI::ESheetTab::Gear
-				? TEXT("Tab appearance \u00B7 Arrows/Click inspect \u00B7 Enter confirm \u00B7 R revert \u00B7 Esc close")
-				: TEXT("Tab gear & bag \u00B7 \u2191\u2193\u2190\u2192 style \u00B7 H helmet \u00B7 Esc close")));
+			if (State.ActiveTab == CalyxProfileUI::ESheetTab::Gear && State.SocketMode == CalyxProfileUI::ESocketActionMode::PickChoice)
+			{
+				FooterHintText->SetText(FText::FromString(TEXT("\u2191\u2193 Choose Destination  \u00B7  Enter Review  \u00B7  Esc / R Cancel")));
+			}
+			else if (State.ActiveTab == CalyxProfileUI::ESheetTab::Gear && State.SocketMode != CalyxProfileUI::ESocketActionMode::None)
+			{
+				FooterHintText->SetText(FText::FromString(TEXT("Enter Confirm Socket Change  \u00B7  Esc / R Cancel")));
+			}
+			else
+			{
+				FooterHintText->SetText(FText::FromString(State.ActiveTab == CalyxProfileUI::ESheetTab::Gear
+					? TEXT("Tab Appearance  \u00B7  Arrows Inspect  \u00B7  Enter Action  \u00B7  U Sockets  \u00B7  R Revert  \u00B7  Esc Close")
+					: TEXT("Tab Gear & Pack  \u00B7  \u2191\u2193\u2190\u2192 Style  \u00B7  H Helmet  \u00B7  Esc Close")));
+			}
 			break;
 		default:
 			FooterHintText->SetText(FText::GetEmpty());
@@ -3822,8 +4210,8 @@ private:
 		{
 			SignOutBtn->SetEnabled(!bBusy);
 			SignOutBtn->SetButtonStyle(State.bSignOutConfirm ? &Style.EmberButtonStyle : &Style.SubtleButtonStyle);
-			SignOutBtnText->SetText(FText::FromString(State.bSignOutConfirm ? TEXT("CONFIRM SIGN OUT") : TEXT("SIGN OUT")));
-			SignOutBtnText->SetColorAndOpacity(State.bSignOutConfirm ? P.EmberBright : P.IvoryMuted);
+			SignOutBtnText->SetText(FText::FromString(State.bSignOutConfirm ? TEXT("CONFIRM  [F8]") : TEXT("SIGN OUT  [F8]")));
+			SignOutBtnText->SetColorAndOpacity(State.bSignOutConfirm ? P.EmberBright : P.IvorySoft);
 		}
 	}
 
@@ -3874,6 +4262,10 @@ private:
 	FCalyxProfilePanel::FImpl* Owner = nullptr;
 	CalyxProfileUI::FUiSyncKey LastSyncKey;
 	float CurrentScale = 1.0f;
+	float DrawerWidthCached = CalyxProfileUI::DefaultDrawerWidth;
+	float DrawerMaxHeightCached = 960.0f;
+	float ReadyXpFrac = 0.0f;
+	float GearXpFrac = 0.0f;
 	bool bSuppressNameEvent = false;
 	int32 PrimaryBtnAction = 0;   // 1=ConfirmEquip, 2=ConfirmUnequip, 3=UseSalve
 	int32 SecondaryBtnAction = 0; // 1=CancelPreview, 2=PreviewUnequip
@@ -3917,6 +4309,10 @@ private:
 	TArray<TSharedPtr<STextBlock>> ChooseSlotLabels;
 	TSharedPtr<SButton> ChooseOpenBtn;
 	TSharedPtr<STextBlock> ChooseOpenText;
+	TSharedPtr<SButton> ChooseSettingsBtn;
+	TSharedPtr<SButton> ChooseExitCancelBtn;
+	TSharedPtr<SButton> ChooseExitBtn;
+	TSharedPtr<STextBlock> ChooseExitText;
 
 	// Loading & Failed
 	TSharedPtr<SVerticalBox> LoadingPanel;
@@ -3939,6 +4335,7 @@ private:
 	TSharedPtr<SVerticalBox> ReadyPanel;
 	TSharedPtr<STextBlock> ReadyNameText;
 	TSharedPtr<STextBlock> ReadyLevelText;
+	TSharedPtr<SBox> ReadyXpTrackBox;
 	TSharedPtr<SBox> ReadyXpFillBox;
 	TSharedPtr<STextBlock> ReadyXpDetailText;
 	TSharedPtr<STextBlock> ReadyWeaponsText;
@@ -3947,11 +4344,12 @@ private:
 	TSharedPtr<SButton> ReadyEnterBtn;
 	TSharedPtr<SButton> ReadyChangeSlotBtn;
 
-	// Playing Gear & Bag
+	// Playing Gear & Pack
 	TSharedPtr<SVerticalBox> PlayingGearPanel;
 	TSharedPtr<STextBlock> GearNameText;
 	TSharedPtr<STextBlock> GearLevelText;
 	TSharedPtr<STextBlock> GearCurrencyText;
+	TSharedPtr<SBox> GearXpTrackBox;
 	TSharedPtr<SBox> GearXpFillBox;
 	TSharedPtr<STextBlock> GearMasteryText;
 	TSharedPtr<STextBlock> GearEquipStateHint;
@@ -3972,11 +4370,19 @@ private:
 	TSharedPtr<STextBlock> InspPrimaryText;
 	TSharedPtr<SButton> InspSecondaryBtn;
 	TSharedPtr<STextBlock> InspSecondaryText;
+	TSharedPtr<STextBlock> SocketSectionHeaderText;
 	TArray<TSharedPtr<SButton>> SocketActionBtns;
 	TArray<TSharedPtr<STextBlock>> SocketActionTexts;
-	TArray<TPair<FGuid, FGuid>> SocketActionPairs;
+	TSharedPtr<SBorder> SocketConfirmBorder;
+	TSharedPtr<STextBlock> SocketConfirmTitleText;
+	TSharedPtr<STextBlock> SocketConfirmDetailText;
+	TSharedPtr<STextBlock> SocketConfirmDeltaText;
+	TSharedPtr<SButton> SocketConfirmBtn;
+	TSharedPtr<STextBlock> SocketConfirmBtnText;
+	TSharedPtr<SButton> SocketCancelBtn;
 	TSharedPtr<STextBlock> GearStatsTitle;
-	TSharedPtr<STextBlock> GearStatsText;
+	TSharedPtr<STextBlock> GearStatsPrimaryText;
+	TSharedPtr<STextBlock> GearStatsSecondaryText;
 
 	// Playing Style
 	TSharedPtr<SVerticalBox> PlayingStylePanel;
@@ -4033,7 +4439,7 @@ bool FCalyxProfilePanel::FImpl::TryAttachOverlay(ACalyxController& PC)
 	if (!Viewport || !Viewport->GetGameViewportWidget().IsValid()) return false;
 
 	OverlayWidget = SNew(SCalyxProfileOverlay).Owner(this);
-	OverlayWidget->SetScale(ComputePanelScale(PC));
+	UpdateResponsiveMetrics(PC);
 	Viewport->AddViewportWidgetContent(OverlayWidget.ToSharedRef(), CalyxProfileUI::OverlayZOrder);
 	AttachedViewport = Viewport;
 	return true;
@@ -4079,17 +4485,47 @@ int32 FCalyxProfilePanel::FImpl::ResolveSlateUserIndex(const ACalyxController& P
 	return 0;
 }
 
-float FCalyxProfilePanel::FImpl::ComputePanelScale(const ACalyxController& PC) const
+float FCalyxProfilePanel::FImpl::GetUserUiScale(const ACalyxController& PC) const
 {
+	return FMath::Clamp(CalyxPrefs::Get(PC.GetWorld()).Scale, 0.75f, 1.50f);
+}
+
+void FCalyxProfilePanel::FImpl::UpdateResponsiveMetrics(const ACalyxController& PC)
+{
+	if (!OverlayWidget.IsValid()) return;
 	const UWorld* World = PC.GetWorld();
 	const UGameViewportClient* Viewport = World ? World->GetGameViewport() : nullptr;
-	if (!Viewport) return 1.0f;
+	if (!Viewport)
+	{
+		OverlayWidget->UpdateLayoutMetrics(1.0f, CalyxProfileUI::DefaultDrawerWidth, 960.0f);
+		return;
+	}
+
 	FVector2D Size = FVector2D::ZeroVector;
 	Viewport->GetViewportSize(Size);
-	if (Size.X <= 1.0 || Size.Y <= 1.0) return 1.0f;
-	const float ScaleH = FMath::Lerp(float(Size.Y) / 1080.0f, 1.0f, 0.28f);
-	const float ScaleW = FMath::Lerp(float(Size.X) / 1920.0f, 1.0f, 0.28f);
-	return FMath::Clamp(FMath::Min(ScaleH, ScaleW), 0.66f, 1.45f);
+	if (Size.X <= 1.0 || Size.Y <= 1.0)
+	{
+		OverlayWidget->UpdateLayoutMetrics(1.0f, CalyxProfileUI::DefaultDrawerWidth, 960.0f);
+		return;
+	}
+
+	// Clean responsive scaling across 960x540, 1280x720, 1600x900, 1080p, 1440p + custom UI scale preference.
+	const float BaseScale = FMath::Clamp(FMath::Min(float(Size.Y) / 1080.0f, float(Size.X) / 1920.0f), 0.54f, 1.38f);
+	const float RespScale = FMath::Lerp(BaseScale, 1.0f, 0.16f);
+	const float FinalScale = FMath::Clamp(RespScale * GetUserUiScale(PC), 0.54f, 1.80f);
+
+	const float LogicalW = float(Size.X) / FinalScale;
+	const float LogicalH = float(Size.Y) / FinalScale;
+
+	// Target right drawer at ~35-39% of viewport width while preserving a generous 3D Seeker stage (>=58% width).
+	const float TargetDrawerW = FMath::Clamp(LogicalW * 0.37f, 560.0f, 680.0f);
+	CurrentDrawerWidth = FMath::Clamp(FMath::Min(TargetDrawerW, LogicalW * 0.42f), 480.0f, 680.0f);
+	CurrentDrawerMaxHeight = FMath::Max(320.0f, LogicalH - 36.0f);
+
+	// Slate already scales viewport content. Apply our chosen physical scale exactly once.
+	const float EngineScale = GetDefault<UUserInterfaceSettings>()->GetDPIScaleBasedOnSize(FIntPoint(int32(Size.X), int32(Size.Y)));
+	CurrentViewportScale = FinalScale;
+	OverlayWidget->UpdateLayoutMetrics(FinalScale / FMath::Max(EngineScale, 0.1f), CurrentDrawerWidth, CurrentDrawerMaxHeight);
 }
 
 void FCalyxProfilePanel::FImpl::AcquireCursor(ACalyxController& PC)
@@ -4177,6 +4613,15 @@ bool FCalyxProfilePanel::FImpl::IsOpenInternal() const
 	return !Profile->Playing() || bSheetOpen;
 }
 
+void FCalyxProfilePanel::FImpl::ResetSocketFlow()
+{
+	SocketMode = CalyxProfileUI::ESocketActionMode::None;
+	SocketChoiceIndex = 0;
+	PendingSocketHostId.Invalidate();
+	PendingSocketCoilId.Invalidate();
+	PendingUnsocketIndex = INDEX_NONE;
+}
+
 void FCalyxProfilePanel::FImpl::ClearDraftAndEndPreview(UCalyxProfileComponent* Profile)
 {
 	if (bPreviewActive && Profile)
@@ -4187,6 +4632,19 @@ void FCalyxProfilePanel::FImpl::ClearDraftAndEndPreview(UCalyxProfileComponent* 
 	DraftKind = CalyxProfileUI::EDraftKind::None;
 	DraftItemId.Invalidate();
 	DraftSlot = ECalSlot::None;
+	ResetSocketFlow();
+}
+
+void FCalyxProfilePanel::FImpl::FinishSubmittedActionIfReady(UCalyxProfileComponent* Profile)
+{
+	if (!Profile) return;
+	if (!Profile->Busy())
+	{
+		bActionSubmitted = false;
+		ClearDraftAndEndPreview(Profile);
+		DraftStyle = Profile->Progress().Look;
+		LastObservedRevision = Profile->Progress().Revision;
+	}
 }
 
 void FCalyxProfilePanel::FImpl::ApplyCreatePreview(UCalyxProfileComponent* Profile)
@@ -4218,9 +4676,11 @@ void FCalyxProfilePanel::FImpl::OpenSheet(ACalyxController& PC, CalyxProfileUI::
 	bSheetOpen = true;
 	ActiveTab = Tab;
 	bSignOutConfirm = false;
+	bActionSubmitted = false;
 	LocalNotice.Reset();
 	ClearDraftAndEndPreview(Profile);
 
+	LastObservedRevision = Profile->Progress().Revision;
 	DraftStyle = Profile->Progress().Look;
 	StyleFocusedRow = 0;
 	SelectedItemId.Invalidate();
@@ -4253,6 +4713,7 @@ void FCalyxProfilePanel::FImpl::CloseSheet(ACalyxController& PC, bool bRestoreCu
 	if (!bSheetOpen) return;
 	bSheetOpen = false;
 	bSignOutConfirm = false;
+	bActionSubmitted = false;
 	LocalNotice.Reset();
 
 	ClearDraftAndEndPreview(ResolveProfile(PC));
@@ -4273,6 +4734,7 @@ void FCalyxProfilePanel::FImpl::SelectGearItem(UCalyxProfileComponent* Profile, 
 {
 	if (!Profile) return;
 	LocalNotice.Reset();
+	ResetSocketFlow();
 	const FCalProgress& Saved = Profile->Progress();
 	const FCalItemRow* Row = CalyxGear::Find(Saved, ItemId);
 	if (!Row)
@@ -4399,9 +4861,13 @@ void FCalyxProfilePanel::FImpl::OnQuickToggleHelmet()
 		}
 		else
 		{
+			// Always show committed look before/after direct Hide Helmet toggle; never leave a stale equip/undress draft.
+			ClearDraftAndEndPreview(Profile);
 			FCalLook Next = Profile->Progress().Look;
 			Next.bHideHelmet = !Next.bHideHelmet;
+			bActionSubmitted = true;
 			Profile->ServerStyle(Next);
+			FinishSubmittedActionIfReady(Profile);
 		}
 	}
 }
@@ -4414,6 +4880,7 @@ void FCalyxProfilePanel::FImpl::OnChooseSlotClicked(int32 SlotNum)
 	SelectedChooseSlot = Clamped;
 	LastClickedSlot = Clamped;
 	LastSlotClickTime = Now;
+	bExitConfirm = false;
 	LocalNotice.Reset();
 	if (bDoubleClick) OnChooseOpenClicked();
 }
@@ -4423,8 +4890,43 @@ void FCalyxProfilePanel::FImpl::OnChooseOpenClicked()
 	ACalyxController* PC = OwnerController.Get();
 	UCalyxProfileComponent* Profile = PC ? ResolveProfile(*PC) : nullptr;
 	if (!Profile || Profile->Busy() || Profile->Step() != ECalProfileStep::Choose) return;
+	bExitConfirm = false;
 	LocalNotice.Reset();
 	Profile->ServerOpen(FMath::Clamp(SelectedChooseSlot, 1, CalyxProfileUI::SlotCount));
+	MarkInputConsumedThisFrame();
+}
+
+void FCalyxProfilePanel::FImpl::OnChooseSettingsClicked()
+{
+	ACalyxController* PC = OwnerController.Get();
+	if (!PC) return;
+	bExitConfirm = false;
+	LocalNotice.Reset();
+	if (PC->Desktop)
+	{
+		PC->Desktop->Open();
+		MarkInputConsumedThisFrame();
+	}
+}
+
+void FCalyxProfilePanel::FImpl::OnChooseExitClicked()
+{
+	const double Now = FPlatformTime::Seconds();
+	if (!bExitConfirm || Now > ExitConfirmUntil)
+	{
+		bExitConfirm = true;
+		ExitConfirmUntil = Now + 5.0;
+		MarkInputConsumedThisFrame();
+		return;
+	}
+	bExitConfirm = false;
+	MarkInputConsumedThisFrame();
+	FPlatformMisc::RequestExit(false);
+}
+
+void FCalyxProfilePanel::FImpl::OnChooseExitCancelClicked()
+{
+	bExitConfirm = false;
 	MarkInputConsumedThisFrame();
 }
 
@@ -4730,7 +5232,9 @@ void FCalyxProfilePanel::FImpl::OnConfirmEquipClicked()
 		return;
 	}
 	LocalNotice.Reset();
+	bActionSubmitted = true;
 	Profile->ServerEquip(SelectedItemId, true);
+	FinishSubmittedActionIfReady(Profile);
 	MarkInputConsumedThisFrame();
 }
 
@@ -4776,7 +5280,9 @@ void FCalyxProfilePanel::FImpl::OnConfirmUnequipClicked()
 		return;
 	}
 	LocalNotice.Reset();
+	bActionSubmitted = true;
 	Profile->ServerEquip(SelectedItemId, false);
+	FinishSubmittedActionIfReady(Profile);
 	MarkInputConsumedThisFrame();
 }
 
@@ -4788,24 +5294,151 @@ void FCalyxProfilePanel::FImpl::OnCancelPreviewClicked()
 	LocalNotice.Reset();
 }
 
-void FCalyxProfilePanel::FImpl::OnSocketActionClicked(FGuid HostId, FGuid CoilId)
+void FCalyxProfilePanel::FImpl::OnBeginSocketPicker()
 {
 	ACalyxController* PC = OwnerController.Get();
 	UCalyxProfileComponent* Profile = PC ? ResolveProfile(*PC) : nullptr;
-	if (!Profile || Profile->Busy() || !HostId.IsValid() || !CoilId.IsValid()) return;
+	if (!Profile || Profile->Busy() || !Profile->Playing()) return;
 
-	FCalProgress Test = Profile->Progress();
-	FString Err;
-	if (!CalyxGear::Socket(Test, HostId, CoilId, Err))
+	const FCalProgress& Saved = Profile->Progress();
+	const FCalItemRow* SelRow = SelectedItemId.IsValid() ? CalyxGear::Find(Saved, SelectedItemId) : nullptr;
+	if (!SelRow && SelectedEquipSlot != ECalSlot::None)
 	{
-		LocalNotice = Err.IsEmpty() ? TEXT("Cannot socket coil.") : Err;
+		SelRow = CalyxGear::Worn(Saved, SelectedEquipSlot);
+	}
+	if (!SelRow) return;
+
+	const ACalyxCharacter* C = ResolveCharacter(*PC);
+	const bool bUsingBow = C && C->Weapon == ECalyxWeapon::Bow;
+	TArray<CalyxProfileUI::FSocketChoice> Choices;
+	CalyxProfileUI::BuildSocketChoices(Saved, *SelRow, bUsingBow, Choices);
+	if (Choices.Num() == 0)
+	{
+		LocalNotice = CalyxGear::IsCoil(SelRow->Kind)
+			? TEXT("No socketable weapon or chest armor available.")
+			: TEXT("No socketed coils or pack coils available for this item.");
 		bLocalNoticeError = true;
-		ClearDraftAndEndPreview(Profile);
 		return;
 	}
-	ClearDraftAndEndPreview(Profile);
+
+	// Default highlight to the first legal destination (fallback to index 0 so user can see why others are blocked).
+	int32 FirstLegal = 0;
+	for (int32 i = 0; i < Choices.Num(); ++i)
+	{
+		if (Choices[i].bLegal) { FirstLegal = i; break; }
+	}
 	LocalNotice.Reset();
-	Profile->ServerSocket(HostId, CoilId);
+	SocketMode = CalyxProfileUI::ESocketActionMode::PickChoice;
+	SocketChoiceIndex = FirstLegal;
+	PendingSocketHostId.Invalidate();
+	PendingSocketCoilId.Invalidate();
+	PendingUnsocketIndex = INDEX_NONE;
+}
+
+void FCalyxProfilePanel::FImpl::OnSocketChoiceClicked(int32 ChoiceIndex)
+{
+	ACalyxController* PC = OwnerController.Get();
+	UCalyxProfileComponent* Profile = PC ? ResolveProfile(*PC) : nullptr;
+	if (!Profile || Profile->Busy() || !Profile->Playing()) return;
+
+	const FCalProgress& Saved = Profile->Progress();
+	const FCalItemRow* SelRow = SelectedItemId.IsValid() ? CalyxGear::Find(Saved, SelectedItemId) : nullptr;
+	if (!SelRow && SelectedEquipSlot != ECalSlot::None)
+	{
+		SelRow = CalyxGear::Worn(Saved, SelectedEquipSlot);
+	}
+	if (!SelRow) return;
+
+	const ACalyxCharacter* C = ResolveCharacter(*PC);
+	const bool bUsingBow = C && C->Weapon == ECalyxWeapon::Bow;
+	TArray<CalyxProfileUI::FSocketChoice> Choices;
+	CalyxProfileUI::BuildSocketChoices(Saved, *SelRow, bUsingBow, Choices);
+	if (!Choices.IsValidIndex(ChoiceIndex)) return;
+
+	const CalyxProfileUI::FSocketChoice& Choice = Choices[ChoiceIndex];
+	if (!Choice.bLegal)
+	{
+		LocalNotice = Choice.DeltaOrError;
+		bLocalNoticeError = true;
+		return;
+	}
+
+	// Always arm explicit confirmation (showing exact coil & host item) rather than consuming immediately.
+	LocalNotice.Reset();
+	SocketChoiceIndex = ChoiceIndex;
+	PendingSocketHostId = Choice.HostId;
+	PendingSocketCoilId = Choice.CoilId;
+	PendingUnsocketIndex = Choice.SocketIndex;
+	SocketMode = Choice.bUnsocket
+		? CalyxProfileUI::ESocketActionMode::ConfirmUnsocket
+		: CalyxProfileUI::ESocketActionMode::ConfirmSocket;
+	MarkInputConsumedThisFrame();
+}
+
+void FCalyxProfilePanel::FImpl::OnConfirmSocketFlowClicked()
+{
+	ACalyxController* PC = OwnerController.Get();
+	UCalyxProfileComponent* Profile = PC ? ResolveProfile(*PC) : nullptr;
+	if (!Profile || Profile->Busy() || !Profile->Playing()) return;
+
+	if (SocketMode == CalyxProfileUI::ESocketActionMode::ConfirmSocket)
+	{
+		if (!PendingSocketHostId.IsValid() || !PendingSocketCoilId.IsValid())
+		{
+			ResetSocketFlow();
+			return;
+		}
+		FCalProgress Test = Profile->Progress();
+		FString Err;
+		if (!CalyxGear::Socket(Test, PendingSocketHostId, PendingSocketCoilId, Err))
+		{
+			LocalNotice = Err.IsEmpty() ? TEXT("Cannot socket coil.") : Err;
+			bLocalNoticeError = true;
+			ResetSocketFlow();
+			return;
+		}
+		const FGuid HostId = PendingSocketHostId;
+		const FGuid CoilId = PendingSocketCoilId;
+		ClearDraftAndEndPreview(Profile);
+		LocalNotice.Reset();
+		bActionSubmitted = true;
+		Profile->ServerSocket(HostId, CoilId);
+		FinishSubmittedActionIfReady(Profile);
+		MarkInputConsumedThisFrame();
+		return;
+	}
+
+	if (SocketMode == CalyxProfileUI::ESocketActionMode::ConfirmUnsocket)
+	{
+		if (!PendingSocketHostId.IsValid() || PendingUnsocketIndex < 0)
+		{
+			ResetSocketFlow();
+			return;
+		}
+		FCalProgress Test = Profile->Progress();
+		FString Err;
+		if (!CalyxGear::Unsocket(Test, PendingSocketHostId, PendingUnsocketIndex, Err))
+		{
+			LocalNotice = Err.IsEmpty() ? TEXT("Cannot remove coil (pack may be full).") : Err;
+			bLocalNoticeError = true;
+			ResetSocketFlow();
+			return;
+		}
+		const FGuid HostId = PendingSocketHostId;
+		const int32 SockIdx = PendingUnsocketIndex;
+		ClearDraftAndEndPreview(Profile);
+		LocalNotice.Reset();
+		bActionSubmitted = true;
+		Profile->ServerUnsocket(HostId, SockIdx);
+		FinishSubmittedActionIfReady(Profile);
+		MarkInputConsumedThisFrame();
+	}
+}
+
+void FCalyxProfilePanel::FImpl::OnCancelSocketFlowClicked()
+{
+	ResetSocketFlow();
+	LocalNotice.Reset();
 	MarkInputConsumedThisFrame();
 }
 
@@ -4815,7 +5448,9 @@ void FCalyxProfilePanel::FImpl::OnUseSalveClicked()
 	UCalyxProfileComponent* Profile = PC ? ResolveProfile(*PC) : nullptr;
 	if (!Profile || Profile->Busy() || !Profile->Playing()) return;
 	LocalNotice.Reset();
+	bActionSubmitted = true;
 	Profile->ServerUseSalve();
+	FinishSubmittedActionIfReady(Profile);
 	MarkInputConsumedThisFrame();
 }
 
@@ -4832,7 +5467,9 @@ void FCalyxProfilePanel::FImpl::OnSaveStyleClicked()
 		return;
 	}
 	LocalNotice.Reset();
+	bActionSubmitted = true;
 	Profile->ServerStyle(DraftStyle);
+	FinishSubmittedActionIfReady(Profile);
 	MarkInputConsumedThisFrame();
 }
 
@@ -4851,21 +5488,28 @@ void FCalyxProfilePanel::FImpl::HandlePhaseTransitions(ACalyxController& PC, UCa
 {
 	const ECalProfileStep Step = Profile.Step();
 	const bool bNowBusy = Profile.Busy();
+	const int32 CurRev = Profile.Progress().Revision;
 
-	// When an in-game commit completes (succeeded or failed), always EndPreview so local & remote stay truthful.
-	if (Step == ECalProfileStep::Playing && bWasBusy && !bNowBusy)
+	// Clear any draft & EndPreview whenever a submitted transaction completes (sync or async) OR revision advances.
+	const bool bRevisionChanged = (LastObservedRevision >= 0 && CurRev != LastObservedRevision);
+	const bool bCommitFinished = (bWasBusy || bActionSubmitted) && !bNowBusy;
+	if (Step == ECalProfileStep::Playing && (bCommitFinished || bRevisionChanged))
 	{
-		if (bPreviewActive)
-		{
-			ClearDraftAndEndPreview(&Profile);
-		}
+		bActionSubmitted = false;
+		ClearDraftAndEndPreview(&Profile);
 		DraftStyle = Profile.Progress().Look;
 	}
+	LastObservedRevision = CurRev;
 	bWasBusy = bNowBusy;
 
-	if (bSignOutConfirm && FPlatformTime::Seconds() > SignOutConfirmUntil)
+	const double Now = FPlatformTime::Seconds();
+	if (bSignOutConfirm && Now > SignOutConfirmUntil)
 	{
 		bSignOutConfirm = false;
+	}
+	if (bExitConfirm && Now > ExitConfirmUntil)
+	{
+		bExitConfirm = false;
 	}
 
 	if (Step == LastStep)
@@ -4885,6 +5529,8 @@ void FCalyxProfilePanel::FImpl::HandlePhaseTransitions(ACalyxController& PC, UCa
 	const ECalProfileStep PrevStep = LastStep;
 	LastStep = Step;
 	bSignOutConfirm = false;
+	bExitConfirm = false;
+	bActionSubmitted = false;
 	LocalNotice.Reset();
 
 	if (Step == ECalProfileStep::Guest)
@@ -4967,6 +5613,7 @@ void FCalyxProfilePanel::FImpl::HandlePhaseTransitions(ACalyxController& PC, UCa
 		ClearDraftAndEndPreview(&Profile);
 		CreateFormSlot = 0;
 		DraftStyle = Profile.Progress().Look;
+		LastObservedRevision = Profile.Progress().Revision;
 		if (PrevStep != ECalProfileStep::Guest)
 		{
 			ReleaseCursor(PC, /*bForceLockGame=*/true);
@@ -4980,7 +5627,7 @@ bool FCalyxProfilePanel::FImpl::HandleInput(ACalyxController& PC, float Dt, bool
 	OwnerController = &PC;
 	if (!TryAttachOverlay(PC)) return false;
 
-	OverlayWidget->SetScale(ComputePanelScale(PC));
+	UpdateResponsiveMetrics(PC);
 	UCalyxProfileComponent* Profile = ResolveProfile(PC);
 	if (!Profile || !Profile->Enabled())
 	{
@@ -4989,6 +5636,7 @@ bool FCalyxProfilePanel::FImpl::HandleInput(ACalyxController& PC, float Dt, bool
 			LastStep = ECalProfileStep::Guest;
 			bSheetOpen = false;
 			bPreviewActive = false;
+			bActionSubmitted = false;
 			ReleaseCursor(PC, false);
 		}
 		OverlayWidget->SetVisibility(EVisibility::Collapsed);
@@ -5004,10 +5652,10 @@ bool FCalyxProfilePanel::FImpl::HandleInput(ACalyxController& PC, float Dt, bool
 	const bool bBusy = Profile->Busy();
 	const bool bTypingName = OverlayWidget->IsCreateNameFocused();
 
-	// Yield cleanly if another panel opens during gameplay.
-	if (Step == ECalProfileStep::Playing && bOtherPanelOpen)
+	// Yield cleanly whenever another panel (e.g. Desktop Settings over Choose, or Social in Playing) owns input.
+	if (bOtherPanelOpen)
 	{
-		if (bSheetOpen) CloseSheet(PC, /*bRestoreCursor=*/false);
+		if (Step == ECalProfileStep::Playing && bSheetOpen) CloseSheet(PC, /*bRestoreCursor=*/false);
 		SyncOverlay(PC, *Profile);
 		return false;
 	}
@@ -5025,22 +5673,31 @@ bool FCalyxProfilePanel::FImpl::HandleInput(ACalyxController& PC, float Dt, bool
 	{
 		if (!bBusy && Step == ECalProfileStep::Choose)
 		{
-			if (PC.WasInputKeyJustPressed(EKeys::Left) || PC.WasInputKeyJustPressed(EKeys::A))
+			if (PC.WasInputKeyJustPressed(EKeys::F10)) { OnChooseSettingsClicked(); return true; }
+			if (PC.WasInputKeyJustPressed(EKeys::Escape) && bExitConfirm)
 			{
+				bExitConfirm = false;
+			}
+			else if (PC.WasInputKeyJustPressed(EKeys::Left) || PC.WasInputKeyJustPressed(EKeys::A))
+			{
+				bExitConfirm = false;
 				SelectedChooseSlot = SelectedChooseSlot > 1 ? SelectedChooseSlot - 1 : CalyxProfileUI::SlotCount;
 			}
 			else if (PC.WasInputKeyJustPressed(EKeys::Right) || PC.WasInputKeyJustPressed(EKeys::D))
 			{
+				bExitConfirm = false;
 				SelectedChooseSlot = SelectedChooseSlot < CalyxProfileUI::SlotCount ? SelectedChooseSlot + 1 : 1;
 			}
 			else if (PC.WasInputKeyJustPressed(EKeys::Up) || PC.WasInputKeyJustPressed(EKeys::W))
 			{
+				bExitConfirm = false;
 				SelectedChooseSlot = (SelectedChooseSlot > CalyxProfileUI::SlotCols)
 					? SelectedChooseSlot - CalyxProfileUI::SlotCols
 					: SelectedChooseSlot + (CalyxProfileUI::SlotCount - CalyxProfileUI::SlotCols);
 			}
 			else if (PC.WasInputKeyJustPressed(EKeys::Down) || PC.WasInputKeyJustPressed(EKeys::S))
 			{
+				bExitConfirm = false;
 				SelectedChooseSlot = (SelectedChooseSlot <= CalyxProfileUI::SlotCount - CalyxProfileUI::SlotCols)
 					? SelectedChooseSlot + CalyxProfileUI::SlotCols
 					: SelectedChooseSlot - (CalyxProfileUI::SlotCount - CalyxProfileUI::SlotCols);
@@ -5130,27 +5787,35 @@ bool FCalyxProfilePanel::FImpl::HandleInput(ACalyxController& PC, float Dt, bool
 	{
 		if (PC.WasInputKeyJustPressed(EKeys::Escape))
 		{
-			if (bSignOutConfirm) bSignOutConfirm = false;
+			if (SocketMode != CalyxProfileUI::ESocketActionMode::None) OnCancelSocketFlowClicked();
+			else if (bSignOutConfirm) bSignOutConfirm = false;
 			else CloseSheet(PC, /*bRestoreCursor=*/true);
 			PC.FlushPressedKeys();
 			SyncOverlay(PC, *Profile);
 			return true;
 		}
 
+		if (!bBusy && !bAltDown && !bCtrlDown && PC.WasInputKeyJustPressed(EKeys::F8))
+		{
+			OnSignOutClicked();
+			PC.FlushPressedKeys();
+			SyncOverlay(PC, *Profile);
+			return true;
+		}
 		if (!bAltDown && !bCtrlDown && PC.WasInputKeyJustPressed(EKeys::Tab))
 		{
 			OnSwitchTab(ActiveTab == CalyxProfileUI::ESheetTab::Gear
 				? CalyxProfileUI::ESheetTab::Appearance
 				: CalyxProfileUI::ESheetTab::Gear);
 		}
-		else if (!bAltDown && !bCtrlDown && PC.WasInputKeyJustPressed(EKeys::C))
+		else if (!bAltDown && !bCtrlDown && PC.ActionPressed(ECalBind::Character))
 		{
 			CloseSheet(PC, /*bRestoreCursor=*/true);
 			PC.FlushPressedKeys();
 			SyncOverlay(PC, *Profile);
 			return true;
 		}
-		else if (!bAltDown && !bCtrlDown && PC.WasInputKeyJustPressed(EKeys::I))
+		else if (!bAltDown && !bCtrlDown && PC.ActionPressed(ECalBind::Inventory))
 		{
 			if (ActiveTab == CalyxProfileUI::ESheetTab::Appearance)
 			{
@@ -5164,7 +5829,7 @@ bool FCalyxProfilePanel::FImpl::HandleInput(ACalyxController& PC, float Dt, bool
 				return true;
 			}
 		}
-		else if (!bAltDown && !bCtrlDown && PC.WasInputKeyJustPressed(EKeys::Five))
+		else if (!bAltDown && !bCtrlDown && PC.ActionPressed(ECalBind::Salve))
 		{
 			OnUseSalveClicked();
 		}
@@ -5178,7 +5843,8 @@ bool FCalyxProfilePanel::FImpl::HandleInput(ACalyxController& PC, float Dt, bool
 		}
 		else if (PC.WasInputKeyJustPressed(EKeys::R))
 		{
-			if (ActiveTab == CalyxProfileUI::ESheetTab::Appearance) OnRevertStyleClicked();
+			if (SocketMode != CalyxProfileUI::ESocketActionMode::None) OnCancelSocketFlowClicked();
+			else if (ActiveTab == CalyxProfileUI::ESheetTab::Appearance) OnRevertStyleClicked();
 			else OnCancelPreviewClicked();
 		}
 
@@ -5187,6 +5853,57 @@ bool FCalyxProfilePanel::FImpl::HandleInput(ACalyxController& PC, float Dt, bool
 
 		if (ActiveTab == CalyxProfileUI::ESheetTab::Gear)
 		{
+			// Explicit Socket / Unsocket picker & confirmation keyboard controls
+			if (SocketMode == CalyxProfileUI::ESocketActionMode::ConfirmSocket
+				|| SocketMode == CalyxProfileUI::ESocketActionMode::ConfirmUnsocket)
+			{
+				if (!bBusy && (PC.WasInputKeyJustPressed(EKeys::Enter) || PC.WasInputKeyJustPressed(EKeys::SpaceBar)))
+				{
+					OnConfirmSocketFlowClicked();
+				}
+				SyncOverlay(PC, *Profile);
+				return true;
+			}
+
+			if (SocketMode == CalyxProfileUI::ESocketActionMode::PickChoice)
+			{
+				const FCalProgress& Saved = Profile->Progress();
+				const FCalItemRow* SelRow = SelectedItemId.IsValid() ? CalyxGear::Find(Saved, SelectedItemId) : nullptr;
+				if (!SelRow && SelectedEquipSlot != ECalSlot::None) SelRow = CalyxGear::Worn(Saved, SelectedEquipSlot);
+				const ACalyxCharacter* CharPtr = ResolveCharacter(PC);
+				const bool bUsingBow = CharPtr && CharPtr->Weapon == ECalyxWeapon::Bow;
+				TArray<CalyxProfileUI::FSocketChoice> Choices;
+				if (SelRow) CalyxProfileUI::BuildSocketChoices(Saved, *SelRow, bUsingBow, Choices);
+
+				if (Choices.Num() == 0)
+				{
+					ResetSocketFlow();
+				}
+				else
+				{
+					if (PC.WasInputKeyJustPressed(EKeys::Up) || PC.WasInputKeyJustPressed(EKeys::Left))
+					{
+						SocketChoiceIndex = (SocketChoiceIndex + Choices.Num() - 1) % Choices.Num();
+					}
+					else if (PC.WasInputKeyJustPressed(EKeys::Down) || PC.WasInputKeyJustPressed(EKeys::Right))
+					{
+						SocketChoiceIndex = (SocketChoiceIndex + 1) % Choices.Num();
+					}
+					else if (!bBusy && (PC.WasInputKeyJustPressed(EKeys::Enter) || PC.WasInputKeyJustPressed(EKeys::SpaceBar)))
+					{
+						OnSocketChoiceClicked(FMath::Clamp(SocketChoiceIndex, 0, Choices.Num() - 1));
+					}
+				}
+				SyncOverlay(PC, *Profile);
+				return true;
+			}
+
+			// Normal Gear & Pack grid keyboard navigation
+			if (!bBusy && !bAltDown && !bCtrlDown && PC.WasInputKeyJustPressed(EKeys::U))
+			{
+				OnBeginSocketPicker();
+			}
+
 			constexpr int32 TotalSlots = 7 + CalyxGear::BagSize;
 			bool bMoved = false;
 			if (PC.WasInputKeyJustPressed(EKeys::Left))
@@ -5225,26 +5942,24 @@ bool FCalyxProfilePanel::FImpl::HandleInput(ACalyxController& PC, float Dt, bool
 			{
 				if (const FCalItemRow* Sel = SelectedItemId.IsValid() ? CalyxGear::Find(Profile->Progress(), SelectedItemId) : nullptr)
 				{
+					const FCalItemInfo& SelInfo = CalyxGear::Info(Sel->Kind);
 					if (Sel->Kind == ECalItem::HealingSalve)
 					{
 						OnUseSalveClicked();
 					}
 					else if (CalyxGear::IsCoil(Sel->Kind))
 					{
-						for (const FCalItemRow& Host : Profile->Progress().Items)
-						{
-							FCalProgress Test = Profile->Progress();
-							FString Err;
-							if (CalyxGear::Socket(Test, Host.Id, Sel->Id, Err))
-							{
-								OnSocketActionClicked(Host.Id, Sel->Id);
-								break;
-							}
-						}
+						// Never auto-consume a coil: open explicit destination picker & confirm flow.
+						OnBeginSocketPicker();
 					}
 					else if (Sel->Equipped == ECalSlot::None)
 					{
 						OnConfirmEquipClicked();
+					}
+					else if (SelInfo.Slot == ECalSlot::Spear || SelInfo.Slot == ECalSlot::Bow)
+					{
+						// Weapons stay equipped; Enter opens explicit coil socket/unsocket picker.
+						OnBeginSocketPicker();
 					}
 					else if (DraftKind == CalyxProfileUI::EDraftKind::UnequipSlot && bPreviewActive && DraftItemId == Sel->Id)
 					{
@@ -5289,13 +6004,13 @@ bool FCalyxProfilePanel::FImpl::HandleInput(ACalyxController& PC, float Dt, bool
 	// ---- Playing phase (sheet closed): open with C or I
 	if (!bAltDown && !bCtrlDown && !IsExternalSlateFocusBlocking())
 	{
-		if (PC.WasInputKeyJustPressed(EKeys::C))
+		if (PC.ActionPressed(ECalBind::Character))
 		{
 			OpenSheet(PC, CalyxProfileUI::ESheetTab::Gear, /*bFocusBag=*/false);
 			SyncOverlay(PC, *Profile);
 			return true;
 		}
-		if (PC.WasInputKeyJustPressed(EKeys::I))
+		if (PC.ActionPressed(ECalBind::Inventory))
 		{
 			OpenSheet(PC, CalyxProfileUI::ESheetTab::Gear, /*bFocusBag=*/true);
 			SyncOverlay(PC, *Profile);
@@ -5317,61 +6032,118 @@ bool FCalyxProfilePanel::FImpl::PreviewCamera(FMinimalViewInfo& Camera) const
 	const ACalyxCharacter* C = ResolveCharacter(*PC);
 	if (!C || !C->GetCapsuleComponent()) return false;
 
-	const FVector Feet = C->GetActorLocation() - FVector(0.0, 0.0, C->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	// What each preset must hold, in centimetres above her feet and out from her middle. The reed crown's tips stand at 198.
+	// The room over her head never depends on what she wears, so trying on a crown does not move the camera.
+	struct FShot
+	{
+		double Low, High, Reach, Toes; // Toes: how far boots stand ahead of her middle, where the shot ends at the ground
+		double Under;                  // share of the screen kept free below Low. The camera bar sits there
+		double Settle;                 // where spare height goes: 0 all below her, 0.5 evenly
+		double Fov;
+	};
+	constexpr FShot Shots[] =
+	{
+		{  -3.0, 201.0, 50.0, 30.0, 0.07, 0.5, 46.0 }, // Full: boots to crown
+		{  84.0, 201.0, 46.0,  0.0, 0.00, 0.0, 44.0 }, // Torso: upper hips to crown
+		{ 136.0, 201.0, 34.0,  0.0, 0.00, 0.0, 40.0 }, // Face: shoulders to crown
+	};
+	const double Zoom = FMath::Clamp(double(ZoomCurrent), 0.0, 1.0) * 2.0;
+	const int32 First = Zoom < 1.0 ? 0 : 1;
+	const FShot& A = Shots[First];
+	const FShot& B = Shots[First + 1];
+	const double T = Zoom - First;
+	const FShot Shot = { FMath::Lerp(A.Low, B.Low, T), FMath::Lerp(A.High, B.High, T), FMath::Lerp(A.Reach, B.Reach, T), FMath::Lerp(A.Toes, B.Toes, T),
+		FMath::Lerp(A.Under, B.Under, T), FMath::Lerp(A.Settle, B.Settle, T), FMath::Lerp(A.Fov, B.Fov, T) };
 
-	const float Z = FMath::Clamp(ZoomCurrent, 0.0f, 1.0f);
-	double FocusZ = 95.0;
-	double Distance = 285.0;
-	float FovDeg = 46.0f;
-	double CamLift = 14.0;
-	if (Z <= 0.5f)
+	// The drawer's width on this screen: the same physical scale used to lay out the panel.
+	FVector2D Screen(1920.0, 1080.0);
+	const UWorld* World = C->GetWorld();
+	if (const UGameViewportClient* Viewport = World ? World->GetGameViewport() : nullptr) Viewport->GetViewportSize(Screen);
+	if (Screen.X <= 1.0 || Screen.Y <= 1.0) Screen = FVector2D(1920.0, 1080.0);
+	constexpr double DrawerMargin = 24.0;
+	const double Covered = FMath::Clamp((CurrentDrawerWidth + DrawerMargin) * CurrentViewportScale / Screen.X, 0.0, 0.6);
+
+	// The part of the screen she may fill, from -1 to 1 each way.
+	const double Left = 0.95, Right = 0.95 - 2.0 * Covered, Top = 0.90, Bottom = 1.0 - 2.0 * Shot.Under;
+
+	const FVector Feet = C->GetActorLocation() - FVector(0.0, 0.0, C->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	const double Pitch = FMath::DegreesToRadians(double(OrbitPitch));
+	const double Sin = FMath::Sin(Pitch), Cos = FMath::Cos(Pitch);
+	// FOV is horizontal at the lens's own shape. The engine keeps the vertical angle from that and lets the screen's shape set the width.
+	const double LensAspect = Camera.AspectRatio > 0.1f ? double(Camera.AspectRatio) : 16.0 / 9.0;
+
+	// The nearest place that holds the whole shot, looking along the orbit. Sliding the camera without turning it keeps her upright and off centre.
+	// A point Up above and Ahead beyond her feet, seen from Distance back and Rise up, lies at (Up - Rise) / (Distance + Ahead) on the lens.
+	// Keeping the top and bottom points inside their edges gives two lines in Distance and Rise. Where they cross is the closest fit. Sideways is the same.
+	auto Place = [&](double Yaw, double Fov)
 	{
-		const float T = Z * 2.0f;
-		FocusZ   = FMath::Lerp(95.0, 122.0, T);
-		Distance = FMath::Lerp(285.0, 178.0, T);
-		FovDeg   = FMath::Lerp(46.0f, 44.0f, T);
-		CamLift  = FMath::Lerp(14.0, 8.0, T);
-	}
-	else
-	{
-		const float T = (Z - 0.5f) * 2.0f;
-		FocusZ   = FMath::Lerp(122.0, 156.0, T);
-		Distance = FMath::Lerp(178.0, 98.0, T);
-		FovDeg   = FMath::Lerp(44.0f, 40.0f, T);
-		CamLift  = FMath::Lerp(8.0, 2.0, T);
-	}
+		const double TanV = FMath::Tan(FMath::DegreesToRadians(Fov * 0.5)) / LensAspect, TanH = TanV * Screen.X / Screen.Y;
+		const double L = Left * TanH, R = Right * TanH, U = Top * TanV, D = Bottom * TanV;
+		auto Above = [&](double Height, double Out) { return Height * Cos + Out * Sin - U * (Out * Cos - Height * Sin); };
+		auto Below = [&](double Height, double Out) { return -(Height * Cos + Out * Sin) - D * (Out * Cos - Height * Sin); };
+		constexpr double Brim = 14.0;
+		const double Over = FMath::Max(Above(Shot.High, Brim), Above(Shot.High, -Brim));
+		const double Under = FMath::Max(Below(Shot.Low, Shot.Toes), Below(Shot.Low, -Shot.Toes));
+		const double Nearest = FMath::Min(-Shot.High * Sin, -Shot.Low * Sin); // the end of her that leans toward the lens
+		const double Farthest = FMath::Max(-Shot.High * Sin, -Shot.Low * Sin);
+		const double ToRight = Shot.Reach - R * (R >= 0.0 ? Nearest : Farthest), ToLeft = Shot.Reach - L * Nearest;
+		const double Distance = FMath::Max((Over + Under) / (U + D), (ToRight + ToLeft) / (L + R));
+		const double Rise = FMath::Lerp(Over - U * Distance, D * Distance - Under, Shot.Settle);
+		const double Aside = (ToRight - R * Distance + L * Distance - ToLeft) * 0.5;
+
+		const FVector Ahead = -FRotator(0.0, Yaw, 0.0).Vector();
+		const FVector Look = Ahead * Cos - FVector::UpVector * Sin, Up = Ahead * Sin + FVector::UpVector * Cos;
+		return Feet - Look * Distance + Up * Rise + FVector::CrossProduct(FVector::UpVector, Ahead) * Aside; // up cross ahead is right
+	};
 
 	// Orbit around the stationary pawn without touching its transform or mesh rotation.
-	const double WorldOrbitYaw = FRotator::NormalizeAxis(C->GetActorRotation().Yaw + OrbitYaw);
-	const FVector DirFromChar = FRotator(OrbitPitch, WorldOrbitYaw, 0.0).Vector();
-	const FVector CharFocus = Feet + FVector(0.0, 0.0, FocusZ);
-	const FVector LookDir2D = (-DirFromChar).GetSafeNormal2D();
-	// UE left-handed Z-up: Up x Forward = Right. Truck right so the Seeker sits cleanly left of the right drawer.
-	const FVector CamRight = FVector::CrossProduct(FVector::UpVector, LookDir2D).GetSafeNormal();
+	double Yaw = C->GetActorRotation().Yaw + OrbitYaw;
+	double Fov = Shot.Fov;
+	FVector Spot = Place(Yaw, Fov);
 
-	const double TanHalf = FMath::Tan(FMath::DegreesToRadians(FovDeg * 0.5f));
-	const double RightShift = Distance * TanHalf * 0.34;
-	const FVector DesiredLoc = CharFocus + DirFromChar * Distance + FVector(0.0, 0.0, CamLift) + CamRight * RightShift;
-
-	FVector SafeLoc = DesiredLoc;
-	double SafeShift = RightShift;
-	if (const UWorld* World = C->GetWorld())
+	const FVector Middle = Feet + FVector(0.0, 0.0, (Shot.Low + Shot.High) * 0.5);
+	const FCollisionQueryParams Params(SCENE_QUERY_STAT(CalyxProfilePreviewCam), false, C);
+	const FCollisionShape Ball = FCollisionShape::MakeSphere(14.0f);
+	auto Blocked = [&](const FVector& To) { return World && World->SweepTestByChannel(Middle, To, FQuat::Identity, ECC_Camera, Ball, Params); };
+	if (Blocked(Spot))
 	{
-		FCollisionQueryParams Params(SCENE_QUERY_STAT(CalyxProfilePreviewCam), false, C);
-		FHitResult Hit;
-		if (World->SweepSingleByChannel(Hit, CharFocus, DesiredLoc, FQuat::Identity, ECC_Camera, FCollisionShape::MakeSphere(14.0f), Params))
+		// Something stands behind the camera. A wider lens holds the same shot from nearer, so she never grows. If that is not enough, look from the side.
+		constexpr double Widest = 78.0;
+		bool bOpen = false;
+		for (const double Turn : { 0.0, 20.0, -20.0, 40.0, -40.0, 65.0, -65.0, 90.0, -90.0 })
 		{
-			const double HitDist = FMath::Max(65.0, (Hit.Location - CharFocus).Size() - 6.0);
-			const double Ratio = FMath::Clamp(HitDist / FMath::Max(1.0, (DesiredLoc - CharFocus).Size()), 0.25, 1.0);
-			SafeLoc = CharFocus + (DesiredLoc - CharFocus) * Ratio;
-			SafeShift = RightShift * Ratio;
+			Spot = Place(Yaw + Turn, Widest);
+			if (Blocked(Spot)) continue;
+			Yaw += Turn;
+			bOpen = true;
+			break;
+		}
+		if (bOpen)
+		{
+			// The longest lens that still fits, since it flatters her most.
+			double Long = Shot.Fov;
+			Fov = Widest;
+			for (int32 Step = 0; Step < 7; ++Step)
+			{
+				const double Try = (Long + Fov) * 0.5;
+				const FVector Candidate = Place(Yaw, Try);
+				if (Blocked(Candidate)) Long = Try;
+				else { Fov = Try; Spot = Candidate; }
+			}
+		}
+		else
+		{
+			// Walled in on every side. Stop at the wall.
+			Fov = Widest;
+			Spot = Place(Yaw, Fov);
+			FHitResult Hit;
+			if (World->SweepSingleByChannel(Hit, Middle, Spot, FQuat::Identity, ECC_Camera, Ball, Params)) Spot = Hit.Location;
 		}
 	}
 
-	const FVector AimTarget = CharFocus + CamRight * SafeShift;
-	Camera.Location = SafeLoc;
-	Camera.Rotation = (AimTarget - SafeLoc).Rotation();
-	Camera.FOV = FovDeg;
+	Camera.Location = Spot;
+	Camera.Rotation = FRotator(-OrbitPitch, FRotator::NormalizeAxis(Yaw + 180.0), 0.0);
+	Camera.FOV = float(Fov);
 	Camera.bConstrainAspectRatio = false;
 	return true;
 }
@@ -5410,6 +6182,7 @@ void FCalyxProfilePanel::FImpl::Shutdown()
 	bSheetOpen = false;
 	bCursorOwned = false;
 	bPreviewActive = false;
+	bActionSubmitted = false;
 }
 
 // ------------------------------------------------------------------ FCalyxProfilePanel Public API

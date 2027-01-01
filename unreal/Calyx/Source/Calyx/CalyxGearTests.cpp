@@ -636,6 +636,29 @@ bool FCalyxGearBossDropAndSocketingTest::RunTest(const FString& Parameters)
 			const FCalGearStats BowAfter = Stats(SpearCopy, true);
 			TestTrue(TEXT("Spear WeakScale boosted by FocusCoil"), SpearAfter.WeakScale > SpearBefore.WeakScale + 0.14f);
 			TestEqual(TEXT("Stowed Spear coil does not alter active Bow WeakScale"), BowAfter.WeakScale, BowBefore.WeakScale, 1e-5f);
+			const FCalProgress BeforeFailedRemoval = SpearCopy;
+			TestFalse(TEXT("Negative socket rejected"), Unsocket(SpearCopy, SpearId, -1, Err));
+			TestFalse(TEXT("Unknown host rejected"), Unsocket(SpearCopy, FGuid::NewGuid(), 0, Err));
+			TestFalse(TEXT("Unfilled socket rejected"), Unsocket(SpearCopy, SpearId, 1, Err));
+			TestTrue(TEXT("Failed removal leaves both bag and weapon intact"), SpearCopy == BeforeFailedRemoval);
+			FCalProgress Full = SpearCopy;
+			FillBagToCapacity(Full);
+			TestTrue(TEXT("Full bag remains valid"), IsValid(Full));
+			const FCalProgress FullBefore = Full;
+			TestFalse(TEXT("Full bag cannot lose a coil"), Unsocket(Full, SpearId, 0, Err));
+			TestTrue(TEXT("A full bag rolls back removal"), Full == FullBefore);
+			TestTrue(TEXT("Remove coil from spear"), Unsocket(SpearCopy, SpearId, 0, Err));
+			TestEqual(TEXT("Removal reverts weak hit bonus"), Stats(SpearCopy, false).WeakScale, SpearBefore.WeakScale, 1e-5f);
+			TestEqual(TEXT("One loose coil"), CountKind(SpearCopy, ECalItem::FocusCoil), 1);
+			TestFalse(TEXT("Duplicate removal blocked"), Unsocket(SpearCopy, SpearId, 0, Err));
+			const FCalItemRow* Recovered = FindByKind(SpearCopy, ECalItem::FocusCoil, true);
+			if (TestNotNull(TEXT("Recovered coil can be moved"), Recovered))
+			{
+				const FGuid LooseId = Recovered->Id;
+				const FGuid NewHost = Worn(SpearCopy, ECalSlot::Bow)->Id;
+				TestTrue(TEXT("Reinstall on bow"), Socket(SpearCopy, NewHost, LooseId, Err));
+				TestTrue(TEXT("Active bow gains the benefit"), Stats(SpearCopy, true).WeakScale > BowBefore.WeakScale);
+			}
 		}
 	}
 	{
@@ -723,6 +746,10 @@ bool FCalyxGearBossDropAndSocketingTest::RunTest(const FString& Parameters)
 		const FCalProgress Before = State;
 		TestFalse(TEXT("Cuirass rejects 3rd coil"), Socket(State, CuirassId, ExtraTearId, Err));
 		TestTrue(TEXT("State untouched on 3rd coil"), State == Before);
+		TestTrue(TEXT("Remove first of two coils"), Unsocket(State, CuirassId, 0, Err));
+		const FCalItemRow* Cuirass = Find(State, CuirassId);
+		TestTrue(TEXT("Preserve the other socket"), Cuirass && Cuirass->Coils.Num() == 1 && Cuirass->Coils[0] == ECalItem::MendingCoil);
+		TestNotNull(TEXT("Frost coil returned"), FindByKind(State, ECalItem::FrostCoil, true));
 	}
 
 	return true;

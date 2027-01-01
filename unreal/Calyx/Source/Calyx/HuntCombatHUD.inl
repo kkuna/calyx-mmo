@@ -234,8 +234,8 @@
 	 *   (1-4) with live cooldown sweeps/timers, and real Spear Kinetic Charge (30-charge empower notch)
 	 *   or Bow Draw / Zoom focus strip.
 	 */
-	static void DrawCombatDock(FTriBatch& B, const FTextDrawer& Text,
-		const ACalyxCharacter* Me, const UCalyxCombatComponent* Combat,
+	static float DrawCombatDock(FTriBatch& B, const FTextDrawer& Text,
+		const ACalyxCharacter* Me, const UCalyxCombatComponent* Combat, const FHudKeyLabels& Keys,
 		float RightAnchorX, float BottomAnchorY, float S, float Now, float ActiveAlpha)
 	{
 		const FPalette& P = Colors();
@@ -473,7 +473,9 @@
 		{
 			const FSkillTileDraw& T = Tiles[Slot];
 			const bool bOnCd = (T.CdLeft > 0.05f);
-			Text.Draw(FString::FromInt(Slot + 1), T.X + 4.5f * S, RowY + 4.f * S, 8.0f * S,
+			const FStringView SlotKey = Keys.Skill(Slot);
+			const float KeyPt = (SlotKey.Len() > 2 ? 6.6f : 8.0f) * S;
+			Text.Draw(SlotKey, T.X + 4.5f * S, RowY + 4.f * S, KeyPt,
 				WithAlpha(bOnCd ? P.IvoryMuted : P.Ivory, Vis), EWeight::Bold, 0.f, 0.f, 0.f, 0.80f);
 
 			if (bOnCd)
@@ -499,8 +501,11 @@
 		const FVector2D AltSz = Text.Measure(AltName, AltPt, EWeight::Regular, 0.55f * S);
 		const float AltY = RowY + 32.5f * S;
 		Text.Draw(AltName, LabelRightX, AltY, AltPt, WithAlpha(P.IvorySoft, Vis), EWeight::Regular, 1.f, 0.5f, 0.55f * S, 0.78f);
-		DrawKeycap(B, Text, TEXT("Q"), LabelRightX - static_cast<float>(AltSz.X) - 22.f * S, AltY, S * 0.86f,
+		const FStringView SwapKey = Keys.Get(ECalBind::Swap);
+		const float SwapKeyW = MeasureKeycapWidth(Text, SwapKey, S * 0.86f);
+		DrawKeycap(B, Text, SwapKey, LabelRightX - static_cast<float>(AltSz.X) - SwapKeyW - 6.f * S, AltY, S * 0.86f,
 			P.HairlineHi, P.Ivory, Vis * 0.94f);
+		return Y;
 	}
 
 	// ------------------------------------------------------------------ Real Training Automaton Target HUD
@@ -704,7 +709,7 @@
 
 	/** Draws the 4 equipped weapon skills with distinct glyphs, full names, meanings, and live cooldown/empower state inside F1. */
 	static void DrawF1SkillReference(FTriBatch& B, const FTextDrawer& Text,
-		const ACalyxCharacter* Me, const UCalyxCombatComponent* Combat,
+		const ACalyxCharacter* Me, const UCalyxCombatComponent* Combat, const FHudKeyLabels& Keys,
 		float X, float Y, float W, float FS, float Alpha)
 	{
 		const FPalette& P = Colors();
@@ -757,8 +762,10 @@
 		const FString KitHeading = bBow
 			? FString::Printf(TEXT("%s  \u00B7  %s"), CalyxWeapons::Bow().Name, CalyxWeapons::Bow().Role)
 			: FString::Printf(TEXT("%s  \u00B7  %s"), CalyxWeapons::Spear().Name, CalyxWeapons::Spear().Role);
+		const FStringView SwapKey = Keys.Get(ECalBind::Swap);
+		const FString SwapPrompt = FString::Printf(TEXT("Press %.*s to swap kit"), SwapKey.Len(), SwapKey.GetData());
 		Text.Draw(KitHeading, X, Y + HeaderH * 0.5f, 9.0f * FS, WithAlpha(P.AmberBright, Alpha), EWeight::Bold, 0.f, 0.5f, 0.8f * FS, 0.72f);
-		Text.Draw(TEXT("Press Q to swap kit"), X + W, Y + HeaderH * 0.5f, 8.6f * FS, WithAlpha(P.IvoryMuted, Alpha), EWeight::Regular, 1.f, 0.5f, 0.2f * FS, 0.68f);
+		Text.Draw(SwapPrompt, X + W, Y + HeaderH * 0.5f, 8.6f * FS, WithAlpha(P.IvoryMuted, Alpha), EWeight::Regular, 1.f, 0.5f, 0.2f * FS, 0.68f);
 
 		for (int32 Slot = 0; Slot < CalyxWeapons::SkillSlotCount; ++Slot)
 		{
@@ -766,7 +773,7 @@
 			const FCalMove& Move = CalyxWeapons::Get(C.Action);
 			const float MidY = C.CY + CellH * 0.5f;
 
-			DrawKeycap(B, Text, FString::FromInt(Slot + 1), C.CX + 6.f * FS, MidY, FS * 0.82f,
+			DrawKeycap(B, Text, Keys.Skill(Slot), C.CX + 6.f * FS, MidY, FS * 0.82f,
 				WithAlpha(SkillAccentColor(C.Action), Alpha * 0.80f), P.Ivory, Alpha);
 
 			const float TextX = C.CX + 56.f * FS;

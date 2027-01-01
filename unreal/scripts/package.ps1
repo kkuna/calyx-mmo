@@ -151,7 +151,7 @@ if ($Phase -in 'All', 'Verify') {
         Fail "Missing staged executable: $StagedExe (run Stage phase first)."
     }
     Write-Host '=== Phase: Verify (offscreen Shipping capture + loopback check) ==='
-    & $Python "$PSScriptRoot\check_package.py"
+    & $Python "$PSScriptRoot\check_package.py" --profiles
     if ($LASTEXITCODE -ne 0) { Fail "Staged package verification failed (exit $LASTEXITCODE)." $LASTEXITCODE }
 }
 

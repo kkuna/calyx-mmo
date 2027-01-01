@@ -7,18 +7,23 @@ user profile DB or external service):
 - Phase 1: Two local players open distinct slots (1 & 2), verify slot-lock rejection and duplicate
   name case-variant collision, create distinct Seekers (supporting Ready or Playing create transition),
   verify public outfit vs owner-only private state, receive explicit non-combat server fixture awards
-  (including duplicate GrantKey replay idempotency), verify local-only preview & cancel rollback,
-  confirm equip + Mod Coil socket, verify authoritative server + owner sign-out (consistent with
-  ACalyxCharacter::IsNetRelevantFor excluding non-playing peers) and fresh remote peer reacquisition
-  on re-entry, settle at distinct grounded Reach checkpoints with distinct weapons (Bow vs Spear),
-  and leave for clean server shutdown.
+  (bellow_bull + idempotent duplicate GrantKey replay + hound + fanear for ForgeVisor), verify live
+  authoritative combat damage resolution against ACalyxTrainingDummy increasing strictly across
+  baseline -> equipped gear -> socketed FocusCoil, verify local-only preview & cancel rollback,
+  confirm distinct gear on both players (Slot 1 ForgeVisor/BullGauntlets/HoundMantle/Bow+FocusCoil
+  vs Slot 2 hidden ReedCrown/CopperGuards/ReedCharm/Spear), verify authoritative server + owner
+  sign-out (consistent with ACalyxCharacter::IsNetRelevantFor excluding non-playing peers) and fresh
+  remote peer reacquisition on re-entry, settle at distinct grounded Reach checkpoints with distinct
+  weapons (Bow vs Spear), and leave for clean server shutdown.
 - Between phases & Phase 2: Reads committed SQLite rows on an isolated read-only snapshot copy for
   BOTH Slot 1 and Slot 2 (exact shards, XP, mastery, salvage, revision, checkpoint positions, vitals
-  accounting for natural out-of-combat stamina regeneration, active weapon, and exact stable item
-  UUIDs/slots/coils), restarts a fresh dedicated server on the SAME -CalyxProfileTest=<id> (zero
-  award fixtures), cross-verifies Phase 1 -> SQLite -> Phase 2 restoration for both slots, then
-  launches Late Observer (Slot 3, optionally rendered at 1280x720 offscreen with --render) to verify
-  persisted outfit/weapon replication, owner-only privacy, and live wardrobe/style/weapon updates.
+  accounting for natural out-of-combat stamina regeneration, active weapon, distinct equipped gear,
+  and exact stable item UUIDs/slots/coils), restarts a fresh dedicated server on the SAME
+  -CalyxProfileTest=<id> (zero award fixtures), cross-verifies Phase 1 -> SQLite -> Phase 2
+  restoration for both slots, then launches Late Observer (Slot 3, optionally rendered at 1280x720
+  offscreen with --render) to verify persisted worn ForgeVisor vs hidden-via-flag transition backed
+  by USeekerAppearanceComponent, distinct gear on both peers, owner-only privacy, and live
+  wardrobe/style/weapon updates (and SQLite persistence of hidden-yet-equipped ForgeVisor).
 - Grouped mode (--grouped): Runs ALL independent client worlds (Role 1 main, Role 2 guest 1, and
   true late-joining Role 3 guest 2 spawned only after ready_for_late_observer) inside ONE headless
   process via HuntClientGroup (2 UE processes total per phase instead of 3-4) for low Windows commit
@@ -45,12 +50,31 @@ except ImportError:
 LATE_OBSERVER_TOKEN = "PROFILECHECK MILESTONE phase=2 ready_for_late_observer"
 FIXTURE_BANNER = "PROFILECHECK SERVER FIXTURE [NON-COMBAT TEST ONLY]"
 IDEMPOTENT_TOKEN = "PROFILECHECK SERVER MILESTONE phase=1 idempotent_replay_verified"
+FANEAR_AWARD_TOKEN = "PROFILECHECK SERVER MILESTONE phase=1 fanear_award_committed"
+COMBAT_SCALING_RE = re.compile(
+    r"PROFILECHECK SERVER MILESTONE phase=1 combat_damage_scaling_verified baseline=(\d+) equipped=(\d+) coiled=(\d+)"
+)
 SERVER_SIGNOUT_TOKEN = "PROFILECHECK SERVER MILESTONE phase=1 slot1_signed_out slot=0 playing=0 step=Choose"
 SERVER_RELOG_TOKEN = "PROFILECHECK SERVER MILESTONE phase=1 slot1_relogged"
 GROUP_GUEST1_TOKEN = "HuntClientGroup: launched guest 1/1"
 GROUP_GUEST2_LATE_TOKEN = "HuntClientGroup: launched guest 2/2"
 WARDROBE_SHOT = "wardrobe_late_observer.png"
 SNAPSHOT_RE = re.compile(r"PROFILECHECK SNAPSHOT phase=(\d+) slot=(\d+) (\{.*\})\s*$")
+
+# Stable ECalItem / ECalSlot IDs from CalyxProfileTypes.h
+ITEM_HUNTER_BOW = 2
+ITEM_REED_CROWN = 3
+ITEM_FORGE_VISOR = 4
+ITEM_COPPER_GUARDS = 7
+ITEM_BULL_GAUNTLETS = 8
+ITEM_REED_CHARM = 11
+ITEM_HOUND_MANTLE = 12
+ITEM_FOCUS_COIL = 13
+
+SLOT_BOW = 2
+SLOT_HEAD = 3
+SLOT_GLOVES = 5
+SLOT_BACK = 7
 
 
 def _read_text(path):
@@ -119,6 +143,10 @@ def _normalize_items(items_list):
         )
         for item in items_list
     }
+
+
+def _equipped_by_slot(items_list):
+    return {int(item["slot"]): item for item in items_list if int(item["slot"]) > 0}
 
 
 def _read_sqlite_slots_readonly(db_file, snapshot_dir, slots=(1, 2)):
@@ -250,10 +278,37 @@ def _verify_persistence_triad(p1_snaps, sql_p1, p2_snaps):
     if _dist2d(sql_p1[1]["pos"], (-950.0, 0.0, 95.0)) < 100.0:
         raise SystemExit(f"Slot 1 checkpoint stayed at default spawn: {sql_p1[1]['pos']}")
 
+    # Distinct persisted armor & headgear across Slot 1 vs Slot 2 (ForgeVisor visible vs ReedCrown hidden).
+    eq1 = _equipped_by_slot(sql_p1[1]["items"])
+    eq2 = _equipped_by_slot(sql_p1[2]["items"])
+    if (
+        sql_p1[1]["appearance"].get("hideHelmet", False)
+        or eq1.get(SLOT_HEAD, {}).get("kind") != ITEM_FORGE_VISOR
+        or eq1.get(SLOT_GLOVES, {}).get("kind") != ITEM_BULL_GAUNTLETS
+        or eq1.get(SLOT_BACK, {}).get("kind") != ITEM_HOUND_MANTLE
+        or eq1.get(SLOT_BOW, {}).get("kind") != ITEM_HUNTER_BOW
+        or ITEM_FOCUS_COIL not in eq1.get(SLOT_BOW, {}).get("coils", [])
+    ):
+        raise SystemExit(
+            f"Slot 1 persisted gear/visor/coil mismatch in Phase 1 SQLite: eq={eq1} look={sql_p1[1]['appearance']}"
+        )
+    if (
+        not sql_p1[2]["appearance"].get("hideHelmet", False)
+        or eq2.get(SLOT_HEAD, {}).get("kind") != ITEM_REED_CROWN
+        or eq2.get(SLOT_GLOVES, {}).get("kind") != ITEM_COPPER_GUARDS
+        or eq2.get(SLOT_BACK, {}).get("kind") != ITEM_REED_CHARM
+    ):
+        raise SystemExit(
+            f"Slot 2 persisted distinct gear/hidden-headgear mismatch in Phase 1 SQLite: eq={eq2} look={sql_p1[2]['appearance']}"
+        )
+    for slot_id in (SLOT_HEAD, SLOT_GLOVES, SLOT_BACK):
+        if eq1[slot_id]["kind"] == eq2[slot_id]["kind"]:
+            raise SystemExit(f"Expected distinct persisted gear in slot {slot_id}: slot1={eq1[slot_id]} slot2={eq2[slot_id]}")
+
     print(
-        f"Verified exact Phase 1 -> SQLite -> Phase 2 persistence for both slots: "
-        f"slot1(shards={sql_p1[1]['shards']}, weapon=Bow, items={len(sql_p1[1]['items'])}, pos={sql_p1[1]['pos']}), "
-        f"slot2(shards={sql_p1[2]['shards']}, weapon=Spear, items={len(sql_p1[2]['items'])}, pos={sql_p1[2]['pos']})",
+        f"Verified exact Phase 1 -> SQLite -> Phase 2 persistence & distinct gear for both slots: "
+        f"slot1(shards={sql_p1[1]['shards']}, weapon=Bow+FocusCoil, head=ForgeVisor[shown], gloves=BullGauntlets, back=HoundMantle, items={len(sql_p1[1]['items'])}, pos={sql_p1[1]['pos']}), "
+        f"slot2(shards={sql_p1[2]['shards']}, weapon=Spear, head=ReedCrown[hidden], gloves=CopperGuards, back=ReedCharm, items={len(sql_p1[2]['items'])}, pos={sql_p1[2]['pos']})",
         flush=True,
     )
 
@@ -293,9 +348,16 @@ def _collect_logs(out, phase, expected_roles, expect_fixture, grouped=False):
         if path.stem == "server":
             passed = (f"PROFILECHECK SERVER PASS phase={phase}" in text) and not bad
             if expect_fixture:
+                combat_match = COMBAT_SCALING_RE.search(text)
+                combat_ok = False
+                if combat_match:
+                    base_dmg, eq_dmg, coil_dmg = (int(combat_match.group(i)) for i in (1, 2, 3))
+                    combat_ok = 0 < base_dmg < eq_dmg < coil_dmg
                 if (
                     FIXTURE_BANNER not in text
                     or IDEMPOTENT_TOKEN not in text
+                    or FANEAR_AWARD_TOKEN not in text
+                    or not combat_ok
                     or SERVER_SIGNOUT_TOKEN not in text
                     or SERVER_RELOG_TOKEN not in text
                 ):
@@ -385,7 +447,7 @@ def run_phase1(out, test_id, lag, grouped=False):
                     return group_proc.poll() is not None or server.returncode != 0
                 return False
 
-            rt.until(done, 140, f"Phase 1 (grouped) did not finish in time, check {out}")
+            rt.until(done, 150, f"Phase 1 (grouped) did not finish in time, check {out}")
             complete = server.poll() == 0 and group_proc.poll() == 0
         else:
             players = [
@@ -417,7 +479,7 @@ def run_phase1(out, test_id, lag, grouped=False):
                     return all(proc.poll() is not None for _, proc in players) or server.returncode != 0
                 return False
 
-            rt.until(done, 135, f"Phase 1 did not finish in time, check {out}")
+            rt.until(done, 145, f"Phase 1 did not finish in time, check {out}")
             complete = server.poll() == 0 and all(proc.poll() == 0 for _, proc in players)
 
     _verify_loopback_only_endpoints(out)
@@ -648,9 +710,14 @@ def run(lag=50, render=False, test_id=None, grouped=False):
     sql_p2 = _read_sqlite_slots_readonly(db_file, out2 / "db_inspect_phase2", slots=(1, 2, 3))
     if sql_p2[1]["weapon"] != 0 or not sql_p2[1]["appearance"].get("hideHelmet", False):
         raise SystemExit(f"Phase 2 Slot 1 mutations did not persist to SQLite: weapon={sql_p2[1]['weapon']} look={sql_p2[1]['appearance']}")
+    eq1_p2 = _equipped_by_slot(sql_p2[1]["items"])
+    if eq1_p2.get(SLOT_HEAD, {}).get("kind") != ITEM_FORGE_VISOR:
+        raise SystemExit(
+            f"Phase 2 Slot 1 ForgeVisor did not remain equipped in SQLite after hideHelmet=true: eq={eq1_p2}"
+        )
     if sql_p2[3]["name"] != "Lyra Reed":
         raise SystemExit(f"Phase 2 Slot 3 late observer did not persist to SQLite: {sql_p2[3]['name']!r}")
-    print(f"Verified isolated DB after Phase 2 (including Slot 1 style/weapon + Slot 3): {db_file} ({db_file.stat().st_size} bytes)", flush=True)
+    print(f"Verified isolated DB after Phase 2 (including Slot 1 hidden-yet-equipped ForgeVisor/weapon + Slot 3): {db_file} ({db_file.stat().st_size} bytes)", flush=True)
 
     print("Part 6 local profile network integration check passed:", out1, out2, flush=True)
 

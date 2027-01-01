@@ -8,6 +8,10 @@
 #include "CalyxGuestSession.h"
 #include "CalyxSocialPanel.h"
 #include "CalyxProfilePanel.h"
+#include "CalyxActionMap.h"
+#include "CalyxDesktop.h"
+#include "CalyxDesktopCheck.h"
+#include "CalyxLoopPlayCheck.h"
 #include "CalyxProfileComponent.h"
 #include "ReachTraversal.h"
 #include "ReachNavigation.h"
@@ -280,6 +284,20 @@ void PlaceMachine(UWorld& World, ECalMachine Kind, FVector2D Site, float Yaw)
 
 void ACalyxGameMode::StartPlay()
 {
+#if WITH_EDITOR
+	// Only the loopback editor server participates in the local launcher's shutdown handshake.
+	// Restrict the marker to our own Saved directory, independent of the command line's path.
+	FString Address, RunId;
+	FGuid RunGuid;
+	if (GetNetMode() == NM_DedicatedServer
+		&& FParse::Value(FCommandLine::Get(), TEXT("multihome="), Address) && Address == TEXT("127.0.0.1")
+		&& FParse::Value(FCommandLine::Get(), TEXT("CalyxLocalStop="), RunId)
+		&& FGuid::ParseExact(RunId, EGuidFormats::Digits, RunGuid) && RunGuid.IsValid())
+	{
+		LocalStopRequest = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("LocalPlay"),
+			RunGuid.ToString(EGuidFormats::Digits) + TEXT(".stop"));
+	}
+#endif
 	bHuntTest = FParse::Param(FCommandLine::Get(), TEXT("HuntTest"));
 	bPostTest = FParse::Param(FCommandLine::Get(), TEXT("CalyxPilot"));
 	bAutomated = bHuntTest || bPostTest;
@@ -351,6 +369,17 @@ void ACalyxGameMode::Tick(float Dt)
 	Super::Tick(Dt);
 	if (Holds.Num()) ExpireGuests();
 #if WITH_EDITOR
+	if (!LocalStopRequest.IsEmpty() && FPlatformTime::Seconds() >= NextStopCheck)
+	{
+		NextStopCheck = FPlatformTime::Seconds() + 0.25;
+		if (IFileManager::Get().FileExists(*LocalStopRequest))
+		{
+			UE_LOG(LogCalyx, Display, TEXT("Local launcher requested orderly world shutdown"));
+			LocalStopRequest.Reset();
+			FPlatformMisc::RequestExit(false);
+			return;
+		}
+	}
 	ReachNavigation::TickDiagnostic(GetWorld(), Dt);
 	ReachMachineCheck::TickServer(GetWorld(), Dt);
 	BullCheck::TickServer(GetWorld(), Dt);
@@ -437,6 +466,10 @@ void ACalyxController::BeginPlay()
 		SocialPanel->Initialize(*this);
 		if (!FParse::Param(FCommandLine::Get(), TEXT("nullrhi")))
 		{
+			Desktop = MakeShared<FCalyxDesktop>();
+			Desktop->Initialize(*this);
+			ActionMap = MakeShared<FCalyxActionMap>();
+			ActionMap->Initialize(*this, &Desktop->Prefs);
 			ProfilePanel = MakeShared<FCalyxProfilePanel>();
 			ProfilePanel->Initialize(*this);
 		}
@@ -468,6 +501,17 @@ void ACalyxController::PreProcessInput(const float Dt, const bool bPaused)
 {
 	Super::PreProcessInput(Dt, bPaused);
 	if (!IsLocalController() || bPaused) return;
+	if (ActionMap) ActionMap->BeginFrame(*this, Desktop ? &Desktop->Prefs : nullptr);
+	if (CalyxLoopPlayCheck::IsEnabled())
+	{
+		CalyxLoopPlayCheck::Tick(*this, Dt);
+		return;
+	}
+	if (CalyxDesktopCheck::IsEnabled())
+	{
+		CalyxDesktopCheck::Tick(*this, Dt);
+		return;
+	}
 	if (CalyxWardrobeCheck::IsEnabled())
 	{
 		CalyxWardrobeCheck::Tick(*this, Dt);
@@ -510,12 +554,34 @@ void ACalyxController::PreProcessInput(const float Dt, const bool bPaused)
 #if WITH_EDITOR
 		if (FAssetCompilingManager::Get().GetNumRemainingAssets() > 0) return;
 #endif
-		Settled += Dt;
-		if (Settled >= 2.5f)
+		const bool bOpeningOnly = FParse::Param(FCommandLine::Get(), TEXT("CalyxOpeningOnly"))
+			&& FParse::Param(FCommandLine::Get(), TEXT("RenderOffscreen"));
+		int32 OpeningPlayers = 1;
+		if (bOpeningOnly)
 		{
+			FParse::Value(FCommandLine::Get(), TEXT("HuntPlayers="), OpeningPlayers);
+			OpeningPlayers = FMath::Clamp(OpeningPlayers, 1, 20);
+		}
+		const AGameStateBase* GS = GetWorld() ? GetWorld()->GetGameState() : nullptr;
+		const bool bPeersPresent = OpeningPlayers <= 1
+			|| (GetNetMode() == NM_Client && GS && GS->PlayerArray.Num() >= OpeningPlayers);
+		Settled += Dt;
+		if (Settled >= 2.5f && (bPeersPresent || Settled >= 15.f))
+		{
+			if (bOpeningOnly && FParse::Param(FCommandLine::Get(), TEXT("CalyxProfiles")))
+			{
+				const auto* Seeker = Cast<ACalyxCharacter>(GetPawn());
+				const bool bReady = Seeker && Seeker->Profile && Seeker->Profile->Step() == ECalProfileStep::Choose
+					&& IsProfileOpen() && IsCursorFree();
+				if (!bReady)
+				{
+					// Never count a startup error or loading frame as a passing check.
+					if (Settled >= 15.f) FPlatformMisc::RequestExitWithStatus(false, 4);
+					return;
+				}
+			}
 			FScreenshotRequest::RequestScreenshot(CaptureDir / TEXT("opening.png"), true, false);
-			bAwaitingOpeningFrame = FParse::Param(FCommandLine::Get(), TEXT("CalyxOpeningOnly"))
-				&& FParse::Param(FCommandLine::Get(), TEXT("RenderOffscreen"));
+			bAwaitingOpeningFrame = bOpeningOnly;
 			CaptureDir.Reset();
 		}
 		return;
@@ -573,6 +639,55 @@ bool ACalyxController::IsSocialOpen() const
 	return SocialPanel && SocialPanel->IsOpen();
 }
 
+bool ACalyxController::IsDesktopOpen() const
+{
+	return Desktop && (Desktop->IsOpen() || Desktop->IsSuspended());
+}
+
+void ACalyxController::FlushPressedKeys()
+{
+	Super::FlushPressedKeys();
+	if (ActionMap) ActionMap->ClearState();
+}
+
+bool ACalyxController::ActionDown(ECalBind Action) const
+{
+	return CalyxActions::Down(*this, ActionMap.Get(), Desktop ? &Desktop->Prefs : nullptr, Action);
+}
+
+bool ACalyxController::ActionPressed(ECalBind Action) const
+{
+	return CalyxActions::Pressed(*this, ActionMap.Get(), Desktop ? &Desktop->Prefs : nullptr, Action);
+}
+
+bool ACalyxController::ActionReleased(ECalBind Action) const
+{
+	return CalyxActions::Released(*this, ActionMap.Get(), Desktop ? &Desktop->Prefs : nullptr, Action);
+}
+
+namespace CalyxPrefs
+{
+	static const FCalyxDesktop* LocalDesktop(const UWorld* World)
+	{
+		if (!World || World->GetNetMode() == NM_DedicatedServer) return nullptr;
+		const ACalyxController* PC = Cast<ACalyxController>(World->GetFirstPlayerController());
+		return PC && PC->IsLocalController() ? PC->Desktop.Get() : nullptr;
+	}
+
+	const FCalPreferences& Get(const UWorld* World)
+	{
+		if (const FCalyxDesktop* Desktop = LocalDesktop(World)) return Desktop->Prefs;
+		static const FCalPreferences Defaults;
+		return Defaults;
+	}
+
+	bool Suspended(const UWorld* World)
+	{
+		const FCalyxDesktop* Desktop = LocalDesktop(World);
+		return Desktop && Desktop->IsSuspended();
+	}
+}
+
 bool ACalyxController::IsProfileOpen() const
 {
 	return ProfilePanel && ProfilePanel->IsOpen();
@@ -623,6 +738,9 @@ void ACalyxController::PostProcessInput(const float Dt, const bool bPaused)
 		return;
 	}
 #endif
+	const bool bProfiles = C && C->Profile && C->Profile->Enabled();
+	const bool bOtherPanel = IsSocialOpen() || IsProfileOpen() || (!bProfiles && C && C->Fitting->IsPreviewing());
+	if (Desktop && Desktop->HandleInput(*this, Dt, bOtherPanel)) return;
 	if (UCalyxGuestSession* Session = GetGameInstance<UCalyxGuestSession>())
 	{
 		if (Session->CanRetry() && WasInputKeyJustPressed(EKeys::F5)) { Session->Retry(); return; }
@@ -633,12 +751,11 @@ void ACalyxController::PostProcessInput(const float Dt, const bool bPaused)
 		}
 	}
 	// Only one local panel may own text input, cursor state and the preview camera.
-	const bool bProfiles = C && C->Profile && C->Profile->Enabled();
-	if (bProfiles && ProfilePanel && ProfilePanel->HandleInput(*this, Dt, IsSocialOpen())) return;
+	if (bProfiles && ProfilePanel && ProfilePanel->HandleInput(*this, Dt, IsSocialOpen() || IsDesktopOpen())) return;
 	if (bProfiles && !C->Profile->Playing()) return;
-	if (SocialPanel && SocialPanel->HandleInput(*this, Dt, !C || C->Fitting->IsPreviewing() || IsProfileOpen())) return;
+	if (SocialPanel && SocialPanel->HandleInput(*this, Dt, !C || C->Fitting->IsPreviewing() || IsProfileOpen() || IsDesktopOpen())) return;
 	if (!bHuntTest && !bProfiles && C && C->Fitting->HandleInput(*this, Dt)) return;
-	if (!bHuntTest && WasInputKeyJustPressed(EKeys::Escape)) { FPlatformMisc::RequestExit(false); return; }
+	if (!bHuntTest && !Desktop && WasInputKeyJustPressed(EKeys::Escape)) { FPlatformMisc::RequestExit(false); return; }
 	if (WasInputKeyJustPressed(EKeys::Tab)) { SetCursorFree(!bCursorFree); return; }
 	if (bCursorFree)
 	{
@@ -646,44 +763,45 @@ void ACalyxController::PostProcessInput(const float Dt, const bool bPaused)
 		return;
 	}
 	if (!C) return;
-	if (WasInputKeyJustPressed(EKeys::H)) bShowNames = !bShowNames;
+	if (ActionPressed(ECalBind::Names)) bShowNames = !bShowNames;
 	if (WasInputKeyJustPressed(EKeys::Home)) { ServerResetTrail(); return; }
 	float X = 0, Y = 0;
 	GetInputMouseDelta(X, Y);
-	const float Sensitivity = C->bAiming ? 0.6f : 1.f;
-	C->Look(X * Sensitivity, -Y * Sensitivity);
+	const FCalPreferences& Settings = CalyxPrefs::Get(GetWorld());
+	const float Sensitivity = (C->bAiming ? 0.6f : 1.f) * Settings.Sensitivity;
+	C->Look(X * Sensitivity, (Settings.bInvertY ? Y : -Y) * Sensitivity);
 	if (!C->CanAct()) { C->SetSprinting(false); C->SetAiming(false); return; }
 	const FRotator Flat(0, GetControlRotation().Yaw, 0);
-	const float F = (IsInputKeyDown(EKeys::W) ? 1 : 0) - (IsInputKeyDown(EKeys::S) ? 1 : 0);
-	const float R = (IsInputKeyDown(EKeys::D) ? 1 : 0) - (IsInputKeyDown(EKeys::A) ? 1 : 0);
+	const float F = (ActionDown(ECalBind::Forward) ? 1 : 0) - (ActionDown(ECalBind::Back) ? 1 : 0);
+	const float R = (ActionDown(ECalBind::Right) ? 1 : 0) - (ActionDown(ECalBind::Left) ? 1 : 0);
 	const FVector Move = Flat.RotateVector(FVector(F, R, 0)).GetSafeNormal();
 	// A rescue channels in place. Keep camera control and an explicit way to
 	// abandon it, including a dodge out of a warning. The server validates both.
 	if (C->Hunt->IsRescuing())
 	{
-		if (WasInputKeyJustPressed(EKeys::F)) C->Hunt->ServerInteract();
-		else if (WasInputKeyJustPressed(EKeys::SpaceBar)) C->Dodge(Move);
+		if (ActionPressed(ECalBind::Interact)) C->Hunt->ServerInteract();
+		else if (ActionPressed(ECalBind::Dodge)) C->Dodge(Move);
 		return;
 	}
 	// Scale analog movement intent so Unreal predicts the same walk on the client and server.
-	const bool bWalk = IsInputKeyDown(EKeys::X);
+	const bool bWalk = ActionDown(ECalBind::Walk);
 	if (!Move.IsNearlyZero()) C->AddMovementInput(Move, bWalk ? 185.f / 550.f : 1.f);
-	const bool bSecondary = IsInputKeyDown(EKeys::RightMouseButton);
+	const bool bSecondary = ActionDown(ECalBind::Aim);
 	if (!C->IsPracticePilot() && bSecondary != C->bAiming) C->Combat->Guard(bSecondary);
 	C->SetAiming(bSecondary);
-	C->SetSprinting(!bWalk && IsInputKeyDown(EKeys::LeftShift));
-	if (WasInputKeyJustPressed(EKeys::SpaceBar)) C->Dodge(Move);
-	if (WasInputKeyJustPressed(EKeys::Q)) C->SwapWeapon();
-	if (bProfiles && WasInputKeyJustPressed(EKeys::Five)) C->Profile->ServerUseSalve();
-	if (WasInputKeyJustPressed(EKeys::LeftMouseButton)) C->Attack();
+	C->SetSprinting(!bWalk && ActionDown(ECalBind::Sprint));
+	if (ActionPressed(ECalBind::Dodge)) C->Dodge(Move);
+	if (ActionPressed(ECalBind::Swap)) C->SwapWeapon();
+	if (bProfiles && ActionPressed(ECalBind::Salve)) C->Profile->ServerUseSalve();
+	if (ActionPressed(ECalBind::Primary)) C->Attack();
 	if (!C->IsPracticePilot())
 	{
-		if (WasInputKeyJustReleased(EKeys::LeftMouseButton)) C->Combat->PrimaryReleased();
-		const FKey Skills[] = { EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four };
+		if (ActionReleased(ECalBind::Primary)) C->Combat->PrimaryReleased();
+		constexpr ECalBind Skills[] = { ECalBind::First, ECalBind::Second, ECalBind::Third, ECalBind::Fourth };
 		for (int32 Slot = 0; Slot < UE_ARRAY_COUNT(Skills); ++Slot)
-			if (WasInputKeyJustPressed(Skills[Slot])) C->Combat->SkillPressed(Slot);
+			if (ActionPressed(Skills[Slot])) C->Combat->SkillPressed(Slot);
 	}
-	if (WasInputKeyJustPressed(EKeys::F)) C->Hunt->ServerInteract();
-	if (WasInputKeyJustPressed(EKeys::E) && !C->IsDodging()) C->Jump();
-	if (WasInputKeyJustReleased(EKeys::E)) C->StopJumping();
+	if (ActionPressed(ECalBind::Interact)) C->Hunt->ServerInteract();
+	if (ActionPressed(ECalBind::Jump) && !C->IsDodging()) C->Jump();
+	if (ActionReleased(ECalBind::Jump)) C->StopJumping();
 }

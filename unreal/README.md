@@ -1,15 +1,15 @@
 # Calyx for Windows
 
-For a solo game on this PC, open [Play Standalone](../Play-Standalone.cmd). The assembled Windows build runs independently of the editor. [Play Calyx](../Play-Calyx.cmd) opens the local development version. [Play Together](../Play-Together.cmd) starts two windows on a private world server. Click in a window to control that Seeker. Only the first plays sound. Guest progress lasts for the running world. [Local profiles](#create-a-seeker-and-keep-your-gear) keep a Seeker between sessions. Hosted accounts and internet play come later.
+For a solo game on this PC, open [Play Standalone](../Play-Standalone.cmd). The assembled Windows build opens local character selection and runs independently of the editor. [Play Calyx](../Play-Calyx.cmd) opens the local development version. [Play Together](../Play-Together.cmd) starts two windows on a private world server. Click in a window to control that Seeker. Only the first plays sound. Guest progress lasts for the running world. [Local profiles](#create-a-seeker-and-keep-your-gear) keep a Seeker between sessions. Hosted accounts and internet play come later.
 
 ## Create a Seeker and keep your gear
 
-For local saves in the development build run `.\Play-Calyx.cmd --profiles` from the game repository. For two friends on this PC, use `.\Play-Together.cmd --profiles` and pick different slots. A single running world owns the save. Close the solo game before opening a shared one.
+Open `.\Play-Standalone.cmd` for one Seeker or `.\Play-Together.cmd` for two. Pick different slots. In the development build, run `.\Play-Calyx.cmd --profiles` from the game repository. Without that switch, the development launcher starts a temporary guest. A single running world owns the save. Close the solo game before opening a shared one.
 
 1. Pick one of 20 slots with the mouse or the arrow keys and press **Enter**. An empty slot opens the creator. Give your Seeker a unique name with 3–20 characters. Choose a build, face, complexion, hairstyle, hair and eye color, freckles, markings and cloth dye. Turn the model with **A/D** or drag it. **V** changes the zoom.
 2. You start with an Arc-Spear, Hunter Bow, Weaver Coat, Reed Gaiters and three Healing Salves. Press **I** and try the Reed Crown, Copper Guards or Reed Charm. Preview a piece, inspect the stat changes and confirm, or press **R** to go back. An unconfirmed outfit is yours alone to see.
-3. Kill a Scrap-Hound. Approach the wreck and press **F**. Open your bag and put the Hound Mantle on your back. For different gear, hunt a Fanear for its visor, a Sower for greaves or a Bellow-Bull for gauntlets and a Focus Coil. Weapons and chest armor can accept compatible coils. Inspect the destination before confirming a socket.
-4. Near the loom at Sunreach Camp, open **C** and select **Appearance** to restyle your Seeker. In the sheet, **H** hides the headpiece while keeping its stats. **Tab** switches between your gear and appearance. Use **Sign out** and confirm to return to slot selection.
+3. Kill a Scrap-Hound. Approach the wreck and press **F**. Open your bag and put the Hound Mantle on your back. For different gear, hunt a Fanear for its visor, a Sower for greaves or a Bellow-Bull for gauntlets and a Focus Coil. Weapons and chest armor can accept compatible coils. Select a compatible item and press **U** to review the sockets. Confirm the host and coil. Recover a coil here when there is space in the bag.
+4. Near the loom at Sunreach Camp, open **C** and select **Appearance** to restyle your Seeker. In the sheet, **H** hides the headpiece while keeping its stats. **Tab** switches between your gear and appearance. Use **Sign out** or press **F8** twice to return to slot selection.
 
 These slots belong to the Windows user. Anyone playing on that PC can select a free slot. The regular save is `%LOCALAPPDATA%\Calyx\Local\Reach.sqlite`. Keep the database private. A sale, trade or shared town inventory is outside this build. The forge and stash at camp mark future interaction points.
 
@@ -21,7 +21,7 @@ These slots belong to the Windows user. Anyone playing on that PC can select a f
 - **Hunt the Scrap-Hound.** Break its jaw to shorten its reach and stop its second swipe. Help defeat it, approach the wreck and press **F** to claim your own mantle. With a saved Seeker, use **I** to equip it. Guests can press **F** again away from the wreck to toggle it.
 - **Listen for the Fanear.** Head right from spawn past the training court. Tear off a fan to silence its focused pulse. Keep room for its lunge.
 - **Follow the Sowers.** Look for a pair grazing behind the starting trail, toward the workshop side. Shoot the plow to interrupt a charge. As the machine backs away, aim a Fire Arrow at the exposed fuel canister. Step away from the blast. Press **F** by the wreck for your share of salvage.
-- **Meet a friend.** Press **P** to pick a display name, invite a player from the roster or mute a guest. Press **Enter** for chat. Try `/invite Maren Vale` using a friend's full name, then `/accept`, `/decline` or `/leave`. Use `/say` for the world and `/party` for the group. An invited party has a private channel. An open tag groups anyone who types the same tag.
+- **Meet a friend.** Press **P** to invite a player from the roster or mute a guest. Guests can change their display name here. Saved Seekers keep the name chosen at creation. Press **Enter** for chat. Try `/invite Maren Vale` using a friend's full name, then `/accept`, `/decline` or `/leave`. Use `/say` for the world and `/party` for the group. An invited party has a private channel. An open tag groups anyone who types the same tag.
 
 ## Through the ring to Redrock Foundry
 
@@ -52,7 +52,13 @@ These slots belong to the Windows user. Anyone playing on that PC can select a f
 | F1, Tab | Hold for help, free or recapture the pointer |
 | Home | Return to your starting spot, reset the relay trail and remove loom pieces |
 | F5 | Retry a dropped connection when the prompt appears |
-| Esc | Close an open panel or exit the game |
+| Esc | Close the top panel or open the game menu. The shared world keeps running. |
+| F10 | Open settings at character selection |
+| F11, Alt+Enter | Switch fullscreen during play. Confirm a display change within 15 seconds to keep it. |
+
+Saved Seekers unlock the fourth ability on each weapon at **mastery 2** (120 XP with that weapon). Guests can try all four right away.
+
+Click the game after switching back to resume controls and audio. Use **Esc** to change keybindings, sensitivity, sound, HUD, camera shake and graphics. A display change that times out reverts to the previous mode.
 
 ## First setup on a development PC
 
@@ -73,7 +79,7 @@ For a source change, close the local game and run `.\unreal\scripts\build.ps1`. 
 
 On a prepared development PC, close Calyx and run `.\unreal\scripts\package.ps1` in PowerShell from the game repository. It builds Win64 Shipping, cooks the content, stages the game and checks the staged files and opening frame. The script accepts `-Phase Build`, `Cook`, `Stage` or `Verify` to repeat one step. Verify launches offscreen with audio muted. The player launcher uses normal sound.
 
-Keep the full `unreal/cache/staged/Windows` directory together. [Play Standalone](../Play-Standalone.cmd) runs its top-level `Calyx.exe` in a 1600 × 900 window. The loose files stay local. Multiplayer on this PC uses [Play Together](../Play-Together.cmd) and the separate development runtime.
+Keep the full `unreal/cache/staged/Windows` directory together. [Play Standalone](../Play-Standalone.cmd) runs the top-level `Calyx.exe` with local profiles. A fresh installation defaults to 1600 × 900 and the launcher leaves the saved display settings in effect. The loose files stay local. [Play Together](../Play-Together.cmd) runs two 960 × 540 windows with reduced graphics and a separate local development server. It uses the packaged clients when available, otherwise the development runtime. Close both windows to end the shared session.
 
 ## Local checks
 
@@ -89,7 +95,9 @@ Run these from `game/unreal` in the Python environment used during setup. The la
 | `python.exe scripts/check_hunt_save.py` | Create a Seeker, hunt a real Scrap-Hound, equip the mantle, restart the server and compare inventory, rewards and audit entries. |
 | `python.exe scripts/check_profiles.py --grouped` | Exercise slot locks, duplicate names, two characters, a test award, sockets, sign-out, restart and a late observer. Omit `--grouped` for separate client processes on a PC with more memory. |
 | `python.exe scripts/check_wardrobe.py` | Use a fresh local slot to drive creation and gear controls and capture five offscreen views. |
-| `python.exe scripts/staged_pair.py --players 1` | Connect a packaged client to the local editor server, save its first frame and close. Omit `--players 1` to check two simultaneous windows on a machine with sufficient memory. |
+| `python.exe scripts/check_desktop.py` | Test key remapping and simulated display rollback, focus loss and resume. Save screenshots of the menu and HUD. |
+| `python.exe scripts/check_loop_play.py` | Create a local test character, fight, use menus and chat, sign out and rejoin. Add `--seconds 900` for a 15-minute offscreen run. The display and focus changes are simulated and sound is disabled. |
+| `python.exe scripts/staged_pair.py --two-windows --profiles` | Connect two packaged clients to one local editor server. Check that both reach character selection at the same time using a disposable test world. Add `--players 1` for a smaller diagnostic. |
 | `python.exe scripts/check_guests.py` | Three guests, party chat, mute and a short absence with a return to the same world |
 | `python.exe scripts/check_party.py` | Private invitations, acceptance, decline, channel isolation, reconnect and a founder leaving |
 | `python.exe scripts/check_combat.py --render` | Two players against the shared automaton. Omit `--render` for a headless check |
@@ -108,7 +116,7 @@ Run these from `game/unreal` in the Python environment used during setup. The la
 
 The multiplayer hunt can group headless clients into separate worlds in one process. That tests distinct connections and shared outcomes. At most two views render. See [what the local tests establish](../docs/07-platform-and-hosting.md) before interpreting performance numbers.
 
-For a recovery rehearsal, run `python.exe scripts/check_hunt_save.py --recover`. It creates a backup after the hunt, restores into a fresh test world and starts a second server there. For a manual local backup, [profile_backup.py](scripts/profile_backup.py) accepts `backup --source <database> --output <new-file>`, `verify --database <file>` and `restore --backup <file> --output <new-file>`. Keep backups outside the repository in a private folder. They contain account and session records. Use the main database path even while the game is open. Restore always writes a separate file and leaves the current save in place.
+For a recovery rehearsal, run `python.exe scripts/check_hunt_save.py --recover`. It backs up the hunt, restores into an isolated second world, moves to another safe spot, and closes the client while signed in. A third process verifies the new position, gear, rewards and clean session close. For a manual local backup, [profile_backup.py](scripts/profile_backup.py) accepts `backup --source <database> --output <new-file>`, `verify --database <file>` and `restore --backup <file> --output <new-file>`. Keep backups outside the repository in a private folder. They contain account and session records. Use the main database path even while the game is open. Restore always writes a separate file and leaves the current save in place.
 
 The profile checks use new databases under `Calyx/Saved/ProfileTests/`. To reduce memory during editor captures, set `$env:CALYX_PREVIEW_MEMORY = "compact"` in the PowerShell session. This lowers internal resolution and the cost of lighting and shadows only in offscreen editor gameplay. Visible games, cooking and staged clients keep their own settings.
 

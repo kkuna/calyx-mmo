@@ -3,6 +3,7 @@
 #include "CalyxGear.h"
 #include "HAL/FileManager.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/DateTime.h"
 #include "Misc/Guid.h"
 #include "Misc/Paths.h"
 #include "CalyxSql.h"
@@ -994,6 +995,267 @@ bool FCalyxWinSqliteAdapterPrimitivesTest::RunTest(const FString& Parameters)
 
 	TestTrue(TEXT("Close WinSQLite3 database cleanly"), Db.Close());
 	TestFalse(TEXT("Closed DB is invalid"), Db.IsValid());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCalyxProfileStoreExpiredSessionAndUnsocketTest,
+	"Calyx.ProfileStore.ExpiredSessionReclaimVsLiveLockAndUnsocket",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxProfileStoreExpiredSessionAndUnsocketTest::RunTest(const FString& Parameters)
+{
+	FTempProfileDb TempDb;
+	FCalyxProfileStore Store(TempDb.Path);
+
+	const FGuid SessionA = FGuid::NewGuid();
+	const FGuid SessionB = FGuid::NewGuid();
+	const FGuid SessionC = FGuid::NewGuid();
+
+	auto SetActiveExpiryUtc = [&](const FString& NewExpiresUtc) -> bool
+	{
+		FCalSqlDatabase Db;
+		if (!Db.Open(*TempDb.Path, ECalSqlOpenMode::ReadWrite))
+		{
+			return false;
+		}
+		bool bOk = false;
+		{
+			FCalSqlStatement Stmt = Db.PrepareStatement(
+				TEXT("UPDATE sessions SET expires_at = ?1 WHERE account_id = 'local_slot_01' AND revoked_at IS NULL;"));
+			bOk = Stmt.IsValid() && Stmt.SetBindingValueByIndex(1, NewExpiresUtc) && Stmt.Step() == ECalSqlStepResult::Done;
+			Stmt.Reset();
+		}
+		Db.Close();
+		return bOk;
+	};
+
+	// 1. Open slot 1, create character, socket a FocusCoil (rev 1 -> 2), checkpoint seq 1.
+	FCalSaveResult OpenA, CreateA;
+	Store.Open(1, SessionA, [&](FCalSaveResult Res) { OpenA = MoveTemp(Res); });
+	Store.Create(1, SessionA, CalyxGear::Starter(TEXT("Orin"), MakeDistinctLook()), [&](FCalSaveResult Res) { CreateA = MoveTemp(Res); });
+	Store.Flush();
+	if (!TestTrue(TEXT("OpenA + CreateA succeeded"), OpenA.bOk && CreateA.bOk))
+	{
+		return false;
+	}
+
+	FCalProgress Socketed = CreateA.State;
+	TestTrue(TEXT("Equip + socket FocusCoil succeeded"), AddValidEquipAndCoilMutation(Socketed));
+	FGuid SocketedHostId;
+	for (const FCalItemRow& Row : Socketed.Items)
+	{
+		if (Row.Coils.Num() > 0)
+		{
+			SocketedHostId = Row.Id;
+			break;
+		}
+	}
+	TestTrue(TEXT("Found socketed host item"), SocketedHostId.IsValid());
+
+	FCalSaveResult SocketCommit;
+	Store.Commit(1, SessionA, Socketed, TEXT("socket"), TEXT(""), [&](FCalSaveResult Res) { SocketCommit = MoveTemp(Res); });
+	FCalCheckpoint Cp1;
+	Cp1.At = FVector(-780.0, 60.0, 96.0);
+	Cp1.Hp = 92;
+	Cp1.Sequence = 1;
+	FCalSaveResult Cp1Res;
+	Store.Checkpoint(1, SessionA, Cp1, [&](FCalSaveResult Res) { Cp1Res = MoveTemp(Res); });
+	Store.Flush();
+	TestTrue(TEXT("Socket commit + Cp1 succeeded"), SocketCommit.bOk && SocketCommit.State.Revision == 2 && Cp1Res.bOk);
+
+	// 2. Live duplicate open is rejected while SessionA is active and non-expired.
+	FCalSaveResult LiveDupOpen;
+	Store.Open(1, SessionB, [&](FCalSaveResult Res) { LiveDupOpen = MoveTemp(Res); });
+	Store.Flush();
+	TestFalse(TEXT("Live duplicate open rejected while SessionA is active"), LiveDupOpen.bOk);
+
+	// 3. Long-session activity monotonically renews TTL + 'unsocket' audit action & coil persistence.
+	const FString NearFutureCommit = (FDateTime::UtcNow() + FTimespan::FromSeconds(120)).ToIso8601();
+	TestTrue(TEXT("Shortened active session expiry to near-future"), SetActiveExpiryUtc(NearFutureCommit));
+
+	FCalProgress Unsocketed = SocketCommit.State;
+	ECalItem RemovedCoil = ECalItem::None;
+	for (FCalItemRow& Row : Unsocketed.Items)
+	{
+		if (Row.Id == SocketedHostId && Row.Coils.Num() > 0)
+		{
+			RemovedCoil = Row.Coils.Pop();
+			break;
+		}
+	}
+	TestTrue(TEXT("Removed coil from host candidate"), RemovedCoil != ECalItem::None);
+	FCalItemRow ReturnedCoil;
+	ReturnedCoil.Id = FGuid::NewGuid();
+	ReturnedCoil.Kind = RemovedCoil;
+	ReturnedCoil.Equipped = ECalSlot::None;
+	ReturnedCoil.Quantity = 1;
+	Unsocketed.Items.Add(ReturnedCoil);
+
+	FCalSaveResult UnsocketRes;
+	Store.Commit(1, SessionA, Unsocketed, TEXT("unsocket"), TEXT(""), [&](FCalSaveResult Res) { UnsocketRes = MoveTemp(Res); });
+	Store.Flush();
+
+	TestTrue(TEXT("'unsocket' commit succeeded with empty GrantKey"), UnsocketRes.bOk && !UnsocketRes.bDuplicate && UnsocketRes.State.Revision == 3);
+	TestEqual(TEXT("Audit log recorded 'unsocket' action"),
+		QueryScalarString(TempDb.Path, TEXT("SELECT action FROM audit_log ORDER BY id DESC LIMIT 1;")),
+		FString(TEXT("unsocket")));
+	const FString HostCoilsSql = FString::Printf(
+		TEXT("SELECT coils_json FROM items WHERE uid = '%s';"),
+		*SocketedHostId.ToString(EGuidFormats::DigitsWithHyphensLower));
+	TestEqual(TEXT("Host coils_json cleared atomically on unsocket"), QueryScalarString(TempDb.Path, *HostCoilsSql), FString(TEXT("[]")));
+
+	const FString RenewedAfterCommit = QueryScalarString(TempDb.Path,
+		TEXT("SELECT expires_at FROM sessions WHERE account_id = 'local_slot_01' AND revoked_at IS NULL;"));
+	TestTrue(TEXT("Commit monotonically extended active session expiry"), RenewedAfterCommit > NearFutureCommit);
+
+	// Periodic checkpoint also monotonically renews active session expiry.
+	const FString NearFutureCp = (FDateTime::UtcNow() + FTimespan::FromSeconds(90)).ToIso8601();
+	TestTrue(TEXT("Shortened active session expiry before checkpoint"), SetActiveExpiryUtc(NearFutureCp));
+	FCalCheckpoint Cp2 = Cp1;
+	Cp2.At = FVector(-640.0, 110.0, 98.0);
+	Cp2.Sequence = 2;
+	FCalSaveResult Cp2Res;
+	Store.Checkpoint(1, SessionA, Cp2, [&](FCalSaveResult Res) { Cp2Res = MoveTemp(Res); });
+	Store.Flush();
+	TestTrue(TEXT("Checkpoint Cp2 succeeded"), Cp2Res.bOk);
+	const FString RenewedAfterCp = QueryScalarString(TempDb.Path,
+		TEXT("SELECT expires_at FROM sessions WHERE account_id = 'local_slot_01' AND revoked_at IS NULL;"));
+	TestTrue(TEXT("Checkpoint monotonically extended active session expiry"), RenewedAfterCp > NearFutureCp);
+
+	// Still live after activity renewal -> duplicate open remains rejected.
+	FCalSaveResult LiveDupAfterRenewal;
+	Store.Open(1, SessionB, [&](FCalSaveResult Res) { LiveDupAfterRenewal = MoveTemp(Res); });
+	Store.Flush();
+	TestFalse(TEXT("Renewed live session still blocks duplicate open"), LiveDupAfterRenewal.bOk);
+
+	// 4. Simulate expired abandoned session (revoked_at still NULL, expires_at in the past).
+	TestTrue(TEXT("Expired SessionA in DB"), SetActiveExpiryUtc(TEXT("2000-01-01T00:00:00.000Z")));
+
+	FCalSaveResult ExpiredCommit, ExpiredCp, ExpiredClose, ExpiredReopen;
+	FCalCheckpoint Cp3 = Cp2;
+	Cp3.Sequence = 3;
+	Store.Commit(1, SessionA, UnsocketRes.State, TEXT("style"), TEXT(""), [&](FCalSaveResult Res) { ExpiredCommit = MoveTemp(Res); });
+	Store.Checkpoint(1, SessionA, Cp3, [&](FCalSaveResult Res) { ExpiredCp = MoveTemp(Res); });
+	Store.Close(1, SessionA, [&](FCalSaveResult Res) { ExpiredClose = MoveTemp(Res); });
+	Store.Open(1, SessionA, [&](FCalSaveResult Res) { ExpiredReopen = MoveTemp(Res); });
+	Store.Flush();
+
+	TestFalse(TEXT("Expired SessionA cannot commit"), ExpiredCommit.bOk);
+	TestFalse(TEXT("Expired SessionA cannot checkpoint"), ExpiredCp.bOk);
+	TestFalse(TEXT("Expired SessionA cannot close"), ExpiredClose.bOk);
+	TestFalse(TEXT("Expired SessionA cannot resurrect via Open"), ExpiredReopen.bOk);
+
+	// 5. Fresh SessionB transactionally expires SessionA and reclaims slot 1 cleanly.
+	FCalSaveResult ReclaimOpen;
+	Store.Open(1, SessionB, [&](FCalSaveResult Res) { ReclaimOpen = MoveTemp(Res); });
+	Store.Flush();
+
+	TestTrue(TEXT("Fresh SessionB reclaimed expired abandoned slot"), ReclaimOpen.bOk && ReclaimOpen.bExists);
+	TestTrue(TEXT("Reclaimed slot preserved exact unsocketed state"), ReclaimOpen.State == UnsocketRes.State);
+	TestEqual(TEXT("Reclaimed slot preserved checkpoint seq=2"), ReclaimOpen.Checkpoint.Sequence, static_cast<int64>(2));
+	TestEqual(TEXT("Exactly 1 active unrevoked session for slot 1"),
+		QueryScalarInt(TempDb.Path, TEXT("SELECT COUNT(*) FROM sessions WHERE account_id = 'local_slot_01' AND revoked_at IS NULL;")),
+		static_cast<int64>(1));
+	TestEqual(TEXT("Expired SessionA was transactionally revoked"),
+		QueryScalarInt(TempDb.Path, TEXT("SELECT COUNT(*) FROM sessions WHERE account_id = 'local_slot_01' AND revoked_at IS NOT NULL;")),
+		static_cast<int64>(1));
+
+	// 6. Monotonic post-reclaim checks: SessionA stays dead and SessionC cannot steal live SessionB.
+	FCalSaveResult PostReclaimOldCommit, PostReclaimOldClose, LiveStealC;
+	Store.Commit(1, SessionA, ReclaimOpen.State, TEXT("style"), TEXT(""), [&](FCalSaveResult Res) { PostReclaimOldCommit = MoveTemp(Res); });
+	Store.Close(1, SessionA, [&](FCalSaveResult Res) { PostReclaimOldClose = MoveTemp(Res); });
+	Store.Open(1, SessionC, [&](FCalSaveResult Res) { LiveStealC = MoveTemp(Res); });
+	Store.Flush();
+
+	TestFalse(TEXT("Revoked expired SessionA cannot commit after reclaim"), PostReclaimOldCommit.bOk);
+	TestFalse(TEXT("Revoked expired SessionA cannot close SessionB"), PostReclaimOldClose.bOk);
+	TestFalse(TEXT("SessionC cannot steal live SessionB"), LiveStealC.bOk);
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCalyxProfileStoreDurableCloseAfterBusyTest,
+	"Calyx.ProfileStore.DurableCloseAfterBusyRollback",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxProfileStoreDurableCloseAfterBusyTest::RunTest(const FString& Parameters)
+{
+	FTempProfileDb TempDb;
+	const FGuid SessionA = FGuid::NewGuid();
+	const FGuid SessionB = FGuid::NewGuid();
+
+	FCalyxProfileStore Store(TempDb.Path);
+	FCalSaveResult OpenA, CreateA;
+	Store.Open(1, SessionA, [&](FCalSaveResult Res) { OpenA = MoveTemp(Res); });
+	Store.Create(1, SessionA, CalyxGear::Starter(TEXT("Bram"), MakeDistinctLook()), [&](FCalSaveResult Res) { CreateA = MoveTemp(Res); });
+	Store.Flush();
+	if (!TestTrue(TEXT("OpenA + CreateA succeeded"), OpenA.bOk && CreateA.bOk))
+	{
+		return false;
+	}
+
+	struct FScopedCloseLockDb
+	{
+		FCalSqlDatabase Db;
+		bool bLocked = false;
+		~FScopedCloseLockDb()
+		{
+			if (Db.IsValid())
+			{
+				if (bLocked)
+				{
+					ExecRawSql(Db, TEXT("ROLLBACK;"));
+					bLocked = false;
+				}
+				Db.Close();
+			}
+		}
+	};
+
+	// 1. Hold an external BEGIN EXCLUSIVE lock and verify Close fails closed on SQLITE_BUSY without revoking.
+	{
+		FScopedCloseLockDb LockGuard;
+		TestTrue(TEXT("Opened external lock DB handle"), LockGuard.Db.Open(*TempDb.Path, ECalSqlOpenMode::ReadWrite));
+		LockGuard.bLocked = ExecRawSql(LockGuard.Db, TEXT("BEGIN EXCLUSIVE;"));
+		TestTrue(TEXT("Acquired BEGIN EXCLUSIVE lock"), LockGuard.bLocked);
+
+		FCalSaveResult BusyClose;
+		Store.Close(1, SessionA, [&](FCalSaveResult Res) { BusyClose = MoveTemp(Res); });
+		Store.Flush();
+
+		TestFalse(TEXT("Close failed closed on SQLITE_BUSY"), BusyClose.bOk);
+		TestTrue(TEXT("Busy close reported busy error"), BusyClose.Error.Contains(TEXT("busy"), ESearchCase::IgnoreCase));
+
+		TestTrue(TEXT("Released exclusive lock"), ExecRawSql(LockGuard.Db, TEXT("ROLLBACK;")));
+		LockGuard.bLocked = false;
+		TestTrue(TEXT("Closed external lock handle"), LockGuard.Db.Close());
+	}
+
+	// SessionA must still be active on disk after the busy rollback, so SessionB cannot open yet.
+	TestEqual(TEXT("SessionA still unrevoked after busy rollback"),
+		QueryScalarInt(TempDb.Path, TEXT("SELECT COUNT(*) FROM sessions WHERE account_id = 'local_slot_01' AND revoked_at IS NULL;")),
+		static_cast<int64>(1));
+	FCalSaveResult BlockedB;
+	Store.Open(1, SessionB, [&](FCalSaveResult Res) { BlockedB = MoveTemp(Res); });
+	Store.Flush();
+	TestFalse(TEXT("Slot 1 still locked after failed busy Close"), BlockedB.bOk);
+
+	// 2. Retry Close after lock release -> commits durably, revokes SessionA, and unlocks slot for SessionB.
+	FCalSaveResult RetryClose, PostCloseCommit, OpenB;
+	Store.Close(1, SessionA, [&](FCalSaveResult Res) { RetryClose = MoveTemp(Res); });
+	Store.Commit(1, SessionA, CreateA.State, TEXT("style"), TEXT(""), [&](FCalSaveResult Res) { PostCloseCommit = MoveTemp(Res); });
+	Store.Open(1, SessionB, [&](FCalSaveResult Res) { OpenB = MoveTemp(Res); });
+	Store.Flush();
+
+	TestTrue(TEXT("Retried Close succeeded durably"), RetryClose.bOk);
+	TestFalse(TEXT("Closed SessionA cannot commit"), PostCloseCommit.bOk);
+	TestTrue(TEXT("Fresh SessionB opened slot cleanly after durable Close"), OpenB.bOk && OpenB.bExists && OpenB.State == CreateA.State);
+	TestEqual(TEXT("SessionA durably revoked while SessionB is active"),
+		QueryScalarInt(TempDb.Path, TEXT("SELECT COUNT(*) FROM sessions WHERE account_id = 'local_slot_01' AND revoked_at IS NOT NULL;")),
+		static_cast<int64>(1));
+
 	return true;
 }
 

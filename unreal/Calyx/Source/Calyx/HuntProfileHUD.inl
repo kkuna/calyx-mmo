@@ -927,7 +927,7 @@
 	 */
 	static float DrawProfileCombatDock(FTriBatch& B, const FTextDrawer& Text,
 		const ACalyxCharacter* Me, const UCalyxCombatComponent* Combat,
-		const UCalyxProfileComponent* Profile, const FProfileHudState& PState,
+		const UCalyxProfileComponent* Profile, const FProfileHudState& PState, const FHudKeyLabels& Keys,
 		int32 PlayerHp, int32 PlayerMaxHp,
 		float RightAnchorX, float BottomAnchorY, float S, float Now, float ActiveAlpha)
 	{
@@ -1259,9 +1259,11 @@
 		for (int32 Slot = 0; Slot < CalyxWeapons::SkillSlotCount; ++Slot)
 		{
 			const FProfileSkillTile& T = Tiles[Slot];
+			const FStringView SlotKey = Keys.Skill(Slot);
+			const float KeyPt = (SlotKey.Len() > 2 ? 6.6f : 8.0f) * S;
 			if (!T.bUnlocked)
 			{
-				Text.Draw(FString::FromInt(Slot + 1), T.X + 4.5f * S, RowY + 4.f * S, FMath::Max(7.2f, 7.8f * S),
+				Text.Draw(SlotKey, T.X + 4.5f * S, RowY + 4.f * S, FMath::Max(6.4f, (SlotKey.Len() > 2 ? 6.6f : 7.8f) * S),
 					WithAlpha(P.IvoryMuted, 0.52f * Vis), EWeight::Bold, 0.f, 0.f, 0.f, 0.70f);
 				Text.Draw(FString::Printf(TEXT("M%d"), T.ReqMastery), T.X + TileSize * 0.5f, RowY + TileSize - 6.5f * S,
 					FMath::Max(7.2f, 7.8f * S), WithAlpha(P.Amber, 0.88f * Vis), EWeight::Bold, 0.5f, 0.5f, 0.3f * S, 0.80f);
@@ -1269,7 +1271,7 @@
 			}
 
 			const bool bOnCd = (T.CdLeft > 0.05f);
-			Text.Draw(FString::FromInt(Slot + 1), T.X + 4.5f * S, RowY + 4.f * S, FMath::Max(7.4f, 8.0f * S),
+			Text.Draw(SlotKey, T.X + 4.5f * S, RowY + 4.f * S, FMath::Max(6.6f, KeyPt),
 				WithAlpha(bOnCd ? P.IvoryMuted : P.Ivory, Vis), EWeight::Bold, 0.f, 0.f, 0.f, 0.80f);
 
 			if (bOnCd)
@@ -1287,15 +1289,16 @@
 			}
 		}
 
-		// Salve Slot [5] keybind & live stack count
-		Text.Draw(TEXT("5"), SalveX + 4.5f * S, RowY + 4.f * S, FMath::Max(7.4f, 8.0f * S),
+		// Salve Slot keybind & live stack count
+		const FStringView SalveKey = Keys.Get(ECalBind::Salve);
+		Text.Draw(SalveKey, SalveX + 4.5f * S, RowY + 4.f * S, FMath::Max(6.6f, (SalveKey.Len() > 2 ? 6.6f : 8.0f) * S),
 			WithAlpha(bHasSalve ? P.Ivory : P.IvoryMuted, Vis), EWeight::Bold, 0.f, 0.f, 0.f, 0.80f);
 		Text.Draw(FString::Printf(TEXT("%d"), SalveCount), SalveX + SalveW - 4.5f * S, RowY + TileSize - 6.5f * S,
 			FMath::Max(8.4f, 9.6f * S),
 			WithAlpha(bHasSalve ? (bLowHp ? P.TealBright : P.Ivory) : P.IvoryMuted, Vis),
 			EWeight::Bold, 1.f, 0.5f, 0.15f * S, 0.88f);
 
-		// Weapon name + Mastery tag + [Q] Swap hint
+		// Weapon name + Mastery tag + Swap hint
 		const FString MasteryTag = FString::Printf(TEXT("M%d"), WeaponMastery);
 		const FVector2D WeaponSz = Text.Draw(bSpear ? TEXT("SPEAR") : TEXT("BOW"), LabelRightX, RowY + 11.5f * S,
 			11.8f * S, WithAlpha(P.Ivory, Vis), EWeight::Bold, 1.f, 0.5f, 1.1f * S, 0.82f);
@@ -1309,7 +1312,9 @@
 		const FVector2D AltSz = Text.Measure(AltName, AltPt, EWeight::Regular, 0.55f * S);
 		const float AltY = RowY + 32.5f * S;
 		Text.Draw(AltName, LabelRightX, AltY, AltPt, WithAlpha(P.IvorySoft, Vis), EWeight::Regular, 1.f, 0.5f, 0.55f * S, 0.78f);
-		DrawKeycap(B, Text, TEXT("Q"), LabelRightX - static_cast<float>(AltSz.X) - 22.f * S, AltY, S * 0.86f,
+		const FStringView SwapKey = Keys.Get(ECalBind::Swap);
+		const float SwapKeyW = MeasureKeycapWidth(Text, SwapKey, S * 0.86f);
+		DrawKeycap(B, Text, SwapKey, LabelRightX - static_cast<float>(AltSz.X) - SwapKeyW - 6.f * S, AltY, S * 0.86f,
 			P.HairlineHi, P.Ivory, Vis * 0.94f);
 		return Y;
 	}
@@ -1326,7 +1331,7 @@
 		const AActor* Wreck, const FVector& BaseWorld, ECalRarity Rarity,
 		const FVector& CamLoc, const FVector& CamFwd, const FVector& PlayerLoc,
 		float ViewW, float ViewH, float S, float Now,
-		bool bInClaimRange, float MaxBeamDistCm = 3600.f)
+		bool bInClaimRange, float MaxBeamDistCm = 3600.f, FStringView InteractKey = TEXT("F"))
 	{
 		if (!Wreck || !World)
 		{
@@ -1431,11 +1436,11 @@
 			WithAlpha(PrimaryCol, 0.90f * Alpha), WithAlpha(P.Shadow, 0.76f * DistFade));
 		B.AddDiamond(BaseScr, 2.0f * S * DistScale, WithAlpha(P.Ivory, 0.94f * Alpha));
 
-		// Compact floating [F] SALVAGE tag ONLY when outside claim range (avoids duplicating lower-third [F] prompt)
+		// Compact floating [F] SALVAGE tag ONLY when outside claim range (avoids duplicating lower-third prompt)
 		if (!bInClaimRange && BaseScr.X >= 56.f * S && BaseScr.X <= ViewW - 56.f * S
 			&& BaseScr.Y >= 56.f * S && BaseScr.Y <= ViewH - 84.f * S)
 		{
-			const FString Tag = TEXT("[F] SALVAGE");
+			const FString Tag = FString::Printf(TEXT("[%.*s] SALVAGE"), InteractKey.Len(), InteractKey.GetData());
 			const float TagPt = FMath::Max(8.2f, 8.8f * S);
 			const FVector2D TagSz = Text.Measure(Tag, TagPt, EWeight::Bold, 0.75f * S);
 			const float PillW = static_cast<float>(TagSz.X) + 14.f * S;
@@ -1659,8 +1664,8 @@
 	 * Caps visible cards to 2 at once so the viewport stays serene at 720p and 1080p.
 	 */
 	static void DrawProfileGearNotices(FTriBatch& B, const FTextDrawer& Text,
-		const FProfileHudState& PState,
-		float RightAnchorX, float CombatDockTopY, float S, float Now)
+		const FProfileHudState& PState, const FHudKeyLabels& Keys,
+		float RightAnchorX, float CombatDockTopY, float S, float Now, float MinTopY = 0.f)
 	{
 		if (PState.Notices.Num() == 0)
 		{
@@ -1677,6 +1682,10 @@
 		int32 Drawn = 0;
 		for (int32 I = PState.Notices.Num() - 1; I >= 0 && Drawn < 2; --I)
 		{
+			if (CurBottomY - CardH < MinTopY)
+			{
+				break;
+			}
 			const FProfileGearNotice& N = PState.Notices[I];
 			const float Age = Now - N.SpawnTime;
 			constexpr float Life = 4.6f;
@@ -1712,8 +1721,9 @@
 				if (N.UnlockedAction != ECalAction::None)
 				{
 					const FCalMove& Move = CalyxWeapons::Get(N.UnlockedAction);
+					const FStringView SlotKey = Keys.Skill(Move.SkillSlot);
 					Title = FString::Printf(TEXT("Unlocked %s"), Move.Name);
-					Sub = FString::Printf(TEXT("[%d] %s"), Move.SkillSlot + 1, SkillShortMeaning(N.UnlockedAction));
+					Sub = FString::Printf(TEXT("[%.*s] %s"), SlotKey.Len(), SlotKey.GetData(), SkillShortMeaning(N.UnlockedAction));
 				}
 				else
 				{
@@ -1724,6 +1734,7 @@
 			else
 			{
 				const FCalItemInfo& Info = CalyxGear::Info(N.Kind);
+				const FStringView BagKey = Keys.Get(ECalBind::Inventory);
 				Accent = RarityPrimaryColor(N.Rarity);
 				Secondary = RarityRimColor(N.Rarity);
 				Header = N.bIsCoil ? TEXT("SALVAGED MOD COIL") : TEXT("NEW SALVAGED GEAR");
@@ -1732,15 +1743,15 @@
 				const TCHAR* WeightStr = GearWeightLabel(Info.Weight);
 				if (N.bIsCoil)
 				{
-					Sub = FString::Printf(TEXT("%s Coil \u00B7 [I] Socket"), RarityLabel(N.Rarity));
+					Sub = FString::Printf(TEXT("%s Coil \u00B7 [%.*s] Socket"), RarityLabel(N.Rarity), BagKey.Len(), BagKey.GetData());
 				}
 				else if (WeightStr[0] != TEXT('\0'))
 				{
-					Sub = FString::Printf(TEXT("%s %s %s \u00B7 [I] Bag"), RarityLabel(N.Rarity), WeightStr, GearSlotLabel(Info.Slot));
+					Sub = FString::Printf(TEXT("%s %s %s \u00B7 [%.*s] Bag"), RarityLabel(N.Rarity), WeightStr, GearSlotLabel(Info.Slot), BagKey.Len(), BagKey.GetData());
 				}
 				else
 				{
-					Sub = FString::Printf(TEXT("%s %s \u00B7 [I] Bag"), RarityLabel(N.Rarity), GearSlotLabel(Info.Slot));
+					Sub = FString::Printf(TEXT("%s %s \u00B7 [%.*s] Bag"), RarityLabel(N.Rarity), GearSlotLabel(Info.Slot), BagKey.Len(), BagKey.GetData());
 				}
 			}
 
@@ -1840,7 +1851,7 @@
 	// ------------------------------------------------------------------ Profile Bottom Controls Chip & F1 Reference
 
 	/** Restrained bottom-center profile controls chip teaching [C] Sheet, [I] Bag, and [F1] Controls. */
-	static void DrawProfileBottomControlsHint(FTriBatch& B, const FTextDrawer& Text,
+	static void DrawProfileBottomControlsHint(FTriBatch& B, const FTextDrawer& Text, const FHudKeyLabels& Keys,
 		float ViewW, float BottomAnchorY, float S, float FooterAlpha, float InitialHelpAlpha, bool bShowFullHelp)
 	{
 		if (bShowFullHelp || FooterAlpha <= 0.05f)
@@ -1851,14 +1862,14 @@
 		const FPalette& P = Colors();
 		if (InitialHelpAlpha > 0.04f)
 		{
-			struct FBind { const TCHAR* Key; const TCHAR* Act; };
+			struct FBind { FStringView Key; const TCHAR* Act; };
 			const FBind QuickBinds[] = {
-				{ TEXT("WASD"),  TEXT("Move")     },
-				{ TEXT("SPACE"), TEXT("Dodge")    },
-				{ TEXT("5"),     TEXT("Salve")    },
-				{ TEXT("C/I"),   TEXT("Sheet/Bag") },
-				{ TEXT("F"),     TEXT("Interact") },
-				{ TEXT("F1"),    TEXT("Controls") }
+				{ Keys.Move,                     TEXT("Move")     },
+				{ Keys.Get(ECalBind::Dodge),     TEXT("Dodge")    },
+				{ Keys.Get(ECalBind::Salve),     TEXT("Salve")    },
+				{ Keys.SheetBag,                 TEXT("Sheet/Bag") },
+				{ Keys.Get(ECalBind::Interact),  TEXT("Interact") },
+				{ TEXT("F1"),                    TEXT("Controls") }
 			};
 
 			const float AvailableW = FMath::Max(220.f, ViewW - 830.f * S);
@@ -1936,8 +1947,10 @@
 		const float RestAlpha = FooterAlpha * 0.72f;
 		const float Pt = FMath::Max(8.2f, 8.8f * S);
 		const float KS = S * 0.84f;
-		const float KeyCW = MeasureKeycapWidth(Text, TEXT("C"), KS);
-		const float KeyIW = MeasureKeycapWidth(Text, TEXT("I"), KS);
+		const FStringView CharKey = Keys.Get(ECalBind::Character);
+		const FStringView BagKey = Keys.Get(ECalBind::Inventory);
+		const float KeyCW = MeasureKeycapWidth(Text, CharKey, KS);
+		const float KeyIW = MeasureKeycapWidth(Text, BagKey, KS);
 		const float KeyF1W = MeasureKeycapWidth(Text, TEXT("F1"), KS);
 		const float SheetW = static_cast<float>(Text.Measure(TEXT("Sheet"), Pt, EWeight::Regular, 0.18f * S).X);
 		const float BagW = static_cast<float>(Text.Measure(TEXT("Bag"), Pt, EWeight::Regular, 0.18f * S).X);
@@ -1963,11 +1976,11 @@
 		B.Flush(Text.Canvas);
 
 		float CurX = PillX + PadH;
-		CurX += DrawKeycap(B, Text, TEXT("C"), CurX, CenterY, KS, WithAlpha(P.HairlineHi, RestAlpha), P.Ivory, RestAlpha) + PairGap;
+		CurX += DrawKeycap(B, Text, CharKey, CurX, CenterY, KS, WithAlpha(P.HairlineHi, RestAlpha), P.Ivory, RestAlpha) + PairGap;
 		Text.Draw(TEXT("Sheet"), CurX, CenterY, Pt, WithAlpha(P.IvorySoft, RestAlpha), EWeight::Regular, 0.f, 0.5f, 0.18f * S, 0.70f);
 		CurX += SheetW + GroupGap;
 
-		CurX += DrawKeycap(B, Text, TEXT("I"), CurX, CenterY, KS, WithAlpha(P.HairlineHi, RestAlpha), P.Ivory, RestAlpha) + PairGap;
+		CurX += DrawKeycap(B, Text, BagKey, CurX, CenterY, KS, WithAlpha(P.HairlineHi, RestAlpha), P.Ivory, RestAlpha) + PairGap;
 		Text.Draw(TEXT("Bag"), CurX, CenterY, Pt, WithAlpha(P.IvorySoft, RestAlpha), EWeight::Regular, 0.f, 0.5f, 0.18f * S, 0.70f);
 		CurX += BagW + GroupGap;
 
@@ -1975,10 +1988,10 @@
 		Text.Draw(TEXT("Controls"), CurX, CenterY, Pt, WithAlpha(P.IvorySoft, RestAlpha), EWeight::Regular, 0.f, 0.5f, 0.18f * S, 0.70f);
 	}
 
-	/** Profile-aware F1 Controls & Abilities overlay reflecting C/I sheet, 5 salve, and mastery-locked skills. */
+	/** Profile-aware F1 Controls & Abilities overlay reflecting rebindable keys and mastery-locked skills. */
 	static void DrawProfileFullControlsOverlay(FTriBatch& B, const FTextDrawer& Text,
 		const ACalyxCharacter* Me, const UCalyxCombatComponent* Combat,
-		const UCalyxProfileComponent* Profile, const FCalGearStats& GearStats,
+		const UCalyxProfileComponent* Profile, const FCalGearStats& GearStats, const FHudKeyLabels& Keys,
 		float ViewW, float ViewH, float PadX, float PadY, float BottomAnchorY, float S, float Alpha, bool bShowNames)
 	{
 		if (Alpha <= 0.03f)
@@ -1986,30 +1999,30 @@
 			return;
 		}
 
-		struct FRow { const TCHAR* Key; const TCHAR* Action; };
+		struct FRow { FStringView Key; const TCHAR* Action; };
 		const FRow MoveRows[] = {
-			{ TEXT("WASD"),  TEXT("Move")   },
-			{ TEXT("Mouse"), TEXT("Look")   },
-			{ TEXT("X"),     TEXT("Walk")   },
-			{ TEXT("Shift"), TEXT("Sprint") },
-			{ TEXT("E"),     TEXT("Jump")   },
-			{ TEXT("Space"), TEXT("Dodge")  }
+			{ Keys.Move,                    TEXT("Move")   },
+			{ TEXT("Mouse"),                TEXT("Look")   },
+			{ Keys.Get(ECalBind::Walk),     TEXT("Walk")   },
+			{ Keys.Get(ECalBind::Sprint),   TEXT("Sprint") },
+			{ Keys.Get(ECalBind::Jump),     TEXT("Jump")   },
+			{ Keys.Get(ECalBind::Dodge),    TEXT("Dodge")  }
 		};
 		const FRow CombatRows[] = {
-			{ TEXT("LMB"), TEXT("Strike / Hold bow") },
-			{ TEXT("RMB"), TEXT("Guard / Bow zoom")  },
-			{ TEXT("Q"),   TEXT("Swap weapon")       },
-			{ TEXT("1-4"), TEXT("Weapon skills")     },
-			{ TEXT("5"),   TEXT("Healing salve")     },
-			{ TEXT("F"),   TEXT("Interact / Salvage") }
+			{ Keys.Get(ECalBind::Primary),  TEXT("Strike / Hold bow") },
+			{ Keys.Get(ECalBind::Aim),      TEXT("Guard / Bow zoom")  },
+			{ Keys.Get(ECalBind::Swap),     TEXT("Swap weapon")       },
+			{ Keys.SkillsRange,             TEXT("Weapon skills")     },
+			{ Keys.Get(ECalBind::Salve),    TEXT("Healing salve")     },
+			{ Keys.Get(ECalBind::Interact), TEXT("Interact / Salvage") }
 		};
 		const FRow WorldRows[] = {
-			{ TEXT("C"),     TEXT("Sheet / Loom style") },
-			{ TEXT("I"),     TEXT("Inventory & gear")   },
-			{ TEXT("Enter"), TEXT("Chat")               },
-			{ TEXT("P"),     TEXT("Roster")             },
-			{ TEXT("H"),     bShowNames ? TEXT("Names (On)") : TEXT("Names (Off)") },
-			{ TEXT("Tab"),   TEXT("Cursor")             }
+			{ Keys.Get(ECalBind::Character), TEXT("Sheet / Loom style") },
+			{ Keys.Get(ECalBind::Inventory), TEXT("Inventory & gear")   },
+			{ TEXT("Enter"),                 TEXT("Chat")               },
+			{ TEXT("P"),                     TEXT("Roster")             },
+			{ Keys.Get(ECalBind::Names),     bShowNames ? TEXT("Names (On)") : TEXT("Names (Off)") },
+			{ TEXT("Esc"),                   TEXT("Menu / Settings")    }
 		};
 
 		const FPalette& P = Colors();
@@ -2065,8 +2078,10 @@
 		const float HeaderMidY = Y + Pad + HeaderH * 0.46f;
 		Text.Draw(TEXT("CONTROLS & ABILITIES"), X + Pad, HeaderMidY, 11.0f * FS, WithAlpha(P.Ivory, Alpha), EWeight::Bold, 0.f, 0.5f, 1.2f * FS, 0.80f);
 		const int32 Salves = CountProfileSalves(Profile->Progress());
-		const int32 SalveAmt = FMath::Max(1, FMath::RoundToInt(static_cast<float>(CalyxGear::SalveHeal) * GearStats.HealingScale));
-		const FString RightInfo = FString::Printf(TEXT("[5] Salve \u00D7%d (+%d HP)  \u00B7  Hold F1"), Salves, SalveAmt);
+		const int32 SalveAmt = CalyxGear::SalveAmount(GearStats);
+		const FStringView SalveKey = Keys.Get(ECalBind::Salve);
+		const FString RightInfo = FString::Printf(TEXT("[%.*s] Salve \u00D7%d (+%d HP)  \u00B7  Hold F1"),
+			SalveKey.Len(), SalveKey.GetData(), Salves, SalveAmt);
 		Text.Draw(RightInfo, X + CardW - Pad, HeaderMidY, 8.8f * FS, WithAlpha(P.AmberBright, Alpha * 0.95f), EWeight::Bold, 1.f, 0.5f, 0.4f * FS, 0.72f);
 
 		auto DrawColumn = [&](int32 ColIdx, const TCHAR* Heading, const FRow* Rows, int32 Count)
@@ -2156,8 +2171,10 @@
 		const FString KitHeading = bBow
 			? FString::Printf(TEXT("%s  \u00B7  %s  \u00B7  Mastery %d"), CalyxWeapons::Bow().Name, CalyxWeapons::Bow().Role, WMastery)
 			: FString::Printf(TEXT("%s  \u00B7  %s  \u00B7  Mastery %d"), CalyxWeapons::Spear().Name, CalyxWeapons::Spear().Role, WMastery);
+		const FStringView SwapKey = Keys.Get(ECalBind::Swap);
+		const FString SwapPrompt = FString::Printf(TEXT("Press %.*s to swap kit"), SwapKey.Len(), SwapKey.GetData());
 		Text.Draw(KitHeading, SkillX, SkillY + SubHeaderH * 0.5f, 9.0f * FS, WithAlpha(P.AmberBright, Alpha), EWeight::Bold, 0.f, 0.5f, 0.75f * FS, 0.72f);
-		Text.Draw(TEXT("Press Q to swap kit"), SkillX + SkillW, SkillY + SubHeaderH * 0.5f, 8.6f * FS, WithAlpha(P.IvoryMuted, Alpha), EWeight::Regular, 1.f, 0.5f, 0.2f * FS, 0.68f);
+		Text.Draw(SwapPrompt, SkillX + SkillW, SkillY + SubHeaderH * 0.5f, 8.6f * FS, WithAlpha(P.IvoryMuted, Alpha), EWeight::Regular, 1.f, 0.5f, 0.2f * FS, 0.68f);
 
 		for (int32 Slot = 0; Slot < CalyxWeapons::SkillSlotCount; ++Slot)
 		{
@@ -2165,7 +2182,7 @@
 			const FCalMove& Move = CalyxWeapons::Get(C.Action);
 			const float MidY = C.CY + CellH * 0.5f;
 
-			DrawKeycap(B, Text, FString::FromInt(Slot + 1), C.CX + 6.f * FS, MidY, FS * 0.82f,
+			DrawKeycap(B, Text, Keys.Skill(Slot), C.CX + 6.f * FS, MidY, FS * 0.82f,
 				WithAlpha(C.bUnlocked ? SkillAccentColor(C.Action) : P.Hairline, Alpha * 0.80f),
 				C.bUnlocked ? P.Ivory : P.IvoryMuted, Alpha);
 

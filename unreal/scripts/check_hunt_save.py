@@ -1,4 +1,4 @@
-"""Live Reach Scrap-Hound fight + F loot + Hound Mantle equip + SQLite persistence proof.
+"""Live Reach Scrap-Hound fight + F loot + Hound Mantle equip + quit-while-playing checkpoint persistence proof.
 
 Runs an unmodified loopback dedicated server (-CalyxProfiles -CalyxLocalGuests -CalyxProfileTest=<id>)
 with zero server-side fixtures or cheats via scripts/local_runtime.py:
@@ -6,16 +6,24 @@ with zero server-side fixtures or cheats via scripts/local_runtime.py:
 - Phase 1: Single connected Seeker creates Slot 1, swaps to Bow, fights and kills the real Reach
   Scrap-Hound using real player inputs only, loots via F, verifies salvage/XP/BowXP/Shards/HoundMantle,
   verifies duplicate F leaves totals unchanged, equips HoundMantle out of combat, verifies live
-  relogin persistence, and signs out cleanly.
-- Phase 2: Restarts a fresh dedicated server on the same isolated -CalyxProfileTest=<id>, re-opens
-  Slot 1 into Ready -> Playing, verifies identical persisted progression/equipment/weapon/appearance,
-  and optionally captures a 1280x720 offscreen PNG (--render).
-- Verifies zero remote sockets (endpoints.json loopback-only) and reads committed SQLite rows on a
-  read-only snapshot copy of Reach.sqlite (characters, weapon_mastery, items, grant_receipts, audit_log).
+  relogin persistence, and signs out cleanly. Captures a read-only SQLite baseline snapshot (checkpoint
+  revision, safe position, gear, zero active sessions).
+- Phase 2: Restarts a fresh dedicated server on the same isolated -CalyxProfileTest=<id> (or on a
+  verified backup restore when --recover is passed), re-opens Slot 1 into Ready -> Playing, verifies
+  identical persisted progression/equipment/weapon/appearance, optionally captures a 1280x720 offscreen
+  PNG (--render), moves via ordinary movement to a distinct unobstructed nearby spot (>= 100 cm away),
+  settles grounded, and closes the window while still playing well under the 30s periodic checkpoint
+  interval. Verifies orderly server shutdown + worker final-flush marker, zero active sessions,
+  incremented checkpoint_revision, changed safe_pos matching the grounded quit pose, and unchanged gear.
+- Phase 3: Starts a fresh server/client process on the same DB with no redundant fight, enters Playing,
+  and confirms the fresh world actually restores the Seeker at the changed Phase 2 quit position with
+  identical gear, metrics, and clean session teardown.
+- Verifies zero remote sockets (endpoints.json loopback-only) on every phase.
 """
 import argparse
 import ipaddress
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -45,9 +53,33 @@ HOUND_MANTLE_TEMPLATE_ID = 12  # ECalItem::HoundMantle
 BACK_SLOT_ID = 7               # ECalSlot::Back
 MANTLE_SHOT = "hunt_save_mantle.png"
 
+MIN_QUIT_MOVE_CM = 100.0
+MAX_QUIT_ELAPSED_SEC = 25.0
+GROUNDED_POS_TOL_2D_CM = 25.0
+GROUNDED_POS_TOL_Z_CM = 40.0
+RESTORED_POS_TOL_2D_CM = 35.0
+RESTORED_POS_TOL_Z_CM = 45.0
+
+QUIT_POSE_RE = re.compile(
+    r"HUNTSAVECHECK MILESTONE phase=2 closing_while_playing "
+    r"elapsed=([0-9.]+) "
+    r"from=\[([-0-9.]+),([-0-9.]+),([-0-9.]+)\] "
+    r"to=\[([-0-9.]+),([-0-9.]+),([-0-9.]+)\] "
+    r"moved2d=([0-9.]+)"
+)
+RESTORED_POSE_RE = re.compile(
+    r"HUNTSAVECHECK MILESTONE phase=3 restored_after_quit "
+    r"pos=\[([-0-9.]+),([-0-9.]+),([-0-9.]+)\] "
+    r"back=(\d+) weapon=(\d+)"
+)
+
 
 def _read_text(path):
     return path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+
+
+def _dist2d(a, b):
+    return math.hypot(a[0] - b[0], a[1] - b[1])
 
 
 def _wait_port_free(port, timeout=15.0):
@@ -115,6 +147,29 @@ def _parse_pass_metrics(log_text, phase):
         "xp": int(match.group(2)),
         "bowXp": int(match.group(3)),
         "rev": int(match.group(4)),
+    }
+
+
+def _parse_quit_pose(log_text):
+    match = QUIT_POSE_RE.search(log_text)
+    if not match:
+        return None
+    return {
+        "elapsed": float(match.group(1)),
+        "from": [float(match.group(2)), float(match.group(3)), float(match.group(4))],
+        "to": [float(match.group(5)), float(match.group(6)), float(match.group(7))],
+        "moved2d": float(match.group(8)),
+    }
+
+
+def _parse_restored_pose(log_text):
+    match = RESTORED_POSE_RE.search(log_text)
+    if not match:
+        return None
+    return {
+        "pos": [float(match.group(1)), float(match.group(2)), float(match.group(3))],
+        "back": int(match.group(4)),
+        "weapon": int(match.group(5)),
     }
 
 
@@ -186,16 +241,14 @@ def _run_phase(out, phase, test_id, lag, render=False):
         def done():
             return server.poll() is not None or client.poll() is not None
 
-        limit = (145 if phase == 1 else (110 if render else 85))
+        if phase == 1:
+            limit = 145
+        elif phase == 2:
+            limit = 110 if render else 85
+        else:
+            limit = 65
         rt.until(done, limit, f"Phase {phase} did not finish in time, check {out}")
         complete = server.poll() is None and client.poll() == 0
-        if complete:
-            # Brief settle so the server's FIFO SQLite worker finishes the final SignOut checkpoint/close.
-            settle_until = time.monotonic() + 0.35
-            while time.monotonic() < settle_until and server.poll() is None:
-                rt.check()
-                time.sleep(0.05)
-            complete = server.poll() is None
 
     _verify_loopback_only_endpoints(out)
 
@@ -208,8 +261,29 @@ def _run_phase(out, phase, test_id, lag, render=False):
                 print(f"[phase{phase}]", stem, line.split("LogCalyx: ")[-1], flush=True)
 
     metrics = _parse_pass_metrics(client_text, phase)
+    quit_pose = _parse_quit_pose(client_text) if phase == 2 else None
+    restored_pose = _parse_restored_pose(client_text) if phase == 3 else None
+
+    phase_markers_ok = True
+    if phase == 2:
+        phase_markers_ok = (
+            quit_pose is not None
+            and quit_pose["moved2d"] >= MIN_QUIT_MOVE_CM
+            and quit_pose["elapsed"] < MAX_QUIT_ELAPSED_SEC
+        )
+    elif phase == 3:
+        phase_markers_ok = (
+            restored_pose is not None
+            and restored_pose["back"] == 2
+            and restored_pose["weapon"] == 1
+        )
+
     logs_ok = (
         metrics is not None
+        and phase_markers_ok
+        and "Local launcher requested orderly world shutdown" in server_text
+        and server.returncode == 0
+        and "CalyxProfile: local save worker stopped after final flush" in server_text
         and not any(bad in server_text for bad in bad_tokens)
         and not any(bad in client_text for bad in bad_tokens)
     )
@@ -227,13 +301,14 @@ def _run_phase(out, phase, test_id, lag, render=False):
 
     if not complete or not logs_ok or bad_shot:
         raise SystemExit(
-            f"Hunt save check Phase {phase} failed. Complete={complete} Metrics={metrics} BadShot={bad_shot}. See {out}"
+            f"Hunt save check Phase {phase} failed. Complete={complete} Metrics={metrics} "
+            f"QuitPose={quit_pose} RestoredPose={restored_pose} BadShot={bad_shot}. See {out}"
         )
     print(f"[phase{phase}] Passed: {metrics}", flush=True)
-    return metrics
+    return metrics, quit_pose, restored_pose
 
 
-def _verify_sqlite_snapshot(db_file, snapshot_dir, expected):
+def _verify_sqlite_snapshot(db_file, snapshot_dir, expected, label="snapshot"):
     """Read from a verified, consistent SQLite snapshot including committed WAL records."""
     from profile_backup import backup_database
     snapshot_dir.mkdir(parents=True, exist_ok=True)
@@ -242,18 +317,25 @@ def _verify_sqlite_snapshot(db_file, snapshot_dir, expected):
     conn = sqlite3.connect(snap_db.resolve().as_uri() + "?mode=ro", uri=True)
     try:
         cur = conn.cursor()
+        if cur.execute("SELECT COUNT(*) FROM sessions WHERE revoked_at IS NULL").fetchone()[0] != 0:
+            raise AssertionError(f"Active slot left behind after local shutdown ({label})")
         acct = cur.execute("SELECT id, local_slot FROM accounts WHERE local_slot = 1;").fetchone()
         if not acct:
-            raise SystemExit("SQLite check failed: missing Slot 1 account row")
+            raise SystemExit(f"SQLite check failed ({label}): missing Slot 1 account row")
         account_id = acct[0]
 
         ch = cur.execute(
-            "SELECT id, name, xp, shards, salvage, revision, active_weapon FROM characters WHERE account_id = ?;",
+            "SELECT id, name, xp, shards, salvage, revision, active_weapon, "
+            "hp, stamina, safe_pos_x, safe_pos_y, safe_pos_z, checkpoint_revision "
+            "FROM characters WHERE account_id = ?;",
             (account_id,),
         ).fetchone()
         if not ch:
-            raise SystemExit("SQLite check failed: missing Slot 1 character row")
-        char_id, name, xp, shards, salvage, rev, active_weapon = ch
+            raise SystemExit(f"SQLite check failed ({label}): missing Slot 1 character row")
+        (
+            char_id, name, xp, shards, salvage, rev, active_weapon,
+            hp, stamina, sx, sy, sz, cp_rev,
+        ) = ch
         if (
             name != HERO_NAME
             or xp != expected["xp"]
@@ -261,31 +343,52 @@ def _verify_sqlite_snapshot(db_file, snapshot_dir, expected):
             or rev != expected["rev"]
             or shards < 28
             or active_weapon != 1
+            or not (1 <= int(hp) <= 100)
+            or not (0.0 <= float(stamina) <= 100.05)
+            or int(cp_rev) < 1
         ):
             raise SystemExit(
-                f"SQLite character row mismatch: got=({name!r}, xp={xp}, shards={shards}, "
-                f"salvage={salvage}, rev={rev}, weapon={active_weapon}) expected={expected}"
+                f"SQLite character row mismatch ({label}): got=({name!r}, xp={xp}, shards={shards}, "
+                f"salvage={salvage}, rev={rev}, weapon={active_weapon}, hp={hp}, stam={stamina}, cpRev={cp_rev}) "
+                f"expected={expected}"
             )
 
         mastery = dict(
             cur.execute("SELECT weapon_type, xp FROM weapon_mastery WHERE character_id = ?;", (char_id,)).fetchall()
         )
         if mastery.get("bow") != expected["bowXp"] or mastery.get("spear", 0) != 0:
-            raise SystemExit(f"SQLite weapon_mastery mismatch: got={mastery} expected bowXp={expected['bowXp']}, spear=0")
+            raise SystemExit(
+                f"SQLite weapon_mastery mismatch ({label}): got={mastery} expected bowXp={expected['bowXp']}, spear=0"
+            )
 
-        mantles = cur.execute(
-            "SELECT owner_type, equipped_slot, quantity FROM items WHERE owner_id = ? AND template_id = ?;",
-            (char_id, HOUND_MANTLE_TEMPLATE_ID),
-        ).fetchall()
-        if len(mantles) != 1 or mantles[0] != ("equipped", BACK_SLOT_ID, 1):
-            raise SystemExit(f"SQLite HoundMantle row mismatch: {mantles}")
+        items = {}
+        for uid, owner_type, template_id, qty, coils_json, equipped_slot in cur.execute(
+            "SELECT uid, owner_type, template_id, quantity, coils_json, equipped_slot "
+            "FROM items WHERE owner_id = ?;",
+            (char_id,),
+        ).fetchall():
+            expected_owner = "equipped" if int(equipped_slot) > 0 else "inventory"
+            if owner_type != expected_owner:
+                raise SystemExit(
+                    f"SQLite item owner_type mismatch ({label}) uid={uid}: {owner_type} vs slot={equipped_slot}"
+                )
+            items[uid.lower()] = (
+                int(template_id),
+                int(equipped_slot),
+                int(qty),
+                tuple(int(c) for c in json.loads(coils_json)),
+            )
+
+        mantles = [row for row in items.values() if row[0] == HOUND_MANTLE_TEMPLATE_ID]
+        if len(mantles) != 1 or mantles[0][:3] != (HOUND_MANTLE_TEMPLATE_ID, BACK_SLOT_ID, 1):
+            raise SystemExit(f"SQLite HoundMantle row mismatch ({label}): {mantles}")
 
         grants = cur.execute(
             "SELECT grant_key, action FROM grant_receipts WHERE character_id = ?;",
             (char_id,),
         ).fetchall()
         if len(grants) != 1 or grants[0][1] != "award":
-            raise SystemExit(f"SQLite grant_receipts expected exactly 1 real hunt award, got {grants}")
+            raise SystemExit(f"SQLite grant_receipts expected exactly 1 real hunt award ({label}), got {grants}")
 
         actions = [
             row[0]
@@ -295,15 +398,97 @@ def _verify_sqlite_snapshot(db_file, snapshot_dir, expected):
             ).fetchall()
         ]
         if actions.count("award") != 1 or "equip" not in actions:
-            raise SystemExit(f"SQLite audit_log mismatch (expected 1 award + equip): {actions}")
+            raise SystemExit(f"SQLite audit_log mismatch ({label}, expected 1 award + equip): {actions}")
 
+        snap = {
+            "name": name,
+            "xp": int(xp),
+            "bowXp": int(mastery.get("bow", 0)),
+            "shards": int(shards),
+            "salvage": int(salvage),
+            "rev": int(rev),
+            "weapon": int(active_weapon),
+            "hp": int(hp),
+            "stamina": float(stamina),
+            "pos": [float(sx), float(sy), float(sz)],
+            "checkpointRev": int(cp_rev),
+            "items": items,
+            "actions": actions,
+        }
         print(
-            f"SQLite snapshot verified: char='{name}' xp={xp} bowXp={mastery.get('bow')} "
-            f"salvage={salvage} shards={shards} rev={rev} mantle=equipped(Back) grants=1 actions={actions}",
+            f"SQLite snapshot verified ({label}): char='{name}' xp={xp} bowXp={snap['bowXp']} "
+            f"salvage={salvage} shards={shards} rev={rev} cpRev={cp_rev} "
+            f"pos=[{sx:.1f},{sy:.1f},{sz:.1f}] mantle=equipped(Back) grants=1",
             flush=True,
         )
+        return snap
     finally:
         conn.close()
+
+
+def _verify_quit_checkpoint_change(sql1, sql2, quit_pose):
+    if sql2["checkpointRev"] <= sql1["checkpointRev"]:
+        raise SystemExit(
+            f"Phase 2 close-while-playing did not advance SQLite checkpoint_revision: "
+            f"phase1={sql1['checkpointRev']} phase2={sql2['checkpointRev']}"
+        )
+    moved_sql = _dist2d(sql2["pos"], sql1["pos"])
+    if moved_sql < MIN_QUIT_MOVE_CM:
+        raise SystemExit(
+            f"Phase 2 SQLite safe_pos did not move by >= {MIN_QUIT_MOVE_CM:.0f} cm across quit-while-playing: "
+            f"phase1={sql1['pos']} phase2={sql2['pos']} dist2d={moved_sql:.1f}"
+        )
+    err_2d = _dist2d(sql2["pos"], quit_pose["to"])
+    err_z = abs(sql2["pos"][2] - quit_pose["to"][2])
+    if err_2d > GROUNDED_POS_TOL_2D_CM or err_z > GROUNDED_POS_TOL_Z_CM:
+        raise SystemExit(
+            f"Phase 2 SQLite safe_pos {sql2['pos']} does not match grounded quit pose {quit_pose['to']} "
+            f"(err2d={err_2d:.1f} cm, errZ={err_z:.1f} cm)"
+        )
+    if sql2["items"] != sql1["items"] or sql2["rev"] != sql1["rev"] or sql2["shards"] != sql1["shards"]:
+        raise SystemExit(
+            f"Phase 2 shutdown checkpoint mutated Lane B gear/progress: "
+            f"rev {sql1['rev']}->{sql2['rev']} shards {sql1['shards']}->{sql2['shards']}"
+        )
+    print(
+        f"Verified quit-while-playing checkpoint flush: cpRev {sql1['checkpointRev']}->{sql2['checkpointRev']}, "
+        f"moved2d={moved_sql:.1f}cm (elapsed={quit_pose['elapsed']:.2f}s < 30s periodic save), "
+        f"sqlPos={sql2['pos']} matches quitPose={quit_pose['to']} (err2d={err_2d:.1f}cm, errZ={err_z:.1f}cm)",
+        flush=True,
+    )
+
+
+def _verify_fresh_world_restore(sql1, sql2, sql3, quit_pose, restored_pose):
+    p3_pos = restored_pose["pos"]
+    dist_from_p1 = _dist2d(p3_pos, sql1["pos"])
+    if dist_from_p1 < MIN_QUIT_MOVE_CM:
+        raise SystemExit(
+            f"Phase 3 fresh world restored near Phase 1 spot instead of Phase 2 quit spot: "
+            f"p1={sql1['pos']} p3={p3_pos} dist2d={dist_from_p1:.1f}"
+        )
+    err_sql2_2d = _dist2d(p3_pos, sql2["pos"])
+    err_sql2_z = abs(p3_pos[2] - sql2["pos"][2])
+    if err_sql2_2d > RESTORED_POS_TOL_2D_CM or err_sql2_z > RESTORED_POS_TOL_Z_CM:
+        raise SystemExit(
+            f"Phase 3 fresh world restored pos {p3_pos} diverged from Phase 2 SQLite checkpoint {sql2['pos']} "
+            f"(err2d={err_sql2_2d:.1f} cm, errZ={err_sql2_z:.1f} cm)"
+        )
+    err_quit_2d = _dist2d(p3_pos, quit_pose["to"])
+    if err_quit_2d > RESTORED_POS_TOL_2D_CM:
+        raise SystemExit(
+            f"Phase 3 fresh world restored pos {p3_pos} diverged from Phase 2 quit pose {quit_pose['to']} "
+            f"(err2d={err_quit_2d:.1f} cm)"
+        )
+    if sql3["items"] != sql1["items"] or sql3["rev"] != sql1["rev"] or sql3["shards"] != sql1["shards"]:
+        raise SystemExit(
+            f"Phase 3 fresh read altered persisted gear/progress: rev {sql1['rev']}->{sql3['rev']}"
+        )
+    print(
+        f"Verified Phase 3 fresh process/world restore at changed checkpoint: "
+        f"restoredPos={p3_pos} (distFromPhase1={dist_from_p1:.1f}cm, errFromSql2={err_sql2_2d:.1f}cm), "
+        f"same gear & zero active sessions",
+        flush=True,
+    )
 
 
 def run(lag=50, render=False, test_id=None, recover=False):
@@ -322,15 +507,18 @@ def run(lag=50, render=False, test_id=None, recover=False):
     stamp = time.strftime("%Y%m%d-%H%M%S")
     out1 = ROOT / "results" / f"huntsave-{stamp}-phase1"
     out2 = ROOT / "results" / f"huntsave-{stamp}-phase2"
+    out3 = ROOT / "results" / f"huntsave-{stamp}-phase3"
 
     print(f"ProfileTestId: {test_id}", flush=True)
     print(f"Isolated DB:   {db_file}", flush=True)
     if lag:
         print(f"Simulated lag: {lag} ms outgoing on each side", flush=True)
 
-    m1 = _run_phase(out1, phase=1, test_id=test_id, lag=lag, render=False)
+    m1, _, _ = _run_phase(out1, phase=1, test_id=test_id, lag=lag, render=False)
     if not db_file.is_file() or db_file.stat().st_size == 0:
         raise SystemExit(f"Expected isolated SQLite DB missing after Phase 1: {db_file}")
+
+    sql1 = _verify_sqlite_snapshot(db_file, out1 / "db_inspect_phase1", m1, label="phase1")
 
     if recover:
         # Exercise the game reader on a freshly restored world. The original remains intact.
@@ -342,15 +530,31 @@ def run(lag=50, render=False, test_id=None, recover=False):
         restored.mkdir(exist_ok=False)
         db_file = restored / "Reach.sqlite"
         restore_database(snapshot, db_file)
+        sql_restored = _verify_sqlite_snapshot(db_file, out1 / "db_inspect_restored", m1, label="restored")
+        if (
+            sql_restored["checkpointRev"] != sql1["checkpointRev"]
+            or _dist2d(sql_restored["pos"], sql1["pos"]) > 1.0
+            or sql_restored["items"] != sql1["items"]
+        ):
+            raise SystemExit(f"Restored DB diverged from Phase 1 baseline: orig={sql1} restored={sql_restored}")
         print(f"Recovered inventory into a new isolated world: {test_id}", flush=True)
 
-    m2 = _run_phase(out2, phase=2, test_id=test_id, lag=lag, render=render)
+    m2, quit_pose, _ = _run_phase(out2, phase=2, test_id=test_id, lag=lag, render=render)
     if m1 != m2:
         raise SystemExit(f"Persisted metrics changed across server restart: phase1={m1} phase2={m2}")
 
-    _verify_sqlite_snapshot(db_file, out2 / "db_inspect", m1)
+    sql2 = _verify_sqlite_snapshot(db_file, out2 / "db_inspect_phase2", m2, label="phase2")
+    _verify_quit_checkpoint_change(sql1, sql2, quit_pose)
 
-    print("Part 6 live Scrap-Hound fight + profile persistence check passed:", out1, out2, flush=True)
+    # Fresh process/world read after Phase 2 shutdown (no redundant fight) confirming changed restored position.
+    m3, _, restored_pose = _run_phase(out3, phase=3, test_id=test_id, lag=lag, render=False)
+    if m3 != m1:
+        raise SystemExit(f"Persisted metrics changed on Phase 3 fresh read: phase1={m1} phase3={m3}")
+
+    sql3 = _verify_sqlite_snapshot(db_file, out3 / "db_inspect_phase3", m3, label="phase3")
+    _verify_fresh_world_restore(sql1, sql2, sql3, quit_pose, restored_pose)
+
+    print("Part 6 live Scrap-Hound fight + quit-while-playing checkpoint persistence check passed:", out1, out2, out3, flush=True)
 
 
 if __name__ == "__main__":

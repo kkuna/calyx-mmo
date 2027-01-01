@@ -153,6 +153,7 @@ namespace
 		CreateTurnHold,
 		CreateZoomTorso,
 		WaitCreateTorsoSettled,
+		WaitCreateFaceSettled,
 		CreateFocusName,
 		WaitCreateNameRefocused,
 		CreateTypeName,
@@ -226,9 +227,21 @@ namespace
 		int32 BasePower = 0;
 		FVector PreMoveLoc = FVector::ZeroVector;
 
+		float LastLens = 0.f;
+		int32 StableLensFrames = 0;
+		bool LensSettled(const ACalyxController& PC, double Now)
+		{
+			if (!PC.PlayerCameraManager) return false;
+			const float Lens = PC.PlayerCameraManager->GetFOVAngle();
+			StableLensFrames = FMath::IsNearlyEqual(LastLens, Lens, .04f) ? StableLensFrames + 1 : 0;
+			LastLens = Lens;
+			return StableLensFrames >= 5 && Now - StageEnteredAt > 0.45;
+		}
+
 		void EnterStage(EStage Next, double Now)
 		{
 			Stage = Next;
+			StableLensFrames = 0;
 			StageEnteredAt = Now;
 			QuietFrames = 0;
 			HoldElapsed = 0.0f;
@@ -581,10 +594,13 @@ namespace
 				return;
 
 			case EStage::WaitCreateTorsoSettled:
-				if (PC.PlayerCameraManager && !FMath::IsNearlyEqual(PC.PlayerCameraManager->GetFOVAngle(), 44.0f, 0.15f))
-				{
-					return;
-				}
+				if (!LensSettled(PC, Now)) return;
+				TapKey(PC, EKeys::V);
+				EnterStage(EStage::WaitCreateFaceSettled, Now);
+				return;
+
+			case EStage::WaitCreateFaceSettled:
+				if (!LensSettled(PC, Now)) return;
 				EnterStage(EStage::CreateFocusName, Now);
 				return;
 
@@ -870,10 +886,7 @@ namespace
 				return;
 
 			case EStage::WaitFullZoomSettled:
-				if (PC.PlayerCameraManager && !FMath::IsNearlyEqual(PC.PlayerCameraManager->GetFOVAngle(), 46.0f, 0.15f))
-				{
-					return;
-				}
+				if (!LensSettled(PC, Now)) return;
 				EnterStage(EStage::CaptureSheetEquipped, Now);
 				return;
 

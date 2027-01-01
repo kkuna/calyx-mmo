@@ -1,6 +1,8 @@
 // The browser game's relay trail (relay.ts buildRelay and buildBeacons) on the meshes exported from it.
 #include "RelayTrail.h"
 #include "Calyx.h"
+#include "CalyxCharacter.h"
+#include "CalyxProfileComponent.h"
 #include "RelayLandmark.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/PointLightComponent.h"
@@ -223,12 +225,22 @@ void URelayTrailComponent::TickComponent(float Dt, ELevelTick Type, FActorCompon
 	{
 		const APlayerController* PC = It->Get();
 		if (!PC || !PC->IsLocalController()) continue;
-		if (!First) First = PC;
-		FPlayer* Player = Players.FindByPredicate([PC](const FPlayer& P) { return P.Who == PC; });
-		if (Player) Player->Run.Advance(Dt);
 		const APawn* Pawn = PC->GetPawn();
+		const ACalyxCharacter* Seeker = Cast<ACalyxCharacter>(Pawn);
+		const UCalyxProfileComponent* Profile = Seeker ? Seeker->Profile.Get() : nullptr;
+		// The controller survives a return to the character list. A preview never visits a beacon.
+		if (Profile && !Profile->AllowsPlay())
+		{
+			Players.RemoveAll([PC](const FPlayer& P) { return P.Who == PC; });
+			continue;
+		}
 		if (!Pawn) continue;
+		if (!First) First = PC;
+		const int32 Slot = Profile && Profile->Playing() ? Profile->LocalSlot() : INDEX_NONE;
+		FPlayer* Player = Players.FindByPredicate([PC](const FPlayer& P) { return P.Who == PC; });
 		if (!Player) { Player = &Players.AddDefaulted_GetRef(); Player->Who = PC; }
+		if (Player->Slot != Slot) { Player->Run.Reset(); Player->Slot = Slot; }
+		Player->Run.Advance(Dt);
 		const int32 Woken = Player->Run.Visit(Feet, Pawn->GetActorLocation() - FVector(0, 0, Pawn->GetSimpleCollisionHalfHeight()));
 		for (int32 I = 0; I < Beacons.Num(); ++I)
 			if (Woken & (1 << I)) UE_LOG(LogCalyx, Display, TEXT("Relay trail: %s awake, %d of %d"), *Beacons[I].Name, Player->Run.Awakened, Beacons.Num());

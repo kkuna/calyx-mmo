@@ -35,6 +35,10 @@ namespace CalyxGear
 	inline constexpr int32 BagSize = 24;
 	inline constexpr int32 MaxLevel = 20;
 	inline constexpr int32 SalveHeal = 45;
+	inline int32 SalveAmount(const FCalGearStats& Gear)
+	{
+		return FMath::Max(1, FMath::RoundToInt(float(SalveHeal) * FMath::Max(0.1f, Gear.HealingScale)));
+	}
 	const FCalItemInfo& Info(ECalItem Kind);
 	bool IsCoil(ECalItem Kind);
 	bool IsLookValid(const FCalLook& Look);
@@ -54,6 +58,8 @@ namespace CalyxGear
 	// All mutations have value semantics. On failure the state is unchanged. Caller advances revision on commit.
 	bool Equip(FCalProgress& State, const FGuid& Id, bool bWear, FString& Error);
 	bool Socket(FCalProgress& State, const FGuid& Host, const FGuid& Coil, FString& Error);
+	// Socket indices are zero-based. Removing a coil returns one item to the bag.
+	bool Unsocket(FCalProgress& State, const FGuid& Host, int32 SocketIndex, FString& Error);
 	bool UseSalve(FCalProgress& State, FString& Error);
 	bool Award(FCalProgress& State, const FString& Kind, uint8 Parts, bool bBow, FString& Error);
 }

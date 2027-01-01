@@ -806,7 +806,7 @@
 			const float ResetRem = FMath::Max(0.f, Bull->RemainingResetSec());
 			CastTitle = bSalvageWaiting ? TEXT("SALVAGE WAITING") : TEXT("ENCOUNTER CLEARED");
 			CastCue = bSalvageWaiting
-				? (bCanSalvageNow ? TEXT("[F] SALVAGE WRECK") : TEXT("APPROACH WRECK"))
+				? (bCanSalvageNow ? FString::Printf(TEXT("[%s] SALVAGE WRECK"), *CalyxPrefs::Get(Bull->GetWorld()).KeyLabel(ECalBind::Interact)) : TEXT("APPROACH WRECK"))
 				: TEXT("NEXT BULL");
 			CastTimerStr = FString::Printf(TEXT("%.0fs"), FMath::CeilToFloat(ResetRem));
 			CastFill01 = FMath::Clamp(1.f - ResetRem / FMath::Max(1.f, BellowBullRules::ResetDelaySec), 0.f, 1.f);
@@ -1194,7 +1194,7 @@
 			if (LootPr.bValid)
 			{
 				const float Pulse = 0.72f + 0.28f * FMath::Sin(Now * 3.4f);
-				const FString Tag = TEXT("[F] SALVAGE");
+				const FString Tag = FString::Printf(TEXT("[%s] SALVAGE"), *CalyxPrefs::Get(World).KeyLabel(ECalBind::Interact));
 				const float TagPt = FMath::Max(8.6f, 9.4f * S);
 				const FVector2D TagSz = Text.Measure(Tag, TagPt, EWeight::Bold, 0.9f * S);
 				const float PillW = static_cast<float>(TagSz.X) + 14.f * S;
@@ -1387,7 +1387,7 @@
 				const FString StatusStr = bBeingRevived
 					? FString::Printf(TEXT("%s \u00B7 REV %.1fs"), *Name, RevLeft)
 					: (bPromptTarget
-						? FString::Printf(TEXT("[F] %s \u00B7 %.0fs"), *Name, FMath::CeilToFloat(DownLeft))
+						? FString::Printf(TEXT("[%s] %s \u00B7 %.0fs"), *CalyxPrefs::Get(World).KeyLabel(ECalBind::Interact), *Name, FMath::CeilToFloat(DownLeft))
 						: FString::Printf(TEXT("%s \u00B7 %.0fs"), *Name, FMath::CeilToFloat(DownLeft)));
 
 				const float Pt = FMath::Max(8.0f, 8.9f * S);
@@ -1541,7 +1541,7 @@
 			RightTime = FString::Printf(TEXT("%.1fs"), DownLeft);
 			SubHint = bWipeAccel
 				? TEXT("Safe respawn at Foundry arrival alcove")
-				: TEXT("Ally can press [F] nearby to revive \u00B7 Safe respawn at 0s");
+				: TEXT("A nearby ally can revive you \u00B7 Safe respawn at 0s");
 			BarFrac = FMath::Clamp(1.f - HuntComp->DownProgress01(), 0.f, 1.f);
 			Accent = P.EmberBright;
 			FillL = P.EmberDeep;
@@ -1551,7 +1551,8 @@
 
 		const float TitlePt = FMath::Max(8.6f, 9.6f * S);
 		const float SubPt = FMath::Max(7.6f, 8.3f * S);
-		const float KeyW = bShowCancelKeycap ? (MeasureKeycapWidth(Text, TEXT("F"), S * 0.84f) + 7.f * S) : 0.f;
+		const FString RescueKey = CalyxPrefs::Get(HuntComp->GetWorld()).KeyLabel(ECalBind::Interact);
+		const float KeyW = bShowCancelKeycap ? (MeasureKeycapWidth(Text, RescueKey, S * 0.84f) + 7.f * S) : 0.f;
 		const float TitleRowW = 18.f * S
 			+ static_cast<float>(Text.Measure(Title, TitlePt, EWeight::Bold, 0.65f * S).X)
 			+ 16.f * S
@@ -1592,7 +1593,7 @@
 			const FVector2D SubSz = Text.Measure(FittedSub, SubPt, EWeight::Regular, 0.15f * S);
 			const float RowW = KeyW + static_cast<float>(SubSz.X);
 			const float StartX = CenterX - RowW * 0.5f;
-			const float DrawnKW = DrawKeycap(B, Text, TEXT("F"), StartX, SubY, S * 0.84f, WithAlpha(P.TealBright, 0.85f), P.Ivory);
+			const float DrawnKW = DrawKeycap(B, Text, RescueKey, StartX, SubY, S * 0.84f, WithAlpha(P.TealBright, 0.85f), P.Ivory);
 			Text.Draw(FittedSub, StartX + DrawnKW + 7.f * S, SubY, SubPt, P.IvorySoft, EWeight::Regular, 0.f, 0.5f, 0.15f * S, 0.78f);
 		}
 		else

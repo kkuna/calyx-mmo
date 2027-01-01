@@ -709,9 +709,17 @@ def verify_run(
     want_gain = expected_salvage_units(want_parts)
     want_total_salvage = players * want_gain
 
-    # Note: claim_events must be initiated before wreck reset; salvage_events may commit
-    # asynchronously slightly after reset (deferred late payment in persistent-profile mode)
-    # as long as every seat has exactly 1 claim before reset and 1 matching salvage event.
+    # In persistent-profile mode, award_accepted is emitted at validated request acceptance
+    # (before wreck reset), while salvage + post_commit claim are emitted together after the
+    # async SQLite commit callback returns on the game thread (possibly slightly after reset).
+    pre_reset_accepted_seats = {
+        bull_tag_to_seat(e.get("who"))
+        for e in server_raw["lines"]
+        if e.get("ev") == "award_accepted"
+        and e.get("kind") == "bellow_bull"
+        and (kill_epoch is None or e.get("epoch") == kill_epoch)
+        and (reset_after_kill is None or (isinstance(e.get("wall"), (int, float)) and e["wall"] < reset_after_kill["wall"]))
+    }
     salvage_events = [
         e for e in server_raw["lines"]
         if e.get("ev") == "salvage"
@@ -721,7 +729,15 @@ def verify_run(
         e for e in server_raw["lines"]
         if e.get("ev") == "claim"
         and e.get("kind") == "bellow_bull"
-        and (reset_after_kill is None or e["wall"] < reset_after_kill["wall"])
+        and (
+            reset_after_kill is None
+            or e["wall"] < reset_after_kill["wall"]
+            or (
+                e.get("stage") == "post_commit"
+                and (kill_epoch is None or e.get("epoch") == kill_epoch)
+                and bull_tag_to_seat(e.get("who")) in pre_reset_accepted_seats
+            )
+        )
     ]
 
     salvage_count_by_seat: dict[str, int] = {s: 0 for s in want_seats}
@@ -794,11 +810,6 @@ def verify_run(
         and isinstance(ev.get("wall"), (int, float))
         and ev["wall"] >= reset_after_kill["wall"]
     )
-    claim_to_salvage_ms = [
-        (salvage_wall_by_seat[s] - claim_wall_by_seat[s]) * 1000.0
-        for s in want_seats
-        if s in salvage_wall_by_seat and s in claim_wall_by_seat
-    ]
 
     missing_salvage_seats = [s for s in want_seats if salvage_count_by_seat[s] == 0]
     duplicate_salvage_seats = [s for s in want_seats if salvage_count_by_seat[s] > 1]
@@ -864,11 +875,6 @@ def verify_run(
             "max": rnd(max(claim_delays_s), 2) if claim_delays_s else None,
         },
         "late_payment_after_reset": late_payment_after_reset,
-        "claim_to_salvage_ms": {
-            "min": rnd(min(claim_to_salvage_ms), 1) if claim_to_salvage_ms else None,
-            "median": rnd(pct(claim_to_salvage_ms, 0.5), 1) if claim_to_salvage_ms else None,
-            "max": rnd(max(claim_to_salvage_ms), 1) if claim_to_salvage_ms else None,
-        },
     }
 
     server_salvage_ok = (

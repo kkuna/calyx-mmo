@@ -8,6 +8,6 @@ if not exist "cache\local\Engine\Binaries\Win64\UnrealEditor.exe" (
     pause
     exit /b 1
 )
-echo Opening Emerald Reach. The game window closes with Esc.
-"%PY%" "scripts\hunt.py" play --width 1920 --height 1080 %*
+echo Opening Emerald Reach. Use Esc for the game menu.
+"%PY%" "scripts\hunt.py" play %*
 if errorlevel 1 pause

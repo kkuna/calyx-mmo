@@ -31,6 +31,10 @@ public:
 	/** Shows a confirmed outfit or a preview, or the seat's guest again when bActive is false. Cosmetic only, never replicates. Safe before BeginPlay and with the value it already has. */
 	void ApplyProfile(const FCalOutfit& Outfit);
 	bool ShowsProfile() const { return Profile.bActive; }
+	/** Effective headgear design currently applied to this outfit (0 when bare or hidden). */
+	uint8 ShownHead() const { return (Profile.bActive && !Profile.Look.bHideHelmet) ? Profile.Head : 0; }
+	/** Last applied profile outfit state (cosmetic mirror; active iff ShowsProfile()). */
+	const FCalOutfit& AppliedProfile() const { return Profile; }
 	/** 0 slight, 1 as sculpted, 2 broad. Read by the pose. */
 	uint8 Build() const { return Profile.bActive ? FMath::Min<uint8>(Profile.Look.Build, 2) : 1; }
 	/** True with armour on the forearms, which the folded shield has to clear. */

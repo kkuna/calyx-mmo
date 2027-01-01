@@ -29,6 +29,7 @@ constexpr int32 MaxCheckpointHp = 1000000;
 constexpr float MaxCheckpointStamina = 1000.0f;
 constexpr double MaxCheckpointCoord = 1.0e7;
 constexpr int32 AppearanceSchemaVersion = 1;
+constexpr int32 SessionTtlDays = 7;
 constexpr const TCHAR* MemoryDbPath = TEXT(":memory:");
 constexpr const TCHAR* DefaultZoneId = TEXT("emerald_reach");
 
@@ -1011,6 +1012,56 @@ ELookupStatus CheckActiveSession(
 	return ELookupStatus::Error;
 }
 
+bool RenewActiveSession(
+	FCalSqlDatabase& Db,
+	const FString& AccountId,
+	const FString& TokenDigest,
+	const FString& NowUtc,
+	const FString& NewExpiresUtc,
+	FDbError& OutErr)
+{
+	// Monotonically extend expires_at for an active, unrevoked, non-expired session so long
+	// sessions with ongoing activity are never accidentally reclaimed.
+	FCalSqlStatement Stmt = Db.PrepareStatement(
+		TEXT("UPDATE sessions SET expires_at = CASE WHEN expires_at < ?1 THEN ?1 ELSE expires_at END ")
+		TEXT("WHERE account_id = ?2 AND token_digest = ?3 AND revoked_at IS NULL AND expires_at > ?4;"));
+	const bool bBound =
+		Stmt.IsValid() &&
+		Stmt.SetBindingValueByIndex(1, NewExpiresUtc) &&
+		Stmt.SetBindingValueByIndex(2, AccountId) &&
+		Stmt.SetBindingValueByIndex(3, TokenDigest) &&
+		Stmt.SetBindingValueByIndex(4, NowUtc);
+	if (!bBound)
+	{
+		OutErr.Message = TEXT("Failed to prepare session renewal");
+		return false;
+	}
+	return StepDone(Db, Stmt, OutErr);
+}
+
+bool ExpireStaleSessionsForAccount(
+	FCalSqlDatabase& Db,
+	const FString& AccountId,
+	const FString& NowUtc,
+	FDbError& OutErr)
+{
+	// Transactionally revoke any abandoned unrevoked sessions for this slot whose expires_at has elapsed.
+	// Never touches live sessions (expires_at > NowUtc).
+	FCalSqlStatement Stmt = Db.PrepareStatement(
+		TEXT("UPDATE sessions SET revoked_at = ?1 ")
+		TEXT("WHERE account_id = ?2 AND revoked_at IS NULL AND expires_at <= ?1;"));
+	const bool bBound =
+		Stmt.IsValid() &&
+		Stmt.SetBindingValueByIndex(1, NowUtc) &&
+		Stmt.SetBindingValueByIndex(2, AccountId);
+	if (!bBound)
+	{
+		OutErr.Message = TEXT("Failed to prepare stale session expiry");
+		return false;
+	}
+	return StepDone(Db, Stmt, OutErr);
+}
+
 ELookupStatus LoadCharacterForAccount(
 	FCalSqlDatabase& Db,
 	const FString& AccountId,
@@ -1661,7 +1712,7 @@ private:
 		const FString Digest = DigestSession(Slot, Session);
 		const FDateTime Now = FDateTime::UtcNow();
 		const FString NowUtc = Now.ToIso8601();
-		const FString ExpiresUtc = (Now + FTimespan::FromDays(7)).ToIso8601();
+		const FString ExpiresUtc = (Now + FTimespan::FromDays(SessionTtlDays)).ToIso8601();
 
 		FDbError DbErr;
 		FScopedImmediateTx Tx(Db);
@@ -1716,16 +1767,30 @@ private:
 					Out.Error = TEXT("Session identifier cannot be reused");
 					return Out;
 				}
-				// Idempotent re-open of the already-active identical session on this slot.
+				// Idempotent re-open of the already-active identical session on this slot; monotonically renew TTL.
+				if (!RenewActiveSession(Db, AccountId, Digest, NowUtc, ExpiresUtc, DbErr))
+				{
+					Out.Error = DbErr.Message;
+					return Out;
+				}
 			}
 			else if (Step == EStepStatus::Done)
 			{
 				ReuseStmt.Reset();
 
-				// Check if another active session already holds this slot.
+				// Transactionally expire any abandoned session on this slot before checking for a live holder.
+				if (!ExpireStaleSessionsForAccount(Db, AccountId, NowUtc, DbErr))
+				{
+					Out.Error = DbErr.Message;
+					return Out;
+				}
+
+				// Reject if a live (unrevoked, non-expired) session still holds this slot.
 				FCalSqlStatement ActiveStmt = Db.PrepareStatement(
-					TEXT("SELECT token_digest FROM sessions WHERE account_id = ?1 AND revoked_at IS NULL;"));
-				if (!ActiveStmt.IsValid() || !ActiveStmt.SetBindingValueByIndex(1, AccountId))
+					TEXT("SELECT token_digest FROM sessions WHERE account_id = ?1 AND revoked_at IS NULL AND expires_at > ?2;"));
+				if (!ActiveStmt.IsValid() ||
+					!ActiveStmt.SetBindingValueByIndex(1, AccountId) ||
+					!ActiveStmt.SetBindingValueByIndex(2, NowUtc))
 				{
 					Out.Error = TEXT("Failed to check active slot session");
 					return Out;
@@ -1799,7 +1864,9 @@ private:
 		const FString AccountId = MakeAccountId(Slot);
 		const FString CharacterId = MakeCharacterId(Slot);
 		const FString Digest = DigestSession(Slot, Session);
-		const FString NowUtc = FDateTime::UtcNow().ToIso8601();
+		const FDateTime Now = FDateTime::UtcNow();
+		const FString NowUtc = Now.ToIso8601();
+		const FString ExpiresUtc = (Now + FTimespan::FromDays(SessionTtlDays)).ToIso8601();
 
 		FDbError DbErr;
 		FScopedImmediateTx Tx(Db);
@@ -1920,7 +1987,8 @@ private:
 			!UpsertWeaponMastery(Db, CharacterId, TEXT("bow"), CleanState.BowXP, DbErr) ||
 			!SeedDefaultProfessions(Db, CharacterId, DbErr) ||
 			!ReplaceCharacterItems(Db, CharacterId, CleanState.Items, DbErr) ||
-			!AppendAuditLog(Db, NowUtc, AccountId, CharacterId, TEXT("create"), FString(), CleanState, TEXT("character_created"), DbErr))
+			!AppendAuditLog(Db, NowUtc, AccountId, CharacterId, TEXT("create"), FString(), CleanState, TEXT("character_created"), DbErr) ||
+			!RenewActiveSession(Db, AccountId, Digest, NowUtc, ExpiresUtc, DbErr))
 		{
 			Out.Error = DbErr.Message;
 			return Out;
@@ -1974,7 +2042,9 @@ private:
 
 		const FString AccountId = MakeAccountId(Slot);
 		const FString Digest = DigestSession(Slot, Session);
-		const FString NowUtc = FDateTime::UtcNow().ToIso8601();
+		const FDateTime Now = FDateTime::UtcNow();
+		const FString NowUtc = Now.ToIso8601();
+		const FString ExpiresUtc = (Now + FTimespan::FromDays(SessionTtlDays)).ToIso8601();
 
 		FDbError DbErr;
 		FScopedImmediateTx Tx(Db);
@@ -2149,7 +2219,8 @@ private:
 			}
 		}
 
-		if (!AppendAuditLog(Db, NowUtc, AccountId, CharacterId, Action, GrantKey, CleanState, FString(), DbErr))
+		if (!AppendAuditLog(Db, NowUtc, AccountId, CharacterId, Action, GrantKey, CleanState, FString(), DbErr) ||
+			!RenewActiveSession(Db, AccountId, Digest, NowUtc, ExpiresUtc, DbErr))
 		{
 			Out.Error = DbErr.Message;
 			return Out;
@@ -2179,7 +2250,9 @@ private:
 
 		const FString AccountId = MakeAccountId(Slot);
 		const FString Digest = DigestSession(Slot, Session);
-		const FString NowUtc = FDateTime::UtcNow().ToIso8601();
+		const FDateTime Now = FDateTime::UtcNow();
+		const FString NowUtc = Now.ToIso8601();
+		const FString ExpiresUtc = (Now + FTimespan::FromDays(SessionTtlDays)).ToIso8601();
 
 		FDbError DbErr;
 		FScopedImmediateTx Tx(Db);
@@ -2253,6 +2326,12 @@ private:
 				Out.Error = DbErr.Message;
 				return Out;
 			}
+		}
+
+		if (!RenewActiveSession(Db, AccountId, Digest, NowUtc, ExpiresUtc, DbErr))
+		{
+			Out.Error = DbErr.Message;
+			return Out;
 		}
 
 		if (!Tx.Commit(DbErr))

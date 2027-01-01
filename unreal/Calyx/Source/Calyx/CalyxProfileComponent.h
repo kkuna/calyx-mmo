@@ -53,6 +53,7 @@ public:
 	UFUNCTION(Server, Reliable) void ServerStyle(FCalLook Look);
 	UFUNCTION(Server, Reliable) void ServerEquip(FGuid Item, bool bWear);
 	UFUNCTION(Server, Reliable) void ServerSocket(FGuid Host, FGuid Coil);
+	UFUNCTION(Server, Reliable) void ServerUnsocket(FGuid Host, int32 SocketIndex);
 	UFUNCTION(Server, Reliable) void ServerUseSalve();
 	UFUNCTION(Server, Reliable) void ServerSignOut();
 
@@ -107,6 +108,7 @@ private:
 	uint64 OpGeneration = 0;
 	int64 CheckpointSequence = 0;
 	FCalCheckpoint LastSafeCheckpoint;
+	FCalCheckpoint PendingSignOutCheckpoint;
 	FVector DefaultSafeSpawn = FVector(-950.0, 0.0, 95.0);
 	FRotator DefaultSafeRot = FRotator::ZeroRotator;
 	bool bCapturedDefaultSpawn = false;
@@ -119,8 +121,9 @@ private:
 
 /**
  * Per-world authority owner for local SQLite profile storage and host-local slot locks (1..20).
- * Lazily opens FCalyxProfileStore only when local profile mode is explicitly enabled, and flushes/destroys
- * the store synchronously on world end-play / deinitialization so stopped worlds cannot clobber newer progress.
+ * Lazily opens FCalyxProfileStore only when local profile mode is explicitly enabled, retries failed
+ * detached disconnect closes without requiring pawn lifetime, and flushes/destroys the store
+ * synchronously on world end-play / deinitialization so stopped worlds cannot clobber newer progress.
  */
 UCLASS()
 class UCalyxProfileWorldSubsystem : public UWorldSubsystem
@@ -151,12 +154,19 @@ public:
 
 private:
 	friend class UCalyxProfileComponent;
+	void EnsureDetachedCloseQueue();
+	void QueueDetachedClose(int32 InSlot, const FGuid& InSession, const UCalyxProfileComponent* OwnerComp, bool bSaveCheckpoint, const FCalCheckpoint& FinalCheckpoint);
+	void SchedulePendingCloseRetry(int32 InSlot, uint64 Token, float DelaySec);
+	void CancelPendingCloseRetry(int32 InSlot);
 	void ShutdownStoreAndCloseAll();
 	void PruneStaleSlots();
 
 	TSharedPtr<FCalyxProfileStore> Store;
 	TMap<int32, TWeakObjectPtr<UCalyxProfileComponent>> SlotLocks;
+	TMap<int32, FGuid> ActiveSlotSessions;
 	TSet<TWeakObjectPtr<UCalyxProfileComponent>> RegisteredComponents;
+	TMap<int32, FTimerHandle> PendingCloseTimers;
+	TSharedPtr<struct FCalDetachedCloseQueue> DetachedCloseQueue;
 	FString DatabasePath;
 	FString DbConfigError;
 	bool bConfigEvaluated = false;

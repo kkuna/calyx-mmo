@@ -122,17 +122,22 @@ private:
 	};
 
 	void LoadAssetsAndMix();
+	void RefreshPreferences(const UWorld* World);
+	void EnterSuspend(UWorld* World);
+	void ExitSuspend(UWorld* World, ACalyxCharacter* OwnerChar, const FVector& ListenerLoc, float Now);
+	void RestoreAudioDeviceVolume(UWorld* World);
 	void StartAmbience(UWorld* World, const FVector& ListenerLoc, float Now);
-	void StopAmbience();
+	void StopAmbience(bool bResetRetryTimer = false);
 	void UpdateAmbience(float Dt, const FVector& ListenerLoc, float Now);
 	void DuckAmbience(float Now, float DurationSec);
 
 	void StartBowDrawAudio(UWorld* World);
 	void StopBowDrawAudio(float FadeSec = 0.05f);
+	void UpdateActiveEffects();
 	void ResetSessionState();
 	void OnWorldActorSpawned(AActor* SpawnedActor);
 
-	void SeedInitialState(UWorld* World, ACalyxCharacter* OwnerChar, float Now);
+	void SeedInitialState(UWorld* World, ACalyxCharacter* OwnerChar, float Now, bool bSetPossessionGrace = true);
 	void TickLocalLocomotion(UWorld* World, ACalyxCharacter* OwnerChar, float Dt, float Now);
 	void TickLocalWeapons(UWorld* World, ACalyxCharacter* OwnerChar, float Now);
 	void TickLegacyPilotWeapons(UWorld* World, ACalyxCharacter* OwnerChar, float Now);
@@ -208,7 +213,17 @@ private:
 	float NextAmbienceRetryTime = -10.f;
 	float LocalControlGraceUntil = -10.f;
 
-	// Ambient ducking state
+	// Live desktop audio preferences and focus-suspend state (clamped 0..1; never louder than defaults)
+	float CachedMasterGain = 1.f;
+	float CachedEffectsGain = 1.f;
+	float CachedAmbienceGain = 1.f;
+	float LastAppliedAmbienceVol = -1.f;
+	float LastAppliedBowDrawVol = -1.f;
+	bool bAmbiencePaused = false;
+	bool bWasSuspended = false;
+	bool bAudioDeviceMutedBySuspend = false;
+
+	// Ambient ducking state (unscaled envelope; multiplied by CachedAmbienceGain on output)
 	float AmbienceCurrentVol = 0.f;
 	float AmbienceDuckUntil = -10.f;
 

@@ -23,6 +23,7 @@
 #include "GameFramework/Controller.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/PlatformTime.h"
 #include "Net/UnrealNetwork.h"
 
 static_assert(CalyxPassage::ReachRimCm == ReachTraversal::Rim, "Passage rim must match ReachTraversal::Rim");
@@ -425,18 +426,48 @@ bool UHuntPlayerComponent::ServerGrant(AActor& Wreck, FCalyxHuntCredit& Credit, 
 	if (!Credit.CanClaim(Id)) return false;
 	if (Player->Profile->Enabled())
 	{
+		static uint64 NextAwardSeq = 0;
+		const uint64 AwardId = ++NextAwardSeq;
+		const FString AcceptedWho = PlayerTag(Player);
+		const double AcceptedWall = FPlatformTime::Seconds();
+
 		// No UObject, reference into an actor, or mutable character state crosses the worker boundary.
 		auto Publish = [Owner = TWeakObjectPtr<ACalyxCharacter>(Player), WreckRef = TWeakObjectPtr<AActor>(&Wreck),
-			Take = Credit.DeferredClaim(Id), Id, Drop](bool bCommitted)
+			Take = Credit.DeferredClaim(Id), Id, Drop, AwardId, AcceptedWho, AcceptedWall](bool bCommitted)
 		{
-			if (!bCommitted) return;
-			const bool bSameLife = Take();
+			const double CallbackWall = FPlatformTime::Seconds();
 			ACalyxCharacter* Seeker = Owner.Get();
+			if (!bCommitted)
+			{
+				if (Seeker)
+				{
+					FCalyxTelemetry::Event(Seeker->GetWorld(), TEXT("award_committed"), FString::Printf(
+						TEXT("\"who\":\"%s\",\"kind\":\"%s\",\"parts\":%u,\"broken\":%u,\"epoch\":%u,\"awardId\":%llu,\"seq\":2,\"committed\":0,\"sameLife\":0,\"acceptWall\":%.6f,\"callbackWall\":%.6f,\"acceptToCallbackMs\":%.3f"),
+						*AcceptedWho, *Drop.Kind, uint32(Drop.Parts), uint32(Drop.Broken), Drop.Epoch,
+						static_cast<unsigned long long>(AwardId), AcceptedWall, CallbackWall,
+						(CallbackWall - AcceptedWall) * 1000.0));
+				}
+				return;
+			}
+			const bool bSameLife = Take();
 			if (!Seeker || Seeker->HuntGuestId() != Id) return;
 			if (bSameLife && WreckRef.IsValid()) Seeker->Hunt->SetRight(WreckRef.Get(), 0, false);
+			FCalyxTelemetry::Event(Seeker->GetWorld(), TEXT("award_committed"), FString::Printf(
+				TEXT("\"who\":\"%s\",\"kind\":\"%s\",\"parts\":%u,\"broken\":%u,\"epoch\":%u,\"awardId\":%llu,\"seq\":2,\"committed\":1,\"sameLife\":%d,\"acceptWall\":%.6f,\"callbackWall\":%.6f,\"acceptToCallbackMs\":%.3f"),
+				*PlayerTag(Seeker), *Drop.Kind, uint32(Drop.Parts), uint32(Drop.Broken), Drop.Epoch,
+				static_cast<unsigned long long>(AwardId), bSameLife ? 1 : 0, AcceptedWall, CallbackWall,
+				(CallbackWall - AcceptedWall) * 1000.0));
 			Seeker->Hunt->PublishSalvage(Seeker, Drop, Seeker->Profile->Progress().Salvage);
 		};
-		return Player->Profile->ServerAward(Credit.LifeKey(), Drop.Kind, Drop.Parts, MoveTemp(Publish));
+		const bool bAccepted = Player->Profile->ServerAward(Credit.LifeKey(), Drop.Kind, Drop.Parts, MoveTemp(Publish));
+		if (bAccepted)
+		{
+			FCalyxTelemetry::Event(GetWorld(), TEXT("award_accepted"), FString::Printf(
+				TEXT("\"who\":\"%s\",\"kind\":\"%s\",\"parts\":%u,\"broken\":%u,\"epoch\":%u,\"awardId\":%llu,\"seq\":1,\"acceptWall\":%.6f"),
+				*AcceptedWho, *Drop.Kind, uint32(Drop.Parts), uint32(Drop.Broken), Drop.Epoch,
+				static_cast<unsigned long long>(AwardId), AcceptedWall));
+		}
+		return bAccepted;
 	}
 
 	int32 Total = 0;
@@ -453,10 +484,20 @@ void UHuntPlayerComponent::PublishSalvage(ACalyxCharacter* Player, const FCalHun
 	Salvage = Total;
 	if (!IsNetMode(NM_DedicatedServer)) OnRep_Salvage(Previous);
 	const FString Who = PlayerTag(Player);
-	FCalyxTelemetry::Event(GetWorld(), TEXT("salvage"), FString::Printf(
-		TEXT("\"who\":\"%s\",\"kind\":\"%s\",\"parts\":%u,\"gain\":%d,\"total\":%d"),
-		*Who, *Drop.Kind, uint32(Drop.Parts), Salvage - Previous, Salvage));
-	if (Drop.bMantle && !Player->Profile->Enabled())
+	const bool bProfileMode = Player->Profile && Player->Profile->Enabled();
+	if (bProfileMode)
+	{
+		FCalyxTelemetry::Event(GetWorld(), TEXT("salvage"), FString::Printf(
+			TEXT("\"who\":\"%s\",\"kind\":\"%s\",\"parts\":%u,\"gain\":%d,\"total\":%d,\"stage\":\"post_commit\",\"seq\":3"),
+			*Who, *Drop.Kind, uint32(Drop.Parts), Salvage - Previous, Salvage));
+	}
+	else
+	{
+		FCalyxTelemetry::Event(GetWorld(), TEXT("salvage"), FString::Printf(
+			TEXT("\"who\":\"%s\",\"kind\":\"%s\",\"parts\":%u,\"gain\":%d,\"total\":%d"),
+			*Who, *Drop.Kind, uint32(Drop.Parts), Salvage - Previous, Salvage));
+	}
+	if (Drop.bMantle && !bProfileMode)
 	{
 		const bool bFirst = !bHasMantle;
 		const bool bApply = bFirst || !bEquipped;
@@ -469,6 +510,12 @@ void UHuntPlayerComponent::PublishSalvage(ACalyxCharacter* Player, const FCalHun
 			FCalyxTelemetry::Event(GetWorld(), TEXT("equip"), FString::Printf(
 				TEXT("\"who\":\"%s\",\"item\":\"scrap_hound_mantle\",\"equipped\":1,\"auto\":1"), *Who));
 		}
+	}
+	else if (bProfileMode)
+	{
+		FCalyxTelemetry::Event(GetWorld(), TEXT("claim"), FString::Printf(
+			TEXT("\"kind\":\"%s\",\"who\":\"%s\",\"broken\":%u,\"epoch\":%u,\"stage\":\"post_commit\",\"seq\":4"),
+			*Drop.Kind, *Who, uint32(Drop.Broken), Drop.Epoch));
 	}
 	else
 	{
