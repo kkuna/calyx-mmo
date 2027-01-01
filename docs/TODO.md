@@ -323,7 +323,8 @@ From a checklist of rendering terms the owner shared on 1 January 2027. Most of 
 - [ ] Second document pass when the current builds land: `valley.md` still says no machines stand past the first region, and the new notes on machine placement and the debug menu are not committed yet
 - [ ] Combined build and full checks of `main`. Everything the build needs is committed as of 19:25 on 1 January 2027, and the shared folder builds with 162 of 162 rules tests. No commit has been built from a fresh copy yet
 - [x] New playable build, packaged on 1 January 2027 at 22:31 from `4ed6363` and verified (272 staged files, 165 network samples). It has the town board, gear looks, valley, frame-limit row, commissions, populated Reach, level rule, combat pacing, debug menu, machine tuning, scanned ground and the planted Reach. Not in it: the shorter grass round the West Depot machines
-- [ ] Package again when the machine tuning and planting checks are finished, and try F9 in the packaged game
+- [x] Packaged again on 2 January 2027 at 00:03 from `89e9a54`, verified (272 staged files, 148 network samples). It adds the West Depot grass fix, the plant model repair and the far tree version
+- [ ] Try F9 in the packaged game; nobody has opened the debug menu in a packaged build yet
 - [ ] **(now)** Let more than one Unreal run at a time, as the owner asked on 1 January 2027: two game checks at once in separate slots with their own ports and saves; builds, cooks, imports and packaging keep the machine to themselves; timed and 20-player runs ask for quiet; a run that finds no slot waits instead of failing. Designed now, switched on once tonight's two builders have finished
 
 ## Reference
