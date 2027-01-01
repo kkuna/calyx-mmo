@@ -20,7 +20,7 @@ All of them are in `ReachPlanting.inl`, in centimetres, X east and Y south.
 
 **Flowers** mark places: larkspur and daisies by water, poppies and buttercups at the fields, larkspur in the woods, and single drifts in the open. They are rare everywhere else.
 
-The first region keeps [its own planting](meadow.md), with one change: the wood at the West Depot stands back from the pack that lives there. The loose stones on the hill by the aqueduct now lie in clumps.
+The first region keeps [its own planting](meadow.md), with one change: at the West Depot the wood stands back from the machines that live there, and the grass round them is short. The loose stones on the hill by the aqueduct now lie in clumps.
 
 ## The ground under it
 
@@ -39,6 +39,8 @@ Trees, brush and stones are placed once, at the start, as instances. Grass and f
 | Rock from 0.3 of full size | Yes, cached | Yes |
 | Smaller stones | Yes, cached | No |
 
+Every plant has lighter versions of its own for a distance, made in `reach_build.py`, `meadow_build.py` and `foundry_build.py`. Trees have four: full, from 28 m, from 70 m and from 140 m, where an oak is 250 triangles instead of 19,204. **Until 1 January 2027 the game did not use any of them.** Unreal marks each level after the first for a reduction of its own and quietly halved the full model again and again, so a far oak cost twice what ours does and lost whole sprigs of leaves. `reach_lods.py` turns that off for all 33 plants, and fails if a plant in the game has other triangle counts than ours.
+
 Density follows the foliage setting: all of it on Epic and High, half on Medium, a third on Low. Trees, rocks and brush stay the same on every setting, because people steer by them.
 
 ## How many
@@ -49,7 +51,7 @@ Density follows the foliage setting: all of it on Epic and High, half on Medium,
 | Pine | 2,450 |
 | Hazel brush | 1,448 |
 | Rock and scree | 1,981 |
-| Meadow grass, seed heads, short grass | 456,744, 150,257 and 57,627 |
+| Meadow grass, seed heads, short grass | 458,025, 148,976 and 57,627 |
 | Clover, fern | 89,728 and 76,209 |
 | Daisy, larkspur, buttercup, poppy | 1,162, 797, 819 and 359 |
 
@@ -57,7 +59,20 @@ The grass is what the rules would plant if all of it stood at once. Only the squ
 
 ## What it costs
 
-Frame time and start-up time are being measured. The numbers go here and in [the frame rate note](performance.md).
+**Frame time:** on Epic every new view costs the graphics card less than Sunreach town does, in all three rounds. On the default settings one reading of the hill was 0.13 ms over town, the others were under. The bare valley was cheaper still at the fields, the overpass and the lake, by 1.9 to 2.7 ms on Epic. Whether town, the hunting ground and the western road stayed within 0.3 ms of before is **not settled**: another game was running and the rounds differ by more than that. The numbers are in [the frame rate note](performance.md#what-the-planting-costs).
+
+**The server** creates no grass, flowers or brush and draws nothing. It gets one plain collision shape for each trunk and rock a Seeker could walk into: 1,693 past the first region, 1,067 more in all than before the planting. They cost no measurable time. The saved navigation already goes round them, so they are not registered for navigation again, which saved 16 MiB.
+
+Twenty Seekers and the whole population for 48 seconds, on 1 January 2027, **with another game running on the PC**. `hunt.py test --no-plants` leaves the shapes out on every process.
+
+| Pair | Updates a second, with / without | Work per update, mean | Middle | Server memory, MiB |
+| --- | --- | --- | --- | --- |
+| First | 57.6 / 55.7 | 13.4 / 13.8 ms | 12.6 / 12.3 ms | 2,057 / 2,015 |
+| Second, order turned round, after the navigation change | 59.4 / 59.2 | 11.0 / 11.1 ms | 10.8 / 10.7 ms | 2,047 / 2,034 |
+
+Before the planting, on a quiet PC, the same run gave 60 updates, 5.8 to 6.4 ms and 2,040 to 2,046 MiB. The other game explains the difference in time as far as we can tell: a valley with nobody in it, every machine asleep, takes 1.1 ms now and took 0.42 that afternoon. Repeat the run on a quiet PC to be sure.
+
+**Start-up:** a server's navigation is ready after about 15 seconds on a quiet PC, as before. The client places its trees in about 0.3 seconds and the first grass in 0.1, and loads the level in 3.4 seconds against 3.3 to 3.4.
 
 ## Change a rule
 
@@ -74,6 +89,14 @@ python scripts/local_runtime.py valley_colour_import.py
 ```
 
 **When a machine moves**, move its row in `Clearings` too. The rule `Calyx.Planting.Clearings` fails if a machine past the first region has less than 6 m of open ground.
+
+**When a tree's shape changes** in `reach_build.py`, only the trees need to go in again:
+
+```
+<blender>/5.3/python/bin/python.exe scripts/reach_build.py -- trees
+python scripts/local_runtime.py reach_trees_import.py
+python scripts/local_runtime.py reach_lods.py
+```
 
 ## Check it
 

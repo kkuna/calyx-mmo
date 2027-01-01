@@ -34,6 +34,27 @@ Nothing that can be measured. The same build ran twice each way, on Epic at full
 
 "Without" puts the old painted ranges back, so the two roughly swap places. The new regions themselves have no views here yet.
 
+## What the planting costs
+
+Graphics card time in milliseconds at 2560x1440, the mean of three rounds with the lowest and highest in brackets. **Another game was running the whole time**, so the numbers are about half as high again as on a quiet PC and only good for comparing with each other. "Before" is the build without [the planting of the Reach](planting.md). "Now" has it, and has the plants' own lighter versions working.
+
+| View | Epic before | Epic now | Default before | Default now |
+| --- | --- | --- | --- | --- |
+| Town | 11.8 (11.1 to 12.8) | 12.3 (11.8 to 12.8) | 6.9 (6.3 to 7.4) | 6.7 (6.0 to 7.6) |
+| Hunting ground | 12.6 (12.0 to 13.6) | 12.6 (12.0 to 13.3) | 7.0 (7.0 to 7.1) | 7.0 (6.2 to 8.2) |
+| Western road | 11.2 (10.7 to 11.8) | 12.0 (11.2 to 12.9) | 6.0 (5.6 to 6.3) | 6.9 (6.2 to 7.6) |
+| Sower Fields | 8.0 (7.9 to 8.1) | 10.7 (9.1 to 11.6) | 4.5 (4.4 to 4.6) | 5.9 (5.3 to 6.5) |
+| Overpass | 8.2 (8.2 to 8.4) | 10.1 (9.8 to 10.5) | 4.4 (4.1 to 4.7) | 5.6 (5.1 to 6.4) |
+| Lake | 8.5 (7.7 to 9.2) | 11.0 (10.8 to 11.2) | 4.0 (3.3 to 4.7) | 5.5 (4.8 to 6.3) |
+| Hill | 12.3 (12.1 to 12.7) | 10.8 (10.7 to 10.9) | 7.7 (7.5 to 7.8) | 6.2 (5.8 to 6.6) |
+| Aqueduct Gate | 8.6 (8.3 to 9.2) | 8.9 (8.5 to 9.3) | 4.7 (4.5 to 4.8) | 5.0 (4.7 to 5.2) |
+
+- The new views stay under town in every round on Epic. On the default the hill was 0.13 ms over town once.
+- The first planted build failed this: the hill cost 2 to 3.5 ms more than town. The cause was [lighter versions of the plants that the game never used](planting.md#how-it-is-drawn). With them the hill is 1.5 ms cheaper than before there was any planting.
+- **To repeat on a quiet PC:** whether the three older views are within 0.3 ms of before. The rounds disagree by up to 2.8 ms. The western road was 0.8 to 0.9 slower on average, so look there first.
+
+Both builds are kept on the PC they were measured on: `check_perf.py --kept perfstage-before --quiet` and the same with `perfstage-after`.
+
 ## What the scanned ground costs
 
 Nothing that can be measured either, on Epic or on the new default. See [the scanned ground](scanned-ground.md#what-it-costs). To repeat it: `--sets "plain@calyx.ScannedGround=0,calyx.ScannedRocks=0;scans@calyx.ScannedGround=1,calyx.ScannedRocks=1"`.
@@ -76,6 +97,7 @@ python scripts/check_perf.py --start player                    # what the first 
 
 - Comparisons run inside one session, and the first set is the reference. Two identical sets differ by 1 to 2 percent in median GPU time. Repeat anything closer than 10 percent.
 - `--read` prints the values a set really had. A misspelt console variable does nothing and looks like "no effect".
+- A run stops if the player opens a game, because both share the graphics card. `--alongside` measures anyway and says so. Then run the two builds right after each other, and turn the order round.
 - To redo the old Epic, use the set in `OLD_EPIC` below.
 - **Spikes come from other programs first.** With Blender, a compiler or the virus scanner busy, the same view shows hitches of 25 to 40 ms. The script warns when that happened. Ignore p99 and hitches from such a run.
 - The profiler is compiled into Shipping only for the private copy. `CALYX_PERF_IN_SHIPPING` stays 0 in the source.
