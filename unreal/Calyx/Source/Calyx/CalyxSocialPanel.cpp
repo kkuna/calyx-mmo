@@ -1105,6 +1105,11 @@ public:
 		}
 	}
 
+	void SetNameReadOnly(bool bReadOnly)
+	{
+		if (NameInputBox) NameInputBox->SetIsReadOnly(bReadOnly);
+	}
+
 	void SyncProfileInputs(
 		const FString& DisplayName,
 		const FString& PartyLabel,
@@ -2628,6 +2633,7 @@ void FCalyxSocialPanel::OpenPlayers(ACalyxController& Controller)
 	const double Now = FPlatformTime::Seconds();
 	if (const ACalyxPlayerState* PS = ResolvePlayerState(Controller); PS && OverlayWidget.IsValid())
 	{
+		OverlayWidget->SetNameReadOnly(PS->HasSavedName());
 		LastSyncedSelfName = PS->GetGuestDisplayName();
 		LastSyncedSelfParty = PS->GetPartyLabel();
 		bLastSyncedSelfAway = PS->IsAway();

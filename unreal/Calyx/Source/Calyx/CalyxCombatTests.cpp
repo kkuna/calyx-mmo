@@ -1,5 +1,8 @@
 #include "CalyxCombatComponent.h"
+#include "CalyxCombatStats.h"
+#include "CalyxElements.h"
 #include "Misc/AutomationTest.h"
+#include <limits>
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -786,6 +789,236 @@ bool FCalyxCombatShockLungeMovementTest::RunTest(const FString& Parameters)
 		const float ClearDist = CalyxCombatQuery::ComputeLungeDistanceCm(
 			FVector::ZeroVector, FVector(1.f, 0.f, 0.f), CalyxCombatConstants::LungeMaxDistanceCm, TConstArrayView<FCalyxLungeBlocker>(NonBlocking, UE_ARRAY_COUNT(NonBlocking)));
 		TestEqual(TEXT("Non-blocking targets allow full 180 cm lunge"), ClearDist, 180.f, 1e-3f);
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCalyxCombatGearStatsScalingTest,
+	"Calyx.Combat.GearStatsScalingAndCoils",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxCombatGearStatsScalingTest::RunTest(const FString& Parameters)
+{
+	// 1. Guest / default 1.0f identity scales remain bit-for-bit exact
+	TestEqual(TEXT("Guest direct damage passthrough"), CalyxCombatStats::ScaleDirectDamage(46, 1.0f), 46);
+	TestEqual(TEXT("Guest zero damage stays 0"), CalyxCombatStats::ScaleDirectDamage(0, 1.5f), 0);
+	TestEqual(TEXT("Guest weak crit passthrough"), CalyxCombatStats::ScaleWeakCrit(1.8f, 1.0f), 1.8f, 1e-6f);
+	TestEqual(TEXT("Guest non-positive crit stays 0"), CalyxCombatStats::ScaleWeakCrit(0.0f, 1.25f), 0.0f, 1e-6f);
+	TestEqual(TEXT("Guest direct part tear passthrough"), CalyxCombatStats::ScalePartDamage(55, 1.0f, 1.0f), 55);
+	TestEqual(TEXT("Guest Tearblast 2x part tear passthrough"), CalyxCombatStats::ScalePartDamage(34, 2.0f, 1.0f), 68);
+	TestEqual(TEXT("Guest threat passthrough"), CalyxCombatStats::ScaleThreat(238.0f, 1.0f), 238.0f, 1e-5f);
+	TestEqual(TEXT("Guest unguarded damage taken passthrough"), CalyxCombatStats::ApplyDamageTaken(25, 1.0f, false), 25);
+	TestEqual(TEXT("Guest guarded damage taken exact 0.2x"), CalyxCombatStats::ApplyDamageTaken(25, 1.0f, true), 5);
+
+	// 2. Non-finite / non-positive scale inputs safely fall back to 1.0f
+	const float NaN = std::numeric_limits<float>::quiet_NaN();
+	const float Inf = std::numeric_limits<float>::infinity();
+	TestEqual(TEXT("NaN HitScale falls back to 1.0"), CalyxCombatStats::ScaleDirectDamage(40, NaN), 40);
+	TestEqual(TEXT("Zero HitScale falls back to 1.0"), CalyxCombatStats::ScaleDirectDamage(40, 0.0f), 40);
+	TestEqual(TEXT("Negative WeakScale falls back to 1.0"), CalyxCombatStats::ScaleWeakCrit(2.0f, -1.5f), 2.0f, 1e-6f);
+	TestEqual(TEXT("Inf DamageTaken falls back to 1.0"), CalyxCombatStats::ApplyDamageTaken(25, Inf, false), 25);
+
+	// 3. Direct damage, weakpoint, part tear, threat, and single-pass mitigation
+	TestEqual(TEXT("HitScale 1.25x scales 46 -> 58"), CalyxCombatStats::ScaleDirectDamage(46, 1.25f), 58);
+	TestEqual(TEXT("WeakScale 1.15x scales 2.0x -> 2.3x"), CalyxCombatStats::ScaleWeakCrit(2.0f, 1.15f), 2.3f, 1e-5f);
+	TestEqual(TEXT("TearScale 1.12x scales direct part hit 50 -> 56"), CalyxCombatStats::ScalePartDamage(50, 1.0f, 1.12f), 56);
+	TestEqual(TEXT("TearScale 1.12x scales Tearblast 2x part hit 34 -> 76"), CalyxCombatStats::ScalePartDamage(34, 2.0f, 1.12f), 76);
+	TestEqual(TEXT("ThreatScale 1.25x scales 240 -> 300"), CalyxCombatStats::ScaleThreat(240.0f, 1.25f), 300.0f, 1e-4f);
+	TestEqual(TEXT("Heavy armor DamageTaken 0.72x reduces 25 -> 18"), CalyxCombatStats::ApplyDamageTaken(25, 0.72f, false), 18);
+	TestEqual(TEXT("Guard + Heavy armor 0.72x single-pass 25 * 0.2 * 0.72 -> 4"), CalyxCombatStats::ApplyDamageTaken(25, 0.72f, true), 4);
+	TestEqual(TEXT("Unguarded positive damage never rounds to 0"), CalyxCombatStats::ApplyDamageTaken(1, 0.25f, false), 1);
+
+	// 4. Null character defaults to Guest-safe play/stats/skills
+	TestFalse(TEXT("Null character cannot play"), CalyxCombatStats::AllowsPlay(nullptr));
+	const FCalGearStats NullStats = CalyxCombatStats::StatsFor(nullptr, false);
+	TestEqual(TEXT("Null character HitScale is 1.0"), NullStats.HitScale, 1.0f, 1e-6f);
+	TestEqual(TEXT("Null character DamageTaken is 1.0"), NullStats.DamageTaken, 1.0f, 1e-6f);
+
+	// 5. FrostCoil scaling in FCalElements::Apply (without altering Brittle multiplier or duration)
+	{
+		FCalElements Baseline;
+		const FCalElementResult BaseHit = Baseline.Apply(ECalAction::Frost, 10.0, false, false, false, 1.0f);
+		TestTrue(TEXT("Baseline Frost applies buildup"), BaseHit.bAppliedBuildup);
+		TestFalse(TEXT("Baseline Frost does not proc in 1 hit"), BaseHit.bFrostTriggered);
+		TestEqual(TEXT("Baseline Frost buildup is 0.60"), Baseline.FrostBuildup01(10.0), 0.60f, 1e-4f);
+
+		FCalElements Coiled;
+		const FCalElementResult CoilHit = Coiled.Apply(ECalAction::Frost, 10.0, false, false, false, 1.25f);
+		TestTrue(TEXT("Coiled Frost applies buildup"), CoilHit.bAppliedBuildup);
+		TestFalse(TEXT("1.25x Frost does not proc in 1 hit"), CoilHit.bFrostTriggered);
+		TestEqual(TEXT("1.25x Frost buildup is 0.75"), Coiled.FrostBuildup01(10.0), 0.75f, 1e-4f);
+
+		FCalElements HighCoil;
+		const FCalElementResult HighHit = HighCoil.Apply(ECalAction::Frost, 10.0, false, false, false, 1.70f);
+		TestTrue(TEXT("1.70x Frost procs Brittle in 1 hit"), HighHit.bFrostTriggered);
+		TestEqual(TEXT("Brittle multiplier remains 1.5x (never double-scaled)"), HighCoil.DamageMultiplier(12.0), 1.5f, 1e-5f);
+		TestEqual(TEXT("Brittle duration remains 8.0s"), HighCoil.FrostRemainingSec(10.0), 8.0f, 1e-4f);
+
+		FCalElements BadCoil;
+		BadCoil.Apply(ECalAction::Frost, 10.0, false, false, false, NaN);
+		TestEqual(TEXT("NaN FrostScale falls back to 0.60"), BadCoil.FrostBuildup01(10.0), 0.60f, 1e-4f);
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCalyxCombatGearMitigationRegenCooldownAndUnlocksTest,
+	"Calyx.Combat.GearMitigationRegenCooldownAndUnlocks",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxCombatGearMitigationRegenCooldownAndUnlocksTest::RunTest(const FString& Parameters)
+{
+	// 1. Single-pass armor mitigation in FCalyxCombatSim::Mitigate (plus shield/dome priority)
+	{
+		FCalyxCombatSim Sim;
+		Sim.Reset(10.0);
+
+		bool bChanged = false;
+		TestEqual(TEXT("Unguarded 40 dmg with 0.75 DamageTaken -> 30"),
+			Sim.Mitigate(40, 10.0, ECalyxWeapon::Spear, false, bChanged, 0.75f), 30);
+		TestFalse(TEXT("Unguarded mitigation does not mutate charge"), bChanged);
+
+		FCalyxCombatStepEvents Ev;
+		Sim.Guard(true, MakeCtx(10.0, ECalyxWeapon::Spear), Ev);
+		TestEqual(TEXT("Guarded 40 dmg with 0.75 DamageTaken -> 40 * 0.2 * 0.75 = 6"),
+			Sim.Mitigate(40, 10.2, ECalyxWeapon::Spear, false, bChanged, 0.75f), 6);
+		TestTrue(TEXT("Guarded block awards charge"), bChanged);
+		TestEqual(TEXT("Guard block charge is +30"), static_cast<int32>(Sim.ChargeValue), 30);
+
+		// Ally dome still absorbs 100% regardless of DamageTaken
+		TestEqual(TEXT("Aegis Dome absorbs 100% with DamageTaken 1.25"),
+			Sim.Mitigate(40, 10.3, ECalyxWeapon::Spear, true, bChanged, 1.25f), 0);
+	}
+
+	// 2. Heavy armor RegenScale slows stamina recovery, delays exhaustion clearance, and snapshots cleanly on gear swap
+	{
+		FCalyxCombatSim Sim;
+		Sim.Reset(0.0);
+
+		FCalyxCombatContext SprintCtx = MakeCtx(0.0, ECalyxWeapon::Spear, true, false, true);
+		SprintCtx.RegenScale = 0.75f;
+		FCalyxCombatStepEvents Ev;
+		Sim.Tick(SprintCtx, Ev);
+
+		// Sprint to exhaustion at t = 5.60
+		SprintCtx.Now = 5.60;
+		FCalyxCombatStepEvents ExhEv;
+		Sim.Tick(SprintCtx, ExhEv);
+		TestTrue(TEXT("Exhausted after sprint"), ExhEv.bStopSprint);
+
+		// After 0.75s delay + 0.90s regen:
+		// Guest (1.0x) would be at 25.2 (>= 25 recovered), Heavy (0.75x) is at 18.9 (still exhausted!)
+		TestEqual(TEXT("Heavy stamina at +1.65s is 18.9"),
+			CalyxCombatQuery::EvalStamina(Sim.StaminaState, 7.25, 0.75f), 18.9f, 1e-2f);
+		TestTrue(TEXT("Heavy armor still exhausted at 7.25s"),
+			CalyxCombatQuery::EvalExhausted(Sim.StaminaState, 7.25, 0.75f));
+		TestFalse(TEXT("Heavy armor cannot sprint at 7.25s"),
+			Sim.CanSprint(7.25, ECalyxWeapon::Spear, 0.75f));
+
+		// At +0.75s delay + 1.20s regen -> 25.2 (>= 25) -> recovered
+		TestFalse(TEXT("Heavy armor recovers by 7.55s"),
+			CalyxCombatQuery::EvalExhausted(Sim.StaminaState, 7.55, 0.75f));
+		TestTrue(TEXT("Heavy armor can sprint at 7.55s"),
+			Sim.CanSprint(7.55, ECalyxWeapon::Spear, 0.75f));
+
+		// Mid-regen gear swap from 1.0x -> 0.5x preserves prior recovered stamina without jump
+		Sim.Reset(10.0);
+		FCalyxCombatContext DodgeCtx = MakeCtx(10.0, ECalyxWeapon::Spear);
+		DodgeCtx.RegenScale = 1.0f;
+		Sim.OnDodge(DodgeCtx, Ev); // Stamina = 75, delay = 0.75 (regen starts at 10.75)
+
+		// At t = 11.25 (0.5s of 1.0x regen -> 75 + 14 = 89), swap to 0.5x RegenScale
+		FCalyxCombatContext SwapGearCtx = MakeCtx(11.25, ECalyxWeapon::Spear);
+		SwapGearCtx.RegenScale = 0.5f;
+		FCalyxCombatStepEvents GearEv;
+		Sim.Tick(SwapGearCtx, GearEv);
+		TestTrue(TEXT("Mid-regen gear swap updates replicated stamina anchor"), GearEv.bStateChanged);
+		TestEqual(TEXT("Stamina preserved at 89.0 at swap moment"),
+			CalyxCombatQuery::EvalStamina(Sim.StaminaState, 11.25, 0.5f), 89.0f, 1e-2f);
+		// Next 0.5s at 0.5x (14/s) -> 89 + 7 = 96
+		TestEqual(TEXT("Subsequent regen uses new 0.5x rate (96.0)"),
+			CalyxCombatQuery::EvalStamina(Sim.StaminaState, 11.75, 0.5f), 96.0f, 1e-2f);
+	}
+
+	// 3. Light armor CooldownScale shortens cooldowns and cooperates with 180ms buffering
+	{
+		FCalyxCombatSim Sim;
+		Sim.Reset(10.0);
+
+		FCalyxCombatContext HasteCtx = MakeCtx(10.0, ECalyxWeapon::Bow);
+		HasteCtx.CooldownScale = 0.85f; // Fire 6.0s -> 5.1s
+		FCalyxCombatStepEvents CastEv;
+		Sim.SkillPressed(0, HasteCtx, CastEv);
+		TestEqual(TEXT("Fire Arrow fired with haste"), CastEv.PoseAction, ECalAction::Fire);
+		TestEqual(TEXT("Fire Arrow CD scaled to 5.1s"),
+			CalyxCombatQuery::CooldownLeft(Sim.Cooldowns, ECalAction::Fire, 10.0, 0.85f), 5.1f, 1e-4f);
+
+		// At t = 15.00 (0.10s left <= 0.18s buffer), pressing Fire buffers and fires at 15.10
+		HasteCtx.Now = 15.00;
+		FCalyxCombatStepEvents BufEv;
+		Sim.SkillPressed(0, HasteCtx, BufEv);
+		TestTrue(TEXT("Hasted Fire buffered within 180ms of 5.1s expiry"), Sim.Buffered.Kind == ECalyxBufferedKind::Skill);
+
+		HasteCtx.Now = 15.10;
+		FCalyxCombatStepEvents ReadyEv;
+		Sim.Tick(HasteCtx, ReadyEv);
+		TestEqual(TEXT("Buffered hasted Fire cast at 15.10"), ReadyEv.PoseAction, ECalAction::Fire);
+
+		// Casting without haste (10.0s Volley) then inspecting with haste must not falsely clip remaining CD
+		FCalyxCombatContext BaseCtx = MakeCtx(30.0, ECalyxWeapon::Bow);
+		BaseCtx.CooldownScale = 1.0f;
+		Sim.SkillPressed(3, BaseCtx, CastEv);
+		TestEqual(TEXT("Existing 10s Volley CD not clipped by later haste query"),
+			CalyxCombatQuery::CooldownLeft(Sim.Cooldowns, ECalAction::Volley, 30.5, 0.85f), 9.5f, 1e-4f);
+	}
+
+	// 4. Weapon skill unlocks (AllowsSkill masks) enforced on direct press and buffered consumption
+	{
+		FCalyxCombatSim Sim;
+		Sim.Reset(10.0);
+
+		// Spear slots 0,1,2 unlocked (0x07), slot 3 (Dome) locked; Bow only slot 0 unlocked (0x01)
+		FCalyxCombatContext Ctx = MakeCtx(10.0, ECalyxWeapon::Spear);
+		Ctx.SpearSkillMask = 0x07;
+		Ctx.BowSkillMask = 0x01;
+
+		FCalyxCombatStepEvents LockedEv;
+		Sim.SkillPressed(3, Ctx, LockedEv);
+		TestEqual(TEXT("Locked Spear slot 3 (Dome) rejected"), LockedEv.PoseAction, ECalAction::None);
+		TestFalse(TEXT("Locked skill is not buffered"), Sim.Buffered.IsSet());
+
+		FCalyxCombatStepEvents UnlockedEv;
+		Sim.SkillPressed(0, Ctx, UnlockedEv);
+		TestEqual(TEXT("Unlocked Spear slot 0 (Lunge) allowed"), UnlockedEv.PoseAction, ECalAction::Lunge);
+
+		// Buffer unlocked Spear slot 2 during Lunge, then swap context to Bow where slot 2 is locked -> must clear, not cast
+		Ctx.Now = 10.35;
+		FCalyxCombatStepEvents BufEv;
+		Sim.SkillPressed(2, Ctx, BufEv);
+		TestTrue(TEXT("Unlocked Spear slot 2 buffered during Lunge"), Sim.Buffered.Kind == ECalyxBufferedKind::Skill);
+
+		FCalyxCombatContext BowLockedCtx = MakeCtx(10.45, ECalyxWeapon::Bow);
+		BowLockedCtx.SpearSkillMask = 0x07;
+		BowLockedCtx.BowSkillMask = 0x01;
+		FCalyxCombatStepEvents ConsumeEv;
+		Sim.Tick(BowLockedCtx, ConsumeEv);
+		TestEqual(TEXT("Buffered slot 2 rejected on Bow where locked"), ConsumeEv.PoseAction, ECalAction::None);
+		TestFalse(TEXT("Locked buffered skill cleared"), Sim.Buffered.IsSet());
+
+		// Non-playing profile (bCanAct = false, masks 0) cannot act at all
+		FCalyxCombatContext BlockedCtx = MakeCtx(12.0, ECalyxWeapon::Spear, false);
+		BlockedCtx.SpearSkillMask = 0;
+		BlockedCtx.BowSkillMask = 0;
+		FCalyxCombatStepEvents NoActEv;
+		Sim.PrimaryPressed(BlockedCtx, NoActEv);
+		Sim.SkillPressed(0, BlockedCtx, NoActEv);
+		Sim.RequestSwap(BlockedCtx, NoActEv);
+		TestEqual(TEXT("Non-playing profile emits no combat action"), NoActEv.PoseAction, ECalAction::None);
+		TestFalse(TEXT("Non-playing profile cannot swap"), NoActEv.bCommitSwap);
+		TestFalse(TEXT("Non-playing profile cannot dodge"), Sim.CanDodge(BlockedCtx));
 	}
 
 	return true;

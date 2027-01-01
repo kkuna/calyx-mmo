@@ -1,4 +1,5 @@
 #include "CalyxCombatComponent.h"
+#include "CalyxCombatStats.h"
 #include "Calyx.h"
 #include "CalyxTrainingDummy.h"
 #include "ScrapHound.h"
@@ -245,7 +246,18 @@ bool IsZoomAiming(
 	return Weapon == ECalyxWeapon::Bow && StanceState.bAiming && !IsSwapping(SwapState, Now);
 }
 
-float CooldownLeft(const FCalyxSkillCooldownsRep& Cooldowns, ECalAction Action, double Now)
+float ScaledCooldownSec(ECalAction Action, float CooldownScale)
+{
+	const float Base = CalyxWeapons::Get(Action).CooldownSec;
+	if (Base <= 0.0f)
+	{
+		return 0.0f;
+	}
+	const float SafeScale = CalyxCombatStats::SafeCooldownScale(CooldownScale);
+	return FMath::IsNearlyEqual(SafeScale, 1.0f, 1e-6f) ? Base : Base * SafeScale;
+}
+
+float CooldownLeft(const FCalyxSkillCooldownsRep& Cooldowns, ECalAction Action, double Now, float CooldownScale)
 {
 	if (!IsSkillAction(Action))
 	{
@@ -256,7 +268,8 @@ float CooldownLeft(const FCalyxSkillCooldownsRep& Cooldowns, ECalAction Action, 
 	{
 		return 0.0f;
 	}
-	const float MaxCd = CalyxWeapons::Get(Action).CooldownSec;
+	const float BaseCd = CalyxWeapons::Get(Action).CooldownSec;
+	const float MaxCd = FMath::Max(BaseCd, ScaledCooldownSec(Action, CooldownScale));
 	return FMath::Clamp(static_cast<float>(Remaining), 0.0f, MaxCd);
 }
 
@@ -291,7 +304,7 @@ bool IsPointInsideDome(const FVector& Point, const FCalyxCombatDomeRep& DomeStat
 	return FVector::DistSquared2D(Point, Center) <= FMath::Square(RadiusCm);
 }
 
-float EvalStamina(const FCalyxCombatStaminaRep& StaminaState, double Now)
+float EvalStamina(const FCalyxCombatStaminaRep& StaminaState, double Now, float RegenScale)
 {
 	const double Dt = FMath::Max(0.0, Now - StaminaState.Timestamp);
 	if (StaminaState.bDraining)
@@ -306,14 +319,15 @@ float EvalStamina(const FCalyxCombatStaminaRep& StaminaState, double Now)
 	{
 		return FMath::Clamp(StaminaState.Value, 0.0f, CalyxCombatConstants::MaxStamina);
 	}
-	const double Regened = static_cast<double>(StaminaState.Value)
-		+ static_cast<double>(CalyxCombatConstants::StaminaRegenRatePerSec) * RegenDt;
+	const double RegenRate = static_cast<double>(CalyxCombatConstants::StaminaRegenRatePerSec)
+		* static_cast<double>(CalyxCombatStats::SafeRegenScale(RegenScale));
+	const double Regened = static_cast<double>(StaminaState.Value) + RegenRate * RegenDt;
 	return FMath::Clamp(static_cast<float>(Regened), 0.0f, CalyxCombatConstants::MaxStamina);
 }
 
-bool EvalExhausted(const FCalyxCombatStaminaRep& StaminaState, double Now)
+bool EvalExhausted(const FCalyxCombatStaminaRep& StaminaState, double Now, float RegenScale)
 {
-	const float Cur = EvalStamina(StaminaState, Now);
+	const float Cur = EvalStamina(StaminaState, Now, RegenScale);
 	if (StaminaState.bDraining)
 	{
 		return StaminaState.bExhausted || Cur <= 1e-4f;
@@ -325,13 +339,13 @@ bool EvalExhausted(const FCalyxCombatStaminaRep& StaminaState, double Now)
 	return Cur + 1e-4f < CalyxCombatConstants::ExhaustedRecoveryThreshold;
 }
 
-float EvalStamina01(const FCalyxCombatStaminaRep& StaminaState, double Now)
+float EvalStamina01(const FCalyxCombatStaminaRep& StaminaState, double Now, float RegenScale)
 {
 	if (CalyxCombatConstants::MaxStamina <= 0.0f)
 	{
 		return 0.0f;
 	}
-	return FMath::Clamp(EvalStamina(StaminaState, Now) / CalyxCombatConstants::MaxStamina, 0.0f, 1.0f);
+	return FMath::Clamp(EvalStamina(StaminaState, Now, RegenScale) / CalyxCombatConstants::MaxStamina, 0.0f, 1.0f);
 }
 
 bool CanRecoveryCancel(const FCalyxCombatActionRep& ActionState, bool bImpactResolved, double Now)
@@ -441,6 +455,7 @@ void FCalyxCombatSim::Reset(double Now)
 	bPrimaryHeld = false;
 	bSecondaryHeld = false;
 	ComboExpireTime = GInactiveTimestamp;
+	LastRegenScale = 1.0f;
 	Buffered.Clear();
 }
 
@@ -499,13 +514,17 @@ void FCalyxCombatSim::SkillPressed(int32 Slot, const FCalyxCombatContext& Ctx, F
 	}
 
 	const bool bBow = (Ctx.Weapon == ECalyxWeapon::Bow);
+	if (!Ctx.IsSkillAllowed(bBow, Slot))
+	{
+		return;
+	}
 	const ECalAction SkillAction = CalyxWeapons::Skill(bBow, Slot);
 	if (SkillAction == ECalAction::None)
 	{
 		return;
 	}
 
-	const float CdLeft = CalyxCombatQuery::CooldownLeft(Cooldowns, SkillAction, Ctx.Now);
+	const float CdLeft = CalyxCombatQuery::CooldownLeft(Cooldowns, SkillAction, Ctx.Now, Ctx.CooldownScale);
 	const float BufferWindow = CalyxWeapons::Timing().InputBufferSec;
 
 	if (!Ctx.bDodging && CanStartSkill(Ctx.Now) && CdLeft <= 0.0f)
@@ -669,7 +688,7 @@ void FCalyxCombatSim::OnDodge(const FCalyxCombatContext& Ctx, FCalyxCombatStepEv
 	AdvanceTimersAndImpact(Ctx, OutEvents);
 
 	// Spend roll stamina and start regen delay (stops sprint drain during roll).
-	const float CurStamina = CalyxCombatQuery::EvalStamina(StaminaState, Ctx.Now);
+	const float CurStamina = CalyxCombatQuery::EvalStamina(StaminaState, Ctx.Now, LastRegenScale);
 	const float NextStamina = FMath::Max(0.0f, CurStamina - CalyxCombatConstants::RollStaminaCost);
 	const bool bNowExhausted = (NextStamina <= 1e-4f);
 
@@ -693,7 +712,7 @@ void FCalyxCombatSim::OnDodge(const FCalyxCombatContext& Ctx, FCalyxCombatStepEv
 	}
 }
 
-int32 FCalyxCombatSim::Mitigate(int32 Damage, double Now, ECalyxWeapon Weapon, bool bInsideAnyActiveDome, bool& bOutStateChanged)
+int32 FCalyxCombatSim::Mitigate(int32 Damage, double Now, ECalyxWeapon Weapon, bool bInsideAnyActiveDome, bool& bOutStateChanged, float DamageTakenScale)
 {
 	bOutStateChanged = false;
 	if (Damage <= 0)
@@ -713,17 +732,12 @@ int32 FCalyxCombatSim::Mitigate(int32 Damage, double Now, ECalyxWeapon Weapon, b
 		return 0;
 	}
 
-	if (bGuarding)
+	if (bGuarding && GainCharge(CalyxWeapons::Spear().Guard.BlockChargeGain))
 	{
-		if (GainCharge(CalyxWeapons::Spear().Guard.BlockChargeGain))
-		{
-			bOutStateChanged = true;
-		}
-		const float Mult = CalyxWeapons::Spear().Guard.DamageMultiplier;
-		return FMath::Max(0, FMath::RoundToInt(static_cast<float>(Damage) * Mult));
+		bOutStateChanged = true;
 	}
 
-	return Damage;
+	return CalyxCombatStats::ApplyDamageTaken(Damage, DamageTakenScale, bGuarding);
 }
 
 bool FCalyxCombatSim::GainCharge(int32 Amount)
@@ -741,10 +755,10 @@ bool FCalyxCombatSim::GainCharge(int32 Amount)
 	return true;
 }
 
-bool FCalyxCombatSim::CanSprint(double Now, ECalyxWeapon Weapon) const
+bool FCalyxCombatSim::CanSprint(double Now, ECalyxWeapon Weapon, float RegenScale) const
 {
-	return !CalyxCombatQuery::EvalExhausted(StaminaState, Now)
-		&& CalyxCombatQuery::EvalStamina(StaminaState, Now) > 0.0f
+	return !CalyxCombatQuery::EvalExhausted(StaminaState, Now, RegenScale)
+		&& CalyxCombatQuery::EvalStamina(StaminaState, Now, RegenScale) > 0.0f
 		&& !CalyxCombatQuery::IsGuarding(StanceState, ActionState, SwapState, Weapon, Now)
 		&& !CalyxCombatQuery::IsDrawing(StanceState, ActionState, SwapState, Weapon, Now)
 		&& !CalyxCombatQuery::IsZoomAiming(StanceState, SwapState, Weapon, Now);
@@ -756,11 +770,11 @@ bool FCalyxCombatSim::CanDodge(const FCalyxCombatContext& Ctx) const
 	{
 		return false;
 	}
-	if (CalyxCombatQuery::EvalExhausted(StaminaState, Ctx.Now))
+	if (CalyxCombatQuery::EvalExhausted(StaminaState, Ctx.Now, Ctx.RegenScale))
 	{
 		return false;
 	}
-	if (CalyxCombatQuery::EvalStamina(StaminaState, Ctx.Now) + 1e-4f < CalyxCombatConstants::RollStaminaCost)
+	if (CalyxCombatQuery::EvalStamina(StaminaState, Ctx.Now, Ctx.RegenScale) + 1e-4f < CalyxCombatConstants::RollStaminaCost)
 	{
 		return false;
 	}
@@ -777,8 +791,38 @@ bool FCalyxCombatSim::CanCancelRecovery(double Now) const
 	return CalyxCombatQuery::CanRecoveryCancel(ActionState, bImpactResolved, Now);
 }
 
+void FCalyxCombatSim::SyncRegenScale(const FCalyxCombatContext& Ctx, FCalyxCombatStepEvents& OutEvents)
+{
+	const float NextRegen = CalyxCombatStats::SafeRegenScale(Ctx.RegenScale);
+	if (FMath::IsNearlyEqual(NextRegen, LastRegenScale, 1e-4f))
+	{
+		return;
+	}
+
+	if (!StaminaState.bDraining)
+	{
+		const float Cur = CalyxCombatQuery::EvalStamina(StaminaState, Ctx.Now, LastRegenScale);
+		const bool bExh = CalyxCombatQuery::EvalExhausted(StaminaState, Ctx.Now, LastRegenScale);
+		if (Cur < CalyxCombatConstants::MaxStamina - 1e-4f || StaminaState.bExhausted)
+		{
+			const float Elapsed = static_cast<float>(FMath::Max(0.0, Ctx.Now - StaminaState.Timestamp));
+			const float RemainingDelay = FMath::Max(0.0f, StaminaState.RegenDelay - Elapsed);
+			StaminaState.Value = Cur;
+			StaminaState.Timestamp = Ctx.Now;
+			StaminaState.RegenDelay = RemainingDelay;
+			StaminaState.bDraining = false;
+			StaminaState.bExhausted = bExh;
+			OutEvents.bStateChanged = true;
+		}
+	}
+
+	LastRegenScale = NextRegen;
+}
+
 void FCalyxCombatSim::AdvanceTimersAndImpact(const FCalyxCombatContext& Ctx, FCalyxCombatStepEvents& OutEvents)
 {
+	SyncRegenScale(Ctx, OutEvents);
+
 	if (!Ctx.bCanAct)
 	{
 		bPrimaryHeld = false;
@@ -811,7 +855,7 @@ void FCalyxCombatSim::AdvanceTimersAndImpact(const FCalyxCombatContext& Ctx, FCa
 		}
 		if (StaminaState.bDraining)
 		{
-			SnapshotStaminaAt(Ctx.Now, false, CalyxCombatConstants::StaminaRegenDelaySec);
+			SnapshotStaminaAt(Ctx.Now, false, CalyxCombatConstants::StaminaRegenDelaySec, LastRegenScale);
 			OutEvents.bStopSprint = true;
 			OutEvents.bStateChanged = true;
 		}
@@ -929,10 +973,15 @@ void FCalyxCombatSim::TryConsumeBuffer(const FCalyxCombatContext& Ctx, FCalyxCom
 	{
 		const int32 Slot = Buffered.SkillSlot;
 		const bool bBow = (Ctx.Weapon == ECalyxWeapon::Bow);
+		if (!Ctx.IsSkillAllowed(bBow, Slot))
+		{
+			Buffered.Clear();
+			break;
+		}
 		const ECalAction SkillAction = CalyxWeapons::Skill(bBow, Slot);
 		if (SkillAction != ECalAction::None
 			&& CanStartSkill(Ctx.Now)
-			&& CalyxCombatQuery::CooldownLeft(Cooldowns, SkillAction, Ctx.Now) <= 0.0f)
+			&& CalyxCombatQuery::CooldownLeft(Cooldowns, SkillAction, Ctx.Now, Ctx.CooldownScale) <= 0.0f)
 		{
 			Buffered.Clear();
 			StartSkill(Slot, Ctx, OutEvents);
@@ -1004,9 +1053,9 @@ void FCalyxCombatSim::ResumeHeldSecondary(const FCalyxCombatContext& Ctx, FCalyx
 
 void FCalyxCombatSim::UpdateStaminaState(const FCalyxCombatContext& Ctx, FCalyxCombatStepEvents& OutEvents)
 {
-	const float CurStamina = CalyxCombatQuery::EvalStamina(StaminaState, Ctx.Now);
-	const bool bCurExhausted = CalyxCombatQuery::EvalExhausted(StaminaState, Ctx.Now);
-	const bool bCanSprintNow = Ctx.bCanAct && !Ctx.bDodging && CanSprint(Ctx.Now, Ctx.Weapon);
+	const float CurStamina = CalyxCombatQuery::EvalStamina(StaminaState, Ctx.Now, LastRegenScale);
+	const bool bCurExhausted = CalyxCombatQuery::EvalExhausted(StaminaState, Ctx.Now, LastRegenScale);
+	const bool bCanSprintNow = Ctx.bCanAct && !Ctx.bDodging && CanSprint(Ctx.Now, Ctx.Weapon, LastRegenScale);
 	const bool bWantDrain = bCanSprintNow && Ctx.bSprintingMoving;
 
 	if (StaminaState.bDraining)
@@ -1044,10 +1093,10 @@ void FCalyxCombatSim::UpdateStaminaState(const FCalyxCombatContext& Ctx, FCalyxC
 	}
 }
 
-void FCalyxCombatSim::SnapshotStaminaAt(double Now, bool bNewDraining, float NewRegenDelay)
+void FCalyxCombatSim::SnapshotStaminaAt(double Now, bool bNewDraining, float NewRegenDelay, float RegenScale)
 {
-	const float Cur = CalyxCombatQuery::EvalStamina(StaminaState, Now);
-	const bool bExh = CalyxCombatQuery::EvalExhausted(StaminaState, Now);
+	const float Cur = CalyxCombatQuery::EvalStamina(StaminaState, Now, RegenScale);
+	const bool bExh = CalyxCombatQuery::EvalExhausted(StaminaState, Now, RegenScale);
 	StaminaState.Value = Cur;
 	StaminaState.Timestamp = Now;
 	StaminaState.RegenDelay = NewRegenDelay;
@@ -1195,6 +1244,10 @@ void FCalyxCombatSim::StartSwap(const FCalyxCombatContext& Ctx, FCalyxCombatStep
 void FCalyxCombatSim::StartSkill(int32 Slot, const FCalyxCombatContext& Ctx, FCalyxCombatStepEvents& OutEvents)
 {
 	const bool bBow = (Ctx.Weapon == ECalyxWeapon::Bow);
+	if (!Ctx.IsSkillAllowed(bBow, Slot))
+	{
+		return;
+	}
 	const ECalAction SkillAction = CalyxWeapons::Skill(bBow, Slot);
 	if (SkillAction == ECalAction::None)
 	{
@@ -1202,7 +1255,8 @@ void FCalyxCombatSim::StartSkill(int32 Slot, const FCalyxCombatContext& Ctx, FCa
 	}
 	const FCalMove& Move = CalyxWeapons::Get(SkillAction);
 
-	Cooldowns.SetEndTime(SkillAction, Ctx.Now + static_cast<double>(Move.CooldownSec));
+	const float EffectiveCd = CalyxCombatQuery::ScaledCooldownSec(SkillAction, Ctx.CooldownScale);
+	Cooldowns.SetEndTime(SkillAction, Ctx.Now + static_cast<double>(EffectiveCd));
 	ComboStepIndex = 0;
 	ComboExpireTime = GInactiveTimestamp;
 
@@ -1436,14 +1490,15 @@ void UCalyxCombatComponent::CancelInput()
 bool UCalyxCombatComponent::CanSprint() const
 {
 	const ACalyxCharacter* OwnerChar = Cast<ACalyxCharacter>(GetOwner());
-	if (OwnerChar && !OwnerChar->CanAct())
+	if (OwnerChar && (!OwnerChar->CanAct() || !CalyxCombatStats::AllowsPlay(OwnerChar)))
 	{
 		return false;
 	}
 	const double Now = GetClockTime();
 	const ECalyxWeapon Weapon = CurrentWeapon();
-	return !CalyxCombatQuery::EvalExhausted(StaminaState, Now)
-		&& CalyxCombatQuery::EvalStamina(StaminaState, Now) > 0.0f
+	const float RegenScale = CurrentRegenScale();
+	return !CalyxCombatQuery::EvalExhausted(StaminaState, Now, RegenScale)
+		&& CalyxCombatQuery::EvalStamina(StaminaState, Now, RegenScale) > 0.0f
 		&& !CalyxCombatQuery::IsGuarding(StanceState, ActionState, SwapState, Weapon, Now)
 		&& !CalyxCombatQuery::IsDrawing(StanceState, ActionState, SwapState, Weapon, Now)
 		&& !CalyxCombatQuery::IsZoomAiming(StanceState, SwapState, Weapon, Now);
@@ -1452,16 +1507,17 @@ bool UCalyxCombatComponent::CanSprint() const
 bool UCalyxCombatComponent::CanDodge() const
 {
 	const ACalyxCharacter* OwnerChar = Cast<ACalyxCharacter>(GetOwner());
-	if (OwnerChar && (!OwnerChar->CanAct() || OwnerChar->IsDodging()))
+	if (OwnerChar && (!OwnerChar->CanAct() || !CalyxCombatStats::AllowsPlay(OwnerChar) || OwnerChar->IsDodging()))
 	{
 		return false;
 	}
 	const double Now = GetClockTime();
-	if (CalyxCombatQuery::EvalExhausted(StaminaState, Now))
+	const float RegenScale = CurrentRegenScale();
+	if (CalyxCombatQuery::EvalExhausted(StaminaState, Now, RegenScale))
 	{
 		return false;
 	}
-	if (CalyxCombatQuery::EvalStamina(StaminaState, Now) + 1e-4f < CalyxCombatConstants::RollStaminaCost)
+	if (CalyxCombatQuery::EvalStamina(StaminaState, Now, RegenScale) + 1e-4f < CalyxCombatConstants::RollStaminaCost)
 	{
 		return false;
 	}
@@ -1492,6 +1548,7 @@ int32 UCalyxCombatComponent::Mitigate(int32 Damage)
 	const double Now = GetClockTime();
 	const ECalyxWeapon Weapon = CurrentWeapon();
 	const bool bInDome = IsInsideAnyDome();
+	const float DamageTakenScale = CurrentDamageTakenScale();
 
 	if (!HasOwnerAuthority())
 	{
@@ -1500,15 +1557,11 @@ int32 UCalyxCombatComponent::Mitigate(int32 Damage)
 		{
 			return 0;
 		}
-		if (IsGuarding())
-		{
-			return FMath::Max(0, FMath::RoundToInt(static_cast<float>(Damage) * CalyxWeapons::Spear().Guard.DamageMultiplier));
-		}
-		return Damage;
+		return CalyxCombatStats::ApplyDamageTaken(Damage, DamageTakenScale, IsGuarding());
 	}
 
 	bool bChanged = false;
-	const int32 Mitigated = Sim.Mitigate(Damage, Now, Weapon, bInDome, bChanged);
+	const int32 Mitigated = Sim.Mitigate(Damage, Now, Weapon, bInDome, bChanged, DamageTakenScale);
 	if (bChanged)
 	{
 		PushReplicatedFromSim();
@@ -1536,13 +1589,18 @@ void UCalyxCombatComponent::GainCharge(int32 Amount)
 	}
 }
 
-void UCalyxCombatComponent::ServerResetCombat()
+void UCalyxCombatComponent::ServerResetCombat(float InitialStamina)
 {
 	if (!HasOwnerAuthority())
 	{
 		return;
 	}
 	Sim.Reset(GetClockTime());
+	if (FMath::IsFinite(InitialStamina))
+	{
+		Sim.StaminaState.Value = FMath::Clamp(InitialStamina, 0.f, CalyxCombatConstants::MaxStamina);
+		Sim.StaminaState.bExhausted = Sim.StaminaState.Value <= 0.f;
+	}
 	PushReplicatedFromSim();
 	if (ACalyxCharacter* OwnerChar = Cast<ACalyxCharacter>(GetOwner()))
 	{
@@ -1622,17 +1680,17 @@ float UCalyxCombatComponent::Charge01() const
 
 float UCalyxCombatComponent::Stamina01() const
 {
-	return CalyxCombatQuery::EvalStamina01(StaminaState, GetClockTime());
+	return CalyxCombatQuery::EvalStamina01(StaminaState, GetClockTime(), CurrentRegenScale());
 }
 
 bool UCalyxCombatComponent::IsExhausted() const
 {
-	return CalyxCombatQuery::EvalExhausted(StaminaState, GetClockTime());
+	return CalyxCombatQuery::EvalExhausted(StaminaState, GetClockTime(), CurrentRegenScale());
 }
 
 float UCalyxCombatComponent::CooldownLeft(ECalAction InAction) const
 {
-	return CalyxCombatQuery::CooldownLeft(Cooldowns, InAction, GetClockTime());
+	return CalyxCombatQuery::CooldownLeft(Cooldowns, InAction, GetClockTime(), CurrentCooldownScale(CalyxWeapons::IsBow(InAction)));
 }
 
 float UCalyxCombatComponent::CooldownLeftForSlot(int32 Slot) const
@@ -1653,12 +1711,28 @@ float UCalyxCombatComponent::CooldownFractionForSlot(int32 Slot) const
 	}
 	const bool bBow = (CurrentWeapon() == ECalyxWeapon::Bow);
 	const ECalAction SkillAction = CalyxWeapons::Skill(bBow, Slot);
-	const float MaxCd = CalyxWeapons::Get(SkillAction).CooldownSec;
+	const float MaxCd = CalyxCombatQuery::ScaledCooldownSec(SkillAction, CurrentCooldownScale(bBow));
 	if (MaxCd <= 0.0f)
 	{
 		return 0.0f;
 	}
 	return FMath::Clamp(CooldownLeft(SkillAction) / MaxCd, 0.0f, 1.0f);
+}
+
+bool UCalyxCombatComponent::IsSkillUnlocked(ECalAction InAction) const
+{
+	if (!IsSkillAction(InAction))
+	{
+		return true;
+	}
+	const FCalMove& Move = CalyxWeapons::Get(InAction);
+	return CalyxCombatStats::AllowsSkill(Cast<ACalyxCharacter>(GetOwner()), Move.bBow, Move.SkillSlot);
+}
+
+bool UCalyxCombatComponent::IsSkillUnlockedForSlot(int32 Slot) const
+{
+	const bool bBow = (CurrentWeapon() == ECalyxWeapon::Bow);
+	return CalyxCombatStats::AllowsSkill(Cast<ACalyxCharacter>(GetOwner()), bBow, Slot);
 }
 
 float UCalyxCombatComponent::DomeTimeLeft() const
@@ -1936,6 +2010,24 @@ bool UCalyxCombatComponent::IsOwnerLocallyControlled() const
 	return OwnerChar != nullptr && OwnerChar->IsLocallyControlled();
 }
 
+float UCalyxCombatComponent::CurrentRegenScale() const
+{
+	const ACalyxCharacter* OwnerChar = Cast<ACalyxCharacter>(GetOwner());
+	return CalyxCombatStats::StatsFor(OwnerChar, CurrentWeapon() == ECalyxWeapon::Bow).RegenScale;
+}
+
+float UCalyxCombatComponent::CurrentCooldownScale(bool bBow) const
+{
+	const ACalyxCharacter* OwnerChar = Cast<ACalyxCharacter>(GetOwner());
+	return CalyxCombatStats::StatsFor(OwnerChar, bBow).CooldownScale;
+}
+
+float UCalyxCombatComponent::CurrentDamageTakenScale() const
+{
+	const ACalyxCharacter* OwnerChar = Cast<ACalyxCharacter>(GetOwner());
+	return CalyxCombatStats::StatsFor(OwnerChar, CurrentWeapon() == ECalyxWeapon::Bow).DamageTaken;
+}
+
 FCalyxCombatContext UCalyxCombatComponent::BuildContext() const
 {
 	FCalyxCombatContext Ctx;
@@ -1943,9 +2035,16 @@ FCalyxCombatContext UCalyxCombatComponent::BuildContext() const
 	if (const ACalyxCharacter* OwnerChar = Cast<ACalyxCharacter>(GetOwner()))
 	{
 		Ctx.Weapon = OwnerChar->Weapon;
-		Ctx.bCanAct = OwnerChar->CanAct();
+		Ctx.bCanAct = OwnerChar->CanAct() && CalyxCombatStats::AllowsPlay(OwnerChar);
 		Ctx.bDodging = OwnerChar->IsDodging();
 		Ctx.OwnerLocation = OwnerChar->GetActorLocation();
+
+		const bool bBow = (Ctx.Weapon == ECalyxWeapon::Bow);
+		const FCalGearStats GearStats = CalyxCombatStats::StatsFor(OwnerChar, bBow);
+		Ctx.RegenScale = GearStats.RegenScale;
+		Ctx.CooldownScale = GearStats.CooldownScale;
+		Ctx.SpearSkillMask = CalyxCombatStats::SkillMaskFor(OwnerChar, false);
+		Ctx.BowSkillMask = CalyxCombatStats::SkillMaskFor(OwnerChar, true);
 
 		const bool bMoving = OwnerChar->GetVelocity().SizeSquared2D() >= CalyxCombatConstants::MinSprintMoveSpeedSq2D;
 		const UCharacterMovementComponent* MoveComp = OwnerChar->GetCharacterMovement();

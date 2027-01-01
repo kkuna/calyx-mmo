@@ -709,11 +709,13 @@ def verify_run(
     want_gain = expected_salvage_units(want_parts)
     want_total_salvage = players * want_gain
 
+    # Note: claim_events must be initiated before wreck reset; salvage_events may commit
+    # asynchronously slightly after reset (deferred late payment in persistent-profile mode)
+    # as long as every seat has exactly 1 claim before reset and 1 matching salvage event.
     salvage_events = [
         e for e in server_raw["lines"]
         if e.get("ev") == "salvage"
         and e.get("kind") == "bellow_bull"
-        and (reset_after_kill is None or e["wall"] < reset_after_kill["wall"])
     ]
     claim_events = [
         e for e in server_raw["lines"]
@@ -762,6 +764,7 @@ def verify_run(
             })
 
     claim_count_by_seat: dict[str, int] = {s: 0 for s in want_seats}
+    claim_wall_by_seat: dict[str, float] = {}
     unknown_claim_tags: list[str] = []
     premature_claims: list[dict] = []
     claim_meta_mismatches: list[dict] = []
@@ -774,6 +777,8 @@ def verify_run(
             unknown_claim_tags.append(str(ev.get("who")))
             continue
         claim_count_by_seat[seat] += 1
+        if seat not in claim_wall_by_seat and isinstance(wall, (int, float)):
+            claim_wall_by_seat[seat] = wall
         if (kill_epoch is not None and ev.get("epoch") != kill_epoch) or ev.get("broken") != want_parts:
             claim_meta_mismatches.append({
                 "seat": seat,
@@ -782,6 +787,18 @@ def verify_run(
                 "broken": ev.get("broken"),
                 "expectedBroken": want_parts,
             })
+
+    late_payment_after_reset = sum(
+        1 for ev in salvage_events
+        if reset_after_kill is not None
+        and isinstance(ev.get("wall"), (int, float))
+        and ev["wall"] >= reset_after_kill["wall"]
+    )
+    claim_to_salvage_ms = [
+        (salvage_wall_by_seat[s] - claim_wall_by_seat[s]) * 1000.0
+        for s in want_seats
+        if s in salvage_wall_by_seat and s in claim_wall_by_seat
+    ]
 
     missing_salvage_seats = [s for s in want_seats if salvage_count_by_seat[s] == 0]
     duplicate_salvage_seats = [s for s in want_seats if salvage_count_by_seat[s] > 1]
@@ -845,6 +862,12 @@ def verify_run(
             "first": rnd(min(claim_delays_s), 2) if claim_delays_s else None,
             "median": rnd(pct(claim_delays_s, 0.5), 2) if claim_delays_s else None,
             "max": rnd(max(claim_delays_s), 2) if claim_delays_s else None,
+        },
+        "late_payment_after_reset": late_payment_after_reset,
+        "claim_to_salvage_ms": {
+            "min": rnd(min(claim_to_salvage_ms), 1) if claim_to_salvage_ms else None,
+            "median": rnd(pct(claim_to_salvage_ms, 0.5), 1) if claim_to_salvage_ms else None,
+            "max": rnd(max(claim_to_salvage_ms), 1) if claim_to_salvage_ms else None,
         },
     }
 
@@ -921,7 +944,18 @@ def verify_run(
             and e.get("detail") == "claim"
         ]
         client_f_taps_by_seat[seat] = len(f_taps)
-        salv_samples = [s for s in c["samples"] if isinstance(s.get("mySalvage"), int)]
+        s_wall = salvage_wall_by_seat.get(seat)
+        use_full_for_late = (
+            reset_after_kill is not None
+            and s_wall is not None
+            and s_wall >= reset_after_kill["wall"]
+        )
+        sample_src = (
+            [s for s in c["full"] if s["wall"] <= s_wall + 2.5]
+            if use_full_for_late
+            else c["samples"]
+        )
+        salv_samples = [s for s in sample_src if isinstance(s.get("mySalvage"), int)]
         if not f_taps:
             client_salvage_failures.append(f"{seat}(no_tap_F)")
         if not salv_samples:
@@ -937,7 +971,6 @@ def verify_run(
         client_final_salvage[seat] = final_salv
 
         first_claimed_sample = next((s for s in salv_samples if s["mySalvage"] == want_gain), None)
-        s_wall = salvage_wall_by_seat.get(seat)
         rep_lag_ms = (
             (first_claimed_sample["wall"] - s_wall) * 1000.0
             if (first_claimed_sample is not None and s_wall is not None)

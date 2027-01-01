@@ -104,6 +104,8 @@ public:
 	bool IsDodging() const;
 	bool IsEvadingDamage() const;
 	bool CanAct() const;
+	bool HasEnteredWorld() const;
+	virtual bool IsNetRelevantFor(const AActor* RealViewer, const AActor* ViewTarget, const FVector& SrcLocation) const override;
 
 	UFUNCTION(Server, Reliable) void ServerSprint(bool bRequested);
 	UFUNCTION(Server, Reliable) void ServerDodge(FVector_NetQuantizeNormal Direction);
@@ -117,6 +119,7 @@ public:
 	UPROPERTY(VisibleAnywhere) TObjectPtr<class USeekerArmoryComponent> Armory;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<class UCalyxBattleFx> BattleFx;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<class UCalyxFittingComponent> Fitting;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<class UCalyxProfileComponent> Profile;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<class UHuntSoundComponent> HuntSound;
 
 	UFUNCTION(Server, Reliable) void ServerSetAiming(bool bInAiming);
@@ -131,7 +134,8 @@ public:
 	/** Input heading for other players: 0 = no input, otherwise 1 + yaw in 254 steps. Lets the torso lead turns remotely too. */
 	UPROPERTY(Replicated) uint8 WishHeading = 0;
 	UPROPERTY(Replicated) uint8 Seat = 0;
-	const FString& HuntGuestId() const;
+	// Authority-only hunt key. A signed-in local character keeps its rights across seat changes.
+	FString HuntGuestId() const;
 
 	FCalyxPoseInput PoseInput;
 	FCalyxPoseReport PoseReport;

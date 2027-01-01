@@ -1,10 +1,14 @@
 #include "SeekerAppearanceComponent.h"
 #include "SeekerKin.h"
+#include "SeekerWardrobe.h"
 #include "Misc/App.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Calyx.h"
+#include "CalyxAnim.h"
 #include "CalyxCharacter.h"
+#include "CalyxFitting.h"
+#include "WeaverKitComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
@@ -73,11 +77,13 @@ void USeekerAppearanceComponent::BeginPlay()
 	GetWorld()->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateUObject(this, &USeekerAppearanceComponent::HidePlaceholderArmour));
 	WearDrape();
 	ShowMantle();
+	if (Profile.bActive) WearProfile(); // it can arrive before there is a body
 }
 
 void USeekerAppearanceComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
 	SetComponentTickEnabled(false);
+	if (Wardrobe) { Wardrobe->Release(); Wardrobe = nullptr; }
 	if (Kin) { Kin->Release(); Kin = nullptr; }
 	if (Mantle) Mantle->DestroyComponent();
 	if (Drape) Drape->DestroyComponent();
@@ -101,8 +107,48 @@ void USeekerAppearanceComponent::SetMantleEquipped(bool bEquipped)
 void USeekerAppearanceComponent::ShowMantle()
 {
 	if (!Body) return; // BeginPlay calls this again once there is a body to wear it
-	if (bMantleEquipped && !Mantle && MantleMesh) Mantle = Wear(MantleMesh, TEXT("SeekerMantle"));
-	if (Mantle) Mantle->SetVisibility(bMantleEquipped);
+	const bool bShow = IsMantleEquipped();
+	if (bShow && !Mantle && MantleMesh) Mantle = Wear(MantleMesh, TEXT("SeekerMantle"));
+	if (Mantle) Mantle->SetVisibility(bShow);
+}
+
+void USeekerAppearanceComponent::ApplyProfile(const FCalOutfit& Outfit)
+{
+	if (Profile == Outfit) return;
+	const bool bWas = Profile.bActive;
+	Profile = Outfit;
+	if (!Body) return; // BeginPlay dresses whatever was asked for last
+	HidePlaceholderArmour();
+	if (Profile.bActive) { WearProfile(); return; }
+	if (!bWas) return;
+	if (Wardrobe) Wardrobe->Release();
+	if (Drape) Drape->SetVisibility(true);
+	const ACalyxCharacter* Wearer = Cast<ACalyxCharacter>(GetOwner());
+	Dye(Wearer ? Wearer->Seat : 0);
+	ShowMantle();
+	FitGuestKit();
+}
+
+void USeekerAppearanceComponent::WearProfile()
+{
+	// The person first: armour goes on over a body that already has its own mesh.
+	if (Kin && !Kin->Dress(Body, Profile.Look)) UE_LOG(LogCalyx, Warning, TEXT("This Seeker kept the base look because the chosen face or hair did not load."));
+	Tint(Cloth, Profile.Look.Dye);
+	FitGuestKit();
+	ShowMantle();
+	if (Drape) Drape->SetVisibility(Profile.Chest == 0); // a coat or a cuirass takes the cape's place
+	if (!Wardrobe) Wardrobe = NewObject<USeekerWardrobe>(this, NAME_None, RF_Transient);
+	FCalOutfit Shown = Profile;
+	if (Shown.Look.bHideHelmet) Shown.Head = 0;
+	Wardrobe->Dress(Body, Shown);
+}
+
+/** The loom's crown and guards belong to guests. A profile wears its own, and the guest's come back afterwards. */
+void USeekerAppearanceComponent::FitGuestKit() const
+{
+	UWeaverKitComponent* Kit = GetOwner()->FindComponentByClass<UWeaverKitComponent>();
+	const UCalyxFittingComponent* Fitting = GetOwner()->FindComponentByClass<UCalyxFittingComponent>();
+	if (Kit && Fitting) Kit->SetFitting(!Profile.bActive && Fitting->ShowsCrown(), !Profile.bActive && Fitting->ShowsGuards());
 }
 
 void USeekerAppearanceComponent::WearDrape()
@@ -125,22 +171,27 @@ void USeekerAppearanceComponent::Dye(uint8 Seat)
 {
 	DyedSeat = Seat;
 	if (Kin && !Kin->Dress(Body, Seat)) UE_LOG(LogCalyx, Warning, TEXT("Seeker %u kept the base look because her face or hair did not load."), uint32(Seat));
-	if (!Cloth) return;
+	Tint(Cloth, Seat);
+}
+
+void USeekerAppearanceComponent::Tint(UMaterialInstanceDynamic* Fabric, int32 Dye)
+{
+	if (!Fabric) return;
 	const int32 Count = UE_ARRAY_COUNT(Dyes);
-	const FSeekerDye& Kit = Dyes[Seat % Count];
+	const FSeekerDye& Kit = Dyes[Dye % Count];
 	// Past the last dye the wools repeat in another weave, so all twenty seats stay distinct.
-	const int32 Weave = (Kit.Weave + Seat / Count) % 3;
-	const auto Colour = [this](const TCHAR* Name, uint32 Hex)
+	const int32 Weave = (Kit.Weave + Dye / Count) % 3;
+	const auto Colour = [Fabric](const TCHAR* Name, uint32 Hex)
 	{
-		Cloth->SetVectorParameterValue(Name, FLinearColor::FromSRGBColor(FColor(uint8(Hex >> 16), uint8(Hex >> 8), uint8(Hex))));
+		Fabric->SetVectorParameterValue(Name, FLinearColor::FromSRGBColor(FColor(uint8(Hex >> 16), uint8(Hex >> 8), uint8(Hex))));
 	};
 	Colour(TEXT("Wool"), Kit.Wool);
 	Colour(TEXT("Second"), Kit.Second);
 	Colour(TEXT("Shade"), Kit.Shade);
 	Colour(TEXT("Trim"), Kit.Trim);
 	Colour(TEXT("Paint"), Kit.Paint);
-	Cloth->SetScalarParameterValue(TEXT("Stripes"), Weave == 1 ? 1.f : 0.f);
-	Cloth->SetScalarParameterValue(TEXT("Bands"), Weave == 2 ? 1.f : 0.f);
+	Fabric->SetScalarParameterValue(TEXT("Stripes"), Weave == 1 ? 1.f : 0.f);
+	Fabric->SetScalarParameterValue(TEXT("Bands"), Weave == 2 ? 1.f : 0.f);
 }
 
 void USeekerAppearanceComponent::TickComponent(float Dt, ELevelTick Type, FActorComponentTickFunction* Function)
@@ -148,8 +199,9 @@ void USeekerAppearanceComponent::TickComponent(float Dt, ELevelTick Type, FActor
 	Super::TickComponent(Dt, Type, Function);
 	if (!Drape || !Cloth) return;
 	// The seat has no notification of its own and can arrive after this character, or change when a friend rejoins.
-	if (const ACalyxCharacter* Wearer = Cast<ACalyxCharacter>(GetOwner()); Wearer && Wearer->Seat != DyedSeat) Dye(Wearer->Seat);
-	if (!Drape->WasRecentlyRendered(0.5f)) { Swing = SwingSpeed = FVector::ZeroVector; return; }
+	if (const ACalyxCharacter* Wearer = Cast<ACalyxCharacter>(GetOwner()); Wearer && !Profile.bActive && Wearer->Seat != DyedSeat) Dye(Wearer->Seat);
+	if (SizedBuild != Build() && GetOwner()->GetGameTimeSinceCreation() > 0.2f) SizeGear(); // the armory hangs its quiver in the first frames
+	if (!Body || !Body->WasRecentlyRendered(0.5f)) { Swing = SwingSpeed = FVector::ZeroVector; return; }
 
 	// Loose hems trail the run on a damped spring. The material moves them by this much at the hem and not at all where they are pinned.
 	const FVector Velocity = GetOwner()->GetVelocity(), Ahead = GetOwner()->GetActorForwardVector();
@@ -160,6 +212,7 @@ void USeekerAppearanceComponent::TickComponent(float Dt, ELevelTick Type, FActor
 	SwingSpeed += ((Goal - Swing) * 70.f - SwingSpeed * 9.f) * Step;
 	Swing = (Swing + SwingSpeed * Step).GetClampedToMaxSize(26.f);
 	Cloth->SetVectorParameterValue(TEXT("Swing"), FLinearColor(Swing));
+	if (Wardrobe) Wardrobe->Sway(Swing);
 }
 
 USkeletalMeshComponent* USeekerAppearanceComponent::Wear(USkeletalMesh* Asset, FName Name)
@@ -178,8 +231,28 @@ USkeletalMeshComponent* USeekerAppearanceComponent::Wear(USkeletalMesh* Asset, F
 
 void USeekerAppearanceComponent::HidePlaceholderArmour()
 {
-	// The mannequin's stand-in shoulder guard would cut through the Seeker's own plates. Quiver, satchel and weapons stay.
+	// The stand-in guard overlaps the shoulder plates. Both coats cover the satchel at the hip.
 	TInlineComponentArray<UStaticMeshComponent*> Gear(GetOwner());
 	for (UStaticMeshComponent* Piece : Gear)
+	{
 		if (Piece->GetFName() == TEXT("Pauldron")) Piece->SetVisibility(false);
+		else if (Piece->GetFName() == TEXT("Satchel")) Piece->SetVisibility(!Profile.bActive || Profile.Chest == 0);
+	}
+}
+
+/** Gear hung on the trunk moves out with a fuller back, but a bow or a satchel must not stretch with it. */
+void USeekerAppearanceComponent::SizeGear()
+{
+	SizedBuild = Build();
+	const FVector Trunk = CalyxGirth(TEXT("spine_03"), SizedBuild);
+	TInlineComponentArray<UStaticMeshComponent*> Gear(GetOwner());
+	for (UStaticMeshComponent* Piece : Gear)
+	{
+		const FString Name = Piece->GetName();
+		const bool bQuiver = Name == TEXT("Quiver") || Name.StartsWith(TEXT("ArmoryQuiver"));
+		if (!bQuiver && Name != TEXT("Bow") && Name != TEXT("Spear") && Name != TEXT("Satchel")) continue;
+		Piece->SetUsingAbsoluteScale(SizedBuild != 1);
+		// The quiver wears enamel that belongs to the drape and grows with the back. It leans, so most of the width goes to its side and a little to its length.
+		if (bQuiver) Piece->SetRelativeScale3D(FVector(Trunk.Y, FMath::Lerp(1.0, Trunk.Z, 0.8), FMath::Lerp(1.0, Trunk.Z, 0.2)));
+	}
 }

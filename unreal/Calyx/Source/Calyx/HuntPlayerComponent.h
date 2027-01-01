@@ -15,6 +15,16 @@ class AReachMachine;
 class AScrapHound;
 class FCalyxHuntCredit;
 
+// Server snapshot. A fuel cartridge can be broken without yielding a salvageable part.
+struct FCalHuntDrop
+{
+	FString Kind;
+	uint8 Parts = 0;
+	uint8 Broken = 0;
+	uint32 Epoch = 0;
+	bool bMantle = false;
+};
+
 // The owner receives just its own unclaimed wrecks. The machine's full participant
 // list stays on the server, including for guests who briefly lose their connection.
 USTRUCT()
@@ -122,7 +132,8 @@ public:
 	/** Issued on death, revoked on claim or reset. The server always rechecks the actual machine. */
 	static void NotifyWreck(AActor& Wreck, uint32 Life, const FCalyxHuntCredit& Credit);
 	void ServerRefreshRights();
-	bool ServerGrant(AActor& Wreck, FCalyxHuntCredit& Credit, const FString& Kind, uint8 Parts, bool bMantle);
+	// True when the world accepted the request. Saved characters receive the result after commit.
+	bool ServerGrant(AActor& Wreck, FCalyxHuntCredit& Credit, FCalHuntDrop Drop);
 	bool CanSalvage(const AScrapHound* Wreck) const;
 	bool CanSalvage(const AReachMachine* Wreck) const;
 	bool CanSalvage(const ABellowBull* Wreck) const;
@@ -218,6 +229,7 @@ private:
 	bool HasSalvageRight(const AActor* Wreck, uint32 Life) const;
 	bool InClaimRange(const AActor* Wreck, uint32 Life, float Radius) const;
 	UFUNCTION() void OnRep_Salvage(int32 Previous);
+	void PublishSalvage(ACalyxCharacter* Player, const FCalHuntDrop& Drop, int32 Total);
 
 	UFUNCTION()
 	void OnRep_Hp(int32 OldHp);

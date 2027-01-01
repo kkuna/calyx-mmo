@@ -1,0 +1,2529 @@
+#include "CalyxProfileStore.h"
+
+#include "Calyx.h"
+#include "CalyxGear.h"
+#include "Async/Async.h"
+#include "HAL/CriticalSection.h"
+#include "HAL/Event.h"
+#include "HAL/PlatformProcess.h"
+#include "HAL/Runnable.h"
+#include "HAL/RunnableThread.h"
+#include "Hash/Blake3.h"
+#include "Math/NumericLimits.h"
+#include "Misc/Char.h"
+#include "Misc/DateTime.h"
+#include "Misc/Crc.h"
+#include "Misc/Paths.h"
+#include "Misc/ScopeLock.h"
+#include "CalyxSql.h"
+
+#include <atomic>
+
+namespace
+{
+constexpr int32 MinLocalSlot = 1;
+constexpr int32 MaxLocalSlot = 20;
+constexpr int32 MaxActionLength = 64;
+constexpr int32 MaxGrantKeyLength = 128;
+constexpr int32 MaxCheckpointHp = 1000000;
+constexpr float MaxCheckpointStamina = 1000.0f;
+constexpr double MaxCheckpointCoord = 1.0e7;
+constexpr int32 AppearanceSchemaVersion = 1;
+constexpr const TCHAR* MemoryDbPath = TEXT(":memory:");
+constexpr const TCHAR* DefaultZoneId = TEXT("emerald_reach");
+
+bool IsMemoryPath(const FString& Path)
+{
+	return Path.Equals(MemoryDbPath, ESearchCase::CaseSensitive);
+}
+
+bool IsValidSlot(int32 Slot)
+{
+	return Slot >= MinLocalSlot && Slot <= MaxLocalSlot;
+}
+
+bool IsValidStableToken(const FString& Value, int32 MaxLength)
+{
+	if (Value.IsEmpty() || Value.Len() > MaxLength)
+	{
+		return false;
+	}
+	for (int32 i = 0; i < Value.Len(); ++i)
+	{
+		const uint32 Code = static_cast<uint32>(Value[i]);
+		if (Code < 0x20u ||
+			Code == 0x7Fu ||
+			(Code >= 0x80u && Code <= 0x9Fu) ||
+			Code == 0x2028u ||
+			Code == 0x2029u ||
+			(Code >= 0xD800u && Code <= 0xDFFFu) ||
+			FChar::IsWhitespace(Value[i]))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+bool ActionRequiresGrantKey(const FString& Action)
+{
+	const FString Lower = Action.ToLower();
+	return Lower == TEXT("award") ||
+		Lower == TEXT("grant") ||
+		Lower == TEXT("drop") ||
+		Lower == TEXT("loot") ||
+		Lower == TEXT("personal_drop") ||
+		Lower == TEXT("hunt_award") ||
+		Lower.StartsWith(TEXT("award_")) ||
+		Lower.StartsWith(TEXT("grant_")) ||
+		Lower.StartsWith(TEXT("drop_")) ||
+		Lower.StartsWith(TEXT("loot_"));
+}
+
+FString MakeAccountId(int32 Slot)
+{
+	return FString::Printf(TEXT("local_slot_%02d"), Slot);
+}
+
+FString MakeCharacterId(int32 Slot)
+{
+	return FString::Printf(TEXT("local_char_%02d"), Slot);
+}
+
+// Hashes the session Guid with BLAKE3 so raw session Guids are never stored in SQLite or logged.
+FString DigestSession(int32 Slot, const FGuid& Session)
+{
+	const uint32 Payload[5] = {
+		static_cast<uint32>(Slot),
+		Session.A,
+		Session.B,
+		Session.C,
+		Session.D
+	};
+	FBlake3 Hasher;
+	const ANSICHAR Domain[] = "calyx-local-session-v1|";
+	Hasher.Update(Domain, sizeof(Domain) - 1);
+	Hasher.Update(Payload, sizeof(Payload));
+	return LexToString(Hasher.Finalize());
+}
+
+enum class EStepStatus : uint8
+{
+	Done,
+	Row,
+	Busy,
+	Error,
+};
+
+struct FDbError
+{
+	bool bBusy = false;
+	FString Message;
+};
+
+EStepStatus StepStatement(FCalSqlDatabase& Db, FCalSqlStatement& Stmt, FDbError& OutErr)
+{
+	if (!Stmt.IsValid())
+	{
+		OutErr.bBusy = false;
+		const FString Err = Db.GetLastError();
+		OutErr.Message = Err.IsEmpty() ? TEXT("Invalid SQLite statement") : Err;
+		return EStepStatus::Error;
+	}
+
+	int32 Code = 0;
+	const ECalSqlStepResult Res = Stmt.Step(&Code);
+	switch (Res)
+	{
+	case ECalSqlStepResult::Done:
+		return EStepStatus::Done;
+	case ECalSqlStepResult::Row:
+		return EStepStatus::Row;
+	case ECalSqlStepResult::Busy:
+		OutErr.bBusy = true;
+		OutErr.Message = TEXT("Database is busy");
+		return EStepStatus::Busy;
+	default:
+		OutErr.bBusy = false;
+		{
+			const FString Err = Db.GetLastError();
+			OutErr.Message = !Err.IsEmpty() ? Err : FCalSqlDatabase::GetErrorForCode(Code);
+			if (OutErr.Message.IsEmpty())
+			{
+				OutErr.Message = TEXT("SQLite execution failed");
+			}
+		}
+		return EStepStatus::Error;
+	}
+}
+
+bool StepDone(FCalSqlDatabase& Db, FCalSqlStatement& Stmt, FDbError& OutErr)
+{
+	const EStepStatus Status = StepStatement(Db, Stmt, OutErr);
+	Stmt.Reset();
+	if (Status == EStepStatus::Done)
+	{
+		return true;
+	}
+	if (Status == EStepStatus::Row)
+	{
+		OutErr.bBusy = false;
+		OutErr.Message = TEXT("Unexpected result row");
+	}
+	return false;
+}
+
+bool ExecNoRows(FCalSqlDatabase& Db, const TCHAR* Sql, FDbError& OutErr)
+{
+	FCalSqlStatement Stmt = Db.PrepareStatement(Sql);
+	return StepDone(Db, Stmt, OutErr);
+}
+
+bool ExecDrainRows(FCalSqlDatabase& Db, const TCHAR* Sql, FDbError& OutErr)
+{
+	FCalSqlStatement Stmt = Db.PrepareStatement(Sql);
+	if (!Stmt.IsValid())
+	{
+		OutErr.bBusy = false;
+		const FString Err = Db.GetLastError();
+		OutErr.Message = Err.IsEmpty() ? TEXT("Failed to prepare SQL statement") : Err;
+		return false;
+	}
+
+	for (;;)
+	{
+		const EStepStatus Status = StepStatement(Db, Stmt, OutErr);
+		if (Status == EStepStatus::Row)
+		{
+			continue;
+		}
+		Stmt.Reset();
+		return Status == EStepStatus::Done;
+	}
+}
+
+bool QueryPragmaString(FCalSqlDatabase& Db, const TCHAR* Sql, FString& OutValue, FDbError& OutErr)
+{
+	OutValue.Reset();
+	FCalSqlStatement Stmt = Db.PrepareStatement(Sql);
+	const EStepStatus Status = StepStatement(Db, Stmt, OutErr);
+	if (Status != EStepStatus::Row)
+	{
+		Stmt.Reset();
+		if (Status == EStepStatus::Done)
+		{
+			OutErr.Message = TEXT("PRAGMA returned no value");
+		}
+		return false;
+	}
+
+	const bool bRead = Stmt.GetColumnValueByIndex(0, OutValue);
+	while (StepStatement(Db, Stmt, OutErr) == EStepStatus::Row)
+	{
+	}
+	Stmt.Reset();
+	if (!bRead)
+	{
+		OutErr.Message = TEXT("Failed to read PRAGMA result");
+		return false;
+	}
+	return true;
+}
+
+bool QueryPragmaInt(FCalSqlDatabase& Db, const TCHAR* Sql, int64& OutValue, FDbError& OutErr)
+{
+	OutValue = 0;
+	FCalSqlStatement Stmt = Db.PrepareStatement(Sql);
+	const EStepStatus Status = StepStatement(Db, Stmt, OutErr);
+	if (Status != EStepStatus::Row)
+	{
+		Stmt.Reset();
+		if (Status == EStepStatus::Done)
+		{
+			OutErr.Message = TEXT("PRAGMA returned no integer");
+		}
+		return false;
+	}
+
+	const bool bRead = Stmt.GetColumnValueByIndex(0, OutValue);
+	while (StepStatement(Db, Stmt, OutErr) == EStepStatus::Row)
+	{
+	}
+	Stmt.Reset();
+	if (!bRead)
+	{
+		OutErr.Message = TEXT("Failed to read PRAGMA integer");
+		return false;
+	}
+	return true;
+}
+
+struct FScopedImmediateTx
+{
+	explicit FScopedImmediateTx(FCalSqlDatabase& InDb)
+		: Db(InDb)
+	{
+	}
+
+	~FScopedImmediateTx()
+	{
+		Rollback();
+	}
+
+	bool Begin(FDbError& OutErr)
+	{
+		if (bActive)
+		{
+			OutErr.Message = TEXT("Transaction already active");
+			return false;
+		}
+		bActive = ExecNoRows(Db, TEXT("BEGIN IMMEDIATE;"), OutErr);
+		return bActive;
+	}
+
+	bool Commit(FDbError& OutErr)
+	{
+		if (!bActive)
+		{
+			OutErr.Message = TEXT("No active transaction");
+			return false;
+		}
+		if (ExecNoRows(Db, TEXT("COMMIT;"), OutErr))
+		{
+			bActive = false;
+			return true;
+		}
+		Rollback();
+		return false;
+	}
+
+	void Rollback()
+	{
+		if (bActive)
+		{
+			FDbError Ignored;
+			ExecNoRows(Db, TEXT("ROLLBACK;"), Ignored);
+			bActive = false;
+		}
+	}
+
+private:
+	FCalSqlDatabase& Db;
+	bool bActive = false;
+};
+
+// Lightweight canonical JSON helpers (no Json module dependency).
+FString SerializeLookJson(const FCalLook& Look)
+{
+	return FString::Printf(
+		TEXT("{\"build\":%u,\"face\":%u,\"tone\":%u,\"style\":%u,\"hair\":%u,\"iris\":%u,\"freckles\":%u,\"mark\":%u,\"pigment\":%u,\"dye\":%u,\"hideHelmet\":%s}"),
+		static_cast<uint32>(Look.Build),
+		static_cast<uint32>(Look.Face),
+		static_cast<uint32>(Look.Tone),
+		static_cast<uint32>(Look.Style),
+		static_cast<uint32>(Look.Hair),
+		static_cast<uint32>(Look.Iris),
+		static_cast<uint32>(Look.Freckles),
+		static_cast<uint32>(Look.Mark),
+		static_cast<uint32>(Look.Pigment),
+		static_cast<uint32>(Look.Dye),
+		Look.bHideHelmet ? TEXT("true") : TEXT("false"));
+}
+
+void SkipWs(const FString& Str, int32& Pos)
+{
+	while (Pos < Str.Len() && FChar::IsWhitespace(Str[Pos]))
+	{
+		++Pos;
+	}
+}
+
+bool ParseJsonQuotedString(const FString& Str, int32& Pos, FString& OutVal)
+{
+	SkipWs(Str, Pos);
+	if (Pos >= Str.Len() || Str[Pos] != TEXT('"'))
+	{
+		return false;
+	}
+	++Pos;
+	OutVal.Reset();
+	while (Pos < Str.Len())
+	{
+		const TCHAR Ch = Str[Pos++];
+		if (Ch == TEXT('"'))
+		{
+			return true;
+		}
+		if (Ch == TEXT('\\') || static_cast<uint32>(Ch) < 0x20u)
+		{
+			return false;
+		}
+		OutVal.AppendChar(Ch);
+	}
+	return false;
+}
+
+bool ParseJsonUInt(const FString& Str, int32& Pos, int32& OutVal)
+{
+	SkipWs(Str, Pos);
+	if (Pos >= Str.Len() || !FChar::IsDigit(Str[Pos]))
+	{
+		return false;
+	}
+	int64 Accum = 0;
+	while (Pos < Str.Len() && FChar::IsDigit(Str[Pos]))
+	{
+		Accum = Accum * 10 + (Str[Pos++] - TEXT('0'));
+		if (Accum > TNumericLimits<int32>::Max())
+		{
+			return false;
+		}
+	}
+	OutVal = static_cast<int32>(Accum);
+	return true;
+}
+
+bool ParseJsonBool(const FString& Str, int32& Pos, bool& OutVal)
+{
+	SkipWs(Str, Pos);
+	if (Str.Mid(Pos, 4).Equals(TEXT("true"), ESearchCase::CaseSensitive))
+	{
+		Pos += 4;
+		OutVal = true;
+		return true;
+	}
+	if (Str.Mid(Pos, 5).Equals(TEXT("false"), ESearchCase::CaseSensitive))
+	{
+		Pos += 5;
+		OutVal = false;
+		return true;
+	}
+	return false;
+}
+
+bool ParseLookJson(const FString& Json, FCalLook& OutLook)
+{
+	OutLook = FCalLook{};
+	int32 Pos = 0;
+	SkipWs(Json, Pos);
+	if (Pos >= Json.Len() || Json[Pos] != TEXT('{'))
+	{
+		return false;
+	}
+	++Pos;
+
+	uint32 SeenMask = 0;
+	for (;;)
+	{
+		SkipWs(Json, Pos);
+		if (Pos >= Json.Len())
+		{
+			return false;
+		}
+		if (Json[Pos] == TEXT('}'))
+		{
+			++Pos;
+			break;
+		}
+
+		FString Key;
+		if (!ParseJsonQuotedString(Json, Pos, Key))
+		{
+			return false;
+		}
+		SkipWs(Json, Pos);
+		if (Pos >= Json.Len() || Json[Pos] != TEXT(':'))
+		{
+			return false;
+		}
+		++Pos;
+
+		auto ReadU8Field = [&](uint8& Field, uint32 Bit) -> bool
+		{
+			if ((SeenMask & (1u << Bit)) != 0)
+			{
+				return false;
+			}
+			int32 Val = 0;
+			if (!ParseJsonUInt(Json, Pos, Val) || Val < 0 || Val > 255)
+			{
+				return false;
+			}
+			Field = static_cast<uint8>(Val);
+			SeenMask |= (1u << Bit);
+			return true;
+		};
+
+		bool bFieldOk = false;
+		if (Key == TEXT("build")) bFieldOk = ReadU8Field(OutLook.Build, 0);
+		else if (Key == TEXT("face")) bFieldOk = ReadU8Field(OutLook.Face, 1);
+		else if (Key == TEXT("tone")) bFieldOk = ReadU8Field(OutLook.Tone, 2);
+		else if (Key == TEXT("style")) bFieldOk = ReadU8Field(OutLook.Style, 3);
+		else if (Key == TEXT("hair")) bFieldOk = ReadU8Field(OutLook.Hair, 4);
+		else if (Key == TEXT("iris")) bFieldOk = ReadU8Field(OutLook.Iris, 5);
+		else if (Key == TEXT("freckles")) bFieldOk = ReadU8Field(OutLook.Freckles, 6);
+		else if (Key == TEXT("mark")) bFieldOk = ReadU8Field(OutLook.Mark, 7);
+		else if (Key == TEXT("pigment")) bFieldOk = ReadU8Field(OutLook.Pigment, 8);
+		else if (Key == TEXT("dye")) bFieldOk = ReadU8Field(OutLook.Dye, 9);
+		else if (Key == TEXT("hideHelmet"))
+		{
+			if ((SeenMask & (1u << 10)) == 0 && ParseJsonBool(Json, Pos, OutLook.bHideHelmet))
+			{
+				bFieldOk = true;
+				SeenMask |= (1u << 10);
+			}
+		}
+
+		if (!bFieldOk)
+		{
+			return false;
+		}
+
+		SkipWs(Json, Pos);
+		if (Pos < Json.Len() && Json[Pos] == TEXT(','))
+		{
+			++Pos;
+			continue;
+		}
+		if (Pos < Json.Len() && Json[Pos] == TEXT('}'))
+		{
+			++Pos;
+			break;
+		}
+		return false;
+	}
+
+	SkipWs(Json, Pos);
+	if (Pos != Json.Len() || SeenMask != ((1u << 11) - 1u))
+	{
+		return false;
+	}
+	return CalyxGear::IsLookValid(OutLook);
+}
+
+FString SerializeCoilsJson(const TArray<ECalItem>& Coils)
+{
+	FString Out = TEXT("[");
+	for (int32 i = 0; i < Coils.Num(); ++i)
+	{
+		if (i > 0)
+		{
+			Out.AppendChar(TEXT(','));
+		}
+		Out.AppendInt(static_cast<int32>(Coils[i]));
+	}
+	Out.AppendChar(TEXT(']'));
+	return Out;
+}
+
+bool ParseCoilsJson(const FString& Json, TArray<ECalItem>& OutCoils)
+{
+	OutCoils.Reset();
+	int32 Pos = 0;
+	SkipWs(Json, Pos);
+	if (Pos >= Json.Len() || Json[Pos] != TEXT('['))
+	{
+		return false;
+	}
+	++Pos;
+
+	SkipWs(Json, Pos);
+	if (Pos < Json.Len() && Json[Pos] == TEXT(']'))
+	{
+		++Pos;
+		SkipWs(Json, Pos);
+		return Pos == Json.Len();
+	}
+
+	for (;;)
+	{
+		int32 Val = 0;
+		if (!ParseJsonUInt(Json, Pos, Val) ||
+			Val <= static_cast<int32>(ECalItem::None) ||
+			Val >= static_cast<int32>(ECalItem::Count))
+		{
+			return false;
+		}
+		const ECalItem Coil = static_cast<ECalItem>(Val);
+		if (!CalyxGear::IsCoil(Coil))
+		{
+			return false;
+		}
+		OutCoils.Add(Coil);
+
+		SkipWs(Json, Pos);
+		if (Pos < Json.Len() && Json[Pos] == TEXT(','))
+		{
+			++Pos;
+			continue;
+		}
+		if (Pos < Json.Len() && Json[Pos] == TEXT(']'))
+		{
+			++Pos;
+			break;
+		}
+		return false;
+	}
+
+	SkipWs(Json, Pos);
+	return Pos == Json.Len();
+}
+
+struct FEquipmentSnapshot
+{
+	FString PrimaryWeaponUid;
+	FString SecondaryWeaponUid;
+	FString HeadUid;
+	FString ChestUid;
+	FString GlovesUid;
+	FString LegsUid;
+	FString BackUid;
+
+	FString ToArmorJson() const
+	{
+		return FString::Printf(
+			TEXT("{\"head\":\"%s\",\"chest\":\"%s\",\"gloves\":\"%s\",\"legs\":\"%s\",\"back\":\"%s\"}"),
+			*HeadUid, *ChestUid, *GlovesUid, *LegsUid, *BackUid);
+	}
+};
+
+FEquipmentSnapshot BuildEquipmentSnapshot(const TArray<FCalItemRow>& Items)
+{
+	FEquipmentSnapshot Snap;
+	for (const FCalItemRow& Row : Items)
+	{
+		if (Row.Equipped == ECalSlot::None)
+		{
+			continue;
+		}
+		const FString Uid = Row.Id.ToString(EGuidFormats::DigitsWithHyphensLower);
+		switch (Row.Equipped)
+		{
+		case ECalSlot::Spear:  Snap.PrimaryWeaponUid = Uid; break;
+		case ECalSlot::Bow:    Snap.SecondaryWeaponUid = Uid; break;
+		case ECalSlot::Head:   Snap.HeadUid = Uid; break;
+		case ECalSlot::Chest:  Snap.ChestUid = Uid; break;
+		case ECalSlot::Gloves: Snap.GlovesUid = Uid; break;
+		case ECalSlot::Legs:   Snap.LegsUid = Uid; break;
+		case ECalSlot::Back:   Snap.BackUid = Uid; break;
+		default: break;
+		}
+	}
+	return Snap;
+}
+
+bool ValidateCheckpointValue(const FCalCheckpoint& Cp, FString& OutError)
+{
+	if (!FMath::IsFinite(Cp.At.X) || !FMath::IsFinite(Cp.At.Y) || !FMath::IsFinite(Cp.At.Z) ||
+		FMath::Abs(Cp.At.X) > MaxCheckpointCoord ||
+		FMath::Abs(Cp.At.Y) > MaxCheckpointCoord ||
+		FMath::Abs(Cp.At.Z) > MaxCheckpointCoord)
+	{
+		OutError = TEXT("Invalid checkpoint coordinates");
+		return false;
+	}
+	if (Cp.Hp < 0 || Cp.Hp > MaxCheckpointHp)
+	{
+		OutError = TEXT("Invalid checkpoint HP");
+		return false;
+	}
+	if (!FMath::IsFinite(Cp.Stamina) || Cp.Stamina < 0.0f || Cp.Stamina > MaxCheckpointStamina)
+	{
+		OutError = TEXT("Invalid checkpoint stamina");
+		return false;
+	}
+	if (Cp.Sequence < 0)
+	{
+		OutError = TEXT("Invalid checkpoint sequence");
+		return false;
+	}
+	return true;
+}
+
+bool ValidateProgressState(
+	const FCalProgress& Raw,
+	bool bIsCreate,
+	FCalProgress& OutCleanState,
+	FString& OutNameKey,
+	FString& OutError)
+{
+	OutCleanState = Raw;
+	OutNameKey.Reset();
+
+	if (bIsCreate)
+	{
+		if (OutCleanState.Revision == 0)
+		{
+			OutCleanState.Revision = 1;
+		}
+		if (OutCleanState.Revision != 1)
+		{
+			OutError = TEXT("Initial character revision must be 1");
+			return false;
+		}
+	}
+	else
+	{
+		if (OutCleanState.Revision < 1 || OutCleanState.Revision >= TNumericLimits<int32>::Max())
+		{
+			OutError = TEXT("Invalid revision");
+			return false;
+		}
+	}
+
+	FString CleanName;
+	if (!CalyxGear::CheckName(OutCleanState.Name, CleanName, OutNameKey, OutError) ||
+		CleanName.IsEmpty() || OutNameKey.IsEmpty())
+	{
+		if (OutError.IsEmpty())
+		{
+			OutError = TEXT("Invalid character name");
+		}
+		return false;
+	}
+	OutCleanState.Name = CleanName;
+
+	if (!CalyxGear::IsLookValid(OutCleanState.Look))
+	{
+		OutError = TEXT("Invalid character appearance");
+		return false;
+	}
+
+	if (OutCleanState.XP < 0 || OutCleanState.SpearXP < 0 || OutCleanState.BowXP < 0 ||
+		OutCleanState.Shards < 0 || OutCleanState.Salvage < 0)
+	{
+		OutError = TEXT("Negative progression or currency value");
+		return false;
+	}
+
+	// Defense-in-depth item, slot, coil, UUID and bag checks before authoritative gear validation.
+	TSet<FGuid> SeenIds;
+	SeenIds.Reserve(OutCleanState.Items.Num());
+	uint32 EquippedSlotMask = 0;
+	int32 BagCount = 0;
+
+	for (const FCalItemRow& Row : OutCleanState.Items)
+	{
+		if (!Row.Id.IsValid())
+		{
+			OutError = TEXT("Item has invalid Guid");
+			return false;
+		}
+		if (SeenIds.Contains(Row.Id))
+		{
+			OutError = TEXT("Duplicate item Guid");
+			return false;
+		}
+		SeenIds.Add(Row.Id);
+
+		const uint8 KindVal = static_cast<uint8>(Row.Kind);
+		if (KindVal <= static_cast<uint8>(ECalItem::None) || KindVal >= static_cast<uint8>(ECalItem::Count))
+		{
+			OutError = TEXT("Unknown item kind");
+			return false;
+		}
+		if (Row.Quantity < 1)
+		{
+			OutError = TEXT("Invalid item quantity");
+			return false;
+		}
+
+		const FCalItemInfo& Info = CalyxGear::Info(Row.Kind);
+		if (Row.Equipped != ECalSlot::None)
+		{
+			const uint8 SlotVal = static_cast<uint8>(Row.Equipped);
+			if (SlotVal < static_cast<uint8>(ECalSlot::Spear) || SlotVal > static_cast<uint8>(ECalSlot::Back))
+			{
+				OutError = TEXT("Invalid equipped slot");
+				return false;
+			}
+			if (Info.Slot != Row.Equipped)
+			{
+				OutError = TEXT("Item does not match equipped slot");
+				return false;
+			}
+			if (Row.Quantity != 1)
+			{
+				OutError = TEXT("Equipped item must have quantity 1");
+				return false;
+			}
+			const uint32 Bit = 1u << SlotVal;
+			if ((EquippedSlotMask & Bit) != 0)
+			{
+				OutError = TEXT("Multiple items equipped in the same slot");
+				return false;
+			}
+			EquippedSlotMask |= Bit;
+		}
+		else
+		{
+			++BagCount;
+		}
+
+		if (Row.Coils.Num() > Info.Sockets)
+		{
+			OutError = TEXT("Item exceeds available coil sockets");
+			return false;
+		}
+		for (const ECalItem Coil : Row.Coils)
+		{
+			if (!CalyxGear::IsCoil(Coil))
+			{
+				OutError = TEXT("Invalid coil in item socket");
+				return false;
+			}
+		}
+	}
+
+	if (BagCount > CalyxGear::BagSize)
+	{
+		OutError = TEXT("Inventory bag capacity exceeded");
+		return false;
+	}
+
+	if (!CalyxGear::IsValid(OutCleanState))
+	{
+		OutError = TEXT("Profile state failed authoritative gear validation");
+		return false;
+	}
+
+	return true;
+}
+
+bool InitializeSchema(FCalSqlDatabase& Db, bool bIsMemory, FDbError& OutErr)
+{
+	if (!ExecDrainRows(Db, TEXT("PRAGMA foreign_keys = ON;"), OutErr))
+	{
+		return false;
+	}
+
+	int64 ForeignKeysEnabled = 0;
+	if (!QueryPragmaInt(Db, TEXT("PRAGMA foreign_keys;"), ForeignKeysEnabled, OutErr) || ForeignKeysEnabled != 1)
+	{
+		if (OutErr.Message.IsEmpty())
+		{
+			OutErr.Message = TEXT("Failed to enable SQLite foreign_keys");
+		}
+		return false;
+	}
+
+	if (!bIsMemory)
+	{
+		if (!ExecDrainRows(Db, TEXT("PRAGMA busy_timeout = 1000;"), OutErr))
+		{
+			return false;
+		}
+		FString JournalMode;
+		if (!QueryPragmaString(Db, TEXT("PRAGMA journal_mode = WAL;"), JournalMode, OutErr) ||
+			!JournalMode.Equals(TEXT("wal"), ESearchCase::IgnoreCase))
+		{
+			if (OutErr.Message.IsEmpty())
+			{
+				OutErr.Message = FString::Printf(TEXT("Failed to enable SQLite WAL mode (got '%s')"), *JournalMode);
+			}
+			return false;
+		}
+		if (!ExecDrainRows(Db, TEXT("PRAGMA synchronous = FULL;"), OutErr) ||
+			!ExecDrainRows(Db, TEXT("PRAGMA temp_store = MEMORY;"), OutErr))
+		{
+			return false;
+		}
+	}
+
+	static const TCHAR* SchemaStatements[] = {
+		TEXT("CREATE TABLE IF NOT EXISTS accounts (")
+		TEXT("id TEXT PRIMARY KEY CHECK (length(id) > 0), ")
+		TEXT("local_slot INTEGER NOT NULL UNIQUE CHECK (local_slot >= 1 AND local_slot <= 20), ")
+		TEXT("discord_id TEXT UNIQUE, ")
+		TEXT("display_name TEXT NOT NULL DEFAULT '', ")
+		TEXT("avatar_url TEXT NOT NULL DEFAULT '', ")
+		TEXT("role TEXT NOT NULL DEFAULT 'player' CHECK (role IN ('player', 'gm')), ")
+		TEXT("allowlisted INTEGER NOT NULL DEFAULT 1 CHECK (allowlisted IN (0, 1)), ")
+		TEXT("preferences_json TEXT NOT NULL DEFAULT '{}', ")
+		TEXT("created_utc TEXT NOT NULL CHECK (length(created_utc) > 0), ")
+		TEXT("updated_utc TEXT NOT NULL CHECK (length(updated_utc) > 0)")
+		TEXT(");"),
+
+		TEXT("CREATE TABLE IF NOT EXISTS sessions (")
+		TEXT("token_digest TEXT PRIMARY KEY CHECK (length(token_digest) = 64), ")
+		TEXT("account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, ")
+		TEXT("issued_at TEXT NOT NULL CHECK (length(issued_at) > 0), ")
+		TEXT("expires_at TEXT NOT NULL CHECK (length(expires_at) > 0), ")
+		TEXT("revoked_at TEXT")
+		TEXT(");"),
+
+		TEXT("CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_active_account ")
+		TEXT("ON sessions(account_id) WHERE revoked_at IS NULL;"),
+
+		TEXT("CREATE TABLE IF NOT EXISTS characters (")
+		TEXT("id TEXT PRIMARY KEY CHECK (length(id) > 0), ")
+		TEXT("account_id TEXT NOT NULL UNIQUE REFERENCES accounts(id) ON DELETE CASCADE, ")
+		TEXT("name TEXT NOT NULL CHECK (length(name) > 0), ")
+		TEXT("name_key TEXT NOT NULL UNIQUE CHECK (length(name_key) > 0), ")
+		TEXT("appearance_version INTEGER NOT NULL DEFAULT 1 CHECK (appearance_version >= 1), ")
+		TEXT("appearance_json TEXT NOT NULL CHECK (length(appearance_json) > 0), ")
+		TEXT("level INTEGER NOT NULL DEFAULT 1 CHECK (level >= 1 AND level <= 20), ")
+		TEXT("xp INTEGER NOT NULL DEFAULT 0 CHECK (xp >= 0), ")
+		TEXT("shards INTEGER NOT NULL DEFAULT 0 CHECK (shards >= 0), ")
+		TEXT("salvage INTEGER NOT NULL DEFAULT 0 CHECK (salvage >= 0), ")
+		TEXT("revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1), ")
+		TEXT("hp INTEGER NOT NULL DEFAULT 100 CHECK (hp >= 0), ")
+		TEXT("stamina REAL NOT NULL DEFAULT 100.0 CHECK (stamina >= 0.0), ")
+		TEXT("active_weapon INTEGER NOT NULL DEFAULT 0 CHECK (active_weapon IN (0, 1)), ")
+		TEXT("zone_id TEXT NOT NULL DEFAULT 'emerald_reach' CHECK (length(zone_id) > 0), ")
+		TEXT("pos_x REAL NOT NULL DEFAULT -950.0, ")
+		TEXT("pos_y REAL NOT NULL DEFAULT 0.0, ")
+		TEXT("pos_z REAL NOT NULL DEFAULT 95.0, ")
+		TEXT("safe_zone TEXT NOT NULL DEFAULT 'emerald_reach' CHECK (length(safe_zone) > 0), ")
+		TEXT("safe_pos_x REAL NOT NULL DEFAULT -950.0, ")
+		TEXT("safe_pos_y REAL NOT NULL DEFAULT 0.0, ")
+		TEXT("safe_pos_z REAL NOT NULL DEFAULT 95.0, ")
+		TEXT("checkpoint_revision INTEGER NOT NULL DEFAULT 0 CHECK (checkpoint_revision >= 0), ")
+		TEXT("primary_weapon_uid TEXT NOT NULL DEFAULT '', ")
+		TEXT("secondary_weapon_uid TEXT NOT NULL DEFAULT '', ")
+		TEXT("armor_slots_json TEXT NOT NULL DEFAULT '{}', ")
+		TEXT("created_utc TEXT NOT NULL CHECK (length(created_utc) > 0), ")
+		TEXT("updated_utc TEXT NOT NULL CHECK (length(updated_utc) > 0)")
+		TEXT(");"),
+
+		TEXT("CREATE TABLE IF NOT EXISTS weapon_mastery (")
+		TEXT("character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE, ")
+		TEXT("weapon_type TEXT NOT NULL CHECK (weapon_type IN ('spear', 'bow')), ")
+		TEXT("level INTEGER NOT NULL DEFAULT 1 CHECK (level >= 1 AND level <= 20), ")
+		TEXT("xp INTEGER NOT NULL DEFAULT 0 CHECK (xp >= 0), ")
+		TEXT("PRIMARY KEY (character_id, weapon_type)")
+		TEXT(");"),
+
+		TEXT("CREATE TABLE IF NOT EXISTS professions (")
+		TEXT("character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE, ")
+		TEXT("profession_type TEXT NOT NULL CHECK (length(profession_type) > 0), ")
+		TEXT("level INTEGER NOT NULL DEFAULT 1 CHECK (level >= 1 AND level <= 20), ")
+		TEXT("xp INTEGER NOT NULL DEFAULT 0 CHECK (xp >= 0), ")
+		TEXT("PRIMARY KEY (character_id, profession_type)")
+		TEXT(");"),
+
+		TEXT("CREATE TABLE IF NOT EXISTS items (")
+		TEXT("uid TEXT PRIMARY KEY CHECK (length(uid) > 0), ")
+		TEXT("owner_type TEXT NOT NULL CHECK (owner_type IN ('inventory', 'equipped', 'guild_vault')), ")
+		TEXT("owner_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE, ")
+		TEXT("template_id INTEGER NOT NULL CHECK (template_id > 0), ")
+		TEXT("rarity INTEGER NOT NULL DEFAULT 0 CHECK (rarity >= 0 AND rarity <= 2), ")
+		TEXT("quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1), ")
+		TEXT("coils_json TEXT NOT NULL DEFAULT '[]', ")
+		TEXT("equipped_slot INTEGER NOT NULL DEFAULT 0 CHECK (equipped_slot >= 0 AND equipped_slot <= 7), ")
+		TEXT("slot_index INTEGER NOT NULL DEFAULT 0 CHECK (slot_index >= 0), ")
+		TEXT("CHECK ((owner_type = 'equipped' AND equipped_slot > 0) OR (owner_type != 'equipped' AND equipped_slot = 0))")
+		TEXT(");"),
+
+		TEXT("CREATE INDEX IF NOT EXISTS idx_items_owner ON items(owner_id, slot_index);"),
+
+		TEXT("CREATE UNIQUE INDEX IF NOT EXISTS idx_items_equipped_slot ")
+		TEXT("ON items(owner_id, equipped_slot) WHERE owner_type = 'equipped' AND equipped_slot > 0;"),
+
+		TEXT("CREATE TABLE IF NOT EXISTS grant_receipts (")
+		TEXT("character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE, ")
+		TEXT("grant_key TEXT NOT NULL CHECK (length(grant_key) > 0), ")
+		TEXT("action TEXT NOT NULL CHECK (length(action) > 0), ")
+		TEXT("revision INTEGER NOT NULL CHECK (revision >= 1), ")
+		TEXT("created_utc TEXT NOT NULL CHECK (length(created_utc) > 0), ")
+		TEXT("PRIMARY KEY (character_id, grant_key)")
+		TEXT(");"),
+
+		TEXT("CREATE TABLE IF NOT EXISTS audit_log (")
+		TEXT("id INTEGER PRIMARY KEY AUTOINCREMENT, ")
+		TEXT("created_utc TEXT NOT NULL CHECK (length(created_utc) > 0), ")
+		TEXT("account_id TEXT NOT NULL CHECK (length(account_id) > 0), ")
+		TEXT("character_id TEXT NOT NULL CHECK (length(character_id) > 0), ")
+		TEXT("action TEXT NOT NULL CHECK (length(action) > 0), ")
+		TEXT("grant_key TEXT NOT NULL DEFAULT '', ")
+		TEXT("revision INTEGER NOT NULL CHECK (revision >= 1), ")
+		TEXT("xp INTEGER NOT NULL CHECK (xp >= 0), ")
+		TEXT("shards INTEGER NOT NULL CHECK (shards >= 0), ")
+		TEXT("salvage INTEGER NOT NULL CHECK (salvage >= 0), ")
+		TEXT("item_count INTEGER NOT NULL CHECK (item_count >= 0), ")
+		TEXT("summary TEXT NOT NULL DEFAULT ''")
+		TEXT(");"),
+	};
+
+	FScopedImmediateTx Tx(Db);
+	if (!Tx.Begin(OutErr))
+	{
+		return false;
+	}
+
+	for (const TCHAR* Sql : SchemaStatements)
+	{
+		if (!ExecNoRows(Db, Sql, OutErr))
+		{
+			return false;
+		}
+	}
+
+	// On server boot / store open, revoke any lingering unrevoked sessions left by a previous process.
+	{
+		const FString NowUtc = FDateTime::UtcNow().ToIso8601();
+		FCalSqlStatement RevokeStmt = Db.PrepareStatement(
+			TEXT("UPDATE sessions SET revoked_at = ?1 WHERE revoked_at IS NULL;"));
+		if (!RevokeStmt.IsValid() || !RevokeStmt.SetBindingValueByIndex(1, NowUtc) || !StepDone(Db, RevokeStmt, OutErr))
+		{
+			return false;
+		}
+	}
+
+	return Tx.Commit(OutErr);
+}
+
+enum class ELookupStatus : uint8
+{
+	Found,
+	Missing,
+	Error,
+};
+
+ELookupStatus CheckActiveSession(
+	FCalSqlDatabase& Db,
+	const FString& AccountId,
+	const FString& TokenDigest,
+	const FString& NowUtc,
+	FDbError& OutErr)
+{
+	FCalSqlStatement Stmt = Db.PrepareStatement(
+		TEXT("SELECT 1 FROM sessions WHERE account_id = ?1 AND token_digest = ?2 AND revoked_at IS NULL AND expires_at > ?3;"));
+	if (!Stmt.IsValid() ||
+		!Stmt.SetBindingValueByIndex(1, AccountId) ||
+		!Stmt.SetBindingValueByIndex(2, TokenDigest) ||
+		!Stmt.SetBindingValueByIndex(3, NowUtc))
+	{
+		OutErr.Message = TEXT("Failed to prepare session verification query");
+		return ELookupStatus::Error;
+	}
+
+	const EStepStatus Step = StepStatement(Db, Stmt, OutErr);
+	Stmt.Reset();
+	if (Step == EStepStatus::Row)
+	{
+		return ELookupStatus::Found;
+	}
+	if (Step == EStepStatus::Done)
+	{
+		return ELookupStatus::Missing;
+	}
+	return ELookupStatus::Error;
+}
+
+ELookupStatus LoadCharacterForAccount(
+	FCalSqlDatabase& Db,
+	const FString& AccountId,
+	FString& OutCharacterId,
+	FCalProgress& OutState,
+	FCalCheckpoint& OutCheckpoint,
+	FDbError& OutErr)
+{
+	OutCharacterId.Reset();
+	OutState = FCalProgress{};
+	OutCheckpoint = FCalCheckpoint{};
+
+	FString AppearanceJson;
+	FString PrimaryWeaponUid;
+	FString SecondaryWeaponUid;
+	FString ArmorSlotsJson;
+	int32 ActiveWeaponInt = 0;
+
+	{
+		FCalSqlStatement Stmt = Db.PrepareStatement(
+			TEXT("SELECT id, name, appearance_json, xp, shards, salvage, revision, ")
+			TEXT("hp, stamina, active_weapon, safe_pos_x, safe_pos_y, safe_pos_z, checkpoint_revision, ")
+			TEXT("primary_weapon_uid, secondary_weapon_uid, armor_slots_json ")
+			TEXT("FROM characters WHERE account_id = ?1;"));
+		if (!Stmt.IsValid() || !Stmt.SetBindingValueByIndex(1, AccountId))
+		{
+			OutErr.Message = TEXT("Failed to prepare character load query");
+			return ELookupStatus::Error;
+		}
+
+		const EStepStatus Step = StepStatement(Db, Stmt, OutErr);
+		if (Step == EStepStatus::Done)
+		{
+			Stmt.Reset();
+			return ELookupStatus::Missing;
+		}
+		if (Step != EStepStatus::Row)
+		{
+			Stmt.Reset();
+			return ELookupStatus::Error;
+		}
+
+		double PosX = 0.0, PosY = 0.0, PosZ = 0.0;
+		const bool bReadOk =
+			Stmt.GetColumnValueByIndex(0, OutCharacterId) &&
+			Stmt.GetColumnValueByIndex(1, OutState.Name) &&
+			Stmt.GetColumnValueByIndex(2, AppearanceJson) &&
+			Stmt.GetColumnValueByIndex(3, OutState.XP) &&
+			Stmt.GetColumnValueByIndex(4, OutState.Shards) &&
+			Stmt.GetColumnValueByIndex(5, OutState.Salvage) &&
+			Stmt.GetColumnValueByIndex(6, OutState.Revision) &&
+			Stmt.GetColumnValueByIndex(7, OutCheckpoint.Hp) &&
+			Stmt.GetColumnValueByIndex(8, OutCheckpoint.Stamina) &&
+			Stmt.GetColumnValueByIndex(9, ActiveWeaponInt) &&
+			Stmt.GetColumnValueByIndex(10, PosX) &&
+			Stmt.GetColumnValueByIndex(11, PosY) &&
+			Stmt.GetColumnValueByIndex(12, PosZ) &&
+			Stmt.GetColumnValueByIndex(13, OutCheckpoint.Sequence) &&
+			Stmt.GetColumnValueByIndex(14, PrimaryWeaponUid) &&
+			Stmt.GetColumnValueByIndex(15, SecondaryWeaponUid) &&
+			Stmt.GetColumnValueByIndex(16, ArmorSlotsJson);
+		Stmt.Reset();
+
+		if (!bReadOk || (ActiveWeaponInt != 0 && ActiveWeaponInt != 1))
+		{
+			OutErr.Message = TEXT("Corrupted character row");
+			return ELookupStatus::Error;
+		}
+		OutCheckpoint.At = FVector(PosX, PosY, PosZ);
+		OutCheckpoint.bBow = (ActiveWeaponInt != 0);
+	}
+
+	if (!ParseLookJson(AppearanceJson, OutState.Look))
+	{
+		OutErr.Message = TEXT("Corrupted appearance JSON");
+		return ELookupStatus::Error;
+	}
+
+	// Load weapon mastery rows (spear & bow).
+	{
+		FCalSqlStatement Stmt = Db.PrepareStatement(
+			TEXT("SELECT weapon_type, xp FROM weapon_mastery WHERE character_id = ?1;"));
+		if (!Stmt.IsValid() || !Stmt.SetBindingValueByIndex(1, OutCharacterId))
+		{
+			OutErr.Message = TEXT("Failed to prepare mastery query");
+			return ELookupStatus::Error;
+		}
+
+		bool bGotSpear = false;
+		bool bGotBow = false;
+		for (;;)
+		{
+			const EStepStatus Step = StepStatement(Db, Stmt, OutErr);
+			if (Step == EStepStatus::Done)
+			{
+				break;
+			}
+			if (Step != EStepStatus::Row)
+			{
+				Stmt.Reset();
+				return ELookupStatus::Error;
+			}
+
+			FString WeaponType;
+			int32 WeaponXp = 0;
+			if (!Stmt.GetColumnValueByIndex(0, WeaponType) || !Stmt.GetColumnValueByIndex(1, WeaponXp) || WeaponXp < 0)
+			{
+				Stmt.Reset();
+				OutErr.Message = TEXT("Corrupted weapon_mastery row");
+				return ELookupStatus::Error;
+			}
+			if (WeaponType == TEXT("spear"))
+			{
+				OutState.SpearXP = WeaponXp;
+				bGotSpear = true;
+			}
+			else if (WeaponType == TEXT("bow"))
+			{
+				OutState.BowXP = WeaponXp;
+				bGotBow = true;
+			}
+		}
+		Stmt.Reset();
+
+		if (!bGotSpear || !bGotBow)
+		{
+			OutErr.Message = TEXT("Missing weapon_mastery rows");
+			return ELookupStatus::Error;
+		}
+	}
+
+	// Load normalized item rows in deterministic slot_index order.
+	{
+		FCalSqlStatement Stmt = Db.PrepareStatement(
+			TEXT("SELECT uid, owner_type, template_id, quantity, coils_json, equipped_slot ")
+			TEXT("FROM items WHERE owner_id = ?1 ORDER BY slot_index ASC;"));
+		if (!Stmt.IsValid() || !Stmt.SetBindingValueByIndex(1, OutCharacterId))
+		{
+			OutErr.Message = TEXT("Failed to prepare items query");
+			return ELookupStatus::Error;
+		}
+
+		for (;;)
+		{
+			const EStepStatus Step = StepStatement(Db, Stmt, OutErr);
+			if (Step == EStepStatus::Done)
+			{
+				break;
+			}
+			if (Step != EStepStatus::Row)
+			{
+				Stmt.Reset();
+				return ELookupStatus::Error;
+			}
+
+			FString UidStr;
+			FString OwnerType;
+			int32 TemplateId = 0;
+			int32 Quantity = 0;
+			FString CoilsJson;
+			int32 EquippedSlotInt = 0;
+			const bool bReadOk =
+				Stmt.GetColumnValueByIndex(0, UidStr) &&
+				Stmt.GetColumnValueByIndex(1, OwnerType) &&
+				Stmt.GetColumnValueByIndex(2, TemplateId) &&
+				Stmt.GetColumnValueByIndex(3, Quantity) &&
+				Stmt.GetColumnValueByIndex(4, CoilsJson) &&
+				Stmt.GetColumnValueByIndex(5, EquippedSlotInt);
+			if (!bReadOk)
+			{
+				Stmt.Reset();
+				OutErr.Message = TEXT("Corrupted item row");
+				return ELookupStatus::Error;
+			}
+
+			FCalItemRow Row;
+			if (!FGuid::ParseExact(UidStr, EGuidFormats::DigitsWithHyphensLower, Row.Id) || !Row.Id.IsValid())
+			{
+				Stmt.Reset();
+				OutErr.Message = TEXT("Corrupted item Guid");
+				return ELookupStatus::Error;
+			}
+			if (TemplateId <= static_cast<int32>(ECalItem::None) || TemplateId >= static_cast<int32>(ECalItem::Count) ||
+				EquippedSlotInt < static_cast<int32>(ECalSlot::None) || EquippedSlotInt > static_cast<int32>(ECalSlot::Back))
+			{
+				Stmt.Reset();
+				OutErr.Message = TEXT("Corrupted item enum values");
+				return ELookupStatus::Error;
+			}
+
+			Row.Kind = static_cast<ECalItem>(TemplateId);
+			Row.Equipped = static_cast<ECalSlot>(EquippedSlotInt);
+			Row.Quantity = Quantity;
+
+			const bool bIsEquippedOwner = (OwnerType == TEXT("equipped"));
+			const bool bIsInventoryOwner = (OwnerType == TEXT("inventory"));
+			if ((!bIsEquippedOwner && !bIsInventoryOwner) ||
+				(bIsEquippedOwner && Row.Equipped == ECalSlot::None) ||
+				(bIsInventoryOwner && Row.Equipped != ECalSlot::None))
+			{
+				Stmt.Reset();
+				OutErr.Message = TEXT("Mismatched item owner_type and equipped_slot");
+				return ELookupStatus::Error;
+			}
+			if (!ParseCoilsJson(CoilsJson, Row.Coils))
+			{
+				Stmt.Reset();
+				OutErr.Message = TEXT("Corrupted item coils JSON");
+				return ELookupStatus::Error;
+			}
+
+			OutState.Items.Add(MoveTemp(Row));
+		}
+		Stmt.Reset();
+	}
+
+	// Cross-check equipment snapshot stored on characters against normalized items rows.
+	const FEquipmentSnapshot Rebuilt = BuildEquipmentSnapshot(OutState.Items);
+	if (Rebuilt.PrimaryWeaponUid != PrimaryWeaponUid ||
+		Rebuilt.SecondaryWeaponUid != SecondaryWeaponUid ||
+		Rebuilt.ToArmorJson() != ArmorSlotsJson)
+	{
+		OutErr.Message = TEXT("Equipment consistency mismatch between characters and items");
+		return ELookupStatus::Error;
+	}
+
+	FString UnusedKey;
+	FString ValidationErr;
+	FCalProgress Validated;
+	if (!ValidateProgressState(OutState, false, Validated, UnusedKey, ValidationErr) ||
+		!ValidateCheckpointValue(OutCheckpoint, ValidationErr))
+	{
+		OutErr.Message = FString::Printf(TEXT("Stored profile failed validation: %s"), *ValidationErr);
+		return ELookupStatus::Error;
+	}
+	OutState = MoveTemp(Validated);
+	return ELookupStatus::Found;
+}
+
+bool UpsertWeaponMastery(FCalSqlDatabase& Db, const FString& CharacterId, const TCHAR* WeaponType, int32 WeaponXp, FDbError& OutErr)
+{
+	const int32 MasteryLevel = FMath::Clamp(CalyxGear::Mastery(WeaponXp), 1, CalyxGear::MaxLevel);
+	FCalSqlStatement Stmt = Db.PrepareStatement(
+		TEXT("INSERT INTO weapon_mastery (character_id, weapon_type, level, xp) VALUES (?1, ?2, ?3, ?4) ")
+		TEXT("ON CONFLICT(character_id, weapon_type) DO UPDATE SET level = excluded.level, xp = excluded.xp;"));
+	const bool bBound =
+		Stmt.IsValid() &&
+		Stmt.SetBindingValueByIndex(1, CharacterId) &&
+		Stmt.SetBindingValueByIndex(2, WeaponType) &&
+		Stmt.SetBindingValueByIndex(3, MasteryLevel) &&
+		Stmt.SetBindingValueByIndex(4, WeaponXp);
+	if (!bBound)
+	{
+		OutErr.Message = TEXT("Failed to bind weapon_mastery statement");
+		return false;
+	}
+	return StepDone(Db, Stmt, OutErr);
+}
+
+bool SeedDefaultProfessions(FCalSqlDatabase& Db, const FString& CharacterId, FDbError& OutErr)
+{
+	static const TCHAR* ProfessionNames[] = {
+		TEXT("salvaging"),
+		TEXT("foraging"),
+		TEXT("relic_forging"),
+		TEXT("brewing"),
+	};
+
+	for (const TCHAR* Prof : ProfessionNames)
+	{
+		FCalSqlStatement Stmt = Db.PrepareStatement(
+			TEXT("INSERT OR IGNORE INTO professions (character_id, profession_type, level, xp) VALUES (?1, ?2, 1, 0);"));
+		if (!Stmt.IsValid() ||
+			!Stmt.SetBindingValueByIndex(1, CharacterId) ||
+			!Stmt.SetBindingValueByIndex(2, Prof) ||
+			!StepDone(Db, Stmt, OutErr))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+bool ReplaceCharacterItems(FCalSqlDatabase& Db, const FString& CharacterId, const TArray<FCalItemRow>& Items, FDbError& OutErr)
+{
+	{
+		FCalSqlStatement DelStmt = Db.PrepareStatement(TEXT("DELETE FROM items WHERE owner_id = ?1;"));
+		if (!DelStmt.IsValid() || !DelStmt.SetBindingValueByIndex(1, CharacterId) || !StepDone(Db, DelStmt, OutErr))
+		{
+			return false;
+		}
+	}
+
+	for (int32 i = 0; i < Items.Num(); ++i)
+	{
+		const FCalItemRow& Row = Items[i];
+		const FString Uid = Row.Id.ToString(EGuidFormats::DigitsWithHyphensLower);
+		const TCHAR* OwnerType = (Row.Equipped != ECalSlot::None) ? TEXT("equipped") : TEXT("inventory");
+		const FCalItemInfo& Info = CalyxGear::Info(Row.Kind);
+		const FString CoilsJson = SerializeCoilsJson(Row.Coils);
+
+		FCalSqlStatement InsStmt = Db.PrepareStatement(
+			TEXT("INSERT INTO items (uid, owner_type, owner_id, template_id, rarity, quantity, coils_json, equipped_slot, slot_index) ")
+			TEXT("VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9);"));
+		const bool bBound =
+			InsStmt.IsValid() &&
+			InsStmt.SetBindingValueByIndex(1, Uid) &&
+			InsStmt.SetBindingValueByIndex(2, OwnerType) &&
+			InsStmt.SetBindingValueByIndex(3, CharacterId) &&
+			InsStmt.SetBindingValueByIndex(4, static_cast<int32>(Row.Kind)) &&
+			InsStmt.SetBindingValueByIndex(5, static_cast<int32>(Info.Rarity)) &&
+			InsStmt.SetBindingValueByIndex(6, Row.Quantity) &&
+			InsStmt.SetBindingValueByIndex(7, CoilsJson) &&
+			InsStmt.SetBindingValueByIndex(8, static_cast<int32>(Row.Equipped)) &&
+			InsStmt.SetBindingValueByIndex(9, i);
+		if (!bBound || !StepDone(Db, InsStmt, OutErr))
+		{
+			return false;
+		}
+	}
+
+	return true;
+}
+
+bool AppendAuditLog(
+	FCalSqlDatabase& Db,
+	const FString& NowUtc,
+	const FString& AccountId,
+	const FString& CharacterId,
+	const FString& Action,
+	const FString& GrantKey,
+	const FCalProgress& State,
+	const FString& Summary,
+	FDbError& OutErr)
+{
+	FCalSqlStatement Stmt = Db.PrepareStatement(
+		TEXT("INSERT INTO audit_log (created_utc, account_id, character_id, action, grant_key, revision, xp, shards, salvage, item_count, summary) ")
+		TEXT("VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11);"));
+	const bool bBound =
+		Stmt.IsValid() &&
+		Stmt.SetBindingValueByIndex(1, NowUtc) &&
+		Stmt.SetBindingValueByIndex(2, AccountId) &&
+		Stmt.SetBindingValueByIndex(3, CharacterId) &&
+		Stmt.SetBindingValueByIndex(4, Action) &&
+		Stmt.SetBindingValueByIndex(5, GrantKey) &&
+		Stmt.SetBindingValueByIndex(6, State.Revision) &&
+		Stmt.SetBindingValueByIndex(7, State.XP) &&
+		Stmt.SetBindingValueByIndex(8, State.Shards) &&
+		Stmt.SetBindingValueByIndex(9, State.Salvage) &&
+		Stmt.SetBindingValueByIndex(10, State.Items.Num()) &&
+		Stmt.SetBindingValueByIndex(11, Summary);
+	if (!bBound)
+	{
+		OutErr.Message = TEXT("Failed to bind audit_log statement");
+		return false;
+	}
+	return StepDone(Db, Stmt, OutErr);
+}
+
+struct FWorkItem
+{
+	enum class EKind : uint8
+	{
+		Open,
+		Create,
+		Commit,
+		Checkpoint,
+		Close,
+		Barrier,
+	};
+
+	EKind Kind = EKind::Open;
+	int32 Slot = 0;
+	FGuid Session;
+	FCalProgress State;
+	FCalCheckpoint CheckpointValue;
+	FString Action;
+	FString GrantKey;
+	FCalSaveDone Done;
+	FEvent* BarrierEvent = nullptr;
+};
+
+struct FCompletion
+{
+	FCalSaveDone Done;
+	FCalSaveResult Result;
+};
+
+struct FSharedState
+{
+	FCriticalSection QueueMutex;
+	TArray<FWorkItem> RequestQueue;
+	int32 RequestReadIndex = 0;
+	bool bAcceptingRequests = true;
+	bool bStopWorker = false;
+	FEvent* WakeEvent = nullptr;
+
+	FCriticalSection CompletionMutex;
+	TArray<FCompletion> CompletionQueue;
+	int32 CompletionReadIndex = 0;
+	bool bDrainScheduled = false;
+	bool bCallbacksEnabled = true;
+
+	~FSharedState()
+	{
+		if (WakeEvent)
+		{
+			FPlatformProcess::ReturnSynchEventToPool(WakeEvent);
+			WakeEvent = nullptr;
+		}
+	}
+};
+
+void DrainCompletionsOnGameThread(const TSharedRef<FSharedState, ESPMode::ThreadSafe>& Shared)
+{
+	check(IsInGameThread());
+	for (;;)
+	{
+		FCompletion Next;
+		{
+			FScopeLock Lock(&Shared->CompletionMutex);
+			if (!Shared->bCallbacksEnabled || Shared->CompletionReadIndex >= Shared->CompletionQueue.Num())
+			{
+				Shared->CompletionQueue.Reset();
+				Shared->CompletionReadIndex = 0;
+				Shared->bDrainScheduled = false;
+				return;
+			}
+			Next = MoveTemp(Shared->CompletionQueue[Shared->CompletionReadIndex++]);
+		}
+
+		if (Next.Done)
+		{
+			Next.Done(MoveTemp(Next.Result));
+		}
+	}
+}
+
+class FProfileStoreWorker final : public FRunnable
+{
+public:
+	FProfileStoreWorker(FString InFileName, TSharedRef<FSharedState, ESPMode::ThreadSafe> InShared)
+		: FileName(MoveTemp(InFileName))
+		, Shared(MoveTemp(InShared))
+	{
+	}
+
+	virtual uint32 Run() override
+	{
+		OpenDatabase();
+
+		for (;;)
+		{
+			FWorkItem Item;
+			bool bHaveItem = false;
+			bool bShouldExit = false;
+
+			{
+				FScopeLock Lock(&Shared->QueueMutex);
+				if (Shared->RequestReadIndex < Shared->RequestQueue.Num())
+				{
+					Item = MoveTemp(Shared->RequestQueue[Shared->RequestReadIndex++]);
+					bHaveItem = true;
+					if (Shared->RequestReadIndex >= Shared->RequestQueue.Num())
+					{
+						Shared->RequestQueue.Reset();
+						Shared->RequestReadIndex = 0;
+					}
+					else if (Shared->RequestReadIndex >= 64)
+					{
+						Shared->RequestQueue.RemoveAt(0, Shared->RequestReadIndex, EAllowShrinking::No);
+						Shared->RequestReadIndex = 0;
+					}
+				}
+				else if (Shared->bStopWorker)
+				{
+					bShouldExit = true;
+				}
+			}
+
+			if (!bHaveItem)
+			{
+				if (bShouldExit)
+				{
+					break;
+				}
+				Shared->WakeEvent->Wait();
+				continue;
+			}
+
+			if (Item.Kind == FWorkItem::EKind::Barrier)
+			{
+				if (Item.BarrierEvent)
+				{
+					Item.BarrierEvent->Trigger();
+				}
+				continue;
+			}
+
+			FCalSaveResult Result = ProcessItem(Item);
+			if (Item.Done)
+			{
+				PostCompletion(MoveTemp(Item.Done), MoveTemp(Result));
+			}
+		}
+
+		CloseDatabase();
+		Writer.Reset(); // Release ownership on the same worker that acquired it.
+		return 0;
+	}
+
+private:
+	void OpenDatabase()
+	{
+		const FString Trimmed = FileName.TrimStartAndEnd();
+		if (Trimmed.IsEmpty() || Trimmed != FileName)
+		{
+			StartupError = TEXT("Invalid profile database path");
+			UE_LOG(LogCalyx, Warning, TEXT("FCalyxProfileStore rejected invalid database path."));
+			return;
+		}
+
+		const bool bIsMemory = IsMemoryPath(FileName);
+		bWriterBusy = false;
+		StartupError.Reset();
+		if (!bIsMemory)
+		{
+			// Boot clears sessions left by a previous process. Only the single world
+			// which owns this save may run that step or issue subsequent writes.
+			FString Absolute = FPaths::ConvertRelativePathToFull(FileName).ToLower();
+			FPaths::NormalizeFilename(Absolute);
+			const FString LockName = FString::Printf(TEXT("CalyxLocalWorld_%08x"), FCrc::StrCrc32(*Absolute));
+			Writer = MakeUnique<UE::FPlatformSystemWideMutex>(LockName, FTimespan::Zero());
+			if (!Writer->IsValid())
+			{
+				bWriterBusy = true;
+				Writer.Reset();
+				StartupError = TEXT("Another local world is using these saves. Close it, then try again.");
+				return;
+			}
+		}
+		if (!Db.Open(*FileName, ECalSqlOpenMode::ReadWriteCreate))
+		{
+			StartupError = Db.GetLastError();
+			if (StartupError.IsEmpty())
+			{
+				StartupError = TEXT("Failed to open profile database");
+			}
+			UE_LOG(LogCalyx, Error, TEXT("FCalyxProfileStore failed to open database: %s"), *StartupError);
+			return;
+		}
+
+		FDbError InitErr;
+		if (!InitializeSchema(Db, bIsMemory, InitErr))
+		{
+			StartupError = InitErr.Message.IsEmpty() ? TEXT("Failed to initialize profile schema") : InitErr.Message;
+			UE_LOG(LogCalyx, Error, TEXT("FCalyxProfileStore schema initialization failed: %s"), *StartupError);
+			Db.Close();
+		}
+	}
+
+	void CloseDatabase()
+	{
+		if (!Db.IsValid())
+		{
+			return;
+		}
+
+		if (!IsMemoryPath(FileName))
+		{
+			FDbError Ignored;
+			ExecDrainRows(Db, TEXT("PRAGMA wal_checkpoint(TRUNCATE);"), Ignored);
+		}
+
+		if (!Db.Close())
+		{
+			UE_LOG(LogCalyx, Error, TEXT("FCalyxProfileStore failed to close database cleanly: %s"), *Db.GetLastError());
+		}
+	}
+
+	void PostCompletion(FCalSaveDone&& Done, FCalSaveResult&& Result)
+	{
+		bool bScheduleDrain = false;
+		{
+			FScopeLock Lock(&Shared->CompletionMutex);
+			if (!Shared->bCallbacksEnabled)
+			{
+				return;
+			}
+			Shared->CompletionQueue.Add(FCompletion{ MoveTemp(Done), MoveTemp(Result) });
+			if (!Shared->bDrainScheduled)
+			{
+				Shared->bDrainScheduled = true;
+				bScheduleDrain = true;
+			}
+		}
+
+		if (bScheduleDrain)
+		{
+			TWeakPtr<FSharedState, ESPMode::ThreadSafe> WeakShared = Shared;
+			AsyncTask(ENamedThreads::GameThread, [WeakShared]()
+			{
+				if (TSharedPtr<FSharedState, ESPMode::ThreadSafe> Pinned = WeakShared.Pin())
+				{
+					DrainCompletionsOnGameThread(Pinned.ToSharedRef());
+				}
+			});
+		}
+	}
+
+	FCalSaveResult ProcessItem(const FWorkItem& Item)
+	{
+		FCalSaveResult Out;
+		if (bWriterBusy && Item.Kind == FWorkItem::EKind::Open) OpenDatabase();
+		if (!Db.IsValid())
+		{
+			Out.Error = StartupError.IsEmpty() ? TEXT("Profile database is not open") : StartupError;
+			return Out;
+		}
+		if (!IsValidSlot(Item.Slot))
+		{
+			Out.Error = TEXT("Local profile slot must be in 1..20");
+			return Out;
+		}
+		if (!Item.Session.IsValid())
+		{
+			Out.Error = TEXT("Session identifier is invalid");
+			return Out;
+		}
+
+		switch (Item.Kind)
+		{
+		case FWorkItem::EKind::Open:       return HandleOpen(Item.Slot, Item.Session);
+		case FWorkItem::EKind::Create:     return HandleCreate(Item.Slot, Item.Session, Item.State);
+		case FWorkItem::EKind::Commit:     return HandleCommit(Item.Slot, Item.Session, Item.State, Item.Action, Item.GrantKey);
+		case FWorkItem::EKind::Checkpoint: return HandleCheckpoint(Item.Slot, Item.Session, Item.CheckpointValue);
+		case FWorkItem::EKind::Close:      return HandleClose(Item.Slot, Item.Session);
+		default:
+			Out.Error = TEXT("Unknown profile store operation");
+			return Out;
+		}
+	}
+
+	FCalSaveResult HandleOpen(int32 Slot, const FGuid& Session)
+	{
+		FCalSaveResult Out;
+		const FString AccountId = MakeAccountId(Slot);
+		const FString Digest = DigestSession(Slot, Session);
+		const FDateTime Now = FDateTime::UtcNow();
+		const FString NowUtc = Now.ToIso8601();
+		const FString ExpiresUtc = (Now + FTimespan::FromDays(7)).ToIso8601();
+
+		FDbError DbErr;
+		FScopedImmediateTx Tx(Db);
+		if (!Tx.Begin(DbErr))
+		{
+			Out.Error = DbErr.Message;
+			return Out;
+		}
+
+		// Ensure local trusted dev account exists for this host slot.
+		{
+			FCalSqlStatement AccStmt = Db.PrepareStatement(
+				TEXT("INSERT INTO accounts (id, local_slot, display_name, role, allowlisted, preferences_json, created_utc, updated_utc) ")
+				TEXT("VALUES (?1, ?2, ?3, 'player', 1, '{}', ?4, ?4) ")
+				TEXT("ON CONFLICT(id) DO UPDATE SET updated_utc = excluded.updated_utc;"));
+			const FString DevLabel = FString::Printf(TEXT("Local Slot %d"), Slot);
+			const bool bBound =
+				AccStmt.IsValid() &&
+				AccStmt.SetBindingValueByIndex(1, AccountId) &&
+				AccStmt.SetBindingValueByIndex(2, Slot) &&
+				AccStmt.SetBindingValueByIndex(3, DevLabel) &&
+				AccStmt.SetBindingValueByIndex(4, NowUtc);
+			if (!bBound || !StepDone(Db, AccStmt, DbErr))
+			{
+				Out.Error = DbErr.Message;
+				return Out;
+			}
+		}
+
+		// Reject reusing a previously revoked or expired session digest.
+		{
+			FCalSqlStatement ReuseStmt = Db.PrepareStatement(
+				TEXT("SELECT account_id, expires_at, revoked_at FROM sessions WHERE token_digest = ?1;"));
+			if (!ReuseStmt.IsValid() || !ReuseStmt.SetBindingValueByIndex(1, Digest))
+			{
+				Out.Error = TEXT("Failed to prepare session lookup");
+				return Out;
+			}
+			const EStepStatus Step = StepStatement(Db, ReuseStmt, DbErr);
+			if (Step == EStepStatus::Row)
+			{
+				FString ExistingAccount;
+				FString ExistingExpires;
+				ECalSqlColumnType RevokedType = ECalSqlColumnType::Null;
+				const bool bOkRead =
+					ReuseStmt.GetColumnValueByIndex(0, ExistingAccount) &&
+					ReuseStmt.GetColumnValueByIndex(1, ExistingExpires) &&
+					ReuseStmt.GetColumnTypeByIndex(2, RevokedType);
+				ReuseStmt.Reset();
+				if (!bOkRead || ExistingAccount != AccountId || RevokedType != ECalSqlColumnType::Null || ExistingExpires <= NowUtc)
+				{
+					Out.Error = TEXT("Session identifier cannot be reused");
+					return Out;
+				}
+				// Idempotent re-open of the already-active identical session on this slot.
+			}
+			else if (Step == EStepStatus::Done)
+			{
+				ReuseStmt.Reset();
+
+				// Check if another active session already holds this slot.
+				FCalSqlStatement ActiveStmt = Db.PrepareStatement(
+					TEXT("SELECT token_digest FROM sessions WHERE account_id = ?1 AND revoked_at IS NULL;"));
+				if (!ActiveStmt.IsValid() || !ActiveStmt.SetBindingValueByIndex(1, AccountId))
+				{
+					Out.Error = TEXT("Failed to check active slot session");
+					return Out;
+				}
+				const EStepStatus ActiveStep = StepStatement(Db, ActiveStmt, DbErr);
+				ActiveStmt.Reset();
+				if (ActiveStep == EStepStatus::Row)
+				{
+					Out.Error = TEXT("Local slot is already locked by another session");
+					return Out;
+				}
+				if (ActiveStep != EStepStatus::Done)
+				{
+					Out.Error = DbErr.Message;
+					return Out;
+				}
+
+				FCalSqlStatement InsSess = Db.PrepareStatement(
+					TEXT("INSERT INTO sessions (token_digest, account_id, issued_at, expires_at, revoked_at) ")
+					TEXT("VALUES (?1, ?2, ?3, ?4, NULL);"));
+				const bool bBound =
+					InsSess.IsValid() &&
+					InsSess.SetBindingValueByIndex(1, Digest) &&
+					InsSess.SetBindingValueByIndex(2, AccountId) &&
+					InsSess.SetBindingValueByIndex(3, NowUtc) &&
+					InsSess.SetBindingValueByIndex(4, ExpiresUtc);
+				if (!bBound || !StepDone(Db, InsSess, DbErr))
+				{
+					Out.Error = DbErr.Message;
+					return Out;
+				}
+			}
+			else
+			{
+				ReuseStmt.Reset();
+				Out.Error = DbErr.Message;
+				return Out;
+			}
+		}
+
+		FString CharacterId;
+		const ELookupStatus Loaded = LoadCharacterForAccount(Db, AccountId, CharacterId, Out.State, Out.Checkpoint, DbErr);
+		if (Loaded == ELookupStatus::Error)
+		{
+			Out.Error = DbErr.Message;
+			return Out;
+		}
+
+		if (!Tx.Commit(DbErr))
+		{
+			Out.Error = DbErr.Message;
+			return Out;
+		}
+
+		Out.bOk = true;
+		Out.bExists = (Loaded == ELookupStatus::Found);
+		return Out;
+	}
+
+	FCalSaveResult HandleCreate(int32 Slot, const FGuid& Session, const FCalProgress& Initial)
+	{
+		FCalSaveResult Out;
+
+		FCalProgress CleanState;
+		FString NameKey;
+		if (!ValidateProgressState(Initial, true, CleanState, NameKey, Out.Error))
+		{
+			return Out;
+		}
+
+		const FString AccountId = MakeAccountId(Slot);
+		const FString CharacterId = MakeCharacterId(Slot);
+		const FString Digest = DigestSession(Slot, Session);
+		const FString NowUtc = FDateTime::UtcNow().ToIso8601();
+
+		FDbError DbErr;
+		FScopedImmediateTx Tx(Db);
+		if (!Tx.Begin(DbErr))
+		{
+			Out.Error = DbErr.Message;
+			return Out;
+		}
+
+		const ELookupStatus SessStatus = CheckActiveSession(Db, AccountId, Digest, NowUtc, DbErr);
+		if (SessStatus != ELookupStatus::Found)
+		{
+			Out.Error = (SessStatus == ELookupStatus::Missing) ? TEXT("Session is not active for this slot") : DbErr.Message;
+			return Out;
+		}
+
+		// Duplicate create check on the same slot.
+		{
+			FString ExistingCharId;
+			FCalProgress ExistingState;
+			FCalCheckpoint ExistingCp;
+			const ELookupStatus Existing = LoadCharacterForAccount(Db, AccountId, ExistingCharId, ExistingState, ExistingCp, DbErr);
+			if (Existing == ELookupStatus::Found)
+			{
+				Out.bOk = false;
+				Out.bExists = true;
+				Out.bDuplicate = true;
+				Out.Error = TEXT("Character already exists for this slot");
+				Out.State = MoveTemp(ExistingState);
+				Out.Checkpoint = ExistingCp;
+				return Out;
+			}
+			if (Existing == ELookupStatus::Error)
+			{
+				Out.Error = DbErr.Message;
+				return Out;
+			}
+		}
+
+		// Global normalized unique name check across slots.
+		{
+			FCalSqlStatement NameStmt = Db.PrepareStatement(
+				TEXT("SELECT 1 FROM characters WHERE name_key = ?1;"));
+			if (!NameStmt.IsValid() || !NameStmt.SetBindingValueByIndex(1, NameKey))
+			{
+				Out.Error = TEXT("Failed to prepare name uniqueness check");
+				return Out;
+			}
+			const EStepStatus Step = StepStatement(Db, NameStmt, DbErr);
+			NameStmt.Reset();
+			if (Step == EStepStatus::Row)
+			{
+				Out.bOk = false;
+				Out.bExists = false;
+				Out.bDuplicate = true;
+				Out.Error = TEXT("Character name is already in use");
+				return Out;
+			}
+			if (Step != EStepStatus::Done)
+			{
+				Out.Error = DbErr.Message;
+				return Out;
+			}
+		}
+
+		const FCalCheckpoint DefaultCp;
+		const FEquipmentSnapshot EquipSnap = BuildEquipmentSnapshot(CleanState.Items);
+		const FString LookJson = SerializeLookJson(CleanState.Look);
+		const FString ArmorJson = EquipSnap.ToArmorJson();
+		const int32 CharLevel = FMath::Clamp(CalyxGear::Level(CleanState.XP), 1, CalyxGear::MaxLevel);
+
+		{
+			FCalSqlStatement InsChar = Db.PrepareStatement(
+				TEXT("INSERT INTO characters (")
+				TEXT("id, account_id, name, name_key, appearance_version, appearance_json, ")
+				TEXT("level, xp, shards, salvage, revision, ")
+				TEXT("hp, stamina, active_weapon, zone_id, pos_x, pos_y, pos_z, ")
+				TEXT("safe_zone, safe_pos_x, safe_pos_y, safe_pos_z, checkpoint_revision, ")
+				TEXT("primary_weapon_uid, secondary_weapon_uid, armor_slots_json, created_utc, updated_utc) ")
+				TEXT("VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?27);"));
+			const bool bBound =
+				InsChar.IsValid() &&
+				InsChar.SetBindingValueByIndex(1, CharacterId) &&
+				InsChar.SetBindingValueByIndex(2, AccountId) &&
+				InsChar.SetBindingValueByIndex(3, CleanState.Name) &&
+				InsChar.SetBindingValueByIndex(4, NameKey) &&
+				InsChar.SetBindingValueByIndex(5, AppearanceSchemaVersion) &&
+				InsChar.SetBindingValueByIndex(6, LookJson) &&
+				InsChar.SetBindingValueByIndex(7, CharLevel) &&
+				InsChar.SetBindingValueByIndex(8, CleanState.XP) &&
+				InsChar.SetBindingValueByIndex(9, CleanState.Shards) &&
+				InsChar.SetBindingValueByIndex(10, CleanState.Salvage) &&
+				InsChar.SetBindingValueByIndex(11, CleanState.Revision) &&
+				InsChar.SetBindingValueByIndex(12, DefaultCp.Hp) &&
+				InsChar.SetBindingValueByIndex(13, static_cast<double>(DefaultCp.Stamina)) &&
+				InsChar.SetBindingValueByIndex(14, DefaultCp.bBow ? 1 : 0) &&
+				InsChar.SetBindingValueByIndex(15, DefaultZoneId) &&
+				InsChar.SetBindingValueByIndex(16, DefaultCp.At.X) &&
+				InsChar.SetBindingValueByIndex(17, DefaultCp.At.Y) &&
+				InsChar.SetBindingValueByIndex(18, DefaultCp.At.Z) &&
+				InsChar.SetBindingValueByIndex(19, DefaultZoneId) &&
+				InsChar.SetBindingValueByIndex(20, DefaultCp.At.X) &&
+				InsChar.SetBindingValueByIndex(21, DefaultCp.At.Y) &&
+				InsChar.SetBindingValueByIndex(22, DefaultCp.At.Z) &&
+				InsChar.SetBindingValueByIndex(23, DefaultCp.Sequence) &&
+				InsChar.SetBindingValueByIndex(24, EquipSnap.PrimaryWeaponUid) &&
+				InsChar.SetBindingValueByIndex(25, EquipSnap.SecondaryWeaponUid) &&
+				InsChar.SetBindingValueByIndex(26, ArmorJson) &&
+				InsChar.SetBindingValueByIndex(27, NowUtc);
+			if (!bBound || !StepDone(Db, InsChar, DbErr))
+			{
+				Out.Error = DbErr.Message;
+				return Out;
+			}
+		}
+
+		if (!UpsertWeaponMastery(Db, CharacterId, TEXT("spear"), CleanState.SpearXP, DbErr) ||
+			!UpsertWeaponMastery(Db, CharacterId, TEXT("bow"), CleanState.BowXP, DbErr) ||
+			!SeedDefaultProfessions(Db, CharacterId, DbErr) ||
+			!ReplaceCharacterItems(Db, CharacterId, CleanState.Items, DbErr) ||
+			!AppendAuditLog(Db, NowUtc, AccountId, CharacterId, TEXT("create"), FString(), CleanState, TEXT("character_created"), DbErr))
+		{
+			Out.Error = DbErr.Message;
+			return Out;
+		}
+
+		if (!Tx.Commit(DbErr))
+		{
+			Out.Error = DbErr.Message;
+			return Out;
+		}
+
+		Out.bOk = true;
+		Out.bExists = true;
+		Out.bDuplicate = false;
+		Out.State = MoveTemp(CleanState);
+		Out.Checkpoint = DefaultCp;
+		return Out;
+	}
+
+	FCalSaveResult HandleCommit(
+		int32 Slot,
+		const FGuid& Session,
+		const FCalProgress& Candidate,
+		const FString& Action,
+		const FString& GrantKey)
+	{
+		FCalSaveResult Out;
+
+		if (!IsValidStableToken(Action, MaxActionLength))
+		{
+			Out.Error = TEXT("Invalid commit action");
+			return Out;
+		}
+		if (!GrantKey.IsEmpty() && !IsValidStableToken(GrantKey, MaxGrantKeyLength))
+		{
+			Out.Error = TEXT("Invalid grant key");
+			return Out;
+		}
+		if (GrantKey.IsEmpty() && ActionRequiresGrantKey(Action))
+		{
+			Out.Error = TEXT("GrantKey is required for personal drops");
+			return Out;
+		}
+
+		FCalProgress CleanState;
+		FString NameKey;
+		if (!ValidateProgressState(Candidate, false, CleanState, NameKey, Out.Error))
+		{
+			return Out;
+		}
+
+		const FString AccountId = MakeAccountId(Slot);
+		const FString Digest = DigestSession(Slot, Session);
+		const FString NowUtc = FDateTime::UtcNow().ToIso8601();
+
+		FDbError DbErr;
+		FScopedImmediateTx Tx(Db);
+		if (!Tx.Begin(DbErr))
+		{
+			Out.Error = DbErr.Message;
+			return Out;
+		}
+
+		const ELookupStatus SessStatus = CheckActiveSession(Db, AccountId, Digest, NowUtc, DbErr);
+		if (SessStatus != ELookupStatus::Found)
+		{
+			Out.Error = (SessStatus == ELookupStatus::Missing) ? TEXT("Session is not active for this slot") : DbErr.Message;
+			return Out;
+		}
+
+		FString CharacterId;
+		FCalProgress CurrentState;
+		FCalCheckpoint CurrentCheckpoint;
+		const ELookupStatus Loaded = LoadCharacterForAccount(Db, AccountId, CharacterId, CurrentState, CurrentCheckpoint, DbErr);
+		if (Loaded == ELookupStatus::Missing)
+		{
+			Out.bOk = false;
+			Out.bExists = false;
+			Out.Error = TEXT("Character does not exist for this slot");
+			return Out;
+		}
+		if (Loaded == ELookupStatus::Error)
+		{
+			Out.Error = DbErr.Message;
+			return Out;
+		}
+
+		// Check per-character idempotent grant replay BEFORE revision comparison so retried drops
+		// carrying the pre-commit revision cleanly return the already-committed authoritative state.
+		if (!GrantKey.IsEmpty())
+		{
+			FCalSqlStatement GrantStmt = Db.PrepareStatement(
+				TEXT("SELECT 1 FROM grant_receipts WHERE character_id = ?1 AND grant_key = ?2;"));
+			if (!GrantStmt.IsValid() ||
+				!GrantStmt.SetBindingValueByIndex(1, CharacterId) ||
+				!GrantStmt.SetBindingValueByIndex(2, GrantKey))
+			{
+				Out.Error = TEXT("Failed to prepare grant replay query");
+				return Out;
+			}
+			const EStepStatus GrantStep = StepStatement(Db, GrantStmt, DbErr);
+			GrantStmt.Reset();
+			if (GrantStep == EStepStatus::Row)
+			{
+				Tx.Rollback();
+				Out.bOk = true;
+				Out.bExists = true;
+				Out.bDuplicate = true;
+				Out.State = MoveTemp(CurrentState);
+				Out.Checkpoint = CurrentCheckpoint;
+				return Out;
+			}
+			if (GrantStep != EStepStatus::Done)
+			{
+				Out.Error = DbErr.Message;
+				return Out;
+			}
+		}
+
+		// Optimistic concurrency check on Lane B progression revision.
+		if (CleanState.Revision != CurrentState.Revision)
+		{
+			Out.bOk = false;
+			Out.bExists = true;
+			Out.bDuplicate = false;
+			Out.Error = FString::Printf(TEXT("Revision conflict: expected %d, current %d"), CleanState.Revision, CurrentState.Revision);
+			Out.State = MoveTemp(CurrentState);
+			Out.Checkpoint = CurrentCheckpoint;
+			return Out;
+		}
+
+		// Check name uniqueness if the character name changed.
+		{
+			FCalSqlStatement NameStmt = Db.PrepareStatement(
+				TEXT("SELECT id FROM characters WHERE name_key = ?1 AND id != ?2;"));
+			if (!NameStmt.IsValid() ||
+				!NameStmt.SetBindingValueByIndex(1, NameKey) ||
+				!NameStmt.SetBindingValueByIndex(2, CharacterId))
+			{
+				Out.Error = TEXT("Failed to prepare name conflict check");
+				return Out;
+			}
+			const EStepStatus NameStep = StepStatement(Db, NameStmt, DbErr);
+			NameStmt.Reset();
+			if (NameStep == EStepStatus::Row)
+			{
+				Out.bOk = false;
+				Out.bExists = true;
+				Out.bDuplicate = true;
+				Out.Error = TEXT("Character name is already in use");
+				Out.State = MoveTemp(CurrentState);
+				Out.Checkpoint = CurrentCheckpoint;
+				return Out;
+			}
+			if (NameStep != EStepStatus::Done)
+			{
+				Out.Error = DbErr.Message;
+				return Out;
+			}
+		}
+
+		const int32 ExpectedRevision = CurrentState.Revision;
+		CleanState.Revision = ExpectedRevision + 1;
+
+		const FEquipmentSnapshot EquipSnap = BuildEquipmentSnapshot(CleanState.Items);
+		const FString LookJson = SerializeLookJson(CleanState.Look);
+		const FString ArmorJson = EquipSnap.ToArmorJson();
+		const int32 CharLevel = FMath::Clamp(CalyxGear::Level(CleanState.XP), 1, CalyxGear::MaxLevel);
+
+		// Lane B update: strictly touches progression, appearance, currency, equipment & revision.
+		// Never overwrites Lane A checkpoint columns (pos, safe_pos, hp, stamina, active_weapon, checkpoint_revision).
+		{
+			FCalSqlStatement UpdChar = Db.PrepareStatement(
+				TEXT("UPDATE characters SET ")
+				TEXT("name = ?1, name_key = ?2, appearance_json = ?3, ")
+				TEXT("level = ?4, xp = ?5, shards = ?6, salvage = ?7, revision = ?8, ")
+				TEXT("primary_weapon_uid = ?9, secondary_weapon_uid = ?10, armor_slots_json = ?11, updated_utc = ?12 ")
+				TEXT("WHERE id = ?13 AND revision = ?14;"));
+			const bool bBound =
+				UpdChar.IsValid() &&
+				UpdChar.SetBindingValueByIndex(1, CleanState.Name) &&
+				UpdChar.SetBindingValueByIndex(2, NameKey) &&
+				UpdChar.SetBindingValueByIndex(3, LookJson) &&
+				UpdChar.SetBindingValueByIndex(4, CharLevel) &&
+				UpdChar.SetBindingValueByIndex(5, CleanState.XP) &&
+				UpdChar.SetBindingValueByIndex(6, CleanState.Shards) &&
+				UpdChar.SetBindingValueByIndex(7, CleanState.Salvage) &&
+				UpdChar.SetBindingValueByIndex(8, CleanState.Revision) &&
+				UpdChar.SetBindingValueByIndex(9, EquipSnap.PrimaryWeaponUid) &&
+				UpdChar.SetBindingValueByIndex(10, EquipSnap.SecondaryWeaponUid) &&
+				UpdChar.SetBindingValueByIndex(11, ArmorJson) &&
+				UpdChar.SetBindingValueByIndex(12, NowUtc) &&
+				UpdChar.SetBindingValueByIndex(13, CharacterId) &&
+				UpdChar.SetBindingValueByIndex(14, ExpectedRevision);
+			if (!bBound || !StepDone(Db, UpdChar, DbErr))
+			{
+				Out.Error = DbErr.Message;
+				return Out;
+			}
+		}
+
+		if (!UpsertWeaponMastery(Db, CharacterId, TEXT("spear"), CleanState.SpearXP, DbErr) ||
+			!UpsertWeaponMastery(Db, CharacterId, TEXT("bow"), CleanState.BowXP, DbErr) ||
+			!ReplaceCharacterItems(Db, CharacterId, CleanState.Items, DbErr))
+		{
+			Out.Error = DbErr.Message;
+			return Out;
+		}
+
+		if (!GrantKey.IsEmpty())
+		{
+			FCalSqlStatement InsGrant = Db.PrepareStatement(
+				TEXT("INSERT INTO grant_receipts (character_id, grant_key, action, revision, created_utc) ")
+				TEXT("VALUES (?1, ?2, ?3, ?4, ?5);"));
+			const bool bBound =
+				InsGrant.IsValid() &&
+				InsGrant.SetBindingValueByIndex(1, CharacterId) &&
+				InsGrant.SetBindingValueByIndex(2, GrantKey) &&
+				InsGrant.SetBindingValueByIndex(3, Action) &&
+				InsGrant.SetBindingValueByIndex(4, CleanState.Revision) &&
+				InsGrant.SetBindingValueByIndex(5, NowUtc);
+			if (!bBound || !StepDone(Db, InsGrant, DbErr))
+			{
+				Out.Error = DbErr.Message;
+				return Out;
+			}
+		}
+
+		if (!AppendAuditLog(Db, NowUtc, AccountId, CharacterId, Action, GrantKey, CleanState, FString(), DbErr))
+		{
+			Out.Error = DbErr.Message;
+			return Out;
+		}
+
+		if (!Tx.Commit(DbErr))
+		{
+			Out.Error = DbErr.Message;
+			return Out;
+		}
+
+		Out.bOk = true;
+		Out.bExists = true;
+		Out.bDuplicate = false;
+		Out.State = MoveTemp(CleanState);
+		Out.Checkpoint = CurrentCheckpoint;
+		return Out;
+	}
+
+	FCalSaveResult HandleCheckpoint(int32 Slot, const FGuid& Session, const FCalCheckpoint& Value)
+	{
+		FCalSaveResult Out;
+		if (!ValidateCheckpointValue(Value, Out.Error))
+		{
+			return Out;
+		}
+
+		const FString AccountId = MakeAccountId(Slot);
+		const FString Digest = DigestSession(Slot, Session);
+		const FString NowUtc = FDateTime::UtcNow().ToIso8601();
+
+		FDbError DbErr;
+		FScopedImmediateTx Tx(Db);
+		if (!Tx.Begin(DbErr))
+		{
+			Out.Error = DbErr.Message;
+			return Out;
+		}
+
+		const ELookupStatus SessStatus = CheckActiveSession(Db, AccountId, Digest, NowUtc, DbErr);
+		if (SessStatus != ELookupStatus::Found)
+		{
+			Out.Error = (SessStatus == ELookupStatus::Missing) ? TEXT("Session is not active for this slot") : DbErr.Message;
+			return Out;
+		}
+
+		FString CharacterId;
+		FCalProgress CurrentState;
+		FCalCheckpoint CurrentCheckpoint;
+		const ELookupStatus Loaded = LoadCharacterForAccount(Db, AccountId, CharacterId, CurrentState, CurrentCheckpoint, DbErr);
+		if (Loaded == ELookupStatus::Missing)
+		{
+			Out.bOk = false;
+			Out.bExists = false;
+			Out.Error = TEXT("Character does not exist for this slot");
+			return Out;
+		}
+		if (Loaded == ELookupStatus::Error)
+		{
+			Out.Error = DbErr.Message;
+			return Out;
+		}
+
+		// Monotonic Lane A sequence check: stale or duplicate checkpoints never overwrite newer state.
+		if (Value.Sequence <= CurrentCheckpoint.Sequence)
+		{
+			Out.bOk = false;
+			Out.bExists = true;
+			Out.Error = FString::Printf(
+				TEXT("Stale checkpoint sequence: got %lld, current %lld"),
+				static_cast<long long>(Value.Sequence),
+				static_cast<long long>(CurrentCheckpoint.Sequence));
+			Out.State = MoveTemp(CurrentState);
+			Out.Checkpoint = CurrentCheckpoint;
+			return Out;
+		}
+
+		// Lane A update: strictly touches vitals, active weapon, safe position & checkpoint_revision.
+		// Never touches Lane B revision, XP, currency, mastery, appearance, items or grants.
+		{
+			FCalSqlStatement UpdCp = Db.PrepareStatement(
+				TEXT("UPDATE characters SET ")
+				TEXT("hp = ?1, stamina = ?2, active_weapon = ?3, ")
+				TEXT("pos_x = ?4, pos_y = ?5, pos_z = ?6, ")
+				TEXT("safe_pos_x = ?4, safe_pos_y = ?5, safe_pos_z = ?6, ")
+				TEXT("checkpoint_revision = ?7, updated_utc = ?8 ")
+				TEXT("WHERE id = ?9 AND checkpoint_revision < ?7;"));
+			const bool bBound =
+				UpdCp.IsValid() &&
+				UpdCp.SetBindingValueByIndex(1, Value.Hp) &&
+				UpdCp.SetBindingValueByIndex(2, static_cast<double>(Value.Stamina)) &&
+				UpdCp.SetBindingValueByIndex(3, Value.bBow ? 1 : 0) &&
+				UpdCp.SetBindingValueByIndex(4, Value.At.X) &&
+				UpdCp.SetBindingValueByIndex(5, Value.At.Y) &&
+				UpdCp.SetBindingValueByIndex(6, Value.At.Z) &&
+				UpdCp.SetBindingValueByIndex(7, Value.Sequence) &&
+				UpdCp.SetBindingValueByIndex(8, NowUtc) &&
+				UpdCp.SetBindingValueByIndex(9, CharacterId);
+			if (!bBound || !StepDone(Db, UpdCp, DbErr))
+			{
+				Out.Error = DbErr.Message;
+				return Out;
+			}
+		}
+
+		if (!Tx.Commit(DbErr))
+		{
+			Out.Error = DbErr.Message;
+			return Out;
+		}
+
+		Out.bOk = true;
+		Out.bExists = true;
+		Out.State = MoveTemp(CurrentState);
+		Out.Checkpoint = Value;
+		return Out;
+	}
+
+	FCalSaveResult HandleClose(int32 Slot, const FGuid& Session)
+	{
+		FCalSaveResult Out;
+		const FString AccountId = MakeAccountId(Slot);
+		const FString Digest = DigestSession(Slot, Session);
+		const FString NowUtc = FDateTime::UtcNow().ToIso8601();
+
+		FDbError DbErr;
+		FScopedImmediateTx Tx(Db);
+		if (!Tx.Begin(DbErr))
+		{
+			Out.Error = DbErr.Message;
+			return Out;
+		}
+
+		const ELookupStatus SessStatus = CheckActiveSession(Db, AccountId, Digest, NowUtc, DbErr);
+		if (SessStatus != ELookupStatus::Found)
+		{
+			Out.Error = (SessStatus == ELookupStatus::Missing) ? TEXT("Session is not active for this slot") : DbErr.Message;
+			return Out;
+		}
+
+		{
+			FCalSqlStatement RevokeStmt = Db.PrepareStatement(
+				TEXT("UPDATE sessions SET revoked_at = ?1 WHERE account_id = ?2 AND token_digest = ?3 AND revoked_at IS NULL;"));
+			const bool bBound =
+				RevokeStmt.IsValid() &&
+				RevokeStmt.SetBindingValueByIndex(1, NowUtc) &&
+				RevokeStmt.SetBindingValueByIndex(2, AccountId) &&
+				RevokeStmt.SetBindingValueByIndex(3, Digest);
+			if (!bBound || !StepDone(Db, RevokeStmt, DbErr))
+			{
+				Out.Error = DbErr.Message;
+				return Out;
+			}
+		}
+
+		if (!Tx.Commit(DbErr))
+		{
+			Out.Error = DbErr.Message;
+			return Out;
+		}
+
+		Out.bOk = true;
+		return Out;
+	}
+
+	FString FileName;
+	TSharedRef<FSharedState, ESPMode::ThreadSafe> Shared;
+	FCalSqlDatabase Db;
+	TUniquePtr<UE::FPlatformSystemWideMutex> Writer;
+	bool bWriterBusy = false;
+	FString StartupError;
+};
+} // namespace
+
+struct FCalyxProfileStore::FImpl
+{
+	explicit FImpl(const FString& InFileName)
+		: Shared(MakeShared<FSharedState, ESPMode::ThreadSafe>())
+	{
+		Shared->WakeEvent = FPlatformProcess::GetSynchEventFromPool(false);
+		Worker = MakeUnique<FProfileStoreWorker>(InFileName, Shared);
+		static std::atomic<int32> NextWriterId{ 0 };
+		const FString ThreadName = FString::Printf(TEXT("CalyxProfileStoreWriter_%d"), ++NextWriterId);
+		WorkerThread = FRunnableThread::Create(Worker.Get(), *ThreadName, 0, TPri_Normal);
+		if (!WorkerThread)
+		{
+			UE_LOG(LogCalyx, Error, TEXT("FCalyxProfileStore failed to create writer thread."));
+		}
+	}
+
+	void Enqueue(FWorkItem&& Item)
+	{
+		FCalSaveDone RejectedDone;
+		{
+			FScopeLock Lock(&Shared->QueueMutex);
+			if (Shared->bAcceptingRequests && WorkerThread)
+			{
+				Shared->RequestQueue.Add(MoveTemp(Item));
+				Shared->WakeEvent->Trigger();
+				return;
+			}
+			RejectedDone = MoveTemp(Item.Done);
+		}
+
+		if (RejectedDone)
+		{
+			FCalSaveResult Fail;
+			Fail.Error = TEXT("Profile store writer is unavailable");
+			if (IsInGameThread())
+			{
+				RejectedDone(MoveTemp(Fail));
+			}
+			else
+			{
+				AsyncTask(ENamedThreads::GameThread, [Cb = MoveTemp(RejectedDone), Res = MoveTemp(Fail)]() mutable
+				{
+					Cb(MoveTemp(Res));
+				});
+			}
+		}
+	}
+
+	TSharedRef<FSharedState, ESPMode::ThreadSafe> Shared;
+	TUniquePtr<FProfileStoreWorker> Worker;
+	FRunnableThread* WorkerThread = nullptr;
+};
+
+FCalyxProfileStore::FCalyxProfileStore(const FString& FileName)
+	: Impl(MakeUnique<FImpl>(FileName))
+{
+}
+
+FCalyxProfileStore::~FCalyxProfileStore()
+{
+	if (!Impl.IsValid())
+	{
+		return;
+	}
+
+	{
+		FScopeLock CLock(&Impl->Shared->CompletionMutex);
+		Impl->Shared->bCallbacksEnabled = false;
+		Impl->Shared->CompletionQueue.Reset();
+		Impl->Shared->CompletionReadIndex = 0;
+	}
+
+	{
+		FScopeLock QLock(&Impl->Shared->QueueMutex);
+		Impl->Shared->bAcceptingRequests = false;
+		Impl->Shared->bStopWorker = true;
+		if (Impl->Shared->WakeEvent)
+		{
+			Impl->Shared->WakeEvent->Trigger();
+		}
+	}
+
+	if (Impl->WorkerThread)
+	{
+		Impl->WorkerThread->WaitForCompletion();
+		delete Impl->WorkerThread;
+		Impl->WorkerThread = nullptr;
+	}
+}
+
+void FCalyxProfileStore::Open(int32 Slot, FGuid Session, FCalSaveDone Done)
+{
+	FWorkItem Item;
+	Item.Kind = FWorkItem::EKind::Open;
+	Item.Slot = Slot;
+	Item.Session = Session;
+	Item.Done = MoveTemp(Done);
+	Impl->Enqueue(MoveTemp(Item));
+}
+
+void FCalyxProfileStore::Create(int32 Slot, FGuid Session, const FCalProgress& Initial, FCalSaveDone Done)
+{
+	FWorkItem Item;
+	Item.Kind = FWorkItem::EKind::Create;
+	Item.Slot = Slot;
+	Item.Session = Session;
+	Item.State = Initial;
+	Item.Done = MoveTemp(Done);
+	Impl->Enqueue(MoveTemp(Item));
+}
+
+void FCalyxProfileStore::Commit(int32 Slot, FGuid Session, const FCalProgress& State, const FString& Action, const FString& GrantKey, FCalSaveDone Done)
+{
+	FWorkItem Item;
+	Item.Kind = FWorkItem::EKind::Commit;
+	Item.Slot = Slot;
+	Item.Session = Session;
+	Item.State = State;
+	Item.Action = Action;
+	Item.GrantKey = GrantKey;
+	Item.Done = MoveTemp(Done);
+	Impl->Enqueue(MoveTemp(Item));
+}
+
+void FCalyxProfileStore::Checkpoint(int32 Slot, FGuid Session, const FCalCheckpoint& Value, FCalSaveDone Done)
+{
+	FWorkItem Item;
+	Item.Kind = FWorkItem::EKind::Checkpoint;
+	Item.Slot = Slot;
+	Item.Session = Session;
+	Item.CheckpointValue = Value;
+	Item.Done = MoveTemp(Done);
+	Impl->Enqueue(MoveTemp(Item));
+}
+
+void FCalyxProfileStore::Close(int32 Slot, FGuid Session, FCalSaveDone Done)
+{
+	FWorkItem Item;
+	Item.Kind = FWorkItem::EKind::Close;
+	Item.Slot = Slot;
+	Item.Session = Session;
+	Item.Done = MoveTemp(Done);
+	Impl->Enqueue(MoveTemp(Item));
+}
+
+void FCalyxProfileStore::Flush()
+{
+	if (!Impl.IsValid() || !Impl->WorkerThread)
+	{
+		return;
+	}
+
+	const TSharedRef<FSharedState, ESPMode::ThreadSafe> SharedRef = Impl->Shared;
+	FEvent* BarrierEvent = FPlatformProcess::GetSynchEventFromPool(false);
+
+	constexpr int32 MaxFlushPasses = 64;
+	for (int32 Pass = 0; Pass < MaxFlushPasses; ++Pass)
+	{
+		{
+			FScopeLock QLock(&SharedRef->QueueMutex);
+			if (!SharedRef->bAcceptingRequests)
+			{
+				break;
+			}
+			FWorkItem Barrier;
+			Barrier.Kind = FWorkItem::EKind::Barrier;
+			Barrier.BarrierEvent = BarrierEvent;
+			SharedRef->RequestQueue.Add(MoveTemp(Barrier));
+			SharedRef->WakeEvent->Trigger();
+		}
+
+		BarrierEvent->Wait();
+
+		if (!IsInGameThread())
+		{
+			break;
+		}
+
+		DrainCompletionsOnGameThread(SharedRef);
+
+		bool bMorePending = false;
+		{
+			FScopeLock QLock(&SharedRef->QueueMutex);
+			if (!SharedRef->bAcceptingRequests)
+			{
+				break;
+			}
+			bMorePending = (SharedRef->RequestReadIndex < SharedRef->RequestQueue.Num());
+		}
+		if (!bMorePending)
+		{
+			FScopeLock CLock(&SharedRef->CompletionMutex);
+			bMorePending = SharedRef->bCallbacksEnabled &&
+				(SharedRef->CompletionReadIndex < SharedRef->CompletionQueue.Num());
+		}
+		if (!bMorePending)
+		{
+			break;
+		}
+	}
+
+	FPlatformProcess::ReturnSynchEventToPool(BarrierEvent);
+}

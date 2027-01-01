@@ -1,0 +1,346 @@
+{
+ "meshes": {
+  "SKM_ForgeVisor": {
+   "triangles": 10732,
+   "box": [
+    [
+     -12.04,
+     -15.09,
+     161.47
+    ],
+    [
+     12.05,
+     11.01,
+     185.42
+    ]
+   ],
+   "slots": [
+    "M_WardrobeCloth",
+    "M_WardrobeForged"
+   ]
+  },
+  "SKM_ForgeVisor_LOD1": {
+   "triangles": 3518,
+   "box": [
+    [
+     -12.07,
+     -15.22,
+     161.47
+    ],
+    [
+     12.06,
+     11.01,
+     185.4
+    ]
+   ],
+   "slots": [
+    "M_WardrobeCloth",
+    "M_WardrobeForged"
+   ]
+  },
+  "SKM_WeaverCoat": {
+   "triangles": 36288,
+   "box": [
+    [
+     -25.08,
+     -19.99,
+     59.44
+    ],
+    [
+     25.09,
+     17.69,
+     155.14
+    ]
+   ],
+   "slots": [
+    "M_WardrobeCloth",
+    "M_Fitting"
+   ]
+  },
+  "SKM_WeaverCoat_LOD1": {
+   "triangles": 10098,
+   "box": [
+    [
+     -24.71,
+     -19.96,
+     60.06
+    ],
+    [
+     24.55,
+     17.8,
+     155.08
+    ]
+   ],
+   "slots": [
+    "M_WardrobeCloth",
+    "M_Fitting"
+   ]
+  },
+  "SKM_WeaverEpaulettes": {
+   "triangles": 22536,
+   "box": [
+    [
+     -32.94,
+     -8.78,
+     137.35
+    ],
+    [
+     32.94,
+     12.86,
+     153.4
+    ]
+   ],
+   "slots": [
+    "M_WardrobeCloth",
+    "M_Fitting"
+   ]
+  },
+  "SKM_WeaverEpaulettes_LOD1": {
+   "triangles": 6216,
+   "box": [
+    [
+     -32.79,
+     -8.78,
+     137.36
+    ],
+    [
+     32.79,
+     12.85,
+     153.27
+    ]
+   ],
+   "slots": [
+    "M_WardrobeCloth",
+    "M_Fitting"
+   ]
+  },
+  "SKM_FoundryCuirass": {
+   "triangles": 31560,
+   "box": [
+    [
+     -24.16,
+     -20.17,
+     66.18
+    ],
+    [
+     24.28,
+     17.0,
+     155.13
+    ]
+   ],
+   "slots": [
+    "M_WardrobeCloth",
+    "M_WardrobeForged"
+   ]
+  },
+  "SKM_FoundryCuirass_LOD1": {
+   "triangles": 9582,
+   "box": [
+    [
+     -24.37,
+     -20.18,
+     66.0
+    ],
+    [
+     24.06,
+     16.71,
+     154.89
+    ]
+   ],
+   "slots": [
+    "M_WardrobeCloth",
+    "M_WardrobeForged"
+   ]
+  },
+  "SKM_FoundrySpaulders": {
+   "triangles": 15484,
+   "box": [
+    [
+     -34.13,
+     -9.03,
+     132.07
+    ],
+    [
+     34.13,
+     13.19,
+     154.39
+    ]
+   ],
+   "slots": [
+    "M_WardrobeCloth",
+    "M_WardrobeForged"
+   ]
+  },
+  "SKM_FoundrySpaulders_LOD1": {
+   "triangles": 4264,
+   "box": [
+    [
+     -34.15,
+     -8.93,
+     132.07
+    ],
+    [
+     34.15,
+     13.17,
+     154.34
+    ]
+   ],
+   "slots": [
+    "M_WardrobeCloth",
+    "M_WardrobeForged"
+   ]
+  },
+  "SKM_BullGauntlets": {
+   "triangles": 29344,
+   "box": [
+    [
+     -55.85,
+     -23.62,
+     100.85
+    ],
+    [
+     55.85,
+     9.5,
+     130.91
+    ]
+   ],
+   "slots": [
+    "M_WardrobeCloth",
+    "M_WardrobeForged"
+   ]
+  },
+  "SKM_BullGauntlets_LOD1": {
+   "triangles": 7744,
+   "box": [
+    [
+     -55.85,
+     -23.63,
+     100.89
+    ],
+    [
+     55.85,
+     9.5,
+     130.91
+    ]
+   ],
+   "slots": [
+    "M_WardrobeCloth",
+    "M_WardrobeForged"
+   ]
+  },
+  "SKM_ReedGaiters": {
+   "triangles": 41524,
+   "box": [
+    [
+     -23.45,
+     -9.49,
+     16.46
+    ],
+    [
+     23.45,
+     10.65,
+     47.56
+    ]
+   ],
+   "slots": [
+    "M_WardrobeCloth",
+    "M_Fitting"
+   ]
+  },
+  "SKM_ReedGaiters_LOD1": {
+   "triangles": 12104,
+   "box": [
+    [
+     -23.34,
+     -9.5,
+     16.45
+    ],
+    [
+     23.34,
+     10.54,
+     47.56
+    ]
+   ],
+   "slots": [
+    "M_WardrobeCloth",
+    "M_Fitting"
+   ]
+  },
+  "SKM_FurnaceGreaves": {
+   "triangles": 28856,
+   "box": [
+    [
+     -23.53,
+     -14.59,
+     14.95
+    ],
+    [
+     23.53,
+     9.76,
+     81.63
+    ]
+   ],
+   "slots": [
+    "M_WardrobeCloth",
+    "M_WardrobeForged"
+   ]
+  },
+  "SKM_FurnaceGreaves_LOD1": {
+   "triangles": 8848,
+   "box": [
+    [
+     -23.53,
+     -14.58,
+     14.97
+    ],
+    [
+     23.53,
+     9.76,
+     81.62
+    ]
+   ],
+   "slots": [
+    "M_WardrobeCloth",
+    "M_WardrobeForged"
+   ]
+  },
+  "SKM_ReedCharm": {
+   "triangles": 13384,
+   "box": [
+    [
+     -19.51,
+     -18.53,
+     90.49
+    ],
+    [
+     21.76,
+     17.89,
+     155.84
+    ]
+   ],
+   "slots": [
+    "M_WardrobeCloth",
+    "M_Fitting"
+   ]
+  },
+  "SKM_ReedCharm_LOD1": {
+   "triangles": 4086,
+   "box": [
+    [
+     -19.44,
+     -18.31,
+     90.49
+    ],
+    [
+     19.44,
+     17.88,
+     155.9
+    ]
+   ],
+   "slots": [
+    "M_WardrobeCloth",
+    "M_Fitting"
+   ]
+  }
+ }
+}

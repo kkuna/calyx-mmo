@@ -7,6 +7,8 @@
 #include "CalyxCombatComponent.h"
 #include "CalyxSocial.h"
 #include "CalyxSocialPanel.h"
+#include "CalyxProfilePanel.h"
+#include "CalyxProfileComponent.h"
 #include "RelayLandmark.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -89,6 +91,8 @@ bool ACalyxGameMode::HoldGuest(ACalyxController* PC)
 	Pawn->StopJumping();
 	Pawn->Combat->CancelInput();
 	Pawn->GetCharacterMovement()->StopMovementImmediately();
+	// A held pawn cannot sample new safe ground after its controller leaves.
+	if (Pawn->Profile) Pawn->Profile->ServerCheckpoint();
 	PC->UnPossess();
 	Pawn->SetPlayerState(State);
 	State->SetOwner(nullptr);
@@ -130,6 +134,11 @@ void ACalyxController::EndPlay(const EEndPlayReason::Type Reason)
 	if (IsLocalController() && GetNetMode() == NM_Client)
 		if (UCalyxGuestSession* Session = GetGameInstance<UCalyxGuestSession>())
 			Session->Remember(GetPlayerState<ACalyxPlayerState>());
+	if (ProfilePanel)
+	{
+		ProfilePanel->Shutdown();
+		ProfilePanel.Reset();
+	}
 	if (SocialPanel)
 	{
 		SocialPanel->Shutdown();

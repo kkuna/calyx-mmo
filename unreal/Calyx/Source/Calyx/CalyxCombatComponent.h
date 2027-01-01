@@ -315,6 +315,20 @@ struct FCalyxCombatContext
 	bool bGrounded = true;
 	FVector OwnerLocation = FVector::ZeroVector;
 	FVector AimDirection2D = FVector::ForwardVector;
+	float RegenScale = 1.0f;
+	float CooldownScale = 1.0f;
+	uint8 SpearSkillMask = 0x0F;
+	uint8 BowSkillMask = 0x0F;
+
+	bool IsSkillAllowed(bool bBow, int32 Slot) const
+	{
+		if (Slot < 0 || Slot >= CalyxWeapons::SkillSlotCount)
+		{
+			return false;
+		}
+		const uint8 Mask = bBow ? BowSkillMask : SpearSkillMask;
+		return (Mask & static_cast<uint8>(1u << Slot)) != 0;
+	}
 };
 
 struct FCalyxResolveMoveEvent
@@ -363,15 +377,16 @@ namespace CalyxCombatQuery
 	bool IsAiming(const FCalyxCombatStanceRep& StanceState, const FCalyxCombatSwapRep& SwapState, double Now);
 	bool IsZoomAiming(const FCalyxCombatStanceRep& StanceState, const FCalyxCombatSwapRep& SwapState, ECalyxWeapon Weapon, double Now);
 
-	float CooldownLeft(const FCalyxSkillCooldownsRep& Cooldowns, ECalAction Action, double Now);
+	float ScaledCooldownSec(ECalAction Action, float CooldownScale = 1.0f);
+	float CooldownLeft(const FCalyxSkillCooldownsRep& Cooldowns, ECalAction Action, double Now, float CooldownScale = 1.0f);
 	float ShieldTimeLeft(double ShieldEndTime, double Now);
 
 	float DomeTimeLeft(const FCalyxCombatDomeRep& DomeState, double Now);
 	bool IsPointInsideDome(const FVector& Point, const FCalyxCombatDomeRep& DomeState, double Now);
 
-	float EvalStamina(const FCalyxCombatStaminaRep& StaminaState, double Now);
-	bool EvalExhausted(const FCalyxCombatStaminaRep& StaminaState, double Now);
-	float EvalStamina01(const FCalyxCombatStaminaRep& StaminaState, double Now);
+	float EvalStamina(const FCalyxCombatStaminaRep& StaminaState, double Now, float RegenScale = 1.0f);
+	bool EvalExhausted(const FCalyxCombatStaminaRep& StaminaState, double Now, float RegenScale = 1.0f);
+	float EvalStamina01(const FCalyxCombatStaminaRep& StaminaState, double Now, float RegenScale = 1.0f);
 
 	bool CanRecoveryCancel(const FCalyxCombatActionRep& ActionState, bool bImpactResolved, double Now);
 
@@ -407,6 +422,7 @@ struct FCalyxCombatSim
 	bool bPrimaryHeld = false;
 	bool bSecondaryHeld = false;
 	double ComboExpireTime = -1000.0;
+	float LastRegenScale = 1.0f;
 	FCalyxBufferedInput Buffered;
 
 	void Reset(double Now);
@@ -420,20 +436,21 @@ struct FCalyxCombatSim
 
 	void Tick(const FCalyxCombatContext& Ctx, FCalyxCombatStepEvents& OutEvents);
 	void OnDodge(const FCalyxCombatContext& Ctx, FCalyxCombatStepEvents& OutEvents);
-	int32 Mitigate(int32 Damage, double Now, ECalyxWeapon Weapon, bool bInsideAnyActiveDome, bool& bOutStateChanged);
+	int32 Mitigate(int32 Damage, double Now, ECalyxWeapon Weapon, bool bInsideAnyActiveDome, bool& bOutStateChanged, float DamageTakenScale = 1.0f);
 	bool GainCharge(int32 Amount);
 
-	bool CanSprint(double Now, ECalyxWeapon Weapon) const;
+	bool CanSprint(double Now, ECalyxWeapon Weapon, float RegenScale = 1.0f) const;
 	bool CanDodge(const FCalyxCombatContext& Ctx) const;
 	bool CanCancelRecovery(double Now) const;
 
 private:
+	void SyncRegenScale(const FCalyxCombatContext& Ctx, FCalyxCombatStepEvents& OutEvents);
 	void AdvanceTimersAndImpact(const FCalyxCombatContext& Ctx, FCalyxCombatStepEvents& OutEvents);
 	void ResolvePendingImpact(const FCalyxCombatContext& Ctx, FCalyxCombatStepEvents& OutEvents);
 	void TryConsumeBuffer(const FCalyxCombatContext& Ctx, FCalyxCombatStepEvents& OutEvents);
 	void ResumeHeldSecondary(const FCalyxCombatContext& Ctx, FCalyxCombatStepEvents& OutEvents);
 	void UpdateStaminaState(const FCalyxCombatContext& Ctx, FCalyxCombatStepEvents& OutEvents);
-	void SnapshotStaminaAt(double Now, bool bNewDraining, float NewRegenDelay);
+	void SnapshotStaminaAt(double Now, bool bNewDraining, float NewRegenDelay, float RegenScale);
 
 	bool CanStartPrimary(double Now, ECalyxWeapon Weapon) const;
 	bool CanStartSwap(double Now) const;
@@ -497,7 +514,7 @@ public:
 	/** Grants Kinetic Charge [0..100] on authority (e.g. when ServerResolveMove confirms a spear hit). */
 	void GainCharge(int32 Amount);
 	/** Resets combat state, cooldowns, shields, dome, charge, and stamina on authority (e.g. respawn / reset trail). */
-	void ServerResetCombat();
+	void ServerResetCombat(float InitialStamina = CalyxCombatConstants::MaxStamina);
 
 	// ---- Presentation & gameplay queries (safe on server, owning client, and remote proxies) ----
 
@@ -526,6 +543,8 @@ public:
 	float CooldownLeft(ECalAction InAction) const;
 	float CooldownLeftForSlot(int32 Slot) const;
 	float CooldownFractionForSlot(int32 Slot) const;
+	bool IsSkillUnlocked(ECalAction InAction) const;
+	bool IsSkillUnlockedForSlot(int32 Slot) const;
 
 	float DomeTimeLeft() const;
 	FVector DomeCenter() const;
@@ -575,6 +594,9 @@ private:
 
 	bool HasOwnerAuthority() const;
 	bool IsOwnerLocallyControlled() const;
+	float CurrentRegenScale() const;
+	float CurrentCooldownScale(bool bBow) const;
+	float CurrentDamageTakenScale() const;
 	FCalyxCombatContext BuildContext() const;
 	void PushReplicatedFromSim();
 	void FlushStepEvents(const FCalyxCombatStepEvents& Events);

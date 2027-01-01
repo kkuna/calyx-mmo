@@ -6,7 +6,7 @@ class ACalyxController;
 class UWorld;
 
 /**
- * Opt-in multi-client loopback test helper for -HuntTest.
+ * Opt-in multi-client loopback test helper for -HuntTest (and editor-only -CalyxProfileGroup).
  *
  * When launched with `-HuntTest -HuntExtraClients=N` (clamped to 0..19) on a
  * loopback `-game` client (including `-nullrhi`), spawns N independent guest
@@ -22,6 +22,19 @@ class UWorld;
  * calls from guest controllers return immediately.
  */
 void TickHuntClientGroup(ACalyxController* LocalController, float Dt);
+
+#if WITH_EDITOR
+/**
+ * Editor-only helper for `-CalyxProfileGroup -nullrhi -game` loopback profile checks.
+ * Monotonically raises the desired extra guest count (clamped to 1..19) so the caller
+ * can start with Role 1 + Role 2 and spawn Role 3 as a true late independent client
+ * connection only after an in-world milestone is reached.
+ * Returns false if HuntClientGroup is not active in `-CalyxProfileGroup` mode.
+ */
+bool RequestHuntClientGroupExtra(int32 DesiredExtraCount);
+#else
+inline bool RequestHuntClientGroupExtra(int32) { return false; }
+#endif
 
 /**
  * Returns true if World belongs to a guest client created by HuntClientGroup.

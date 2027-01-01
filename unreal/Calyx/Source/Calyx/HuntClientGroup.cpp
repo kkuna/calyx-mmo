@@ -64,6 +64,7 @@ struct FHuntClientGroupState
 	bool bShuttingDown = false;
 	bool bPendingTeardownAll = false;
 	bool bInGroupMutation = false;
+	bool bProfileGroupMode = false;
 
 	int32 DesiredExtraClients = 0;
 	int32 NextGuestIndexToSpawn = 1;
@@ -807,26 +808,41 @@ void TickHuntClientGroup(ACalyxController* LocalController, float /*Dt*/)
 		}
 
 		const TCHAR* CmdLine = FCommandLine::Get();
-		if (!FParse::Param(CmdLine, TEXT("HuntTest")))
+		if (FParse::Param(CmdLine, TEXT("HuntTest")))
+		{
+			int32 RequestedExtra = 0;
+			if (!FParse::Value(CmdLine, TEXT("HuntExtraClients="), RequestedExtra) || RequestedExtra <= 0)
+			{
+				State.bDisabled = true;
+				return;
+			}
+
+			if (RequestedExtra > MaxExtraClients)
+			{
+				UE_LOG(LogCalyx, Warning, TEXT("HuntClientGroup: clamping -HuntExtraClients=%d to safety limit %d."), RequestedExtra, MaxExtraClients);
+				RequestedExtra = MaxExtraClients;
+			}
+
+			State.DesiredExtraClients = RequestedExtra;
+		}
+#if WITH_EDITOR
+		else if (FParse::Param(CmdLine, TEXT("CalyxProfileGroup"))
+			&& FParse::Param(CmdLine, TEXT("nullrhi"))
+			&& FParse::Param(CmdLine, TEXT("CalyxProfiles"))
+			&& FParse::Param(CmdLine, TEXT("CalyxLocalGuests")))
+		{
+			// Grouped profile check starts with main (Role 1) + 1 initial guest (Role 2).
+			// Role 3 (guest 2) is spawned late via RequestHuntClientGroupExtra(2) only after
+			// the in-world late-observer milestone is reached.
+			State.bProfileGroupMode = true;
+			State.DesiredExtraClients = 1;
+		}
+#endif
+		else
 		{
 			State.bDisabled = true;
 			return;
 		}
-
-		int32 RequestedExtra = 0;
-		if (!FParse::Value(CmdLine, TEXT("HuntExtraClients="), RequestedExtra) || RequestedExtra <= 0)
-		{
-			State.bDisabled = true;
-			return;
-		}
-
-		if (RequestedExtra > MaxExtraClients)
-		{
-			UE_LOG(LogCalyx, Warning, TEXT("HuntClientGroup: clamping -HuntExtraClients=%d to safety limit %d."), RequestedExtra, MaxExtraClients);
-			RequestedExtra = MaxExtraClients;
-		}
-
-		State.DesiredExtraClients = RequestedExtra;
 	}
 
 	if (!GEngine || World->WorldType != EWorldType::Game || World->GetNetMode() != NM_Client)
@@ -870,8 +886,8 @@ void TickHuntClientGroup(ACalyxController* LocalController, float /*Dt*/)
 		State.WorldBeginTearDownHandle = FWorldDelegates::OnWorldBeginTearDown.AddStatic(&HandleWorldBeginTearDown);
 		State.CorePreExitHandle = FCoreDelegates::OnPreExit.AddStatic(&HandleCorePreExit);
 
-		UE_LOG(LogCalyx, Display, TEXT("HuntClientGroup: initialized on main world '%s' (Context=%s); scheduling %d extra loopback client(s) to 127.0.0.1:%d."),
-			*World->GetMapName(), *State.MainContextHandle.ToString(), State.DesiredExtraClients, State.TargetPort);
+		UE_LOG(LogCalyx, Display, TEXT("HuntClientGroup: initialized on main world '%s' (Context=%s, profileGroup=%d); scheduling %d extra loopback client(s) to 127.0.0.1:%d."),
+			*World->GetMapName(), *State.MainContextHandle.ToString(), State.bProfileGroupMode ? 1 : 0, State.DesiredExtraClients, State.TargetPort);
 	}
 
 	// Ensure only the locked-in main world advances the group heartbeat.
@@ -885,6 +901,25 @@ void TickHuntClientGroup(ACalyxController* LocalController, float /*Dt*/)
 	const UNetConnection* MainServerConn = MainDriver ? MainDriver->ServerConnection.Get() : nullptr;
 	State.bMainConnected = (MainServerConn != nullptr && MainServerConn->GetConnectionState() == USOCK_Open);
 }
+
+#if WITH_EDITOR
+bool RequestHuntClientGroupExtra(int32 DesiredExtraCount)
+{
+	FHuntClientGroupState& State = GetGroupState();
+	if (!State.bInitialized || !State.bProfileGroupMode || State.bDisabled || State.bShuttingDown || IsEngineExitRequested())
+	{
+		return false;
+	}
+	const int32 Clamped = FMath::Clamp(DesiredExtraCount, 1, MaxExtraClients);
+	if (Clamped > State.DesiredExtraClients)
+	{
+		UE_LOG(LogCalyx, Display, TEXT("HuntClientGroup: raising profile group desired guests from %d to %d (late join requested)."),
+			State.DesiredExtraClients, Clamped);
+		State.DesiredExtraClients = Clamped;
+	}
+	return true;
+}
+#endif
 
 bool IsHuntGuestWorld(const UWorld* World)
 {

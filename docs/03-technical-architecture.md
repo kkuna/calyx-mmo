@@ -14,7 +14,8 @@
 | Foundry | [Terrace passage](../unreal/Calyx/Source/Calyx/CalyxPassage.cpp), [Bull](../unreal/Calyx/Source/Calyx/BellowBull.cpp), [attack warnings](../unreal/Calyx/Source/Calyx/HuntTelegraph.cpp), [revives](../unreal/Calyx/Source/Calyx/CalyxRescue.cpp) | Players in the same world share one yard and one encounter. The server counts players in the yard for scaling. Damage and completed rescues of contributors qualify for one reward per Bull. |
 | Valley | [Shared ground and solids](../unreal/Calyx/Source/Calyx/ReachTraversal.cpp), [relay trail](../unreal/Calyx/Source/Calyx/RelayTrail.cpp), workshop, ford and a peaceful Reedbinder | The player route spans the clearing, creek and terrace. The valley rim bounds the playable area. |
 | Guests | [World admission](../unreal/Calyx/Source/Calyx/CalyxGuestWorld.cpp), [roster and chat](../unreal/Calyx/Source/Calyx/CalyxSocial.cpp), [invitations](../unreal/Calyx/Source/Calyx/CalyxParty.cpp), private group chat, open tags, mute and [reconnect](../unreal/Calyx/Source/Calyx/CalyxGuestSession.cpp) | A reservation lasts 12 seconds on the same running server. The local client holds its return handle in memory. |
-| Appearance | [Seeker variants](../unreal/Calyx/Source/Calyx/SeekerKin.cpp), [loom](../unreal/Calyx/Source/Calyx/CalyxFitting.cpp), shoulder drape, weapon attachments and mantle | Assigned by seat for development. Saved customization and item ownership come later. |
+| Appearance | [Seeker variants](../unreal/Calyx/Source/Calyx/SeekerKin.cpp), [loom](../unreal/Calyx/Source/Calyx/CalyxFitting.cpp), shoulder drape, weapon attachments and mantle | Temporary guests get an outfit by seat. A saved Seeker uses the [wardrobe](../unreal/Calyx/Source/Calyx/SeekerWardrobe.cpp) and can restyle at Sunreach Camp. |
+| Local progress | [Server-owned slots](../unreal/Calyx/Source/Calyx/CalyxProfileComponent.cpp), [item rules](../unreal/Calyx/Source/Calyx/CalyxGear.cpp), [profile store](../unreal/Calyx/Source/Calyx/CalyxProfileStore.cpp) | One Windows user can run a world with up to 20 local slots. Anyone at the machine may choose any free slot. Hosted identity is a separate milestone. |
 | Combat | [Weapon simulation](../unreal/Calyx/Source/Calyx/CalyxCombatComponent.cpp), [server strikes](../unreal/Calyx/Source/Calyx/CalyxStrikes.cpp), [Training Automaton](../unreal/Calyx/Source/Calyx/CalyxTrainingDummy.cpp) and [HUD](../unreal/Calyx/Source/Calyx/HuntHUD.cpp) | Two weapon kits. Each impact receipt is delivered to the player who dealt it. |
 | Deployment | [Game](../unreal/Calyx/Source/Calyx.Target.cs), [editor](../unreal/Calyx/Source/CalyxEditor.Target.cs) and [server](../unreal/Calyx/Source/CalyxServer.Target.cs) build targets | [Win64 packaging](../unreal/scripts/package.ps1) stages and tests the desktop client. The separate server target still needs an engine source build and host verification. |
 
@@ -22,7 +23,7 @@ The [Three.js client](../apps/client/src/main.ts), [Colyseus world](../apps/serv
 
 ## 2. Ownership and data flow
 
-The following describes the intended private release. Accounts, durable saves and a hosted server remain planned. Short local reconnects already work with guest identities.
+The following describes the intended private release. Local saves and short guest reconnects work today. The login service, private host and offsite backups remain planned.
 
 ```text
 Desktop client  ── sign-in ──> Private login service ── allowlisted identity
@@ -46,7 +47,7 @@ Desktop client  ── sign-in ──> Private login service ── allowlisted 
 | [Movement rules](../packages/shared/src/movement.ts) | Tune the [character](../unreal/Calyx/Source/Calyx/CalyxCharacter.cpp) and [animation](../unreal/Calyx/Source/Calyx/CalyxAnim.cpp) together. Check starts, stops, reversals, slope contact, dodge distance and aim from both cameras. |
 | [Weapon tuning](../packages/shared/src/content/weapons.json) and [combat simulation](../packages/shared/src/combat/simulation.ts) | A [versioned catalog](../unreal/Calyx/Config/Weapons.json) generates native tuning for 13 actions. Compare the baseline with [weapon_data.py](../unreal/scripts/weapon_data.py) and check the live fight with [check_combat.py](../unreal/scripts/check_combat.py). |
 | [Guest sessions](../apps/server/src/rooms/WorldRoom.ts) | The server assigns a guest ID independent of the seat and display name. A returning guest reclaims the held pawn, including its equipment, position and combat state. The client keeps recent messages and mutes. [Short-disconnect test](../unreal/scripts/check_guests.py). |
-| [Fitting](../apps/client/src/engine/fitting.ts) | Only the wearer sees the preview. The server checks proximity and item choices, then replicates the confirmed crown and guards. A future inventory will also need to check ownership. |
+| [Fitting](../apps/client/src/engine/fitting.ts) | Only the wearer sees the preview. The server checks proximity and item choices, then replicates the confirmed crown and guards. The saved inventory additionally checks item ownership, level and available space. |
 | [Local audio library](../unreal/assets/sound/CREDITS.md) | Reuse the recordings, align footfalls with planted feet and prioritize nearby warnings over remote footsteps. See [craft targets](05-craft-visuals-and-game-feel.md). |
 
 Use stable content IDs for weapons, parts, gear, NPCs, quests and zones. Weapon and machine definitions are versioned JSON that generate immutable C++ tables. Run both generators with `--check` after a tuning change. Separate definitions from individual item IDs and per-character quest runs. Exchange gameplay outcomes in tests across engines, leaving timing and wire formats specific to each implementation.
@@ -57,7 +58,11 @@ Keep guest names and party tags readable and single-line (1–20 characters). Pr
 
 Private release sign-in uses the planned Discord allowlist and a system browser. Bind a short-lived admission grant to the account and the world. Verify it on the server, authorize character ownership and keep service credentials out of the player build. Guests stay local during development.
 
-The first proposed backend is SQLite in [WAL mode](https://www.sqlite.org/wal.html) on a local disk on the world host. Measure write latency, concurrent claims and recovery before adopting it. Checkpoint position, vitals, experience and ordinary journal changes about every 30 seconds and on orderly exit. Track the last safe location separately. Commit loot, quest rewards, trades, crafts, equipment moves, vault transfers, shared upgrades and relay unlocks immediately with their audit entries. Use a unique grant key for retries. A stale checkpoint cannot overwrite a later committed grant.
+**Local implementation.** The Windows world uses SQLite in [WAL mode](https://www.sqlite.org/wal.html) with full synchronization. A single worker owns the connection and a second local world cannot open the same save for play. The [WinSQLite adapter](../unreal/Calyx/Source/Calyx/CalyxSql.cpp) uses the system library for disk locking and shared memory. The editor’s bundled file system returned `delete` when asked for WAL. Guest-only salvage uses a separate in-memory ledger.
+
+Each saved character has a 30-second checkpoint and an orderly close path. Restoration checks the destination and falls back to safe ground. Loot, equipment, sockets, salves and cosmetics commit with their audit entries. A grant receipt prevents a retry from awarding an item twice. An older checkpoint cannot replace later inventory progress. [The local checks](../unreal/README.md#local-checks) use fresh databases separate from the player’s save.
+
+**Hosted design.** The following table outlines the intended service. The current [schema](../unreal/Calyx/Source/Calyx/CalyxProfileStore.cpp) uses local slot numbers. Discord identities, a shared vault, quests and town upgrades still need their own migrations. Give new durable transactions the same receipt and audit guarantees.
 
 | Table | Purpose |
 | :--- | :--- |

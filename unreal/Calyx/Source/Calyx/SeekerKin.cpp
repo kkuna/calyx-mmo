@@ -125,19 +125,54 @@ bool USeekerKin::Dress(USkeletalMeshComponent* Body, uint8 Seat)
 		DressedSeat = 0;
 		return true;
 	}
+	if (!Become(Body, People[(Seat - 1) % UE_ARRAY_COUNT(People)])) return false;
+	DressedSeat = Seat;
+	return true;
+}
+
+bool USeekerKin::Dress(USkeletalMeshComponent* Body, const FCalLook& Look)
+{
+	using namespace SeekerKinTable;
+	if (!IsValid(Body)) return false;
+	// A look arrives over the network, so every choice is brought into its table first.
+	const EStyle Style = EStyle(FMath::Min<int32>(Look.Style, Plait));
+	const FPerson Person =
+	{
+		EFace(FMath::Min<int32>(Look.Face, Heart)), uint8(FMath::Min<int32>(Look.Tone, UE_ARRAY_COUNT(Tones) - 1)), EHair(FMath::Min<int32>(Look.Hair, Silver)),
+		Style, EIris(FMath::Min<int32>(Look.Iris, Grey)), 0.5f * FMath::Min<int32>(Look.Freckles, 2), 0.f,
+		Style == Crop ? 2.f : 0.f, // cropped hair needs the painted scalp beneath it
+		EMark(FMath::Min<int32>(Look.Mark, Scar)), EPigment(FMath::Min<int32>(Look.Pigment, Rust))
+	};
+	DressedSeat = INDEX_NONE;
+	if (Become(Body, Person)) return true;
+	Release();
+	return false;
+}
+
+bool USeekerKin::Become(USkeletalMeshComponent* Body, const SeekerKinTable::FPerson& P)
+{
+	using namespace SeekerKinTable;
 	if (!FApp::CanEverRender()) return false;
-	const FPerson& P = People[(Seat - 1) % UE_ARRAY_COUNT(People)];
 	USkeletalMesh* Torso = FindMesh(BodyMesh, BodyPath);
 	USkeletalMesh* Face = FindMesh(Heads[P.Face], HeadPaths[P.Face]);
 	USkeletalMesh* Style = FindMesh(Hairs[P.Style], HairPaths[P.Style]);
 	if (!Torso || !Face || !Style) return false;
 
-	Worn = Body;
-	FirstMesh = Body->GetSkeletalMeshAsset();
-	DressedSeat = Seat;
-	Body->SetSkeletalMeshAsset(Torso);
-	Head = Follow(Face, TEXT("KinHead"));
-	Hair = Follow(Style, TEXT("KinHair"));
+	if (Worn != Body || !FirstMesh)
+	{
+		Release();
+		Worn = Body;
+		FirstMesh = Body->GetSkeletalMeshAsset();
+		Body->SetSkeletalMeshAsset(Torso);
+	}
+	const auto Put = [this](TObjectPtr<USkeletalMeshComponent>& Part, USkeletalMesh* Mesh, const TCHAR* Name)
+	{
+		if (Part && Part->GetSkeletalMeshAsset() == Mesh) return;
+		if (Part) Part->DestroyComponent();
+		Part = Follow(Mesh, Name);
+	};
+	Put(Head, Face, TEXT("KinHead"));
+	Put(Hair, Style, TEXT("KinHair"));
 
 	const FLinearColor Skin = FromHex(Tones[P.Tone].Skin), Lock = FromHex(HairColours[P.Colour]);
 	// Brows run darker and warmer than light hair, and always stand out from the skin.

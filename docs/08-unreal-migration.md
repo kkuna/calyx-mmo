@@ -16,7 +16,7 @@ The first pass restored the valley route, social play and training combat. The m
 | [Seeker and combat rules](02-gameplay-systems.md) | Preserve personal faces, hair, markings, layered cloth, salvaged details and visible gear. Use Unreal lighting and grounded motion. Keep the two-weapon swap and the meaning of each ability. |
 | [Story draft](06-story-and-quests-draft.md) | Give players a simple shared reason to care about the road and machines from level 1 to 20. Let friends join late. The raid stays optional. The story remains a proposal. |
 | [Craft guide](05-craft-visuals-and-game-feel.md) | Check the gameplay camera, directional changes, landing, foot contact, material response and audio priorities. Preserve recordings and original art tools. |
-| [Private world for 20](07-platform-and-hosting.md) | Use Unreal server authority, movement prediction and replication. Preserve identity, contribution credit and reconnect rules. Plan for a separate login boundary and durable saves. |
+| [Private world for 20](07-platform-and-hosting.md) | Use Unreal server authority, movement prediction and replication. Preserve identity, contribution credit and reconnect rules. Keep the hosted login service separate from world saves. |
 
 ## First playable milestones
 
@@ -27,7 +27,7 @@ The first pass restored the valley route, social play and training combat. The m
 | Friends | Change your name, join a chat group, mute another guest and return to the same outfit and hunt after a short drop. The local server reserves your place for 12 seconds. See the [20-person test and its limits](07-platform-and-hosting.md#evidence-so-far). |
 | Combat | Swap the two weapons, try the eight abilities against the shared automaton and hunt the Scrap-Hound for a wearable mantle. The Fanear and Sower introduce new parts to aim for, changing attacks and personal salvage. |
 | Shared encounter | Take the [terrace passage](../unreal/README.md#through-the-ring-to-redrock-foundry) to the Alpha Bellow-Bull. A third guest joined a fight after a valve broke, shared a gold ring, revived a teammate and earned personal salvage through the rescue. A [20-connection local run](../unreal/README.md#local-twenty-player-check) reached full boss scaling. All 20 players dealt damage and collected three salvage each. The desktop client still needs a matching standalone dedicated server and a second PC test before hosting. |
-| Durable progress | Later parts add accounts, a character creator, visible armor slots and persistent quests. Today’s local loot records live only in the running world. |
+| Durable progress | Local profiles save the character, outfit, equipment, loot, mastery and a safe checkpoint. Temporary guest loot still expires with the world. Hosted accounts and quest progress are separate work. |
 
 ## What changed in the first view
 

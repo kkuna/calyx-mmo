@@ -26,6 +26,35 @@ QUIET = [
 ]
 
 
+# Smaller transient targets for local capture on the same PC as workers and the server.
+# Never applied to a visible window, staged executable, commandlet or unattended pilot by default.
+COMPACT_PREVIEW = {
+    "r.Nanite.Streaming.StreamingPoolSize": 96,
+    "r.TSR.History.ScreenPercentage": 100,
+    "r.LumenScene.SurfaceCache.AtlasSize": 2048,
+    "r.Lumen.ScreenProbeGather.RadianceCache.ProbeResolution": 16,
+    "r.LumenScene.SurfaceCache.CardTexelDensityScale": 70,
+    "r.Shadow.Virtual.MaxPhysicalPages": 1024,
+    "r.Shadow.Virtual.ResolutionLodBiasDirectional": 0,
+    "r.ScreenPercentage": 76,
+    "r.VolumetricFog.GridPixelSize": 16,
+    "r.VolumetricFog.GridSizeZ": 64,
+    "r.Lumen.Reflections.Allow": 0,
+    "r.Lumen.TraceMeshSDFs": 0,
+    "r.AntiAliasingMethod": 2,
+    "r.Lumen.ScreenProbeGather.DownsampleFactor": 24,
+    "r.GlobalDistanceField.ClipmapCount": 4,
+    "r.LumenScene.GlobalSDF.Resolution": 160,
+}
+
+
+def preview_override(args, *, render, staged, visible):
+    if (staged or visible or not render or "-RenderOffscreen" not in args or "-game" not in args
+            or os.environ.get("CALYX_PREVIEW_MEMORY", "").lower() != "compact"):
+        return []
+    return ["-ini:Engine:" + ",".join(f"[SystemSettings]:{k}={v}" for k, v in COMPACT_PREVIEW.items())]
+
+
 class MemoryStatus(ctypes.Structure):
     _fields_ = [("length", ctypes.c_uint32), ("load", ctypes.c_uint32)] + [
         (name, ctypes.c_uint64) for name in (
@@ -128,6 +157,10 @@ class LocalRuntime:
             exe = SHADOW / ("UnrealEditor.exe" if render else "UnrealEditor-Cmd.exe")
             cwd = BASE
             cmd = [str(exe), str(PROJECT), *args, *QUIET, "-abslog=" + str(self.out / (name + ".log"))]
+        override = preview_override(args, render=render, staged=staged, visible=visible)
+        if override:
+            cmd.extend(override)
+            print(name, "uses compact offscreen graphics", flush=True)
         if not sound:
             cmd.append("-nosound")
         si = subprocess.STARTUPINFO()

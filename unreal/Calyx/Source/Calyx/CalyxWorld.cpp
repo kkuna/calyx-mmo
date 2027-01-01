@@ -7,6 +7,8 @@
 #include "CalyxSocial.h"
 #include "CalyxGuestSession.h"
 #include "CalyxSocialPanel.h"
+#include "CalyxProfilePanel.h"
+#include "CalyxProfileComponent.h"
 #include "ReachTraversal.h"
 #include "ReachNavigation.h"
 #include "RelayLandmark.h"
@@ -21,6 +23,10 @@
 #include "ReachMachine.h"
 #include "ReachMachineCheck.h"
 #include "CalyxPartyCheck.h"
+#include "CalyxProfileCheck.h"
+#include "CalyxHuntSaveCheck.h"
+#include "CalyxBullSaveCheck.h"
+#include "CalyxWardrobeCheck.h"
 #include "BellowBull.h"
 #include "BullCheck.h"
 #include "HuntPlayerComponent.h"
@@ -327,7 +333,7 @@ void ACalyxGameMode::RestartPlayer(AController* C)
 		At = Seat == 1 ? FTransform(FRotator(0, -130, 0), FVector(-470, 400, 95))
 			: FTransform(FRotator(0, 8, 0), FVector(-900, -150, 95));
 	if (BullCheck::IsServerEnabled()) At = BullCheck::SafeAlcoveSpawnTransform(static_cast<uint8>(Seat));
-	else if (HuntBullPilot::IsEnabled()) At = HuntBullPilot::FoundryRingSpawnTransform(static_cast<uint8>(Seat));
+	else if (HuntBullPilot::IsEnabled() && !CalyxBullSaveCheck::IsEnabled()) At = HuntBullPilot::FoundryRingSpawnTransform(static_cast<uint8>(Seat));
 	RestartPlayerAtTransform(C, At);
 	if (ACalyxCharacter* P = Cast<ACalyxCharacter>(C->GetPawn()))
 	{
@@ -348,6 +354,7 @@ void ACalyxGameMode::Tick(float Dt)
 	ReachNavigation::TickDiagnostic(GetWorld(), Dt);
 	ReachMachineCheck::TickServer(GetWorld(), Dt);
 	BullCheck::TickServer(GetWorld(), Dt);
+	CalyxProfileCheck::TickServer(GetWorld(), Dt);
 #endif
 	if (!bAutomated) return;
 	ACalyxGameState* G = GetGameState<ACalyxGameState>();
@@ -356,6 +363,13 @@ void ACalyxGameMode::Tick(float Dt)
 	const bool bBullHunt = HuntBullPilot::IsEnabled();
 	if (G->GoTime == 0 && Ready >= RequiredPlayers)
 	{
+#if WITH_EDITOR
+		if (CalyxBullSaveCheck::IsEnabled())
+		{
+			if (!CalyxBullSaveCheck::AreAllProfilesPlaying(GetWorld(), RequiredPlayers)) return;
+			CalyxBullSaveCheck::StagePlayingSeekersInFoundry(GetWorld());
+		}
+#endif
 		if (bHuntTest && !bBullHunt) SpawnMachine();
 		if (bBullHunt) HuntBullPilot::EmitServerNetConfig(GetWorld());
 		G->GoTime = Now + 1.5;
@@ -421,6 +435,11 @@ void ACalyxController::BeginPlay()
 	{
 		SocialPanel = MakeShared<FCalyxSocialPanel>();
 		SocialPanel->Initialize(*this);
+		if (!FParse::Param(FCommandLine::Get(), TEXT("nullrhi")))
+		{
+			ProfilePanel = MakeShared<FCalyxProfilePanel>();
+			ProfilePanel->Initialize(*this);
+		}
 	}
 #if WITH_EDITOR
 	const bool bHeadlessRoute = FParse::Param(FCommandLine::Get(), TEXT("nullrhi"))
@@ -449,6 +468,21 @@ void ACalyxController::PreProcessInput(const float Dt, const bool bPaused)
 {
 	Super::PreProcessInput(Dt, bPaused);
 	if (!IsLocalController() || bPaused) return;
+	if (CalyxWardrobeCheck::IsEnabled())
+	{
+		CalyxWardrobeCheck::Tick(*this, Dt);
+		return;
+	}
+	if (CalyxHuntSaveCheck::IsClientEnabled())
+	{
+		CalyxHuntSaveCheck::TickClient(*this, Dt);
+		return;
+	}
+	if (CalyxProfileCheck::IsClientEnabled())
+	{
+		CalyxProfileCheck::TickClient(*this, Dt);
+		return;
+	}
 	if (BullCheck::IsClientEnabled())
 	{
 		BullCheck::TickClient(*this, Dt);
@@ -494,6 +528,15 @@ void ACalyxController::PreProcessInput(const float Dt, const bool bPaused)
 	{
 #if WITH_EDITOR
 		if (FAssetCompilingManager::Get().GetNumRemainingAssets() > 0) return;
+		if (CalyxBullSaveCheck::IsEnabled())
+		{
+			if (!bReadySent && CalyxBullSaveCheck::TickClientPreGo(*this, Dt))
+			{
+				bReadySent = true;
+				ServerReady();
+			}
+			return;
+		}
 #endif
 		Settled += Dt;
 		if (!bReadySent && Settled > 2.5f)
@@ -530,6 +573,16 @@ bool ACalyxController::IsSocialOpen() const
 	return SocialPanel && SocialPanel->IsOpen();
 }
 
+bool ACalyxController::IsProfileOpen() const
+{
+	return ProfilePanel && ProfilePanel->IsOpen();
+}
+
+bool ACalyxController::PreviewProfile(FMinimalViewInfo& Camera) const
+{
+	return IsProfileOpen() && ProfilePanel->PreviewCamera(Camera);
+}
+
 void ACalyxController::SetCursorFree(bool bFree)
 {
 	if (bFree == bCursorFree) return;
@@ -558,7 +611,7 @@ void ACalyxController::PostProcessInput(const float Dt, const bool bPaused)
 #if WITH_EDITOR
 	// A scripted client supplied its input in PreProcessInput. A physical mouse
 	// button release from an empty viewport would undo its bow zoom here.
-	if (BullCheck::IsClientEnabled() || ReachMachineCheck::IsClientEnabled() || CalyxPartyCheck::IsClientEnabled()) return;
+	if (CalyxHuntSaveCheck::IsClientEnabled() || CalyxProfileCheck::IsClientEnabled() || BullCheck::IsClientEnabled() || ReachMachineCheck::IsClientEnabled() || CalyxPartyCheck::IsClientEnabled()) return;
 	if (C && StrideCheck)
 	{
 		StrideCheck->Step(*this, *C, Dt);
@@ -579,9 +632,12 @@ void ACalyxController::PostProcessInput(const float Dt, const bool bPaused)
 			return;
 		}
 	}
-	// The active panel owns keyboard focus. Typing a name containing C must never open the loom.
-	if (SocialPanel && SocialPanel->HandleInput(*this, Dt, !C || C->Fitting->IsPreviewing())) return;
-	if (!bHuntTest && C && C->Fitting->HandleInput(*this, Dt)) return;
+	// Only one local panel may own text input, cursor state and the preview camera.
+	const bool bProfiles = C && C->Profile && C->Profile->Enabled();
+	if (bProfiles && ProfilePanel && ProfilePanel->HandleInput(*this, Dt, IsSocialOpen())) return;
+	if (bProfiles && !C->Profile->Playing()) return;
+	if (SocialPanel && SocialPanel->HandleInput(*this, Dt, !C || C->Fitting->IsPreviewing() || IsProfileOpen())) return;
+	if (!bHuntTest && !bProfiles && C && C->Fitting->HandleInput(*this, Dt)) return;
 	if (!bHuntTest && WasInputKeyJustPressed(EKeys::Escape)) { FPlatformMisc::RequestExit(false); return; }
 	if (WasInputKeyJustPressed(EKeys::Tab)) { SetCursorFree(!bCursorFree); return; }
 	if (bCursorFree)
@@ -618,6 +674,7 @@ void ACalyxController::PostProcessInput(const float Dt, const bool bPaused)
 	C->SetSprinting(!bWalk && IsInputKeyDown(EKeys::LeftShift));
 	if (WasInputKeyJustPressed(EKeys::SpaceBar)) C->Dodge(Move);
 	if (WasInputKeyJustPressed(EKeys::Q)) C->SwapWeapon();
+	if (bProfiles && WasInputKeyJustPressed(EKeys::Five)) C->Profile->ServerUseSalve();
 	if (WasInputKeyJustPressed(EKeys::LeftMouseButton)) C->Attack();
 	if (!C->IsPracticePilot())
 	{

@@ -1,6 +1,7 @@
 #include "ScrapHound.h"
 #include "Calyx.h"
 #include "CalyxCharacter.h"
+#include "CalyxCombatStats.h"
 #include "CalyxFitting.h"
 #include "CalyxSocial.h"
 #include "CalyxWorld.h"
@@ -553,7 +554,7 @@ int32 AScrapHound::CountActiveEncounterPlayers() const
 	for (const TWeakObjectPtr<ACalyxCharacter>& WeakPlayer : CachedPlayers)
 	{
 		const ACalyxCharacter* Player = WeakPlayer.Get();
-		if (!IsValid(Player) || Player->IsActorBeingDestroyed() || !Player->GetController())
+		if (!IsValid(Player) || Player->IsActorBeingDestroyed() || !Player->GetController() || !CalyxCombatStats::AllowsPlay(Player))
 		{
 			continue;
 		}
@@ -659,7 +660,7 @@ int32 AScrapHound::ServerHit(
 	{
 		return 0;
 	}
-	if (By != nullptr && (!IsValid(By) || By->IsActorBeingDestroyed() || By->IsHidden()))
+	if (By != nullptr && (!IsValid(By) || By->IsActorBeingDestroyed() || By->IsHidden() || !CalyxCombatStats::AllowsPlay(By)))
 	{
 		return 0;
 	}
@@ -668,6 +669,10 @@ int32 AScrapHound::ServerHit(
 	const FCalMachine& Rules = CalyxMachines::Get(ECalMachine::Hound);
 	const ECalAction SafeAction = CalyxWeapons::IsValid(Action) ? Action : ECalAction::None;
 	const FCalMove& Move = CalyxWeapons::Get(SafeAction);
+	const bool bBowAction = (SafeAction != ECalAction::None)
+		? CalyxWeapons::IsBow(SafeAction)
+		: (IsValid(By) && By->Weapon == ECalyxWeapon::Bow);
+	const FCalGearStats AttackerStats = CalyxCombatStats::StatsFor(By, bBowAction);
 
 	const bool bAttackerAway = IsValid(By)
 		&& ([By]()
@@ -719,7 +724,7 @@ int32 AScrapHound::ServerHit(
 		{
 			ThreatGain += ScrapHoundTune::TauntThreatBonus;
 		}
-		ThreatMap.FindOrAdd(FObjectKey(By)) += ThreatGain;
+		ThreatMap.FindOrAdd(FObjectKey(By)) += CalyxCombatStats::ScaleThreat(ThreatGain, AttackerStats.ThreatScale);
 		DisengageElapsed = 0.f;
 	}
 
@@ -732,11 +737,11 @@ int32 AScrapHound::ServerHit(
 		int32 JawDamage = 0;
 		if (SafeAction == ECalAction::Tear)
 		{
-			JawDamage = FMath::Max(1, FMath::RoundToInt(static_cast<float>(AppliedDamage) * ScrapHoundTune::TearPartDamageMultiplier));
+			JawDamage = CalyxCombatStats::ScalePartDamage(AppliedDamage, ScrapHoundTune::TearPartDamageMultiplier, AttackerStats.TearScale);
 		}
 		else if (bJawWeak)
 		{
-			JawDamage = AppliedDamage;
+			JawDamage = CalyxCombatStats::ScalePartDamage(AppliedDamage, 1.0f, AttackerStats.TearScale);
 		}
 
 		if (JawDamage > 0)
@@ -778,7 +783,7 @@ int32 AScrapHound::ServerHit(
 	FCalElementResult ElemRes;
 	if (SafeAction != ECalAction::None)
 	{
-		ElemRes = Elements.Apply(SafeAction, Now, bCellWeak, /*bFuel=*/false, bEmpowered);
+		ElemRes = Elements.Apply(SafeAction, Now, bCellWeak, /*bFuel=*/false, bEmpowered, AttackerStats.FrostScale);
 		if (ElemRes.bFrostTriggered)
 		{
 			UE_LOG(LogCalyx, Display, TEXT("ScrapHound status=Brittle dur=%.1fs"), CalyxMachines::Status().FrostDurationSec);
@@ -1020,7 +1025,9 @@ bool AScrapHound::ServerTryClaimLoot(ACalyxCharacter* Player)
 	{
 		return false;
 	}
-	return Player->Hunt && Player->Hunt->ServerGrant(*this, Participants, TEXT("hound"), IsJawBroken() ? 1 : 0, true);
+	const uint8 Broken = IsJawBroken() ? 1 : 0;
+	return Player->Hunt && Player->Hunt->ServerGrant(*this, Participants,
+		{TEXT("hound"), Broken, Broken, Epoch(), true});
 }
 
 // ============================================================================
@@ -1029,7 +1036,7 @@ bool AScrapHound::ServerTryClaimLoot(ACalyxCharacter* Player)
 
 bool AScrapHound::IsValidTarget(const ACalyxCharacter* Candidate, float MaxDistFromHome, bool bAllowFitting) const
 {
-	if (!IsValid(Candidate) || Candidate->IsActorBeingDestroyed() || !Candidate->GetController())
+	if (!IsValid(Candidate) || Candidate->IsActorBeingDestroyed() || !Candidate->GetController() || !CalyxCombatStats::AllowsPlay(Candidate))
 	{
 		return false;
 	}
@@ -1330,7 +1337,7 @@ void AScrapHound::PerformSwipeHit(int32 SwipeIndex)
 
 	for (ACalyxCharacter* Player : Targets)
 	{
-		if (!IsValid(Player) || !Player->GetController())
+		if (!IsValid(Player) || !Player->GetController() || !CalyxCombatStats::AllowsPlay(Player))
 		{
 			continue;
 		}

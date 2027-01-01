@@ -7,6 +7,7 @@
 #include "FoundryYard.h"
 #include "RelayLandmark.h"
 #include "WeaverWorkshop.h"
+#include "SunreachCamp.h"
 #include "Reedbinder.h"
 #include "ReachVista.h"
 #include "ReachLighting.h"
@@ -686,6 +687,7 @@ void ACalyxClearing::BeginPlay()
 	Super::BeginPlay();
 
 	BuildWeaverWorkshop(this);
+	BuildSunreachCamp(this);
 	BuildReedbinder(this);
 	static_assert(CalyxRescue::FoundryRadiusCm == FoundryYard::CourtRadius);
 	BuildFoundryYard(*this, CalyxRescue::FoundryCenter);

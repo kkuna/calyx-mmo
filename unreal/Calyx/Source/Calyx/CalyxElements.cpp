@@ -38,7 +38,7 @@ bool AddMeter(float& InOutStored, double& InOutLastHitAt, double& InOutActiveUnt
 }
 }
 
-FCalElementResult FCalElements::Apply(ECalAction Skill, double Now, bool bShockCell, bool bFuel, bool bEmpowered)
+FCalElementResult FCalElements::Apply(ECalAction Skill, double Now, bool bShockCell, bool bFuel, bool bEmpowered, float FrostScale)
 {
 	FCalElementResult Result;
 	if (!FMath::IsFinite(Now))
@@ -58,8 +58,14 @@ FCalElementResult FCalElements::Apply(ECalAction Skill, double Now, bool bShockC
 	{
 		if (!IsBrittle(Now))
 		{
+			const float SafeFrost = (FMath::IsFinite(FrostScale) && FrostScale > 0.0f)
+				? FMath::Clamp(FrostScale, 0.25f, 4.0f)
+				: 1.0f;
+			const float FrostAmount = FMath::IsNearlyEqual(SafeFrost, 1.0f, 1e-6f)
+				? Rules.FrostPerArrow
+				: Rules.FrostPerArrow * SafeFrost;
 			Result.bAppliedBuildup = true;
-			Result.bFrostTriggered = AddMeter(Frost, FrostLastHitAt, FrostUntil, Rules.FrostPerArrow, Rules.FrostDurationSec, Now);
+			Result.bFrostTriggered = AddMeter(Frost, FrostLastHitAt, FrostUntil, FrostAmount, Rules.FrostDurationSec, Now);
 		}
 		return Result;
 	}

@@ -1,0 +1,836 @@
+"""Strict offline verifier for the 20-player persistent-profile Foundry Alpha Bellow-Bull run.
+
+Executes all 14 live combat/network/salvage/replication checks from check_twenty_bull.py with zero
+relaxation, then verifies:
+1. Per-seat persistent profile onboarding (ServerOpen -> ServerCreate/ServerEnter -> Playing) and
+   FoundryRingSpawnTransform staging before GoTime.
+2. Owner-replicated FCalProgress (XP, level, BowXP/mastery, SpearXP, Shards, Salvage, Revision,
+   BullGauntlets, FocusCoil) and wire-level COND_OwnerOnly privacy (zero private leak to other 19).
+3. Async late-payment correctness (claim accepted before reset -> SQLite commit -> salvage event).
+4. Offline SQLite database validation using SQLite's Backup API from a read-only URI into an
+   in-memory query_only connection with bounded queries, strictly confined to the isolated
+   Calyx/Saved/ProfileTests/<uniqueAlnum>/Reach.sqlite path (never production saves).
+
+Zero external dependencies (Python stdlib only).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from pathlib import Path
+import re
+import sqlite3
+import sys
+
+import check_twenty_bull as bull_checker
+
+# Authoritative CalyxGear constants (mirrored from CalyxGear.cpp / CalyxProfileTypes.h).
+LEVEL_XP_TABLE = (
+    0, 350, 875, 1625, 2650,
+    4000, 5725, 7875, 10500, 13650,
+    17375, 21725, 26750, 32500, 39025,
+    46375, 54600, 63750, 73875, 85025,
+)
+MASTERY_XP_TABLE = (
+    0, 120, 325, 645, 1110,
+    1750, 2595, 3675, 5020, 6660,
+    8625, 10945, 13650, 16770, 20335,
+    24375, 28920, 34000, 39645, 45885,
+)
+
+# ECalItem stable IDs (CalyxProfileTypes.h)
+ITEM_ARC_SPEAR = 1
+ITEM_HUNTER_BOW = 2
+ITEM_REED_CROWN = 3
+ITEM_WEAVER_COAT = 5
+ITEM_COPPER_GUARDS = 7
+ITEM_BULL_GAUNTLETS = 8
+ITEM_REED_GAITERS = 9
+ITEM_REED_CHARM = 11
+ITEM_FOCUS_COIL = 13
+ITEM_HEALING_SALVE = 17
+
+# ECalSlot stable IDs (CalyxProfileTypes.h)
+SLOT_NONE = 0
+SLOT_SPEAR = 1
+SLOT_BOW = 2
+SLOT_CHEST = 4
+SLOT_LEGS = 6
+
+# Starter + first-kill Alpha Bellow-Bull expected inventory per fresh Lv 1 Seeker
+EXPECTED_EQUIPPED_ITEMS = {
+    (ITEM_ARC_SPEAR, SLOT_SPEAR, 1),
+    (ITEM_HUNTER_BOW, SLOT_BOW, 1),
+    (ITEM_WEAVER_COAT, SLOT_CHEST, 1),
+    (ITEM_REED_GAITERS, SLOT_LEGS, 1),
+}
+EXPECTED_BAG_ITEMS = {
+    (ITEM_REED_CROWN, 0, 1),       # Common
+    (ITEM_COPPER_GUARDS, 0, 1),    # Common
+    (ITEM_REED_CHARM, 0, 1),       # Common
+    (ITEM_HEALING_SALVE, 0, 3),    # Common x3
+    (ITEM_BULL_GAUNTLETS, 1, 1),   # Rare Bull armor reward
+    (ITEM_FOCUS_COIL, 1, 1),       # Rare Bull coil reward
+}
+
+SEAT_HERO_NAMES = (
+    "Alden Vale", "Bram Reed", "Cora Flint", "Dax Hollow", "Elin Crest",
+    "Fenn Brook", "Gale Thorn", "Hana Ridge", "Ivor Ash", "Juno Lark",
+    "Kael Moss", "Lira Stone", "Milo Glen", "Nora Drift", "Orin Cliff",
+    "Pia Marsh", "Quin Heath", "Rhea Dell", "Soren Crag", "Tala Spire",
+)
+
+# Bounded offline SQLite safety limits
+MAX_DB_FILE_BYTES = 64 * 1024 * 1024
+MAX_BACKUP_PAGES = 16384
+MAX_QUERY_ROWS = 1000
+VALID_TEST_ID_RE = re.compile(r"^[A-Za-z0-9]{4,40}$")
+HEX32_RE = re.compile(r"^[0-9a-fA-F]{32}$")
+FOUNDRY_RING_RADIUS_CM = 1650.0
+
+
+def gear_level(xp: int) -> int:
+    lvl = 1
+    for idx, req in enumerate(LEVEL_XP_TABLE, start=1):
+        if xp >= req:
+            lvl = idx
+    return lvl
+
+
+def gear_mastery(weapon_xp: int) -> int:
+    lvl = 1
+    for idx, req in enumerate(MASTERY_XP_TABLE, start=1):
+        if weapon_xp >= req:
+            lvl = idx
+    return lvl
+
+
+def expected_bull_rewards(broken_mask: int) -> dict[str, int]:
+    """Mirrors CalyxGear::Award for kind='bellow_bull' on a fresh Lv 1 bow Seeker."""
+    parts = int(broken_mask) & 0x03
+    broken = (1 if (parts & 0x01) else 0) + (1 if (parts & 0x02) else 0)
+    salvage = 1 + broken
+    xp = 260 + broken * 30
+    bow_xp = 180 + broken * 20
+    shards = 65 + broken * 10
+    return {
+        "parts": parts,
+        "broken_parts": broken,
+        "salvage": salvage,
+        "xp": xp,
+        "level": gear_level(xp),
+        "bow_xp": bow_xp,
+        "bow_mastery": gear_mastery(bow_xp),
+        "spear_xp": 0,
+        "spear_mastery": 1,
+        "shards": shards,
+        "revision": 2,
+        "starter_items": 8,
+        "final_items": 10,
+        "final_bag_count": 6,
+    }
+
+
+def default_profile_tests_root() -> Path:
+    for parent in Path(__file__).resolve().parents:
+        cand = parent / "Calyx" / "Saved" / "ProfileTests"
+        if (parent / "Calyx" / "Calyx.uproject").is_file():
+            return cand
+    return Path(__file__).resolve().parents[1] / "Calyx" / "Saved" / "ProfileTests"
+
+
+def resolve_isolated_db_path(
+    run_dir: Path,
+    profile_test_id: str | None = None,
+    db_path: Path | None = None,
+    profile_tests_root: Path | None = None,
+) -> tuple[Path | None, str | None, str | None]:
+    """Resolves and validates that the DB lives strictly inside ProfileTests/<alnum>/Reach.sqlite."""
+    run_meta = {}
+    run_json = run_dir / "run.json"
+    if run_json.is_file():
+        try:
+            run_meta = json.loads(run_json.read_text(encoding="utf-8", errors="replace"))
+        except json.JSONDecodeError:
+            run_meta = {}
+
+    tid = profile_test_id or run_meta.get("profileTestId")
+    tests_root = (profile_tests_root or default_profile_tests_root()).resolve()
+
+    if db_path is not None:
+        resolved = db_path.resolve()
+        if tid is None and resolved.name == "Reach.sqlite":
+            tid = resolved.parent.name
+    elif tid:
+        resolved = (tests_root / tid / "Reach.sqlite").resolve()
+    elif isinstance(run_meta.get("profileDbPath"), str):
+        resolved = Path(run_meta["profileDbPath"]).resolve()
+        if tid is None and resolved.name == "Reach.sqlite":
+            tid = resolved.parent.name
+    else:
+        return None, None, "missing profileTestId / profileDbPath"
+
+    if not isinstance(tid, str) or not VALID_TEST_ID_RE.fullmatch(tid):
+        return None, tid, f"invalid profileTestId {tid!r} (must match 4..40 ASCII alphanumeric)"
+
+    expected_dir = (tests_root / tid).resolve()
+    expected_file = (expected_dir / "Reach.sqlite").resolve()
+    if not expected_dir.is_relative_to(tests_root) or expected_dir == tests_root:
+        return None, tid, f"DB dir escapes ProfileTests root: {expected_dir}"
+    if resolved != expected_file:
+        return None, tid, f"refusing DB outside isolated ProfileTests/<id>/Reach.sqlite: {resolved} != {expected_file}"
+
+    return resolved, tid, None
+
+
+def backup_sqlite_readonly(db_path: Path) -> tuple[sqlite3.Connection | None, dict, str | None]:
+    """Copies db_path via SQLite's Backup API from a read-only URI into an in-memory query_only DB."""
+    meta = {
+        "dbPath": str(db_path),
+        "dbBytes": 0,
+        "walBytes": 0,
+        "backupPagesCopied": 0,
+        "backupTotalPages": 0,
+    }
+    if not db_path.is_file():
+        return None, meta, f"missing SQLite database: {db_path}"
+    size = db_path.stat().st_size
+    meta["dbBytes"] = size
+    if size <= 0 or size > MAX_DB_FILE_BYTES:
+        return None, meta, f"SQLite size out of bounds ({size} bytes, limit {MAX_DB_FILE_BYTES})"
+
+    wal_path = Path(str(db_path) + "-wal")
+    meta["walBytes"] = wal_path.stat().st_size if wal_path.is_file() else 0
+
+    src_uri = f"{db_path.resolve().as_uri()}?mode=ro"
+    src_conn: sqlite3.Connection | None = None
+    mem_conn: sqlite3.Connection | None = None
+    try:
+        src_conn = sqlite3.connect(src_uri, uri=True, timeout=2.0)
+        mem_conn = sqlite3.connect(":memory:")
+        page_steps = {"total": 0, "copied": 0, "over_limit": False}
+
+        def on_progress(_status: int, remaining: int, total: int) -> None:
+            page_steps["total"] = total
+            page_steps["copied"] = max(0, total - remaining)
+            if total > MAX_BACKUP_PAGES:
+                page_steps["over_limit"] = True
+                raise RuntimeError(f"SQLite page count {total} exceeds bounded limit {MAX_BACKUP_PAGES}")
+
+        src_conn.backup(mem_conn, pages=128, progress=on_progress)
+        meta["backupTotalPages"] = page_steps["total"]
+        meta["backupPagesCopied"] = page_steps["copied"]
+        mem_conn.execute("PRAGMA query_only = ON;")
+        return mem_conn, meta, None
+    except Exception as exc:
+        if mem_conn is not None:
+            mem_conn.close()
+        return None, meta, f"SQLite read-only backup failed: {exc}"
+    finally:
+        if src_conn is not None:
+            src_conn.close()
+
+
+def verify_saved_bull_run(
+    run_dir: Path,
+    players: int = 20,
+    expected_lag: int | None = None,
+    expected_loss: int | None = None,
+    profile_test_id: str | None = None,
+    db_path: Path | None = None,
+    profile_tests_root: Path | None = None,
+    strict_sockets: bool = True,
+    strict_logs: bool = False,
+) -> dict:
+    # 1. Run all 14 existing combat/network/salvage/replication checks with zero relaxation.
+    base = bull_checker.verify_run(
+        run_dir,
+        players=players,
+        expected_lag=expected_lag,
+        expected_loss=expected_loss,
+        strict_sockets=strict_sockets,
+        strict_logs=strict_logs,
+    )
+    checks: list[dict] = list(base["checks"])
+    metrics: dict = dict(base["metrics"])
+
+    def record(name: str, ok: bool, detail: str) -> None:
+        checks.append({"name": name, "ok": bool(ok), "detail": detail})
+
+    want_seats = bull_checker.expected_seats(players)
+    want_names_by_seat = {want_seats[i]: SEAT_HERO_NAMES[i] for i in range(players)}
+
+    server_raw = bull_checker.load_jsonl(run_dir / "server.jsonl")
+    kill_events = [
+        e for e in server_raw["lines"]
+        if e.get("ev") == "kill" and e.get("kind") == "bellow_bull"
+    ]
+    first_kill = kill_events[0] if kill_events else None
+    kill_broken = first_kill.get("broken", 0) if first_kill else 0
+    rewards = expected_bull_rewards(kill_broken)
+    metrics["expected_profile_rewards"] = rewards
+
+    client_logs = {}
+    for idx in range(1, players + 1):
+        client_logs[idx] = bull_checker.load_jsonl(run_dir / f"client{idx}.jsonl")
+
+    # 2. Per-seat profile onboarding (ServerOpen -> ServerCreate/Enter -> Playing) + Foundry staging before GoTime
+    ready_by_seat: dict[str, dict] = {}
+    ready_errors: list[str] = []
+    for idx in range(1, players + 1):
+        evs = [e for e in client_logs[idx]["lines"] if e.get("ev") == "profile_ready"]
+        if not evs:
+            ready_errors.append(f"client{idx}:missing_profile_ready")
+            continue
+        ev = evs[-1]
+        seat = ev.get("me")
+        if seat not in want_names_by_seat:
+            ready_errors.append(f"client{idx}:bad_seat={seat}")
+            continue
+        want_slot = ord(seat) - ord("A") + 1
+        want_name = want_names_by_seat[seat]
+        if (
+            ev.get("slot") != want_slot
+            or ev.get("name") != want_name
+            or ev.get("rev") != 1
+            or ev.get("xp") != 0
+            or ev.get("bowXp") != 0
+            or ev.get("spearXp") != 0
+            or ev.get("shards") != 0
+            or ev.get("salvage") != 0
+            or ev.get("items") != rewards["starter_items"]
+            or (isinstance(ev.get("t"), (int, float)) and ev["t"] > 0.05)
+        ):
+            ready_errors.append(
+                f"{seat}(slot={ev.get('slot')}/{want_slot},name={ev.get('name')!r},rev={ev.get('rev')},"
+                f"xp={ev.get('xp')},salvage={ev.get('salvage')},items={ev.get('items')},t={ev.get('t')})"
+            )
+        ready_by_seat[seat] = ev
+
+    staged_events = [e for e in server_raw["lines"] if e.get("ev") == "profile_staged"]
+    staged_by_seat: dict[str, dict] = {}
+    staging_errors: list[str] = []
+    for ev in staged_events:
+        seat = ev.get("who")
+        if seat not in want_names_by_seat:
+            staging_errors.append(f"unknown_staged={seat}")
+            continue
+        staged_by_seat[seat] = ev
+        pos = ev.get("p")
+        if not isinstance(pos, list) or len(pos) < 2:
+            staging_errors.append(f"{seat}:bad_pos")
+            continue
+        ring_r = bull_checker.dist2d(pos, bull_checker.ARENA_CENTER)
+        if abs(ring_r - FOUNDRY_RING_RADIUS_CM) > 30.0 or bull_checker.is_in_arrival_alcove(pos):
+            staging_errors.append(f"{seat}:ringR={bull_checker.rnd(ring_r, 1)}")
+        if isinstance(ev.get("t"), (int, float)) and ev["t"] > 0.05:
+            staging_errors.append(f"{seat}:staged_after_go(t={ev.get('t')})")
+    missing_ready = [s for s in want_seats if s not in ready_by_seat]
+    missing_staged = [s for s in want_seats if s not in staged_by_seat]
+    if missing_ready:
+        ready_errors.append(f"missing_ready={missing_ready[:5]}")
+    if missing_staged:
+        staging_errors.append(f"missing_staged={missing_staged[:5]}")
+
+    metrics["profile_onboarding"] = {
+        "ready_seats": len(ready_by_seat),
+        "staged_seats": len(staged_by_seat),
+        "ready_errors": ready_errors,
+        "staging_errors": staging_errors,
+    }
+    record(
+        "profile_onboarding_and_staging",
+        not ready_errors and not staging_errors and len(ready_by_seat) == players and len(staged_by_seat) == players,
+        "; ".join((ready_errors + staging_errors)[:5])
+        if (ready_errors or staging_errors)
+        else f"all {players} profiles created (rev=1, 0 loot/xp fixtures) -> Playing -> staged in Foundry ring before GoTime",
+    )
+
+    # 3. Owner-replicated progress & COND_OwnerOnly wire privacy across all N clients
+    prog_by_seat: dict[str, dict] = {}
+    prog_errors: list[str] = []
+    total_private_leaks = 0
+    for idx in range(1, players + 1):
+        evs = [e for e in client_logs[idx]["lines"] if e.get("ev") == "profile_progress"]
+        if not evs:
+            prog_errors.append(f"client{idx}:missing_profile_progress")
+            continue
+        ev = evs[-1]
+        seat = ev.get("me")
+        if seat not in want_names_by_seat:
+            prog_errors.append(f"client{idx}:bad_seat={seat}")
+            continue
+        prog_by_seat[seat] = ev
+        want_slot = ord(seat) - ord("A") + 1
+        want_name = want_names_by_seat[seat]
+        leaks = ev.get("remotePrivateLeak")
+        if isinstance(leaks, int):
+            total_private_leaks += leaks
+        ok_row = (
+            ev.get("step") == "Playing"
+            and ev.get("busy") == 0
+            and ev.get("slot") == want_slot
+            and ev.get("name") == want_name
+            and ev.get("rev") == rewards["revision"]
+            and ev.get("xp") == rewards["xp"]
+            and ev.get("level") == rewards["level"]
+            and ev.get("bowXp") == rewards["bow_xp"]
+            and ev.get("bowMastery") == rewards["bow_mastery"]
+            and ev.get("spearXp") == rewards["spear_xp"]
+            and ev.get("spearMastery") == rewards["spear_mastery"]
+            and ev.get("shards") == rewards["shards"]
+            and ev.get("salvage") == rewards["salvage"]
+            and ev.get("itemCount") == rewards["final_items"]
+            and ev.get("bagCount") == rewards["final_bag_count"]
+            and ev.get("hasBullGauntlets") == 1
+            and ev.get("hasFocusCoil") == 1
+            and ev.get("activeOutfit") == 1
+            and ev.get("remotePrivateLeak") == 0
+            and (ev.get("remoteOutfitsSeen") or 0) >= players - 1
+        )
+        if not ok_row:
+            prog_errors.append(
+                f"{seat}(rev={ev.get('rev')}/{rewards['revision']},xp={ev.get('xp')}/{rewards['xp']},"
+                f"bowXp={ev.get('bowXp')}/{rewards['bow_xp']},shards={ev.get('shards')}/{rewards['shards']},"
+                f"salvage={ev.get('salvage')}/{rewards['salvage']},items={ev.get('itemCount')}/{rewards['final_items']},"
+                f"gaunt={ev.get('hasBullGauntlets')},coil={ev.get('hasFocusCoil')},"
+                f"leaks={ev.get('remotePrivateLeak')},outfits={ev.get('remoteOutfitsSeen')}/{players - 1})"
+            )
+    missing_prog = [s for s in want_seats if s not in prog_by_seat]
+    if missing_prog:
+        prog_errors.append(f"missing_progress={missing_prog[:5]}")
+
+    metrics["owner_progress_and_privacy"] = {
+        "reported_seats": len(prog_by_seat),
+        "total_remote_private_leaks": total_private_leaks,
+        "errors": prog_errors,
+    }
+    record(
+        "owner_progress_and_privacy",
+        not prog_errors and len(prog_by_seat) == players and total_private_leaks == 0,
+        "; ".join(prog_errors[:4])
+        if prog_errors
+        else (
+            f"all {players} owners replicated rev={rewards['revision']}, xp={rewards['xp']}, "
+            f"bowXp={rewards['bow_xp']}(M{rewards['bow_mastery']}), shards={rewards['shards']}, "
+            f"salvage={rewards['salvage']}, BullGauntlets+FocusCoil, 0 private leaks across {players * (players - 1)} remote pairs"
+        ),
+    )
+
+    # 4. Async late-payment correctness (claim accepted before reset -> SQLite commit -> salvage published)
+    reset_after_kill = next(
+        (
+            e for e in server_raw["lines"]
+            if e.get("ev") == "phase"
+            and e.get("kind") == "bellow_bull"
+            and e.get("reset") == 1
+            and e.get("from") == "Dead"
+        ),
+        None,
+    )
+    claim_by_seat: dict[str, list[dict]] = {s: [] for s in want_seats}
+    salvage_by_seat: dict[str, list[dict]] = {s: [] for s in want_seats}
+    for e in server_raw["lines"]:
+        if e.get("kind") != "bellow_bull":
+            continue
+        seat = bull_checker.bull_tag_to_seat(e.get("who"))
+        if seat not in claim_by_seat:
+            continue
+        if e.get("ev") == "claim":
+            claim_by_seat[seat].append(e)
+        elif e.get("ev") == "salvage":
+            salvage_by_seat[seat].append(e)
+
+    late_errors: list[str] = []
+    commit_latencies_ms: list[float] = []
+    late_after_reset_seats: list[str] = []
+    for s in want_seats:
+        ce = claim_by_seat[s]
+        se = salvage_by_seat[s]
+        if len(ce) != 1 or len(se) != 1:
+            late_errors.append(f"{s}(claims={len(ce)},salvages={len(se)})")
+            continue
+        cw = ce[0].get("wall")
+        sw = se[0].get("wall")
+        if not isinstance(cw, (int, float)) or not isinstance(sw, (int, float)):
+            late_errors.append(f"{s}(missing_wall)")
+            continue
+        if reset_after_kill is not None and cw >= reset_after_kill["wall"]:
+            late_errors.append(f"{s}(claim_after_reset)")
+        delta_ms = (sw - cw) * 1000.0
+        commit_latencies_ms.append(delta_ms)
+        if delta_ms < -5.0 or delta_ms > 15000.0:
+            late_errors.append(f"{s}(commitMs={bull_checker.rnd(delta_ms, 1)})")
+        if reset_after_kill is not None and sw >= reset_after_kill["wall"]:
+            late_after_reset_seats.append(s)
+
+    metrics["async_late_payment"] = {
+        "paired_seats": len(commit_latencies_ms),
+        "commit_latency_ms_min": bull_checker.rnd(min(commit_latencies_ms), 1) if commit_latencies_ms else None,
+        "commit_latency_ms_median": bull_checker.rnd(bull_checker.pct(commit_latencies_ms, 0.5), 1) if commit_latencies_ms else None,
+        "commit_latency_ms_max": bull_checker.rnd(max(commit_latencies_ms), 1) if commit_latencies_ms else None,
+        "late_after_reset_seats": late_after_reset_seats,
+        "errors": late_errors,
+    }
+    record(
+        "async_late_payment_correctness",
+        first_kill is not None and not late_errors and len(commit_latencies_ms) == players,
+        "; ".join(late_errors[:5])
+        if late_errors
+        else (
+            f"all {players} async claim->commit->salvage pairs ordered cleanly "
+            f"(commitMs min={bull_checker.rnd(min(commit_latencies_ms), 1)}, "
+            f"med={bull_checker.rnd(bull_checker.pct(commit_latencies_ms, 0.5), 1)}, "
+            f"max={bull_checker.rnd(max(commit_latencies_ms), 1)}, "
+            f"lateAfterReset={len(late_after_reset_seats)})"
+        ),
+    )
+
+    # 5. Offline SQLite Backup API + bounded read-only verification
+    resolved_db, resolved_tid, path_err = resolve_isolated_db_path(
+        run_dir,
+        profile_test_id=profile_test_id,
+        db_path=db_path,
+        profile_tests_root=profile_tests_root,
+    )
+    if path_err or resolved_db is None:
+        record("sqlite_backup_and_integrity", False, path_err or "could not resolve isolated SQLite path")
+        record("sqlite_profiles_and_mastery", False, "skipped: SQLite backup unavailable")
+        record("sqlite_items_and_reward_gear", False, "skipped: SQLite backup unavailable")
+        record("sqlite_receipts_revisions_audit", False, "skipped: SQLite backup unavailable")
+        passed = sum(1 for c in checks if c["ok"])
+        return {
+            "passed": passed,
+            "total": len(checks),
+            "ok": passed == len(checks),
+            "runDir": str(run_dir.resolve()),
+            "profileTestId": resolved_tid,
+            "checks": checks,
+            "metrics": metrics,
+        }
+
+    mem_conn, db_meta, backup_err = backup_sqlite_readonly(resolved_db)
+    if backup_err or mem_conn is None:
+        metrics["sqlite"] = db_meta
+        record("sqlite_backup_and_integrity", False, backup_err or "SQLite backup failed")
+        record("sqlite_profiles_and_mastery", False, "skipped: SQLite backup unavailable")
+        record("sqlite_items_and_reward_gear", False, "skipped: SQLite backup unavailable")
+        record("sqlite_receipts_revisions_audit", False, "skipped: SQLite backup unavailable")
+        passed = sum(1 for c in checks if c["ok"])
+        return {
+            "passed": passed,
+            "total": len(checks),
+            "ok": passed == len(checks),
+            "runDir": str(run_dir.resolve()),
+            "profileTestId": resolved_tid,
+            "checks": checks,
+            "metrics": metrics,
+        }
+
+    try:
+        cur = mem_conn.cursor()
+
+        # 5a. SQLite integrity, foreign keys, WAL clean flush, and revoked sessions
+        integrity_rows = cur.execute("PRAGMA integrity_check(10);").fetchall()
+        fk_rows = cur.execute("PRAGMA foreign_key_check;").fetchmany(20)
+        session_total = cur.execute("SELECT COUNT(*) FROM sessions;").fetchone()[0]
+        session_active = cur.execute("SELECT COUNT(*) FROM sessions WHERE revoked_at IS NULL;").fetchone()[0]
+        integ_errors = []
+        if integrity_rows != [("ok",)]:
+            integ_errors.append(f"integrity_check={integrity_rows[:3]}")
+        if fk_rows:
+            integ_errors.append(f"fk_violations={len(fk_rows)}")
+        if db_meta["walBytes"] != 0:
+            integ_errors.append(f"unflushed_wal={db_meta['walBytes']}B")
+        if session_total < players:
+            integ_errors.append(f"sessions={session_total}<{players}")
+        if session_active != 0:
+            integ_errors.append(f"unrevoked_sessions={session_active}")
+
+        record(
+            "sqlite_backup_and_integrity",
+            not integ_errors,
+            "; ".join(integ_errors)
+            if integ_errors
+            else (
+                f"isolated={resolved_tid}/Reach.sqlite ({db_meta['dbBytes']}B, wal=0B), "
+                f"backup={db_meta['backupPagesCopied']}/{db_meta['backupTotalPages']}p, "
+                f"integrity=ok, fk=0, sessions={session_total} (0 active)"
+            ),
+        )
+
+        # 5b. Accounts, characters, safe Reach checkpoints, XP/level/shards/salvage, and weapon_mastery
+        acct_rows = cur.execute(
+            f"SELECT id, local_slot FROM accounts ORDER BY local_slot ASC LIMIT {MAX_QUERY_ROWS};"
+        ).fetchall()
+        char_rows = cur.execute(
+            f"SELECT id, account_id, name, level, xp, shards, salvage, revision, hp, "
+            f"zone_id, safe_zone, safe_pos_x, safe_pos_y, checkpoint_revision "
+            f"FROM characters ORDER BY id ASC LIMIT {MAX_QUERY_ROWS};"
+        ).fetchall()
+        mastery_rows = cur.execute(
+            f"SELECT character_id, weapon_type, level, xp FROM weapon_mastery LIMIT {MAX_QUERY_ROWS};"
+        ).fetchall()
+
+        prof_errors: list[str] = []
+        expected_accounts = [(f"local_slot_{s:02d}", s) for s in range(1, players + 1)]
+        if acct_rows != expected_accounts:
+            prof_errors.append(f"accounts={len(acct_rows)}/{players}")
+
+        mastery_map: dict[tuple[str, str], tuple[int, int]] = {
+            (cid, wtype): (lvl, wxp) for cid, wtype, lvl, wxp in mastery_rows
+        }
+        char_by_slot: dict[int, dict] = {}
+        if len(char_rows) != players:
+            prof_errors.append(f"characters={len(char_rows)}/{players}")
+        if len(mastery_rows) != players * 2:
+            prof_errors.append(f"weapon_mastery={len(mastery_rows)}/{players * 2}")
+
+        db_total_xp = 0
+        db_total_bow_xp = 0
+        db_total_shards = 0
+        db_total_salvage = 0
+        for row in char_rows:
+            cid, aid, name, lvl, xp, shards, salvage, rev, hp, zone_id, safe_zone, safe_x, safe_y, cp_rev = row
+            db_total_xp += xp
+            db_total_shards += shards
+            db_total_salvage += salvage
+            m = re.fullmatch(r"local_char_(\d{2})", cid)
+            if not m:
+                prof_errors.append(f"bad_char_id={cid}")
+                continue
+            slot = int(m.group(1))
+            seat = chr(ord("A") + slot - 1) if 1 <= slot <= players else "?"
+            want_name = want_names_by_seat.get(seat)
+            bow_m = mastery_map.get((cid, "bow"))
+            spear_m = mastery_map.get((cid, "spear"))
+            if bow_m:
+                db_total_bow_xp += bow_m[1]
+            char_by_slot[slot] = {
+                "id": cid, "name": name, "level": lvl, "xp": xp,
+                "bowMastery": bow_m[0] if bow_m else None,
+                "bowXp": bow_m[1] if bow_m else None,
+                "spearXp": spear_m[1] if spear_m else None,
+                "shards": shards, "salvage": salvage, "revision": rev,
+            }
+            if (
+                aid != f"local_slot_{slot:02d}"
+                or name != want_name
+                or lvl != rewards["level"]
+                or xp != rewards["xp"]
+                or shards != rewards["shards"]
+                or salvage != rewards["salvage"]
+                or rev != rewards["revision"]
+                or hp <= 0
+                or zone_id != "emerald_reach"
+                or safe_zone != "emerald_reach"
+                or abs(safe_x) > 10000.0
+                or abs(safe_y) > 10000.0
+                or bow_m != (rewards["bow_mastery"], rewards["bow_xp"])
+                or spear_m != (rewards["spear_mastery"], rewards["spear_xp"])
+            ):
+                prof_errors.append(
+                    f"slot{slot}({name!r},lv={lvl},xp={xp},bow={bow_m},spear={spear_m},"
+                    f"shards={shards},salv={salvage},rev={rev},zone={zone_id}/{safe_zone},safeX={safe_x})"
+                )
+
+        record(
+            "sqlite_profiles_and_mastery",
+            not prof_errors and len(char_by_slot) == players,
+            "; ".join(prof_errors[:4])
+            if prof_errors
+            else (
+                f"{players}/{players} characters verified on disk: "
+                f"xp={db_total_xp} ({rewards['xp']} each), bowXp={db_total_bow_xp} "
+                f"({rewards['bow_xp']} each, M{rewards['bow_mastery']}), spearXp=0, "
+                f"shards={db_total_shards}, salvage={db_total_salvage}, all safe Reach checkpoints intact"
+            ),
+        )
+
+        # 5c. Items & Alpha Bellow-Bull reward gear (BullGauntlets + FocusCoil + starter kit)
+        item_rows = cur.execute(
+            f"SELECT uid, owner_type, owner_id, template_id, rarity, quantity, equipped_slot "
+            f"FROM items LIMIT {MAX_QUERY_ROWS};"
+        ).fetchall()
+        item_errors: list[str] = []
+        want_total_items = players * rewards["final_items"]
+        if len(item_rows) != want_total_items:
+            item_errors.append(f"total_items={len(item_rows)}!={want_total_items}")
+
+        seen_uids: set[str] = set()
+        items_by_char: dict[str, list[tuple]] = {f"local_char_{s:02d}": [] for s in range(1, players + 1)}
+        for uid, owner_type, owner_id, tmpl, rarity, qty, eq_slot in item_rows:
+            if not uid or uid in seen_uids:
+                item_errors.append(f"dup_or_empty_uid={uid}")
+            seen_uids.add(uid)
+            if owner_id not in items_by_char:
+                item_errors.append(f"unknown_item_owner={owner_id}")
+                continue
+            items_by_char[owner_id].append((owner_type, tmpl, rarity, qty, eq_slot))
+
+        gauntlets_count = 0
+        focus_coil_count = 0
+        for cid, rows in items_by_char.items():
+            eq_set = {(tmpl, eq_slot, qty) for otype, tmpl, _r, qty, eq_slot in rows if otype == "equipped"}
+            bag_set = {(tmpl, rarity, qty) for otype, tmpl, rarity, qty, eq_slot in rows if otype == "inventory" and eq_slot == 0}
+            if len(rows) != rewards["final_items"] or eq_set != EXPECTED_EQUIPPED_ITEMS or bag_set != EXPECTED_BAG_ITEMS:
+                item_errors.append(f"{cid}(rows={len(rows)},eq={len(eq_set)},bag={len(bag_set)})")
+            if (ITEM_BULL_GAUNTLETS, 1, 1) in bag_set:
+                gauntlets_count += 1
+            if (ITEM_FOCUS_COIL, 1, 1) in bag_set:
+                focus_coil_count += 1
+
+        record(
+            "sqlite_items_and_reward_gear",
+            not item_errors and gauntlets_count == players and focus_coil_count == players,
+            "; ".join(item_errors[:4])
+            if item_errors
+            else (
+                f"{len(item_rows)} items ({len(seen_uids)} unique UIDs), "
+                f"BullGauntlets={gauntlets_count}/{players}, FocusCoil={focus_coil_count}/{players}, "
+                f"starter kits intact"
+            ),
+        )
+
+        # 5d. Grant receipts (1 per participant, shared encounter LifeKey) + revisions + audit_log
+        receipt_rows = cur.execute(
+            f"SELECT character_id, grant_key, action, revision FROM grant_receipts LIMIT {MAX_QUERY_ROWS};"
+        ).fetchall()
+        audit_rows = cur.execute(
+            f"SELECT id, account_id, character_id, action, grant_key, revision, xp, shards, salvage, item_count "
+            f"FROM audit_log ORDER BY id ASC LIMIT {MAX_QUERY_ROWS};"
+        ).fetchall()
+
+        receipt_errors: list[str] = []
+        if len(receipt_rows) != players:
+            receipt_errors.append(f"grant_receipts={len(receipt_rows)}!={players}")
+        receipts_by_char: dict[str, list[tuple]] = {f"local_char_{s:02d}": [] for s in range(1, players + 1)}
+        shared_keys: set[str] = set()
+        for cid, gkey, action, rev in receipt_rows:
+            if cid not in receipts_by_char:
+                receipt_errors.append(f"unknown_receipt_char={cid}")
+                continue
+            receipts_by_char[cid].append((gkey, action, rev))
+            if not isinstance(gkey, str) or not HEX32_RE.fullmatch(gkey):
+                receipt_errors.append(f"{cid}:bad_grant_key={gkey!r}")
+            else:
+                shared_keys.add(gkey)
+            if action != "award" or rev != rewards["revision"]:
+                receipt_errors.append(f"{cid}:receipt(action={action},rev={rev})")
+
+        for cid, rows in receipts_by_char.items():
+            if len(rows) != 1:
+                receipt_errors.append(f"{cid}:receipt_count={len(rows)}")
+        if len(shared_keys) != 1:
+            receipt_errors.append(f"distinct_grant_keys={len(shared_keys)}!=1")
+        shared_grant_key = next(iter(shared_keys)) if len(shared_keys) == 1 else ""
+
+        audit_by_char: dict[str, list[tuple]] = {f"local_char_{s:02d}": [] for s in range(1, players + 1)}
+        if len(audit_rows) != players * 2:
+            receipt_errors.append(f"audit_log={len(audit_rows)}!={players * 2}")
+        for _aid_row, aid, cid, action, gkey, rev, xp, shards, salvage, item_count in audit_rows:
+            if cid not in audit_by_char:
+                receipt_errors.append(f"unknown_audit_char={cid}")
+                continue
+            audit_by_char[cid].append((aid, action, gkey, rev, xp, shards, salvage, item_count))
+
+        for slot in range(1, players + 1):
+            cid = f"local_char_{slot:02d}"
+            want_aid = f"local_slot_{slot:02d}"
+            rows = audit_by_char[cid]
+            if len(rows) != 2:
+                receipt_errors.append(f"{cid}:audit_rows={len(rows)}!=2")
+                continue
+            r_create, r_award = rows[0], rows[1]
+            if r_create != (want_aid, "create", "", 1, 0, 0, 0, rewards["starter_items"]):
+                receipt_errors.append(f"{cid}:bad_create_audit={r_create}")
+            if r_award != (
+                want_aid, "award", shared_grant_key, rewards["revision"],
+                rewards["xp"], rewards["shards"], rewards["salvage"], rewards["final_items"],
+            ):
+                receipt_errors.append(f"{cid}:bad_award_audit={r_award}")
+
+        metrics["sqlite"] = {
+            **db_meta,
+            "profileTestId": resolved_tid,
+            "accounts": len(acct_rows),
+            "characters": len(char_rows),
+            "sessionsTotal": session_total,
+            "sessionsActive": session_active,
+            "totalXp": db_total_xp,
+            "totalBowXp": db_total_bow_xp,
+            "totalShards": db_total_shards,
+            "totalSalvage": db_total_salvage,
+            "totalItems": len(item_rows),
+            "bullGauntlets": gauntlets_count,
+            "focusCoils": focus_coil_count,
+            "grantReceipts": len(receipt_rows),
+            "sharedGrantKey": shared_grant_key,
+            "auditRows": len(audit_rows),
+        }
+
+        record(
+            "sqlite_receipts_revisions_audit",
+            not receipt_errors and len(receipt_rows) == players and len(audit_rows) == players * 2,
+            "; ".join(receipt_errors[:4])
+            if receipt_errors
+            else (
+                f"{len(receipt_rows)}/{players} unique grant_receipts (shared encounter key={shared_grant_key[:8]}..., "
+                f"rev={rewards['revision']}), {len(audit_rows)} audit_log rows (create->award per character)"
+            ),
+        )
+    finally:
+        mem_conn.close()
+
+    passed = sum(1 for c in checks if c["ok"])
+    return {
+        "passed": passed,
+        "total": len(checks),
+        "ok": passed == len(checks),
+        "runDir": str(run_dir.resolve()),
+        "profileTestId": resolved_tid,
+        "checks": checks,
+        "metrics": metrics,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("run_dir", type=Path)
+    p.add_argument("--players", type=int, default=20)
+    p.add_argument("--lag", type=int, default=None, help="Expected one-way simulated PktLag in ms")
+    p.add_argument("--loss", type=int, default=None, help="Expected simulated PktLoss in percent")
+    p.add_argument("--profile-test-id", default=None, help="Isolated -CalyxProfileTest alphanumeric ID")
+    p.add_argument("--db", type=Path, default=None, help="Optional explicit path inside ProfileTests/<id>/Reach.sqlite")
+    p.add_argument("--out", type=Path, default=None, help="Summary JSON output path")
+    p.add_argument("--strict-sockets", action="store_true")
+    p.add_argument("--strict-logs", action="store_true")
+    p.add_argument("--json", action="store_true")
+    args = p.parse_args(argv)
+
+    summary = verify_saved_bull_run(
+        args.run_dir,
+        players=args.players,
+        expected_lag=args.lag,
+        expected_loss=args.loss,
+        profile_test_id=args.profile_test_id,
+        db_path=args.db,
+        strict_sockets=args.strict_sockets,
+        strict_logs=args.strict_logs,
+    )
+    out_file = args.out if args.out else (args.run_dir / "summary.json")
+    out_file.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+
+    if args.json:
+        print(json.dumps(summary, indent=2))
+    else:
+        for c in summary["checks"]:
+            status = "PASS" if c["ok"] else "FAIL"
+            print(f"{status}  {c['name']}  [{c['detail']}]")
+        print(f"{summary['passed']}/{summary['total']} checks passed (summary: {out_file})")
+    return 0 if summary["ok"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

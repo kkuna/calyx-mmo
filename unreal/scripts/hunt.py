@@ -18,9 +18,14 @@ def arguments():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("mode", choices=["play", "test", "movement"])
     p.add_argument("--name")
+    p.add_argument("--profiles", action="store_true", help="Use local saved Seekers instead of transient guests")
     p.add_argument("--staged", action="store_true", help="Use two packaged Windows player windows on the local editor server")
     p.add_argument("--target", choices=["hound", "bull"], default="hound",
                    help="Encounter target for scripted test runs (default: hound)")
+    p.add_argument("--saved-hunt", action="store_true",
+                   help="Isolated 1-process persistent-profile Bull hunt (-CalyxProfiles -CalyxLocalGuests -CalyxProfileTest=<id>)")
+    p.add_argument("--profile-test-id", default=None,
+                   help="Optional unique 4..40 ASCII alphanumeric ID for --saved-hunt (directory must not preexist)")
     p.add_argument("--players", type=int, choices=range(1, 21), default=1)
     p.add_argument("--worlds-per-process", type=int, choices=range(1, 21), default=1,
                    help="Maximum independent headless clients per process, for local test runs only")
@@ -39,10 +44,24 @@ def arguments():
         if args.players > 2:
             p.error("The interactive launcher supports one or two desktop windows.")
         args.render = args.players
+    if args.profiles and args.mode != "play":
+        p.error("Use the isolated profile tests for automated runs.")
     if args.staged and (args.mode != "play" or args.players != 2):
         p.error("--staged requires play --players 2")
     if args.target != "hound" and args.mode != "test":
         p.error("--target bull is only supported for scripted test runs.")
+    if args.saved_hunt:
+        if args.mode != "test" or args.target != "bull":
+            p.error("--saved-hunt requires `test --target bull`.")
+        if args.render != 0:
+            p.error("--saved-hunt requires `--render 0` (single headless client process containing all worlds).")
+        if args.players > 1 and args.worlds_per_process < args.players:
+            p.error("--saved-hunt requires `--worlds-per-process <players>` so all worlds share one headless client process.")
+    if args.profile_test_id is not None:
+        if not args.saved_hunt:
+            p.error("--profile-test-id is only valid with --saved-hunt.")
+        if not re.fullmatch(r"[A-Za-z0-9]{4,40}", args.profile_test_id):
+            p.error("--profile-test-id must be 4..40 ASCII alphanumeric characters.")
     if args.worlds_per_process > 1 and args.mode != "test":
         p.error("Only scripted local hunts can share headless client processes.")
     if args.render > 2 or args.render < 0 or args.render > args.players:
@@ -137,20 +156,48 @@ def run(args):
     play = args.mode == "play"
     movement = args.mode == "movement"
     bull = args.mode == "test" and args.target == "bull"
+    saved_hunt = bull and bool(args.saved_hunt)
     if not play and not bull and shutil.which("node.exe") is None:
         raise SystemExit("Automated results need Node.js. Put node.exe on PATH before this run.")
     solo = play and args.players == 1
+    profile_test_id = None
+    profile_db_path = None
+    if saved_hunt:
+        profile_test_id = args.profile_test_id or f"bullsave{time.strftime('%Y%m%d%H%M%S')}{os.getpid()}"
+        if not re.fullmatch(r"[A-Za-z0-9]{4,40}", profile_test_id):
+            raise SystemExit(f"Invalid --profile-test-id {profile_test_id!r}")
+        profile_tests_root = (ROOT / "Calyx" / "Saved" / "ProfileTests").resolve()
+        profile_db_dir = (profile_tests_root / profile_test_id).resolve()
+        if not profile_db_dir.is_relative_to(profile_tests_root) or profile_db_dir == profile_tests_root:
+            raise SystemExit(f"Refusing non-isolated profile test directory: {profile_db_dir}")
+        if profile_db_dir.exists():
+            raise SystemExit(f"Isolated profile test directory already exists: {profile_db_dir}. Use a unique --profile-test-id.")
+        profile_db_path = profile_db_dir / "Reach.sqlite"
     out = (CACHE / "play" if play else ROOT / "results") / args.name
     out.mkdir(exist_ok=False, parents=True)
     print("Output:", out, flush=True)
-    (out/"run.json").write_text(json.dumps(vars(args), indent=2))
+    run_meta = dict(vars(args))
+    if saved_hunt:
+        run_meta["profileTestId"] = profile_test_id
+        run_meta["profileDbPath"] = str(profile_db_path)
+        print("Isolated profile DB:", profile_db_path, flush=True)
+    (out/"run.json").write_text(json.dumps(run_meta, indent=2))
     common = ["-notracethreading", f"-HuntPlayers={args.players}", f"-HuntSeconds={args.seconds}"]
     if play and not solo:
         common.append("-CalyxLocalGuests")
+    if args.profiles:
+        common.append("-CalyxProfiles")
     if not play:
         common.append("-CalyxPilot" if movement else "-HuntTest")
     if bull:
         common.append("-HuntBull")
+    if saved_hunt:
+        common.extend([
+            "-CalyxProfiles",
+            "-CalyxLocalGuests",
+            f"-CalyxProfileTest={profile_test_id}",
+            "-CalyxBullSaveCheck",
+        ])
     if args.lag:
         common.append(f"-PktLag={args.lag}")
     if args.loss:
@@ -221,13 +268,28 @@ def run(args):
         else:
             rt.until(finished, 200+args.players*8+args.seconds, "Client timed out, see "+str(out))
             if server:
-                rt.until(lambda:server.poll() is not None, 20, "Server shutdown timed out")
+                rt.until(lambda:server.poll() is not None, 35 if saved_hunt else 20, "Server shutdown timed out")
     (out/"sockets.txt").write_text("".join(f"{kind} {ip}:{port} {role}\n" for role,kind,ip,port in sorted(rt.observed)))
     if not play:
         peak, min_commit = rt.peak_private_mib, rt.min_commit_mib
         measure(out, args, peak, min_commit)
         print("Minimum free Windows commit budget, MiB:", min_commit)
         print("Peak memory per process, MiB:", peak)
+        if saved_hunt:
+            return subprocess.call(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts" / "check_bull_save.py"),
+                    str(out),
+                    f"--players={args.players}",
+                    f"--lag={args.lag}",
+                    f"--loss={args.loss}",
+                    f"--profile-test-id={profile_test_id}",
+                    "--strict-sockets",
+                    "--strict-logs",
+                ],
+                cwd=ROOT / "scripts",
+            )
         if bull:
             return subprocess.call(
                 [

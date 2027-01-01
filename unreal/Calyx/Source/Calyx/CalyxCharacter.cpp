@@ -1,5 +1,6 @@
 #include "CalyxCharacter.h"
 #include "CalyxFitting.h"
+#include "CalyxProfileComponent.h"
 #include "CalyxSocial.h"
 #include "CalyxCombatComponent.h"
 #include "Misc/CommandLine.h"
@@ -87,6 +88,7 @@ ACalyxCharacter::ACalyxCharacter(const FObjectInitializer& Init)
 	Armory = CreateDefaultSubobject<USeekerArmoryComponent>(TEXT("Armory"));
 	BattleFx = CreateDefaultSubobject<UCalyxBattleFx>(TEXT("BattleFx"));
 	Fitting = CreateDefaultSubobject<UCalyxFittingComponent>(TEXT("Fitting"));
+	Profile = CreateDefaultSubobject<UCalyxProfileComponent>(TEXT("Profile"));
 	Hunt = CreateDefaultSubobject<UHuntPlayerComponent>(TEXT("Hunt"));
 	Combat = CreateDefaultSubobject<UCalyxCombatComponent>(TEXT("Combat"));
 	HuntSound = CreateDefaultSubobject<UHuntSoundComponent>(TEXT("HuntSound"));
@@ -154,11 +156,15 @@ void ACalyxCharacter::AttachInMeshSpace(USceneComponent* Part, FName Bone, const
 
 static FTransform Facing(const FVector& At, const FVector& X, const FVector& Z) { return FTransform(FRotationMatrix::MakeFromXZ(X, Z).ToQuat(), At); }
 
-const FString& ACalyxCharacter::HuntGuestId() const
+FString ACalyxCharacter::HuntGuestId() const
 {
+	if (Profile && Profile->Enabled())
+	{
+		if (!HasAuthority() || !Profile->Playing()) return {};
+		return FString::Printf(TEXT("Local/%d"), Profile->LocalSlot());
+	}
 	if (const ACalyxPlayerState* State = GetPlayerState<ACalyxPlayerState>()) return State->GetGuestId();
-	static const FString Missing;
-	return Missing;
+	return {};
 }
 
 void ACalyxCharacter::BeginPlay()
@@ -185,9 +191,21 @@ void ACalyxCharacter::Look(float Yaw, float Pitch)
 	AddControllerPitchInput(Pitch);
 }
 
+bool ACalyxCharacter::HasEnteredWorld() const
+{
+	return !Profile || Profile->AllowsPlay();
+}
+
+bool ACalyxCharacter::IsNetRelevantFor(const AActor* RealViewer, const AActor* ViewTarget, const FVector& SrcLocation) const
+{
+	// A creator sees their own Seeker. Other people only see them once they enter the world.
+	if (!HasEnteredWorld() && RealViewer != GetController()) return false;
+	return Super::IsNetRelevantFor(RealViewer, ViewTarget, SrcLocation);
+}
+
 bool ACalyxCharacter::CanAct() const
 {
-	return Hunt && !Hunt->IsDefeated();
+	return Hunt && !Hunt->IsDefeated() && HasEnteredWorld();
 }
 
 bool ACalyxCharacter::IsDodging() const
@@ -413,7 +431,10 @@ void ACalyxCharacter::MulticastArrow_Implementation(FVector_NetQuantize Start, F
 void ACalyxCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 {
 	Super::CalcCamera(DeltaTime, OutResult);
-	if (Fitting && IsLocallyControlled()) Fitting->PreviewCamera(OutResult);
+	if (!IsLocallyControlled()) return;
+	if (const ACalyxController* PC = Cast<ACalyxController>(GetController()))
+		if (PC->PreviewProfile(OutResult)) return;
+	if (Fitting) Fitting->PreviewCamera(OutResult);
 }
 
 void ACalyxCharacter::UpdateFacing()

@@ -1,0 +1,39 @@
+#pragma once
+
+#include "CalyxProfileTypes.h"
+
+// Value objects only. The single world writer invokes completion callbacks on the game thread.
+struct FCalSaveResult
+{
+	bool bOk = false;
+	bool bExists = false;
+	bool bDuplicate = false;
+	FString Error;
+	FCalProgress State;
+	FCalCheckpoint Checkpoint;
+};
+
+using FCalSaveDone = TFunction<void(FCalSaveResult)>;
+
+class FCalyxProfileStore
+{
+public:
+	explicit FCalyxProfileStore(const FString& FileName);
+	~FCalyxProfileStore();
+	FCalyxProfileStore(const FCalyxProfileStore&) = delete;
+	FCalyxProfileStore& operator=(const FCalyxProfileStore&) = delete;
+
+	// The world owner assigns a new session Guid to a local slot. Never replicate or log that Guid.
+	void Open(int32 Slot, FGuid Session, FCalSaveDone Done);
+	void Create(int32 Slot, FGuid Session, const FCalProgress& Initial, FCalSaveDone Done);
+	// State.Revision holds the expected previous revision. Persist the entire candidate as revision + 1.
+	// GrantKey is required for personal drops, empty for other actions. Replay returns current state + bDuplicate.
+	void Commit(int32 Slot, FGuid Session, const FCalProgress& State, const FString& Action, const FString& GrantKey, FCalSaveDone Done);
+	void Checkpoint(int32 Slot, FGuid Session, const FCalCheckpoint& Value, FCalSaveDone Done = {});
+	void Close(int32 Slot, FGuid Session, FCalSaveDone Done = {});
+	void Flush();
+
+private:
+	struct FImpl;
+	TUniquePtr<FImpl> Impl;
+};

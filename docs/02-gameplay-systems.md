@@ -38,9 +38,9 @@ Give the player an **Exit fullscreen** action and keep Escape and the desktop wi
 | `Shift` | Sprint (drains stamina slowly out of combat / faster in combat) |
 | `1` `2` `3` `4` | Active Weapon Abilities (4 skills per equipped weapon!) |
 | `Q` | **Swap Active Weapon** (Primary ↔ Secondary — short 0.5s swap, smooth combat flow) |
-| `5` | Quick Consumable (Healing Draught / Elemental Tonic) |
+| `5` | Use a Healing Salve from a saved inventory. Additional consumables are planned. |
 | `E` | Jump |
-| `F` | Interact with the focused NPC, resource, wreck, tower or vault. In the current hunt, F also toggles a claimed mantle. |
+| `F` | Interact with the focused NPC, resource, wreck, tower or vault. Guests can also use F to toggle a claimed mantle. Saved Seekers equip it from their inventory. |
 | `C` at the loom | Fit equipment. Away from the loom, open the character sheet. |
 | `Tab` or `Alt` | Free the cursor. Inventory (`I`), Character (`C`), Quests (`J`), Map (`M`) and Chat (`Enter`) also release the mouse. Resume from an explicit in-game action. |
 
@@ -67,7 +67,7 @@ Every player has **one main Seeker character** (keeps all quests, professions, a
 
 **Workshop fitting in the Three.js reference.** The eastern workshop offers a woven reed crown and copper spool guards. Try either piece on the same moving character, turn to inspect it, then wear or cancel. Wearing a piece changes visible geometry for the run. It grants no stats, saved items or progression.
 
-**Planned for Part 6.** Each wearable changes the actual 3D Seeker. A player can wear a woven chest piece, salvaged metal gloves and a winter cloak from three different sets. Swapping just the gloves leaves the rest of that outfit in place. Friends see the same combination in the world.
+**Saved Seekers in Unreal.** The [character sheet](../unreal/README.md#create-a-seeker-and-keep-your-gear) supports headgear, a chest piece, gloves, legwear and a back piece. A player can combine a woven coat, Bull Gauntlets and a Hound Mantle. Previewing a piece leaves the outfit other players see unchanged. Confirming it updates that slot and its stats.
 
 | Slot | What changes on the Seeker | When removed |
 | --- | --- | --- |

@@ -2,6 +2,7 @@
 #include "Calyx.h"
 #include "CalyxCharacter.h"
 #include "CalyxCombatComponent.h"
+#include "CalyxCombatStats.h"
 #include "CalyxMachineData.h"
 #include "CalyxSocial.h"
 #include "CalyxWorld.h"
@@ -581,7 +582,7 @@ bool ABellowBull::IsActiveYardPlayer(const ACalyxCharacter* Player, bool bAllowI
 	{
 		return false;
 	}
-	if (!Player->GetController())
+	if (!Player->GetController() || !CalyxCombatStats::AllowsPlay(Player))
 	{
 		return false;
 	}
@@ -625,7 +626,7 @@ void ABellowBull::GatherYardSnapshot(FYardSnapshot& OutSnapshot) const
 		}
 
 		const ACalyxPlayerState* PS = Player->GetPlayerState<ACalyxPlayerState>();
-		const bool bAwayOrHeld = !Player->GetController() || (PS && (PS->IsAway() || PS->IsInactive()));
+		const bool bAwayOrHeld = !Player->GetController() || !CalyxCombatStats::AllowsPlay(Player) || (PS && (PS->IsAway() || PS->IsInactive()));
 		if (bAwayOrHeld)
 		{
 			++OutSnapshot.AwayOrHeldInYard;
@@ -799,7 +800,7 @@ int32 ABellowBull::ServerHit(
 
 	if (By != nullptr)
 	{
-		if (!IsValid(By) || By->IsActorBeingDestroyed() || By->IsHidden())
+		if (!IsValid(By) || By->IsActorBeingDestroyed() || By->IsHidden() || !CalyxCombatStats::AllowsPlay(By))
 		{
 			return 0;
 		}
@@ -822,6 +823,10 @@ int32 ABellowBull::ServerHit(
 	const double Now = GetSyncedTimeSeconds();
 	const ECalAction SafeAction = CalyxWeapons::IsValid(Action) ? Action : ECalAction::None;
 	const FCalMove& Move = CalyxWeapons::Get(SafeAction);
+	const bool bBowAction = (SafeAction != ECalAction::None)
+		? CalyxWeapons::IsBow(SafeAction)
+		: (IsValid(By) && By->Weapon == ECalyxWeapon::Bow);
+	const FCalGearStats AttackerStats = CalyxCombatStats::StatsFor(By, bBowAction);
 
 	// Validate struck weakpoint/part index (0 = Left Valve, 1 = Right Valve, 2 = Throat).
 	bool bValidWeakHit = false;
@@ -902,6 +907,7 @@ int32 ABellowBull::ServerHit(
 		{
 			ThreatGain += BellowBullRules::TauntThreatBonus;
 		}
+		ThreatGain = CalyxCombatStats::ScaleThreat(ThreatGain, AttackerStats.ThreatScale);
 		Ledger.RecordHit(GuestId, AppliedDamage, ThreatGain, Now);
 	}
 	if (IsValid(By))
@@ -921,14 +927,14 @@ int32 ABellowBull::ServerHit(
 		TearTargetIndex = ResolveTearPartIndex(By, PartIndex);
 		if (TearTargetIndex != INDEX_NONE)
 		{
-			PartDamage = FMath::Max(1, FMath::RoundToInt(
-				static_cast<float>(AppliedDamage) * BellowBullRules::TearPartDamageMultiplier));
+			PartDamage = CalyxCombatStats::ScalePartDamage(
+				AppliedDamage, BellowBullRules::TearPartDamageMultiplier, AttackerStats.TearScale);
 		}
 	}
 	else if (bBreakableValveHit)
 	{
 		TearTargetIndex = ResolvedPartIndex;
-		PartDamage = AppliedDamage;
+		PartDamage = CalyxCombatStats::ScalePartDamage(AppliedDamage, 1.0f, AttackerStats.TearScale);
 	}
 
 	if (TearTargetIndex == BellowBullRules::LeftValvePart && !IsLeftValveBroken() && LeftValveMaxHp > 0)
@@ -1001,7 +1007,7 @@ int32 ABellowBull::ServerHit(
 	FCalElementResult ElemRes;
 	if (SafeAction != ECalAction::None)
 	{
-		ElemRes = Elements.Apply(SafeAction, Now, false, false, bEmpowered);
+		ElemRes = Elements.Apply(SafeAction, Now, false, false, bEmpowered, AttackerStats.FrostScale);
 		if (ElemRes.bFrostTriggered)
 		{
 			UE_LOG(LogCalyx, Display, TEXT("BellowBull status=Brittle dur=%.1fs"), CalyxMachines::Status().FrostDurationSec);
@@ -1296,18 +1302,8 @@ bool ABellowBull::ServerTryClaimLoot(ACalyxCharacter* Player)
 		return false;
 	}
 	const uint8 SalvagedParts = SalvagePartMask();
-	const bool bClaimed = Player->Hunt
-		&& Player->Hunt->ServerGrant(*this, Participants, TEXT("bellow_bull"), SalvagedParts, false);
-	if (bClaimed)
-	{
-		UE_LOG(LogCalyx, Display, TEXT("BellowBull loot claimed by=%s mask=0x%02x epoch=%u"),
-			*PlayerTag(Player), static_cast<uint32>(SalvagedParts), EncounterEpoch);
-
-		FCalyxTelemetry::Event(GetWorld(), TEXT("claim"), FString::Printf(
-			TEXT("\"kind\":\"bellow_bull\",\"who\":\"%s\",\"broken\":%u,\"epoch\":%u"),
-			*PlayerTag(Player), static_cast<uint32>(SalvagedParts), EncounterEpoch));
-	}
-	return bClaimed;
+	return Player->Hunt && Player->Hunt->ServerGrant(*this, Participants,
+		{TEXT("bellow_bull"), SalvagedParts, SalvagedParts, EncounterEpoch});
 }
 
 // ============================================================================

@@ -2,6 +2,7 @@
 #include "Calyx.h"
 #include "CalyxCharacter.h"
 #include "CalyxCombatComponent.h"
+#include "CalyxCombatStats.h"
 #include "CalyxFitting.h"
 #include "CalyxSocial.h"
 #include "CalyxWorld.h"
@@ -638,7 +639,7 @@ int32 AReachMachine::CountActiveEncounterPlayers() const
 	for (const TWeakObjectPtr<ACalyxCharacter>& WeakPlayer : CachedPlayers)
 	{
 		const ACalyxCharacter* Player = WeakPlayer.Get();
-		if (!IsValid(Player) || Player->IsActorBeingDestroyed() || !Player->GetController())
+		if (!IsValid(Player) || Player->IsActorBeingDestroyed() || !Player->GetController() || !CalyxCombatStats::AllowsPlay(Player))
 		{
 			continue;
 		}
@@ -820,7 +821,7 @@ int32 AReachMachine::ServerHit(
 	{
 		return 0;
 	}
-	if (By != nullptr && (!IsValid(By) || By->IsActorBeingDestroyed() || By->IsHidden()))
+	if (By != nullptr && (!IsValid(By) || By->IsActorBeingDestroyed() || By->IsHidden() || !CalyxCombatStats::AllowsPlay(By)))
 	{
 		return 0;
 	}
@@ -829,6 +830,10 @@ int32 AReachMachine::ServerHit(
 	const FCalMachine& Rules = CalyxMachines::Get(MachineKind);
 	const ECalAction SafeAction = CalyxWeapons::IsValid(Action) ? Action : ECalAction::None;
 	const FCalMove& Move = CalyxWeapons::Get(SafeAction);
+	const bool bBowAction = (SafeAction != ECalAction::None)
+		? CalyxWeapons::IsBow(SafeAction)
+		: (IsValid(By) && By->Weapon == ECalyxWeapon::Bow);
+	const FCalGearStats AttackerStats = CalyxCombatStats::StatsFor(By, bBowAction);
 
 	// Revalidate that PartIndex is a defined, still-attached, currently-exposed part on this species.
 	const FCalMachinePart* ValidPart = nullptr;
@@ -899,7 +904,7 @@ int32 AReachMachine::ServerHit(
 		{
 			ThreatGain += MachineTune::TauntThreatBonus;
 		}
-		ThreatMap.FindOrAdd(FObjectKey(By)) += ThreatGain;
+		ThreatMap.FindOrAdd(FObjectKey(By)) += CalyxCombatStats::ScaleThreat(ThreatGain, AttackerStats.ThreatScale);
 	}
 
 	// Apply part damage (direct hit on breakable part OR Tearblast sonic tear vs Plow/Fans).
@@ -914,13 +919,13 @@ int32 AReachMachine::ServerHit(
 		TearTargetIndex = ResolveTearPartIndex(By, PartIndex);
 		if (TearTargetIndex != INDEX_NONE)
 		{
-			PartDamage = FMath::Max(1, FMath::RoundToInt(static_cast<float>(AppliedDamage) * MachineTune::TearPartDamageMultiplier));
+			PartDamage = CalyxCombatStats::ScalePartDamage(AppliedDamage, MachineTune::TearPartDamageMultiplier, AttackerStats.TearScale);
 		}
 	}
 	else if (bValidWeakHit && ValidPart && ValidPart->bBreakable)
 	{
 		TearTargetIndex = ResolvedPartIndex;
-		PartDamage = AppliedDamage;
+		PartDamage = CalyxCombatStats::ScalePartDamage(AppliedDamage, 1.0f, AttackerStats.TearScale);
 	}
 
 	if (TearTargetIndex == 0 && !IsPartBroken(0) && PartMaxHp0 > 0)
@@ -999,7 +1004,7 @@ int32 AReachMachine::ServerHit(
 	FCalElementResult ElemRes;
 	if (SafeAction != ECalAction::None)
 	{
-		ElemRes = Elements.Apply(SafeAction, Now, bShockCellHit, bExposedFuelHit, bEmpowered);
+		ElemRes = Elements.Apply(SafeAction, Now, bShockCellHit, bExposedFuelHit, bEmpowered, AttackerStats.FrostScale);
 		if (ElemRes.bFrostTriggered)
 		{
 			UE_LOG(LogCalyx, Display, TEXT("ReachMachine[%s] status=Brittle dur=%.1fs"), DisplayName(), CalyxMachines::Status().FrostDurationSec);
@@ -1229,7 +1234,8 @@ int32 AReachMachine::ApplyFuelBlastDamage(
 
 	if (IsValid(Igniter))
 	{
-		ThreatMap.FindOrAdd(FObjectKey(Igniter)) += static_cast<float>(Applied);
+		const FCalGearStats IgniterStats = CalyxCombatStats::StatsFor(Igniter, Igniter->Weapon == ECalyxWeapon::Bow);
+		ThreatMap.FindOrAdd(FObjectKey(Igniter)) += CalyxCombatStats::ScaleThreat(static_cast<float>(Applied), IgniterStats.ThreatScale);
 	}
 
 	const FVector HitLoc = TargetCenter();
@@ -1307,17 +1313,8 @@ bool AReachMachine::ServerTryClaimLoot(ACalyxCharacter* Player)
 	}
 	// A ruptured fuel cartridge is consumed. Only detached plows and fans count.
 	const uint8 SalvagedParts = RepBrokenMask & (MachineKind == ECalMachine::Fanear ? 3u : 1u);
-	const bool bClaimed = Player->Hunt && Player->Hunt->ServerGrant(*this, Participants, KindTag(MachineKind), SalvagedParts, false);
-	if (bClaimed)
-	{
-		UE_LOG(LogCalyx, Display, TEXT("ReachMachine[%s] loot claimed by=%s mask=0x%02x epoch=%u"),
-			DisplayName(), *PlayerTag(Player), static_cast<uint32>(RepBrokenMask), EncounterEpoch);
-
-		FCalyxTelemetry::Event(GetWorld(), TEXT("claim"), FString::Printf(
-			TEXT("\"kind\":\"%s\",\"who\":\"%s\",\"broken\":%u,\"epoch\":%u"),
-			KindTag(MachineKind), *PlayerTag(Player), static_cast<uint32>(RepBrokenMask), EncounterEpoch));
-	}
-	return bClaimed;
+	return Player->Hunt && Player->Hunt->ServerGrant(*this, Participants,
+		{KindTag(MachineKind), SalvagedParts, RepBrokenMask, EncounterEpoch});
 }
 
 void AReachMachine::ServerResetEncounter()
@@ -1479,7 +1476,7 @@ void AReachMachine::EnterPhase(EReachMachinePhase NewPhase, float DurationSecond
 
 bool AReachMachine::IsEligiblePlayer(const ACalyxCharacter* Candidate, float MaxDistFromHome, bool bAllowFitting) const
 {
-	if (!IsValid(Candidate) || Candidate->IsActorBeingDestroyed() || !Candidate->GetController())
+	if (!IsValid(Candidate) || Candidate->IsActorBeingDestroyed() || !Candidate->GetController() || !CalyxCombatStats::AllowsPlay(Candidate))
 	{
 		return false;
 	}
@@ -2027,7 +2024,7 @@ void AReachMachine::DeliverConeDamage(
 
 	for (ACalyxCharacter* Player : Targets)
 	{
-		if (!IsValid(Player) || !Player->GetController())
+		if (!IsValid(Player) || !Player->GetController() || !CalyxCombatStats::AllowsPlay(Player))
 		{
 			continue;
 		}

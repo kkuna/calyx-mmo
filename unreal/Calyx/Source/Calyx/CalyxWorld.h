@@ -142,6 +142,8 @@ public:
 	void SetCursorFree(bool bFree);
 	bool IsCursorFree() const { return bCursorFree; }
 	bool IsSocialOpen() const;
+	bool IsProfileOpen() const;
+	bool PreviewProfile(struct FMinimalViewInfo& Camera) const;
 	virtual void BeginPlay() override;
 	virtual void PreProcessInput(const float DeltaTime, const bool bGamePaused) override;
 	/** Runs between reading the keys and applying the look rotation, so mouse movement lands on the same frame. */
@@ -151,6 +153,7 @@ public:
 private:
 	bool bCounted = false, bReadySent = false, bHuntTest = false;
 	TSharedPtr<struct FCalyxSocialPanel> SocialPanel;
+	TSharedPtr<class FCalyxProfilePanel> ProfilePanel;
 	bool bCursorFree = false;
 	bool bHoldingGuest = false;
 	double PreviousReset = -10.;

@@ -2,6 +2,8 @@
 
 #include "Calyx.h"
 #include "CalyxParty.h"
+#include "CalyxCharacter.h"
+#include "CalyxProfileComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
@@ -1342,6 +1344,29 @@ void ACalyxPlayerState::ServerApplyPartyState(
 	}
 }
 
+bool ACalyxPlayerState::HasSavedName() const
+{
+	const ACalyxCharacter* Player = Cast<ACalyxCharacter>(GetPawn());
+	return Player && Player->Profile && Player->Profile->Enabled();
+}
+
+void ACalyxPlayerState::ServerSetProfileName(const FString& Name)
+{
+	if (!HasAuthority()) return;
+	ServerEnsureDefaultGuestIdentity();
+	TArray<FString> Used;
+	GatherOtherGuestNames(GuestId, Used);
+	const FString Base = CalyxSocial::SanitizeGuestName(Name);
+	const FString Resolved = CalyxSocial::AllocateUniqueGuestName(
+		Base.IsEmpty() ? FString(CalyxSocial::DefaultGuestBaseName) : Base, Used);
+	if (Resolved.Equals(GuestDisplayName, ESearchCase::CaseSensitive)) return;
+	GuestDisplayName = Resolved;
+	SetPlayerNameInternal(GuestDisplayName);
+	if (UCalyxPartySubsystem* Groups = GetWorld()->GetSubsystem<UCalyxPartySubsystem>())
+		Groups->ServerHandleGuestRenamed(*this);
+	ForceNetUpdate();
+}
+
 void ACalyxPlayerState::ServerRequestGuestProfile_Implementation(const FString& RequestedDisplayName, const FString& RequestedPartyLabel)
 {
 	if (!HasAuthority() || bAway || IsInactive())
@@ -1352,7 +1377,7 @@ void ACalyxPlayerState::ServerRequestGuestProfile_Implementation(const FString& 
 	ServerEnsureDefaultGuestIdentity();
 
 	FString DesiredBaseName;
-	const bool bHasNameRequest = !RequestedDisplayName.IsEmpty();
+	const bool bHasNameRequest = !RequestedDisplayName.IsEmpty() && !HasSavedName();
 	if (bHasNameRequest)
 	{
 		DesiredBaseName = CalyxSocial::SanitizeGuestName(RequestedDisplayName);

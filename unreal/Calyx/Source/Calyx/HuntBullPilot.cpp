@@ -5,8 +5,10 @@
 #include "BellowBull.h"
 #include "BellowBullRules.h"
 #include "Calyx.h"
+#include "CalyxBullSaveCheck.h"
 #include "CalyxCharacter.h"
 #include "CalyxCombatComponent.h"
+#include "CalyxProfileComponent.h"
 #include "CalyxWeaponData.h"
 #include "CalyxWorld.h"
 #include "HuntClientGroup.h"
@@ -1276,11 +1278,22 @@ void RunClient(ACalyxController* Controller, float Elapsed, float Dt)
 
 		const bool bHasGain = Comp && (Comp->Salvage > State.InitialSalvage);
 		const bool bStillHasRight = Comp && Comp->HasUnclaimedSalvage(Bull);
+		const bool bProfileEnabled = Me->Profile && Me->Profile->Enabled();
+		const bool bProfileAwardReady = !bProfileEnabled
+			|| (!Me->Profile->Busy()
+				&& Me->Profile->Playing()
+				&& Me->Profile->Progress().Revision >= 2
+				&& Me->Profile->Progress().Salvage > State.InitialSalvage
+				&& Me->Profile->Progress().XP > 0
+				&& Me->Profile->Progress().BowXP > 0
+				&& Me->Profile->Progress().Shards > 0);
 		if (bHasGain && State.SalvageGainFirstAt < 0.f)
 		{
 			State.SalvageGainFirstAt = Elapsed;
 		}
-		const bool bClaimConfirmed = bHasGain && (!bStillHasRight || (Elapsed - State.SalvageGainFirstAt) >= 0.40f);
+		const bool bClaimConfirmed = bHasGain
+			&& bProfileAwardReady
+			&& (!bStillHasRight || (Elapsed - State.SalvageGainFirstAt) >= 0.40f);
 
 		if (bClaimConfirmed)
 		{
@@ -1294,6 +1307,10 @@ void RunClient(ACalyxController* Controller, float Elapsed, float Dt)
 					EBullPilotPhase::ClaimedHold,
 					TEXT("claim_ok"),
 					*FString::Printf(TEXT("salvage=%d_attempts=%d"), Comp ? Comp->Salvage : 0, State.ClaimAttempts));
+				if (CalyxBullSaveCheck::IsEnabled())
+				{
+					CalyxBullSaveCheck::EmitClientProfileProgress(World, Me, TEXT("post_claim"));
+				}
 			}
 			EnterPhase(World, Me, State, EBullPilotPhase::ClaimedHold, Elapsed);
 
@@ -1389,12 +1406,14 @@ void RunClient(ACalyxController* Controller, float Elapsed, float Dt)
 
 		// Tap real F once inside legal claim radius + LOS (or once client CanSalvage prompt is active).
 		const float SinceDeath = Elapsed - State.DeathObservedAt;
+		const bool bProfileBusy = Me->Profile && Me->Profile->Enabled() && Me->Profile->Busy();
 		const bool bInClaimRangeAndLOS = (Comp && Comp->CanSalvage(Bull))
 			|| (DistToBull <= (ABellowBull::LootClaimRadius - 35.f)
 				&& FMath::Abs(MyPos.Z - BullPos.Z) <= (ABellowBull::MaxLootClaimDeltaZCm - 20.f)
 				&& Bull->HasClaimLineOfSight(Me));
 		if (SinceDeath >= 0.35f
 			&& bInClaimRangeAndLOS
+			&& !bProfileBusy
 			&& Me->CanAct()
 			&& !Me->IsDodging()
 			&& Elapsed >= State.NextClaimTapAt)
@@ -1673,8 +1692,10 @@ void RunClient(ACalyxController* Controller, float Elapsed, float Dt)
 					EKeys::Four,
 					EKeys::One,
 				};
+				const int32 SkillSlots[4] = { 1, 2, 3, 0 }; // 0=Fire, 1=Frost, 2=Tear, 3=Volley
 
-				// Offset starting slot by seat so the 20 players stagger Frost/Tear/Volley/Fire smoothly.
+				// Offset starting slot by seat so the 20 players stagger Frost/Tear/Volley/Fire smoothly,
+				// skipping skills locked behind higher weapon mastery (e.g. Volley on fresh Lv 1 profiles).
 				bool bCastSkill = false;
 				if (Me->Combat)
 				{
@@ -1682,6 +1703,10 @@ void RunClient(ACalyxController* Controller, float Elapsed, float Dt)
 					for (int32 K = 0; K < 4; ++K)
 					{
 						const int32 Idx = (StartIdx + K) % 4;
+						if (Me->Profile && !Me->Profile->AllowsSkill(true, SkillSlots[Idx]))
+						{
+							continue;
+						}
 						if (Me->Combat->CooldownLeft(PreferredSkills[Idx]) <= 0.f)
 						{
 							TapKey(Controller, State, SkillKeys[Idx]);

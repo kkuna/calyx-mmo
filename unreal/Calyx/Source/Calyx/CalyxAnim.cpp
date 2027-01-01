@@ -3,6 +3,7 @@
 #include "Animation/AnimationPoseData.h"
 #include "AnimationRuntime.h"
 #include "HAL/IConsoleManager.h"
+#include "SeekerAppearanceComponent.h"
 #include "TwoBoneIK.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -61,6 +62,7 @@ void FCalyxAnimProxy::PreUpdate(UAnimInstance* Instance, float Dt)
 	if (const ACalyxCharacter* C = Cast<ACalyxCharacter>(Instance->GetOwningActor()))
 	{
 		In = C->PoseInput;
+		Build = C->Outfit ? C->Outfit->Build() : 1;
 		// The mesh may be posed before or after the character ticks. Read these together so they always describe the same moment.
 		In.MeshToWorld = Instance->GetSkelMeshComponent()->GetComponentTransform();
 		In.Velocity = C->GetVelocity();
@@ -1053,6 +1055,86 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 	Report.Lean = Amount * 13.f;
 }
 
+/**
+ * How much fuller or slimmer each bone carries what is skinned to it, across its length: fore and aft, then side to side.
+ * A name that ends in _ stands for both sides. Head, hands and feet keep their size, and the neck changes by little, so heads, collars and grips still fit.
+ */
+struct FGirthRow { const TCHAR* Bone; float SlightY, SlightZ, BroadY, BroadZ; };
+static const FGirthRow GirthRows[] =
+{
+	{ TEXT("pelvis"),              -0.05f, -0.08f,  0.06f,  0.09f },
+	{ TEXT("spine_01"),            -0.07f, -0.10f,  0.08f,  0.09f },
+	{ TEXT("spine_02"),            -0.07f, -0.11f,  0.09f,  0.11f },
+	{ TEXT("spine_03"),            -0.07f, -0.11f,  0.10f,  0.14f },
+	{ TEXT("spine_04"),            -0.07f, -0.11f,  0.10f,  0.14f },
+	{ TEXT("spine_05"),            -0.05f, -0.08f,  0.08f,  0.10f },
+	{ TEXT("neck_01"),             -0.02f, -0.02f,  0.03f,  0.03f },
+	{ TEXT("clavicle_"),           -0.07f, -0.07f,  0.10f,  0.10f },
+	{ TEXT("upperarm_"),           -0.12f, -0.12f,  0.14f,  0.14f },
+	{ TEXT("upperarm_twist_01_"),  -0.12f, -0.12f,  0.14f,  0.14f },
+	{ TEXT("upperarm_twist_02_"),  -0.12f, -0.12f,  0.13f,  0.13f },
+	{ TEXT("lowerarm_"),           -0.11f, -0.11f,  0.12f,  0.12f },
+	{ TEXT("lowerarm_twist_02_"),  -0.10f, -0.10f,  0.10f,  0.10f },
+	{ TEXT("lowerarm_twist_01_"),  -0.05f, -0.05f,  0.05f,  0.05f },
+	{ TEXT("thigh_"),              -0.10f, -0.10f,  0.11f,  0.11f },
+	{ TEXT("thigh_twist_01_"),     -0.11f, -0.11f,  0.12f,  0.12f },
+	{ TEXT("thigh_twist_02_"),     -0.10f, -0.10f,  0.11f,  0.11f },
+	{ TEXT("calf_"),               -0.10f, -0.10f,  0.10f,  0.10f },
+	{ TEXT("calf_twist_02_"),      -0.10f, -0.10f,  0.10f,  0.10f },
+	{ TEXT("calf_twist_01_"),      -0.05f, -0.05f,  0.05f,  0.05f },
+};
+
+struct FGirth { FName Bone; FVector Slight, Broad; };
+static const TArray<FGirth>& Girths()
+{
+	static const TArray<FGirth> All = []
+	{
+		TArray<FGirth> Out;
+		for (const FGirthRow& Row : GirthRows)
+		{
+			const FVector Slight(1, 1 + Row.SlightY, 1 + Row.SlightZ), Broad(1, 1 + Row.BroadY, 1 + Row.BroadZ);
+			const FString Base(Row.Bone);
+			if (!Base.EndsWith(TEXT("_"))) { Out.Add(FGirth{ FName(*Base), Slight, Broad }); continue; }
+			Out.Add(FGirth{ FName(*(Base + TEXT("l"))), Slight, Broad });
+			Out.Add(FGirth{ FName(*(Base + TEXT("r"))), Slight, Broad });
+		}
+		return Out;
+	}();
+	return All;
+}
+
+FVector CalyxGirth(FName Bone, uint8 Build)
+{
+	const FGirth* Found = Build == 1 ? nullptr : Girths().FindByPredicate([Bone](const FGirth& G) { return G.Bone == Bone; });
+	return Found ? (Build == 0 ? Found->Slight : Found->Broad) : FVector::OneVector;
+}
+
+/**
+ * The three builds. Runs last and moves no joint: every bone keeps its place, length and heading, so reach, stride, grips and footing are untouched.
+ * Body, hair, cloth and armour all copy these bones and fill out together.
+ */
+void FCalyxAnimProxy::Fill(FCompactPose& Pose) const
+{
+	if (Build == 1) return;
+	TArray<FVector, TInlineAllocator<160>> Size;
+	Size.Init(FVector::OneVector, Pose.GetNumBones());
+	const FBoneContainer& Bones = Pose.GetBoneContainer();
+	for (const FGirth& G : Girths())
+	{
+		const int32 At = Bones.GetPoseBoneIndexForBoneName(G.Bone);
+		if (At == INDEX_NONE) continue;
+		const FCompactPoseBoneIndex I = Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(At));
+		if (I.IsValid()) Size[I.GetInt()] = Build == 0 ? G.Slight : G.Broad;
+	}
+	for (const FCompactPoseBoneIndex I : Pose.ForEachBoneIndex())
+	{
+		const FCompactPoseBoneIndex Parent = Pose.GetParentBoneIndex(I);
+		const FVector Over = Parent.IsValid() ? Size[Parent.GetInt()] : FVector::OneVector; // a child takes its parent's girth off again
+		Pose[I].SetTranslation(Pose[I].GetTranslation() / Over);
+		Pose[I].SetScale3D(Pose[I].GetScale3D() * Size[I.GetInt()] / Over);
+	}
+}
+
 bool FCalyxAnimProxy::Evaluate(FPoseContext& Output)
 {
 	UpdateHeading(Step);
@@ -1068,6 +1150,7 @@ bool FCalyxAnimProxy::Evaluate(FPoseContext& Output)
 	FTransform& Root = Output.Pose[FCompactPoseBoneIndex(0)];
 	Root = Root * FTransform(Ease); // the component still turns with the capsule
 	Root.NormalizeRotation();
+	Fill(Output.Pose);
 	In.MeshToWorld = Capsule;
 	In.ActorYaw = CapsuleYaw;
 	Report.StrikeEvaluated = In.AttackTime;

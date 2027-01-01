@@ -1,5 +1,6 @@
 #include "CalyxFitting.h"
 #include "CalyxCharacter.h"
+#include "CalyxProfileComponent.h"
 #include "CalyxCombatComponent.h"
 #include "WeaverKitComponent.h"
 #include "WeaverWorkshop.h"
@@ -140,6 +141,8 @@ void UCalyxFittingComponent::Close(bool bCommit)
 
 void UCalyxFittingComponent::ServerWear_Implementation(uint8 Pieces)
 {
+	const ACalyxCharacter* Player = Cast<ACalyxCharacter>(GetOwner());
+	if (Player && Player->Profile && Player->Profile->Enabled()) return;
 	const double Now = GetWorld()->GetTimeSeconds();
 	if (Pieces <= (Crown | Guards) && Now >= LastChange + 0.2 && InRange())
 	{

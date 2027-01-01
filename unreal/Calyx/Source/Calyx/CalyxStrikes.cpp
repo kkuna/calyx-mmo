@@ -1,11 +1,14 @@
 #include "CalyxCharacter.h"
 #include "Calyx.h"
 #include "CalyxCombatComponent.h"
+#include "CalyxCombatStats.h"
 #include "CalyxBattleFx.h"
 #include "CalyxTrainingDummy.h"
 #include "ScrapHound.h"
 #include "ReachMachine.h"
 #include "BellowBull.h"
+#include "BellowBullRules.h"
+#include "CalyxMachineData.h"
 #include "ReachMachineRig.h"
 #include "TrainingVisualComponent.h"
 #include "Engine/World.h"
@@ -70,11 +73,12 @@ struct FContact
 
 	// The delayed Tear blast keeps the struck part if it is still attached.
 	// Burn ticks always deal body damage and cannot ignite additional components.
+	// Damage is already scaled once by the caller; HitScale applies only when scheduling delayed secondary hits.
 	int32 Land(ACalyxCharacter& Hunter, ECalAction Skill, int32 Damage, float Critical, bool bEmpowered,
-		bool bSecondary = false, uint32 BurnId = 0) const
+		bool bSecondary = false, uint32 BurnId = 0, float HitScale = 1.f, float WeakScale = 1.f) const
 	{
 		AActor* Target = Actor.Get();
-		if (!Target || Damage <= 0) return 0;
+		if (!Target || Damage <= 0 || !CalyxCombatStats::AllowsPlay(&Hunter)) return 0;
 		// A Tear shot exposes on its delayed blast. Fire ticks only deal damage.
 		const bool bAppliesEffect = Skill == ECalAction::Tear ? bSecondary : !bSecondary;
 		const ECalAction Effect = bAppliesEffect ? Skill : ECalAction::None;
@@ -96,13 +100,19 @@ struct FContact
 			Fire = &Hound->BurnSerial;
 			if (BurnId && BurnId != *Fire) return 0;
 			bWeakHit = bWeakHit && (Part == 1 || !Hound->IsJawBroken());
-			Applied = Hound->ServerHit(&Hunter, Damage, bWeakHit && Part == 0, Effect, Critical, bEmpowered, bWeakHit && Part == 1);
+			float EffectiveCrit = Critical;
+			if (bWeakHit && EffectiveCrit <= 0.f && !FMath::IsNearlyEqual(WeakScale, 1.f, 1e-6f))
+			{
+				const FCalMachinePart* HitPartDef = Part >= 0 ? CalyxMachines::FindPartByBit(ECalMachine::Hound, static_cast<uint8>(Part)) : nullptr;
+				EffectiveCrit = CalyxCombatStats::ScaleWeakCrit(HitPartDef ? HitPartDef->CritMultiplier : 1.75f, WeakScale);
+			}
+			Applied = Hound->ServerHit(&Hunter, Damage, bWeakHit && Part == 0, Effect, EffectiveCrit, bEmpowered, bWeakHit && Part == 1);
 			Where = Hound->LastHitLocation;
 		}
 		else
 		{
 			// Small machines and the Bull share part, epoch and burn semantics.
-			auto HitMachine = [&](auto* Animal)
+			auto HitMachine = [&](auto* Animal, float DefaultCrit)
 			{
 				if (Epoch != Animal->Epoch() || Animal->IsDead()) return;
 				Fire = &Animal->BurnSerial;
@@ -110,12 +120,22 @@ struct FContact
 				// Preserve the original weakpoint on both stages of a Tear shot.
 				// A detached part must never redirect the sonic burst to its twin.
 				const bool bPart = bWeak && (bSecondary ? Skill == ECalAction::Tear : Animal->IsPartExposed(Part));
-				Applied = Animal->ServerHit(&Hunter, Damage, bPart ? Part : INDEX_NONE, Effect, Critical, bEmpowered);
+				float EffectiveCrit = Critical;
+				if (bPart && !bSecondary && EffectiveCrit <= 0.f && !FMath::IsNearlyEqual(WeakScale, 1.f, 1e-6f))
+					EffectiveCrit = CalyxCombatStats::ScaleWeakCrit(DefaultCrit, WeakScale);
+				Applied = Animal->ServerHit(&Hunter, Damage, bPart ? Part : INDEX_NONE, Effect, EffectiveCrit, bEmpowered);
 				Where = Animal->LastHitLocation();
 				bWeakHit = !bSecondary && Animal->WasLastHitWeak();
 			};
-			if (AReachMachine* Animal = Cast<AReachMachine>(Target)) HitMachine(Animal);
-			else if (ABellowBull* Boss = Cast<ABellowBull>(Target)) HitMachine(Boss);
+			if (AReachMachine* Animal = Cast<AReachMachine>(Target))
+			{
+				const FCalMachinePart* HitPartDef = Part >= 0 ? CalyxMachines::FindPartByBit(Animal->Kind(), static_cast<uint8>(Part)) : nullptr;
+				HitMachine(Animal, HitPartDef ? HitPartDef->CritMultiplier : 1.75f);
+			}
+			else if (ABellowBull* Boss = Cast<ABellowBull>(Target))
+			{
+				HitMachine(Boss, Part == BellowBullRules::ThroatPart ? BellowBullRules::ThroatCritMultiplier : BellowBullRules::ValveCritMultiplier);
+			}
 		}
 		if (Applied <= 0) return 0;
 		Hunter.ClientStrike(Target, Where, Normal, Applied, bWeakHit, Skill, bSecondary);
@@ -128,22 +148,24 @@ struct FContact
 			Hunter.GetWorldTimerManager().SetTimer(Timer, FTimerDelegate::CreateWeakLambda(&Hunter,
 				[Hit = *this, By = &Hunter, Skill, Amount, Id]()
 				{
-					Hit.Land(*By, Skill, Amount, 1.f, false, true, Id);
+					Hit.Land(*By, Skill, Amount, 1.f, false, true, Id, 1.f, 1.f);
 				}), DelaySec, false);
 		};
 		if (Skill == ECalAction::Fire && Fire)
 		{
 			const uint32 Id = ++*Fire;
+			const int32 BurnTickDamage = CalyxCombatStats::ScaleDirectDamage(Move.BurnDamage, HitScale);
 			for (int32 Tick = 1; Tick <= Move.BurnTicks; ++Tick)
-				Delay(Tick * Move.BurnIntervalSec, Move.BurnDamage, Id);
+				Delay(Tick * Move.BurnIntervalSec, BurnTickDamage, Id);
 		}
-		if (Skill == ECalAction::Tear) Delay(Move.BlastDelaySec, Move.BlastDamage, 0);
+		if (Skill == ECalAction::Tear)
+			Delay(Move.BlastDelaySec, CalyxCombatStats::ScaleDirectDamage(Move.BlastDamage, HitScale), 0);
 		return Applied;
 	}
 };
 
 void Launch(ACalyxCharacter& Hunter, const FCalMove& Move, const FRotator& Aim, const FVector& Chest,
-	const FVector& Sight, const FRotator& Spread, int32 Damage, float Speed, float Critical)
+	const FVector& Sight, const FRotator& Spread, int32 Damage, float Speed, float Critical, float HitScale)
 {
 	if (Speed <= 0.f) return;
 	UWorld* World = Hunter.GetWorld();
@@ -169,9 +191,9 @@ void Launch(ACalyxCharacter& Hunter, const FCalMove& Move, const FRotator& Aim, 
 	if (!Contact.Actor.IsValid()) return;
 	FTimerHandle Arrival;
 	Hunter.GetWorldTimerManager().SetTimer(Arrival, FTimerDelegate::CreateWeakLambda(&Hunter,
-		[Contact, By = &Hunter, Skill = Move.Action, Damage, Critical]()
+		[Contact, By = &Hunter, Skill = Move.Action, Damage, Critical, HitScale]()
 		{
-			Contact.Land(*By, Skill, Damage, Critical, false);
+			Contact.Land(*By, Skill, Damage, Critical, false, false, 0, HitScale, 1.f);
 		}), Flight, false);
 }
 }
@@ -181,6 +203,7 @@ void ACalyxCharacter::ServerResolveMove(ECalAction Action, float DrawAlpha, bool
 	if (!HasAuthority() || !CanAct() || !GetController() || Action == ECalAction::None || !CalyxWeapons::IsValid(Action)) return;
 	const FCalMove& Move = CalyxWeapons::Get(Action);
 	if (Action == ECalAction::Dome) return; // Protection and lifetime are owned by the combat component.
+	const FCalGearStats GearStats = CalyxCombatStats::StatsFor(this, Move.bBow);
 	const FRotator Aim = GetControlRotation();
 	const FVector Origin = GetActorLocation();
 	const FVector Chest = Origin + FVector(0, 0, 42);
@@ -188,18 +211,22 @@ void ACalyxCharacter::ServerResolveMove(ECalAction Action, float DrawAlpha, bool
 	{
 		const FRotationMatrix Basis(Aim);
 		const FVector Sight = Origin + FVector(0, 0, 55) + Basis.GetUnitAxis(EAxis::Y) * 48.f + Basis.GetUnitAxis(EAxis::Z) * 22.f;
-		const float Crit = Combat->IsZoomAiming() ? CalyxWeapons::Draw().ZoomWeakMultiplier : CalyxWeapons::Draw().WeakMultiplier;
+		const float BaseCrit = Combat->IsZoomAiming() ? CalyxWeapons::Draw().ZoomWeakMultiplier : CalyxWeapons::Draw().WeakMultiplier;
+		const float Crit = CalyxCombatStats::ScaleWeakCrit(BaseCrit, GearStats.WeakScale);
 		if (Action == ECalAction::Volley)
 		{
+			const int32 ShotDamage = CalyxCombatStats::ScaleDirectDamage(Move.Damage, GearStats.HitScale);
 			for (const FCalVolleyShot& Shot : CalyxWeapons::VolleyShots())
-				Launch(*this, Move, Aim, Chest, Sight, FRotator(Shot.PitchOffsetDeg, Shot.YawOffsetDeg, 0), Move.Damage, Shot.SpeedCmPerSec, Crit);
+				Launch(*this, Move, Aim, Chest, Sight, FRotator(Shot.PitchOffsetDeg, Shot.YawOffsetDeg, 0), ShotDamage, Shot.SpeedCmPerSec, Crit, GearStats.HitScale);
 		}
 		else
 		{
 			const bool bNormal = Action == ECalAction::Arrow;
+			const int32 RawDamage = bNormal ? CalyxWeapons::EvalDrawDamage(DrawAlpha) : Move.Damage;
+			const int32 ShotDamage = CalyxCombatStats::ScaleDirectDamage(RawDamage, GearStats.HitScale);
 			Launch(*this, Move, Aim, Chest, Sight, FRotator::ZeroRotator,
-				bNormal ? CalyxWeapons::EvalDrawDamage(DrawAlpha) : Move.Damage,
-				bNormal ? CalyxWeapons::EvalDrawSpeedCmPerSec(DrawAlpha) : Move.SpeedCmPerSec, Crit);
+				ShotDamage,
+				bNormal ? CalyxWeapons::EvalDrawSpeedCmPerSec(DrawAlpha) : Move.SpeedCmPerSec, Crit, GearStats.HitScale);
 		}
 		return;
 	}
@@ -207,7 +234,7 @@ void ACalyxCharacter::ServerResolveMove(ECalAction Action, float DrawAlpha, bool
 	const bool bPulse = Action == ECalAction::Taunt;
 	const FVector Forward = Aim.Vector().GetSafeNormal2D();
 	const double Cone = FMath::Cos(FMath::DegreesToRadians(Move.HalfAngleDeg));
-	const int32 Power = Move.Damage + (bEmpowered ? Move.EmpoweredBonusDamage : 0);
+	const int32 Power = CalyxCombatStats::ScaleDirectDamage(Move.Damage + (bEmpowered ? Move.EmpoweredBonusDamage : 0), GearStats.HitScale);
 	bool bLanded = false;
 	auto Strike = [&](AActor* Machine, const FVector& Body, float Radius)
 	{
@@ -220,7 +247,7 @@ void ACalyxCharacter::ServerResolveMove(ECalAction Action, float DrawAlpha, bool
 		if (!TraceSolid(*GetWorld(), Hit, Chest, Body, Params) || Hit.GetActor() != Machine) return;
 		FContact Contact(Hit);
 		if (bPulse) Contact.bWeak = false;
-		if (Contact.Land(*this, Action, Power, 0.f, bEmpowered) > 0) bLanded = true;
+		if (Contact.Land(*this, Action, Power, 0.f, bEmpowered, false, 0, 1.f, GearStats.WeakScale) > 0) bLanded = true;
 	};
 	for (TActorIterator<ACalyxTrainingDummy> It(GetWorld()); It; ++It)
 		if (!It->IsDown()) Strike(*It, It->GetActorLocation() + TrainingAutomaton::BodyCentre, TrainingAutomaton::BodyRadius);

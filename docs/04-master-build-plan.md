@@ -77,7 +77,7 @@ flowchart LR
 - **Playable Exit Gate** · First pass the solo and 3–4 client Alpha Bellow-Bull fight locally (dodge sweep, break valve, revive ally on safe side, recover from wipe). Before opening any hosted friend server, run the packaged 20-player boss test with the weaker second PC and record passing tick, p99, traffic, correction, and memory measurements.
 
 ### Part 6 — Accounts, Character Creation, Persistence & Equipment
-- **Status** · Planned.
+- **Status** · Local profiles work on this PC. A connected Seeker defeated a Scrap-Hound, equipped the mantle and kept the rewards through a server restart. Two saved Seekers passed the [multiplayer check](07-platform-and-hosting.md#local-character-saves), including a test grant of boss gear, a socketed coil and an observer who joined after the restart. A separate 20-player fight verified each saved character’s own equipment, mastery and reward receipt after shutdown. The current profiles use numbered local slots. Hosted sign-in, complete outfit checks in motion and the remote playtest are still open.
 - **Goal** · Deliver durable accounts, character creation, mastery, progression, and visible modular equipment backed by server-owned persistence.
 - **Scope**
   - **Persistence and Small Sunreach Camp** · Build server-owned SQLite (WAL mode) persistence (`accounts`, `sessions`, `characters`, `weapon_mastery`, `professions`, UUID `items`, `audit_log`) with Lane A 30-second periodic checkpoints and Lane B immediate `BEGIN IMMEDIATE` ACID transactions. Place a small usable **Sunreach Camp** in the valley (styling station, basic stash/forge anchor, safe respawn) to support Parts 6–10 ahead of the full Part 11 hub.

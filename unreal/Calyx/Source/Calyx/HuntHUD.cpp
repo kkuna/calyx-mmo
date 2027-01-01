@@ -9,6 +9,7 @@
 #include "CalyxElements.h"
 #include "CalyxFitting.h"
 #include "CalyxMachineData.h"
+#include "CalyxProfileComponent.h"
 #include "CalyxTrainingDummy.h"
 #include "CalyxWeaponData.h"
 #include "HuntPlayerComponent.h"
@@ -1057,7 +1058,7 @@ namespace CalyxHuntHUD
 		const FHudState& State, const FVector& CamLoc, const FVector& CamFwd, const FVector& PlayerLoc,
 		float PadX, float PadY, float ViewW, float ViewH, float S, float Now,
 		bool bHasTrail, const FCalyxTrailView& Trail, bool bNearLoom, bool bInLoomRange,
-		const FVector& LoomTargetWorld, bool bAnyPost)
+		const FVector& LoomTargetWorld, bool bAnyPost, bool bProfileMode = false)
 	{
 		const FPalette& P = Colors();
 		const float X = PadX;
@@ -1149,7 +1150,7 @@ namespace CalyxHuntHUD
 			CountTag.Reset();
 			if (bInLoomRange)
 			{
-				Sub = TEXT("At the loom  \u00B7  [C] fit gear");
+				Sub = bProfileMode ? TEXT("At the loom  \u00B7  [C] style") : TEXT("At the loom  \u00B7  [C] fit gear");
 			}
 			else
 			{
@@ -1303,7 +1304,7 @@ namespace CalyxHuntHUD
 	 */
 	static void DrawTrailWaypoint(FTriBatch& B, const FTextDrawer& Text, const ACalyxHUD* Hud,
 		const FCalyxTrailView& Trail, const FVector& CamLoc, const FVector& CamFwd, const FVector& PlayerLoc,
-		float ViewW, float ViewH, float PadX, float PadY, float S, float Now)
+		float ViewW, float ViewH, float PadX, float PadY, float S, float Now, bool bProfileMode = false)
 	{
 		if (Trail.Awakened >= 3)
 		{
@@ -1392,7 +1393,7 @@ namespace CalyxHuntHUD
 			}
 		}
 		// Keep clear of bottom-right combat dock
-		const float DockClearLeftX = ViewW - PadX - 405.f * S;
+		const float DockClearLeftX = ViewW - PadX - (bProfileMode ? 452.f : 405.f) * S;
 		const float DockClearTopY = ViewH - PadY - 96.f * S;
 		if (Anchor.X > DockClearLeftX && Anchor.Y > DockClearTopY)
 		{
@@ -1450,7 +1451,7 @@ namespace CalyxHuntHUD
 	 */
 	static void DrawSeparateHuntPrompt(FTriBatch& B, const FTextDrawer& Text, const FHudState& State,
 		float PadX, float TopY, float ViewW, float S, float Now,
-		int32 HuntStage, bool bDangerWindup)
+		int32 HuntStage, bool bDangerWindup, bool bProfileMode = false)
 	{
 		// HuntStage: -1=hidden, 0=Hunt(jaw intact), 1=Finish(jaw broken), 2=Claim, 3=Equip
 		if (HuntStage < 0 || HuntStage > 3)
@@ -1488,7 +1489,7 @@ namespace CalyxHuntHUD
 				break;
 			case 2:
 				Title = TEXT("SCRAP-HOUND DOWN");
-				Sub   = TEXT("Approach  \u00B7  [F] claim mantle");
+				Sub   = bProfileMode ? TEXT("Approach  \u00B7  [F] salvage") : TEXT("Approach  \u00B7  [F] claim mantle");
 				Accent = P.AmberBright;
 				break;
 			default:
@@ -1966,13 +1967,15 @@ namespace CalyxHuntHUD
 
 #include "HuntCombatHUD.inl"
 #include "HuntFoundryHUD.inl"
+#include "HuntProfileHUD.inl"
 
 	static void DrawScrapHoundOverlay(FTriBatch& B, const FTextDrawer& Text, const ACalyxHUD* Hud,
 		UWorld* World, const APlayerController* PC, const ACalyxCharacter* Me,
 		const AScrapHound* Hound, FHoundTrack& Track,
 		const FVector& CamLoc, const FVector& CamFwd, const FVector& PlayerLoc,
 		float ViewW, float ViewH, float S, float Now,
-		bool bFocused, bool bOnWeakpoint, bool bHasMantle, bool bOtherTargetFocused)
+		bool bFocused, bool bOnWeakpoint, bool bHasMantle, bool bOtherTargetFocused,
+		bool bSuppressGuestLootTag = false)
 	{
 		const FPalette& P = Colors();
 		const bool bDead = Hound->IsDead() || Hound->Hp <= 0;
@@ -2149,7 +2152,7 @@ namespace CalyxHuntHUD
 		}
 
 		// 3) Subtle world waypoint diamond + tag over unclaimed dead hound (only when unobstructed and outside prompt range)
-		if (bDead && !bOccluded && !bHasMantle && PlayerDist > AScrapHound::LootClaimRadius && PlayerDist < 3600.f)
+		if (bDead && !bOccluded && !bSuppressGuestLootTag && !bHasMantle && PlayerDist > AScrapHound::LootClaimRadius && PlayerDist < 3600.f)
 		{
 			const FProjPoint LootPr = ProjectSafe(Hud, CamLoc, CamFwd, TorsoW + FVector(0.f, 0.f, 20.f), ViewW, ViewH, 24.f * S);
 			if (LootPr.bValid)
@@ -2994,13 +2997,24 @@ void ACalyxHUD::DrawHUD()
 	const bool bRetry = Session && Session->CanRetry();
 	const bool bWaiting = Session && Session->IsWaiting();
 	const bool bSocialOpen = Guest && Guest->IsSocialOpen();
+	const UCalyxProfileComponent* Profile = nullptr;
+	if (Me)
+	{
+		Profile = Me->Profile;
+	}
+	const bool bProfileMode = (Profile != nullptr && Profile->Enabled());
+	const bool bProfileSetup = bProfileMode && !Profile->Playing();
+	const bool bProfileSheetOpen = bProfileMode && Guest && Guest->IsProfileOpen();
+	const bool bGamePaused = PC->IsPaused();
+
 	const UHuntPlayerComponent* HuntComp = Me ? Me->FindComponentByClass<UHuntPlayerComponent>() : nullptr;
 	const bool bInFoundry = Me && (HuntComp ? HuntComp->IsInFoundry() : BellowBullRules::IsInFoundryYard(Me->GetActorLocation()));
-	const UCalyxFittingComponent* Fitting = (!bInFoundry && Me) ? Me->FindComponentByClass<UCalyxFittingComponent>() : nullptr;
-	const bool bInLoomRange = !bInFoundry && Fitting ? Fitting->InRange() : false;
-	const bool bFittingPreview = !bInFoundry && Fitting ? Fitting->IsPreviewing() : false;
-	// Avoid cursor prompt collision with open social panel or workshop fitting view
-	const bool bCursor = Guest && Guest->IsCursorFree() && !bSocialOpen && !bFittingPreview;
+	const UCalyxFittingComponent* Fitting = (!bInFoundry && Me && !bProfileMode) ? Me->FindComponentByClass<UCalyxFittingComponent>() : nullptr;
+	const bool bInLoomRange = !bInFoundry && (bProfileMode ? Profile->AtCamp() : (Fitting ? Fitting->InRange() : false));
+	const bool bFittingPreview = !bInFoundry && !bProfileMode && Fitting ? Fitting->IsPreviewing() : false;
+	// Avoid cursor prompt collision with profile setup/sheet, pause, social panel, or workshop fitting view
+	const bool bCursor = Guest && Guest->IsCursorFree() && !bSocialOpen && !bFittingPreview
+		&& !bProfileSetup && !bProfileSheetOpen && !bGamePaused;
 	if (bWaiting || bRetry || !Me || bCursor)
 	{
 		const FString Status = bWaiting ? TEXT("Rejoining the Reach…")
@@ -3019,6 +3033,17 @@ void ACalyxHUD::DrawHUD()
 
 	float Dt = 0.016f;
 	FHudState& State = AcquireState(this, World, Now, Dt);
+	FProfileHudState& ProfileState = AcquireProfileState(this, World, Now);
+	if (bProfileMode)
+	{
+		UpdateProfileHudState(ProfileState, Profile, Now, Dt, bProfileSetup || bProfileSheetOpen);
+	}
+
+	// Hide game HUD cleanly during profile setup, open character/inventory sheet, or pause overlay
+	if (bProfileSetup || bProfileSheetOpen || bGamePaused)
+	{
+		return;
+	}
 
 	const float PadX = 26.f * S;
 	const float PadY = 20.f * S;
@@ -3054,7 +3079,10 @@ void ACalyxHUD::DrawHUD()
 	const bool bHoldF1 = !bSocialOpen && PC->IsInputKeyDown(EKeys::F1);
 	State.HelpOverlayAlpha = FMath::FInterpTo(State.HelpOverlayAlpha, bHoldF1 ? 1.f : 0.f, Dt, bHoldF1 ? 18.f : 14.f);
 
-	const int32 PlayerHp = HuntComp ? FMath::Clamp(HuntComp->Hp, 0, 100) : 100;
+	const bool bActiveBow = (Combat ? Combat->CurrentWeapon() : Me->Weapon) == ECalyxWeapon::Bow;
+	const FCalGearStats ProfileStats = bProfileMode ? Profile->Stats(bActiveBow) : FCalGearStats();
+	const int32 PlayerMaxHp = bProfileMode ? ResolveProfileMaxHp(HuntComp, ProfileStats) : UHuntPlayerComponent::MaxHp;
+	const int32 PlayerHp = HuntComp ? FMath::Clamp(HuntComp->Hp, 0, PlayerMaxHp) : PlayerMaxHp;
 	const bool bHasMantle = HuntComp ? HuntComp->bHasMantle : false;
 	const bool bEquipped = HuntComp ? HuntComp->bEquipped : false;
 	const bool bInvulnerable = HuntComp ? HuntComp->IsInvulnerable() : false;
@@ -3091,6 +3119,16 @@ void ACalyxHUD::DrawHUD()
 		State.PrevPlayerHp = PlayerHp;
 		State.PlayerShownHp = static_cast<float>(PlayerHp);
 		State.PlayerGhostHp = static_cast<float>(PlayerHp);
+		ProfileState.PrevPlayerMaxHp = PlayerMaxHp;
+	}
+	else if (bProfileMode && PlayerMaxHp != ProfileState.PrevPlayerMaxHp)
+	{
+		// Re-anchor smoothly after gear changes without flashing a false damage alert
+		ProfileState.PrevPlayerMaxHp = PlayerMaxHp;
+		State.PrevPlayerHp = PlayerHp;
+		State.PlayerShownHp = static_cast<float>(PlayerHp);
+		State.PlayerGhostHp = static_cast<float>(PlayerHp);
+		State.PlayerGhostHold = 0.f;
 	}
 	else if (PlayerHp < State.PrevPlayerHp)
 	{
@@ -3218,6 +3256,7 @@ void ACalyxHUD::DrawHUD()
 	bool bNearClaimableHound = false;
 	float ClosestClaimableHoundDistSq = BIG_NUMBER;
 	bool bDeadHoundNearby = false;
+	bool bDeadHoundPersonalSalvage = false;
 	const AReachMachine* SalvagePromptMachine = nullptr;
 	float BestSalvageDistSq = BIG_NUMBER;
 
@@ -3545,6 +3584,14 @@ void ACalyxHUD::DrawHUD()
 				bNearClaimableHound = true;
 				ClosestClaimableHoundDistSq = FMath::Min(ClosestClaimableHoundDistSq, DistToPlayer * DistToPlayer);
 				bDeadHoundNearby = true;
+				if (bProfileMode)
+				{
+					bDeadHoundPersonalSalvage = true;
+				}
+			}
+			else if (bProfileMode && DistToPlayer <= 1650.f && HasPersonalUnclaimedWreck(HuntComp, Hound, Me))
+			{
+				bDeadHoundPersonalSalvage = true;
 			}
 			else if (!bHasMantle && DistToPlayer > AScrapHound::LootClaimRadius && DistToPlayer <= 1650.f)
 			{
@@ -4007,11 +4054,11 @@ void ACalyxHUD::DrawHUD()
 	int32 HuntPromptStage = -1;
 	if (!bInFoundry)
 	{
-		if (bHasMantle && !bEquipped)
+		if (!bProfileMode && bHasMantle && !bEquipped)
 		{
 			HuntPromptStage = 3;
 		}
-		else if (bDeadHoundNearby && !bHasMantle)
+		else if (bProfileMode ? bDeadHoundPersonalSalvage : (bDeadHoundNearby && !bHasMantle))
 		{
 			HuntPromptStage = 2;
 		}
@@ -4058,7 +4105,13 @@ void ACalyxHUD::DrawHUD()
 				DrawFoundryBullWorldOverlay(Batch, Text, this, World, PC, Me, PrimaryBull, *BullTrack,
 					CamLoc, CamFwd, PlayerLoc, W, H, S, Now,
 					ReticleBull == PrimaryBull, ReticleBull == PrimaryBull ? ReticleBullPart : INDEX_NONE, bCombatAiming,
-					bBullSalvageWaiting && !bCanSalvageBull);
+					bBullSalvageWaiting && !bCanSalvageBull && !bProfileMode);
+			}
+			if (bProfileMode && !bPlayerDead && PrimaryBull->IsDead() && HasPersonalUnclaimedWreck(HuntComp, PrimaryBull, Me))
+			{
+				DrawProfileWreckSalvageBeam(Batch, Text, this, World, PC, Me, PrimaryBull,
+					PrimaryBull->GetActorLocation(), WreckDropRarity(PrimaryBull),
+					CamLoc, CamFwd, PlayerLoc, W, H, S, Now, bCanSalvageBull, 4600.f);
 			}
 			if (PrimaryBull->ActiveTelegraph() == EBellowBullTelegraph::GoldRing)
 			{
@@ -4071,7 +4124,7 @@ void ACalyxHUD::DrawHUD()
 	}
 	else if (bHasTrail && !bPlayerDead)
 	{
-		DrawTrailWaypoint(Batch, Text, this, TrailView, CamLoc, CamFwd, PlayerLoc, W, H, PadX, PadY, S, Now);
+		DrawTrailWaypoint(Batch, Text, this, TrailView, CamLoc, CamFwd, PlayerLoc, W, H, PadX, PadY, S, Now, bProfileMode);
 	}
 
 	// 3. Prioritized enemy plates & weakpoints (Scrap-Hound + Fanear/Sower Reach Machines + Training Automaton, LOS-occluded)
@@ -4083,7 +4136,14 @@ void ACalyxHUD::DrawHUD()
 			const bool bOtherFocused = (PrimaryFocusActor != nullptr && PrimaryFocusActor != Hound);
 			DrawScrapHoundOverlay(Batch, Text, this, World, PC, Me, Hound, *Track,
 				CamLoc, CamFwd, PlayerLoc, W, H, S, Now,
-				bIsFocused, (ReticleHound == Hound) && bReticleOnWeak, bHasMantle, bOtherFocused);
+				bIsFocused, (ReticleHound == Hound) && bReticleOnWeak, bHasMantle, bOtherFocused, bProfileMode);
+		}
+		if (bProfileMode && !bPlayerDead && Hound->IsDead() && HasPersonalUnclaimedWreck(HuntComp, Hound, Me))
+		{
+			const bool bInHoundClaim = HuntComp && HuntComp->CanSalvage(Hound);
+			DrawProfileWreckSalvageBeam(Batch, Text, this, World, PC, Me, Hound,
+				Hound->GetActorLocation(), WreckDropRarity(Hound),
+				CamLoc, CamFwd, PlayerLoc, W, H, S, Now, bInHoundClaim, 3600.f);
 		}
 	}
 
@@ -4120,6 +4180,21 @@ void ACalyxHUD::DrawHUD()
 					CamLoc, CamFwd, PlayerLoc, W, H, S, Now,
 					bIsFocused, bUnder, bUnder ? ReticleMachinePart : INDEX_NONE, bOtherFocused,
 					PlacedMachinePlates);
+			}
+		}
+
+		// Personal subtle rarity beams over eligible dead Reach Machine wrecks (strictly LOS-occluded)
+		if (bProfileMode && !bPlayerDead)
+		{
+			for (const AReachMachine* Machine : Machines)
+			{
+				if (Machine->IsDead() && HasPersonalUnclaimedWreck(HuntComp, Machine, Me))
+				{
+					const bool bInMachClaim = HuntComp && HuntComp->CanSalvage(Machine);
+					DrawProfileWreckSalvageBeam(Batch, Text, this, World, PC, Me, Machine,
+						Machine->GetActorLocation(), WreckDropRarity(Machine),
+						CamLoc, CamFwd, PlayerLoc, W, H, S, Now, bInMachClaim, 3600.f);
+				}
 			}
 		}
 	}
@@ -4232,7 +4307,7 @@ void ACalyxHUD::DrawHUD()
 					bHasAnyFPrompt = true;
 					const FString FPromptLabel = bShowMachineSalvage
 						? FString::Printf(TEXT("Salvage %s"), SalvagePromptMachine->DisplayName())
-						: FString(TEXT("Claim Scrap-Hound mantle"));
+						: (bProfileMode ? FString(TEXT("Salvage Scrap-Hound")) : FString(TEXT("Claim Scrap-Hound mantle")));
 					DrawInteractPrompt(Batch, Text, TEXT("F"), FPromptLabel, CenterX, PromptBaseY, S, Now, Colors().AmberBright);
 				}
 			}
@@ -4240,7 +4315,9 @@ void ACalyxHUD::DrawHUD()
 			if (!bInFoundry && bInLoomRange)
 			{
 				const float LoomPromptY = bHasAnyFPrompt ? (PromptBaseY - (bDrewTallFPrompt ? 44.f : 38.f) * S) : PromptBaseY;
-				DrawInteractPrompt(Batch, Text, TEXT("C"), TEXT("Fit woven gear"), CenterX, LoomPromptY, S, Now, Colors().AmberBright);
+				DrawInteractPrompt(Batch, Text, TEXT("C"),
+					bProfileMode ? TEXT("Style appearance") : TEXT("Fit woven gear"),
+					CenterX, LoomPromptY, S, Now, Colors().AmberBright);
 			}
 		}
 	}
@@ -4262,13 +4339,13 @@ void ACalyxHUD::DrawHUD()
 	{
 		const float TrailBottomY = DrawExplorationHeader(Batch, Text, this, State,
 			CamLoc, CamFwd, PlayerLoc, PadX, PadY, W, H, S, Now,
-			bHasTrail, TrailView, bNearLoom, bInLoomRange, LoomTargetWorld, Posts.Num() > 0);
+			bHasTrail, TrailView, bNearLoom, bInLoomRange, LoomTargetWorld, Posts.Num() > 0, bProfileMode);
 		TopLeftNextY = TrailBottomY + 8.f * S;
 
 		if (HuntPromptStage >= 0)
 		{
 			DrawSeparateHuntPrompt(Batch, Text, State, PadX, TopLeftNextY, W, S, Now,
-				HuntPromptStage, bCloseDangerWindup);
+				HuntPromptStage, bCloseDangerWindup, bProfileMode);
 			TopLeftNextY += 52.f * S;
 		}
 	}
@@ -4277,23 +4354,54 @@ void ACalyxHUD::DrawHUD()
 	DrawPartyHealthFrames(Batch, Text, World, Me,
 		PadX, TopLeftNextY, W, H, S, Now, bInFoundry, bInFoundry && PrimaryBull != nullptr);
 
-	DrawPlayerVitals(Batch, Text, State, PadX, BottomBaselineY, S, Now,
-		PlayerHp, bHasMantle && !bInFoundry, bEquipped, bDodging, bInvulnerable,
-		Stamina01, bExhausted, State.StaminaAlpha, bGuarding, ShieldLeft, bInDome,
-		bPlayerDowned, bPlayerBeingRevived, bPlayerRescuing, PlayerRescueTimeLeft);
+	float CombatDockTopY = BottomBaselineY - 56.f * S;
+	if (bProfileMode)
+	{
+		DrawProfilePlayerVitals(Batch, Text, State, ProfileState, Profile, Combat, ProfileStats,
+			PadX, BottomBaselineY, S, Now,
+			PlayerHp, PlayerMaxHp, bDodging, bInvulnerable,
+			Stamina01, bExhausted, State.StaminaAlpha, bGuarding, ShieldLeft, bInDome,
+			bPlayerDowned, bPlayerBeingRevived, bPlayerRescuing, PlayerRescueTimeLeft);
 
-	DrawCombatDock(Batch, Text, Me, Combat, W - PadX, BottomBaselineY, S, Now, State.CombatDockAlpha);
+		CombatDockTopY = DrawProfileCombatDock(Batch, Text, Me, Combat, Profile, ProfileState,
+			PlayerHp, PlayerMaxHp, W - PadX, BottomBaselineY, S, Now, State.CombatDockAlpha);
+	}
+	else
+	{
+		DrawPlayerVitals(Batch, Text, State, PadX, BottomBaselineY, S, Now,
+			PlayerHp, bHasMantle && !bInFoundry, bEquipped, bDodging, bInvulnerable,
+			Stamina01, bExhausted, State.StaminaAlpha, bGuarding, ShieldLeft, bInDome,
+			bPlayerDowned, bPlayerBeingRevived, bPlayerRescuing, PlayerRescueTimeLeft);
 
-	// 7. Restrained bottom help, modest salvage toast & hold F1 full reference (hidden while social panel is open)
+		DrawCombatDock(Batch, Text, Me, Combat, W - PadX, BottomBaselineY, S, Now, State.CombatDockAlpha);
+	}
+
+	// 7. Restrained bottom help, progression/salvage feedback & hold F1 full reference (hidden while social panel is open)
 	if (!bSocialOpen)
 	{
 		const bool bNamesWhisperVisible = (Now - State.NamesToggleTime) >= 0.f && (Now - State.NamesToggleTime) <= 1.75f;
-		DrawBottomControlsHint(Batch, Text, W, BottomBaselineY, S, State.FooterAlpha, InitialHelpAlpha, State.HelpOverlayAlpha > 0.35f);
-		DrawFullControlsOverlay(Batch, Text, Me, Combat, W, H, PadX, PadY, BottomBaselineY, S, State.HelpOverlayAlpha, bShowNames);
-		DrawNamesToggleWhisper(Batch, Text, W, BottomBaselineY, S, Now, State.NamesToggleTime, bShowNames);
-		if (State.HelpOverlayAlpha < 0.35f)
+		if (bProfileMode)
 		{
-			DrawSalvageGainToast(Batch, Text, HuntComp, W, BottomBaselineY, S, Now, bNamesWhisperVisible);
+			DrawProfileBottomControlsHint(Batch, Text, W, BottomBaselineY, S, State.FooterAlpha, InitialHelpAlpha, State.HelpOverlayAlpha > 0.35f);
+			DrawProfileFullControlsOverlay(Batch, Text, Me, Combat, Profile, ProfileStats, W, H, PadX, PadY, BottomBaselineY, S, State.HelpOverlayAlpha, bShowNames);
+			DrawNamesToggleWhisper(Batch, Text, W, BottomBaselineY, S, Now, State.NamesToggleTime, bShowNames);
+			if (State.HelpOverlayAlpha < 0.35f)
+			{
+				const bool bFeedbackVisible = DrawProfileFeedbackWhisper(Batch, Text, ProfileState, W, BottomBaselineY, S, Now, bNamesWhisperVisible);
+				DrawProfileRewardToast(Batch, Text, ProfileState, W, BottomBaselineY, S, Now, bNamesWhisperVisible || bFeedbackVisible);
+				DrawProfileGearNotices(Batch, Text, ProfileState, W - PadX, CombatDockTopY, S, Now);
+				DrawProfileLevelUpBanner(Batch, Text, ProfileState, W, PadY, S, Now, bInFoundry && PrimaryBull != nullptr);
+			}
+		}
+		else
+		{
+			DrawBottomControlsHint(Batch, Text, W, BottomBaselineY, S, State.FooterAlpha, InitialHelpAlpha, State.HelpOverlayAlpha > 0.35f);
+			DrawFullControlsOverlay(Batch, Text, Me, Combat, W, H, PadX, PadY, BottomBaselineY, S, State.HelpOverlayAlpha, bShowNames);
+			DrawNamesToggleWhisper(Batch, Text, W, BottomBaselineY, S, Now, State.NamesToggleTime, bShowNames);
+			if (State.HelpOverlayAlpha < 0.35f)
+			{
+				DrawSalvageGainToast(Batch, Text, HuntComp, W, BottomBaselineY, S, Now, bNamesWhisperVisible);
+			}
 		}
 	}
 

@@ -2,6 +2,8 @@
 #include "CalyxCharacter.h"
 #include "CalyxCombatComponent.h"
 #include "CalyxFitting.h"
+#include "CalyxProfileComponent.h"
+#include "SunreachCamp.h"
 #include "CalyxSocial.h"
 #include "CalyxTrainingDummy.h"
 #include "Calyx.h"
@@ -414,27 +416,47 @@ void UHuntPlayerComponent::OnRep_Salvage(int32 Previous)
 	LastSalvageTime = GetWorld()->GetTimeSeconds();
 }
 
-bool UHuntPlayerComponent::ServerGrant(AActor& Wreck, FCalyxHuntCredit& Credit, const FString& Kind, uint8 Parts, bool bMantle)
+bool UHuntPlayerComponent::ServerGrant(AActor& Wreck, FCalyxHuntCredit& Credit, FCalHuntDrop Drop)
 {
 	ACalyxCharacter* Player = Cast<ACalyxCharacter>(GetOwner());
 	ACalyxGameMode* Mode = GetWorld()->GetAuthGameMode<ACalyxGameMode>();
 	if (!Player || !Mode || !HasOwnerAuthority() || !Player->CanAct() || !Player->GetController()) return false;
-	const FString& Id = Player->HuntGuestId();
+	const FString Id = Player->HuntGuestId();
 	if (!Credit.CanClaim(Id)) return false;
+	if (Player->Profile->Enabled())
+	{
+		// No UObject, reference into an actor, or mutable character state crosses the worker boundary.
+		auto Publish = [Owner = TWeakObjectPtr<ACalyxCharacter>(Player), WreckRef = TWeakObjectPtr<AActor>(&Wreck),
+			Take = Credit.DeferredClaim(Id), Id, Drop](bool bCommitted)
+		{
+			if (!bCommitted) return;
+			const bool bSameLife = Take();
+			ACalyxCharacter* Seeker = Owner.Get();
+			if (!Seeker || Seeker->HuntGuestId() != Id) return;
+			if (bSameLife && WreckRef.IsValid()) Seeker->Hunt->SetRight(WreckRef.Get(), 0, false);
+			Seeker->Hunt->PublishSalvage(Seeker, Drop, Seeker->Profile->Progress().Salvage);
+		};
+		return Player->Profile->ServerAward(Credit.LifeKey(), Drop.Kind, Drop.Parts, MoveTemp(Publish));
+	}
+
 	int32 Total = 0;
-	// Single writer on the game thread. The transient encounter state follows the committed reward.
-	if (!Mode->Ledger().Grant(Id, Credit.LifeKey(), Kind, Parts, bMantle, Total)) return false;
-	const bool bRecorded = Credit.Claim(Id);
-	check(bRecorded);
+	if (!Mode->Ledger().Grant(Id, Credit.LifeKey(), Drop.Kind, Drop.Parts, Drop.bMantle, Total)) return false;
+	verify(Credit.Claim(Id));
 	SetRight(&Wreck, 0, false);
+	PublishSalvage(Player, Drop, Total);
+	return true;
+}
+
+void UHuntPlayerComponent::PublishSalvage(ACalyxCharacter* Player, const FCalHuntDrop& Drop, int32 Total)
+{
 	const int32 Previous = Salvage;
 	Salvage = Total;
 	if (!IsNetMode(NM_DedicatedServer)) OnRep_Salvage(Previous);
 	const FString Who = PlayerTag(Player);
 	FCalyxTelemetry::Event(GetWorld(), TEXT("salvage"), FString::Printf(
 		TEXT("\"who\":\"%s\",\"kind\":\"%s\",\"parts\":%u,\"gain\":%d,\"total\":%d"),
-		*Who, *Kind, uint32(Parts), Salvage - Previous, Salvage));
-	if (bMantle)
+		*Who, *Drop.Kind, uint32(Drop.Parts), Salvage - Previous, Salvage));
+	if (Drop.bMantle && !Player->Profile->Enabled())
 	{
 		const bool bFirst = !bHasMantle;
 		const bool bApply = bFirst || !bEquipped;
@@ -448,8 +470,13 @@ bool UHuntPlayerComponent::ServerGrant(AActor& Wreck, FCalyxHuntCredit& Credit, 
 				TEXT("\"who\":\"%s\",\"item\":\"scrap_hound_mantle\",\"equipped\":1,\"auto\":1"), *Who));
 		}
 	}
+	else
+	{
+		FCalyxTelemetry::Event(GetWorld(), TEXT("claim"), FString::Printf(
+			TEXT("\"kind\":\"%s\",\"who\":\"%s\",\"broken\":%u,\"epoch\":%u"),
+			*Drop.Kind, *Who, uint32(Drop.Broken), Drop.Epoch));
+	}
 	Player->ForceNetUpdate();
-	return true;
 }
 
 // ---------------------------------------------------------------- interact (rescue -> passage -> salvage -> mantle)
@@ -515,6 +542,8 @@ void UHuntPlayerComponent::ServerInteract_Implementation()
 	if (AReachMachine* Animal = Cast<AReachMachine>(Nearest)) { Animal->ServerTryClaimLoot(Player); return; }
 	if (ABellowBull* Bull = Cast<ABellowBull>(Nearest)) { Bull->ServerTryClaimLoot(Player); return; }
 
+	// Saved equipment changes only through the inventory.
+	if (Player->Profile->Enabled()) return;
 	// Priority 5: Toggle owned mantle (suppressed briefly right after a passage ride to avoid double-F flicker).
 	if (CalyxPassage::IsInPostPassageMantleGrace(Passage.LastPassageTime, GetClockTime()))
 	{
@@ -540,7 +569,7 @@ bool UHuntPlayerComponent::IsPlayerPresent(const ACalyxCharacter* Player, bool b
 	{
 		return false;
 	}
-	if (bRequireServerController && !Player->GetController())
+	if (!Player->HasEnteredWorld() || (bRequireServerController && !Player->GetController()))
 	{
 		return false;
 	}
@@ -1147,7 +1176,7 @@ void UHuntPlayerComponent::ServerApplyDamage(int32 Damage, const FVector& Source
 {
 	ACalyxCharacter* OwnerChar = Cast<ACalyxCharacter>(GetOwner());
 	UWorld* World = GetWorld();
-	if (!OwnerChar || !OwnerChar->HasAuthority() || !World || Damage <= 0 || IsDefeated() || bInvulnerable || OwnerChar->IsEvadingDamage())
+	if (!OwnerChar || !OwnerChar->HasAuthority() || !World || Damage <= 0 || IsDefeated() || bInvulnerable || OwnerChar->IsEvadingDamage() || !OwnerChar->CanAct())
 	{
 		return;
 	}
@@ -1449,6 +1478,9 @@ bool UHuntPlayerComponent::ServerRidePassage(bool bToFoundry)
 		? ChooseFoundrySafeSpawnLocation(DestRot)
 		: ChooseReachReturnLocation(DestRot);
 
+	// The Foundry is never a valid login destination. Preserve the last safe approach.
+	if (bToFoundry && OwnerChar->Profile) OwnerChar->Profile->ServerCheckpoint();
+
 	// Pause movement, aim, sprint, jump, and combat input cleanly before authoritative relocation.
 	OwnerChar->SetSprinting(false);
 	OwnerChar->SetAiming(false);
@@ -1548,6 +1580,15 @@ FVector UHuntPlayerComponent::ChooseSafeRespawnLocation(FRotator& OutRotation) c
 	if (!World)
 	{
 		return ChosenLoc;
+	}
+
+	// A saved Seeker defeated in the Reach can regroup under the workshop stair.
+	if (const ACalyxCharacter* Player = Cast<ACalyxCharacter>(GetOwner());
+		Player && Player->Profile && Player->Profile->Playing())
+	{
+		const FTransform Camp = SunreachCampSpawn(Player->Seat);
+		ChosenLoc = Camp.GetLocation();
+		OutRotation = Camp.Rotator();
 	}
 
 	// Ensure the player never respawns right inside a living Scrap-Hound's strike zone.

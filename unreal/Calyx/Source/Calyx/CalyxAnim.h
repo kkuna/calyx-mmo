@@ -10,6 +10,9 @@
 
 class UAnimSequence;
 
+/** What a build does to everything skinned to one bone: a scale in that bone's own axes, X along it. 1 is the sculpted build and changes nothing. */
+FVector CalyxGirth(FName Bone, uint8 Build);
+
 struct FSpring
 {
 	float X = 0, V = 0;
@@ -67,6 +70,7 @@ private:
 	void UpdateDodge(float Dt);
 	void SampleLocomotion(FPoseContext& Output);
 	void Shape(FCompactPose& Pose);
+	void Fill(FCompactPose& Pose) const;
 	float Step = 0;
 	double Clock = 0;
 	float Phase = 0, MoveWeight = 0;
@@ -94,6 +98,7 @@ private:
 	FBattleLayer Fight[2];        // spear and shield, then bow. See design/battle-pose.md
 	float Fighting = 0;           // the stronger of the two
 	FRescueLayer Rescue;          // kneeling, over everything else. See rescue-pose.md
+	uint8 Build = 1;              // 0 slight, 1 as sculpted, 2 broad. Girth only, see Fill
 	bool bMoved = false, bWasAir = false; // moved: first pose, teleport or large correction
 };
 

@@ -269,6 +269,10 @@ public:
 	/** Server-only away flag toggle (idempotent). */
 	void ServerSetAway(bool bInAway);
 
+	// A saved Seeker's name is assigned by the world after the profile transaction.
+	void ServerSetProfileName(const FString& Name);
+	bool HasSavedName() const;
+
 	/** Server-only private notice delivery to the owning player. */
 	void ServerSendNotice(ECalyxSocialNoticeKind Kind, const FString& Message);
 
