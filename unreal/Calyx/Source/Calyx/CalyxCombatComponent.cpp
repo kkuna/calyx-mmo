@@ -1,6 +1,7 @@
 #include "CalyxCombatComponent.h"
 #include "CalyxCombatStats.h"
 #include "CalyxBowView.h"
+#include "CalyxMachineLevels.h"
 #include "CalyxRoleRules.h"
 #include "Calyx.h"
 #include "CalyxTrainingDummy.h"
@@ -58,6 +59,18 @@ bool IsMaulOffensiveAction(ECalAction Action)
 	default:
 		return false;
 	}
+}
+
+bool IsSkillArrow(ECalAction Action)
+{
+	return CalyxWeapons::IsValid(Action) && CalyxWeapons::IsBow(Action) && IsSkillAction(Action);
+}
+
+/** How much faster than the weapon file an attack is played: Overdrive speeds the maul up, the pacing rules slow everything down. */
+float PlaySpeed(ECalAction Action, double OverdriveEndTime, ECalyxWeapon Weapon, double Now)
+{
+	const float Overdrive = IsMaulOffensiveAction(Action) ? CalyxCombatQuery::AttackSpeedScale(OverdriveEndTime, Weapon, Now) : 1.0f;
+	return Action == ECalAction::HealBeam ? 1.0f : Overdrive / CalyxPacing::Get().AttackTimeScale;
 }
 
 bool IsMovementBurstAction(ECalAction Action)
@@ -162,6 +175,7 @@ void FCalyxSkillCooldownsRep::Reset()
 	{
 		Time = GInactiveTimestamp;
 	}
+	SharedEndTime = GInactiveTimestamp;
 }
 
 // ---------------------------------------------------------------- CalyxCombatQuery
@@ -269,12 +283,93 @@ float Draw01(
 	{
 		return 0.0f;
 	}
-	const float FullDraw = CalyxWeapons::Draw().FullDrawSec;
+	const float FullDraw = StanceState.DrawDuration > 0.0f ? StanceState.DrawDuration : CalyxPacing::Scaled(CalyxPacing::Get().FullDrawSec);
 	if (FullDraw <= 0.0f)
 	{
 		return 1.0f;
 	}
 	return FMath::Clamp(static_cast<float>((Now - StanceState.DrawStartTime) / static_cast<double>(FullDraw)), 0.0f, 1.0f);
+}
+
+float WindupSec(const FCalyxCombatActionRep& ActionState)
+{
+	if (!CalyxWeapons::IsValid(ActionState.Action))
+	{
+		return 0.0f;
+	}
+	const FCalMove& Move = CalyxWeapons::Get(ActionState.Action);
+	const float BaseDur = BaseMoveDurationSec(Move);
+	return ActionState.Duration > 0.0f && BaseDur > 0.0f ? Move.WindupSec * ActionState.Duration / BaseDur : Move.WindupSec;
+}
+
+bool IsSkillDrawing(const FCalyxCombatActionRep& ActionState, double Now)
+{
+	const ECalAction Act = ActiveAction(ActionState, Now);
+	return IsSkillArrow(Act) && Now - ActionState.StartTime + GTimeEpsilon < static_cast<double>(WindupSec(ActionState));
+}
+
+float SkillDraw01(const FCalyxCombatActionRep& ActionState, double Now)
+{
+	const float Windup = WindupSec(ActionState);
+	return Windup > 0.0f && IsSkillDrawing(ActionState, Now)
+		? FMath::Clamp(static_cast<float>(Now - ActionState.StartTime) / Windup, 0.0f, 1.0f)
+		: 0.0f;
+}
+
+bool IsBasicAction(ECalAction Action)
+{
+	return Action != ECalAction::None
+		&& CalyxWeapons::IsValid(Action)
+		&& !IsSkillAction(Action)
+		&& !IsChannelAction(Action);
+}
+
+bool IsHeavyHit(int32 Damage, float Raised)
+{
+	// Half a point for the rounding on the way here.
+	return Damage + (Raised > 1.0f ? 0.5f : 0.0f) >= CalyxPacing::Get().HeavyHitShare * CalyxWeapons::Fighter().MaxHp * FMath::Max(Raised, 0.01f);
+}
+
+bool CanDodgeOut(const FCalyxCombatActionRep& ActionState, bool bImpactResolved, double Now)
+{
+	const ECalAction Act = ActiveAction(ActionState, Now);
+	return Act == ECalAction::None
+		|| IsBasicAction(Act)
+		|| IsSkillDrawing(ActionState, Now)
+		|| CanRecoveryCancel(ActionState, bImpactResolved, Now);
+}
+
+ECalMoveClass MoveClass(
+	const FCalyxCombatStanceRep& StanceState,
+	const FCalyxCombatActionRep& ActionState,
+	const FCalyxCombatSwapRep& SwapState,
+	ECalyxWeapon Weapon,
+	double Now)
+{
+	const ECalAction Act = ActiveAction(ActionState, Now);
+	if (Act == ECalAction::None)
+	{
+		if (IsDrawing(StanceState, ActionState, SwapState, Weapon, Now))
+		{
+			return ECalMoveClass::Drawn;
+		}
+		return IsSecondaryCharging(StanceState, ActionState, SwapState, Weapon, Now) ? ECalMoveClass::Charging : ECalMoveClass::Free;
+	}
+	switch (Act)
+	{
+	case ECalAction::HealBeam: return ECalMoveClass::HealBeam;
+	case ECalAction::Beam: return ECalMoveClass::Charging;
+	case ECalAction::Whirlwind: return ECalMoveClass::Spin;
+	default: break;
+	}
+	switch (CalyxWeapons::WeaponFor(Act))
+	{
+	// The string is what slows an archer. Once it is loosed the feet are free, though not to sprint.
+	case ECalyxWeapon::Bow: return IsSkillDrawing(ActionState, Now) ? ECalMoveClass::Drawn : ECalMoveClass::Free;
+	case ECalyxWeapon::Pulse:
+	case ECalyxWeapon::Mender: return ECalMoveClass::Cast;
+	default: return ECalMoveClass::Melee;
+	}
 }
 
 bool IsGuarding(
@@ -350,13 +445,13 @@ float SecondaryChargeDurationSec(ECalyxWeapon Weapon, double OverdriveEndTime, d
 			? CalyxWeapons::Maul().Charge.FullChargeSec
 			: CalyxCombatConstants::MaulSmashFullChargeSec;
 		const float Speed = AttackSpeedScale(OverdriveEndTime, Weapon, Now);
-		return Base / Speed;
+		return CalyxPacing::Scaled(Base) / Speed;
 	}
 	if (Weapon == ECalyxWeapon::Pulse)
 	{
-		return (CalyxWeapons::Pulse().Charge.FullChargeSec > 0.0f)
+		return CalyxPacing::Scaled((CalyxWeapons::Pulse().Charge.FullChargeSec > 0.0f)
 			? CalyxWeapons::Pulse().Charge.FullChargeSec
-			: CalyxCombatConstants::PulseLobFullChargeSec;
+			: CalyxCombatConstants::PulseLobFullChargeSec);
 	}
 	return 0.0f;
 }
@@ -551,6 +646,18 @@ float CooldownLeft(const FCalyxSkillCooldownsRep& Cooldowns, ECalAction Action, 
 	return FMath::Clamp(static_cast<float>(Remaining), 0.0f, MaxCd);
 }
 
+float SharedCooldownLeft(const FCalyxSkillCooldownsRep& Cooldowns, double Now)
+{
+	const double Remaining = Cooldowns.SharedEndTime - Now;
+	return Remaining <= GTimeEpsilon ? 0.0f : static_cast<float>(Remaining);
+}
+
+float SkillWaitLeft(const FCalyxSkillCooldownsRep& Cooldowns, ECalAction Action, double Now, float CooldownScale)
+{
+	const float Own = CooldownLeft(Cooldowns, Action, Now, CooldownScale);
+	return IsSkillAction(Action) ? FMath::Max(Own, SharedCooldownLeft(Cooldowns, Now)) : Own;
+}
+
 float ShieldTimeLeft(double ShieldEndTime, double Now)
 {
 	const double Remaining = ShieldEndTime - Now;
@@ -645,7 +752,7 @@ bool CanRecoveryCancel(const FCalyxCombatActionRep& ActionState, bool bImpactRes
 	const FCalMove& Move = CalyxWeapons::Get(Act);
 	double RecStart = static_cast<double>(Move.RecoveryStartSec);
 	const float BaseDur = BaseMoveDurationSec(Move);
-	if (BaseDur > 0.0f && ActionState.Duration > 0.0f && ActionState.Duration < BaseDur - 1e-4f)
+	if (BaseDur > 0.0f && ActionState.Duration > 0.0f)
 	{
 		RecStart *= static_cast<double>(ActionState.Duration) / static_cast<double>(BaseDur);
 	}
@@ -754,6 +861,9 @@ void FCalyxCombatSim::Reset(double Now)
 	bPrimaryHeld = false;
 	bSecondaryHeld = false;
 	bSecondaryLockoutUntilRelease = false;
+	bSecondaryWaiting = false;
+	bLoosePending = false;
+	NextPrimaryTime = GInactiveTimestamp;
 	ComboExpireTime = GInactiveTimestamp;
 	LastRegenScale = 1.0f;
 	PendingDrawAlpha = 0.0f;
@@ -779,6 +889,11 @@ void FCalyxCombatSim::ClearActiveAction(FCalyxCombatStepEvents& OutEvents)
 		if (IsMovementBurstAction(ActionState.Action))
 		{
 			OutEvents.bCancelLungeMotion = true;
+		}
+		// An attack given up before it hit costs nothing. One cut short after its hit still takes its full time.
+		if (!bImpactResolved && CalyxCombatQuery::IsBasicAction(ActionState.Action))
+		{
+			NextPrimaryTime = GInactiveTimestamp;
 		}
 		ActionState.Action = ECalAction::None;
 		ActionState.Duration = 0.0f;
@@ -812,7 +927,7 @@ void FCalyxCombatSim::PrimaryPressed(const FCalyxCombatContext& Ctx, FCalyxComba
 	}
 
 	bPrimaryHeld = true;
-	if (Ctx.Weapon == ECalyxWeapon::Bow && CalyxCombatQuery::IsDrawing(StanceState, ActionState, SwapState, Ctx.Weapon, Ctx.Now))
+	if (Ctx.Weapon == ECalyxWeapon::Bow && !bLoosePending && CalyxCombatQuery::IsDrawing(StanceState, ActionState, SwapState, Ctx.Weapon, Ctx.Now))
 	{
 		return;
 	}
@@ -825,7 +940,7 @@ void FCalyxCombatSim::PrimaryPressed(const FCalyxCombatContext& Ctx, FCalyxComba
 	{
 		Buffered.Kind = ECalyxBufferedKind::Primary;
 		Buffered.SkillSlot = -1;
-		Buffered.ExpireTime = Ctx.Now + static_cast<double>(CalyxWeapons::Timing().InputBufferSec);
+		Buffered.ExpireTime = Ctx.Now + static_cast<double>(CalyxPacing::Get().KeptPressSec);
 		Buffered.bQuickRelease = false;
 	}
 }
@@ -839,13 +954,13 @@ void FCalyxCombatSim::PrimaryReleased(const FCalyxCombatContext& Ctx, FCalyxComb
 		return;
 	}
 
-	if (!Ctx.bDodging && CalyxCombatQuery::IsDrawing(StanceState, ActionState, SwapState, Ctx.Weapon, Ctx.Now))
-	{
-		LooseBowArrow(Ctx, OutEvents);
-	}
-	else if (Buffered.Kind == ECalyxBufferedKind::Primary)
+	if (Buffered.Kind == ECalyxBufferedKind::Primary)
 	{
 		Buffered.bQuickRelease = true;
+	}
+	else if (!Ctx.bDodging && CalyxCombatQuery::IsDrawing(StanceState, ActionState, SwapState, Ctx.Weapon, Ctx.Now))
+	{
+		LooseBowArrow(Ctx, OutEvents);
 	}
 }
 
@@ -867,8 +982,15 @@ void FCalyxCombatSim::SkillPressed(int32 Slot, const FCalyxCombatContext& Ctx, F
 		return;
 	}
 
-	const float CdLeft = CalyxCombatQuery::CooldownLeft(Cooldowns, SkillAction, Ctx.Now, Ctx.CooldownScale);
-	const float BufferWindow = CalyxWeapons::Timing().InputBufferSec;
+	const float CdLeft = CalyxCombatQuery::SkillWaitLeft(Cooldowns, SkillAction, Ctx.Now, Ctx.CooldownScale);
+	float BufferWindow = CalyxPacing::Get().KeptPressSec;
+	// Pressed during a thrust or a swing, a skill waits for the hit and then cuts the recovery, however early the press.
+	if (CalyxCombatQuery::IsBasicAction(CalyxCombatQuery::ActiveAction(ActionState, Ctx.Now)))
+	{
+		const FCalMove& Basic = CalyxWeapons::Get(ActionState.Action);
+		const float ToRecovery = static_cast<float>(ActionState.StartTime - Ctx.Now) + Basic.RecoveryStartSec * ActionState.Duration / BaseMoveDurationSec(Basic);
+		BufferWindow = FMath::Max(BufferWindow, ToRecovery + static_cast<float>(CalyxCombatConstants::RepeatCatchUpSec));
+	}
 
 	if (!Ctx.bDodging && CanStartSkill(Ctx.Now) && CdLeft <= 0.0f)
 	{
@@ -891,6 +1013,7 @@ void FCalyxCombatSim::Guard(bool bHeld, const FCalyxCombatContext& Ctx, FCalyxCo
 	{
 		bSecondaryHeld = false;
 		bSecondaryLockoutUntilRelease = false;
+		bSecondaryWaiting = false;
 
 		if (CalyxCombatQuery::IsSecondaryCharging(StanceState, ActionState, SwapState, Ctx.Weapon, Ctx.Now))
 		{
@@ -952,7 +1075,8 @@ void FCalyxCombatSim::Guard(bool bHeld, const FCalyxCombatContext& Ctx, FCalyxCo
 	const bool bSwapping = CalyxCombatQuery::IsSwapping(SwapState, Ctx.Now);
 	const ECalAction CurAction = CalyxCombatQuery::ActiveAction(ActionState, Ctx.Now);
 	const bool bActiveMove = (CurAction != ECalAction::None);
-	const float BufferWindow = CalyxWeapons::Timing().InputBufferSec;
+	const float BufferWindow = CalyxPacing::Get().KeptPressSec;
+	bSecondaryWaiting = bSwapping || bActiveMove || Ctx.bDodging;
 
 	if (Ctx.Weapon == ECalyxWeapon::Bow)
 	{
@@ -976,9 +1100,12 @@ void FCalyxCombatSim::Guard(bool bHeld, const FCalyxCombatContext& Ctx, FCalyxCo
 
 	if (Ctx.Weapon == ECalyxWeapon::Spear)
 	{
-		if (!bSwapping && !bActiveMove && !Ctx.bDodging)
+		// Blocking always works: it drops a thrust at once, and a skill from the moment it has hit.
+		if (!bSwapping && !Ctx.bDodging && (!bActiveMove || CalyxCombatQuery::IsBasicAction(CurAction) || CanCancelRecovery(Ctx.Now)))
 		{
 			Buffered.Clear();
+			bSecondaryWaiting = false;
+			ClearActiveAction(OutEvents);
 			if (!StanceState.bGuarding)
 			{
 				EnterGuard(Ctx.Now, OutEvents);
@@ -1055,9 +1182,13 @@ void FCalyxCombatSim::RequestSwap(const FCalyxCombatContext& Ctx, FCalyxCombatSt
 	}
 	else
 	{
+		// Held until the attack in hand is over, however early the press: a swap is never lost to a long swing.
+		const double Busy = CalyxCombatQuery::ActiveAction(ActionState, Ctx.Now) != ECalAction::None
+			? ActionState.StartTime + static_cast<double>(ActionState.Duration) + CalyxCombatConstants::RepeatCatchUpSec
+			: Ctx.Now;
 		Buffered.Kind = ECalyxBufferedKind::Swap;
 		Buffered.SkillSlot = -1;
-		Buffered.ExpireTime = Ctx.Now + static_cast<double>(CalyxWeapons::Timing().InputBufferSec);
+		Buffered.ExpireTime = FMath::Max(Busy, Ctx.Now + static_cast<double>(CalyxPacing::Get().KeptPressSec));
 		Buffered.bQuickRelease = false;
 	}
 }
@@ -1068,6 +1199,8 @@ void FCalyxCombatSim::CancelInput(const FCalyxCombatContext& Ctx, FCalyxCombatSt
 	bPrimaryHeld = false;
 	bSecondaryHeld = false;
 	bSecondaryLockoutUntilRelease = false;
+	bSecondaryWaiting = false;
+	bLoosePending = false;
 	Buffered.Clear();
 
 	if (CalyxCombatQuery::IsChannelAction(ActionState.Action))
@@ -1104,6 +1237,7 @@ void FCalyxCombatSim::Tick(const FCalyxCombatContext& Ctx, FCalyxCombatStepEvent
 				StanceState.ChargeDuration = 0.0f;
 				OutEvents.bStateChanged = true;
 			}
+			bLoosePending = false;
 			if (ActionState.Action != ECalAction::None && CanCancelRecovery(Ctx.Now))
 			{
 				EnterIdle(Ctx.Weapon, false, OutEvents);
@@ -1111,6 +1245,7 @@ void FCalyxCombatSim::Tick(const FCalyxCombatContext& Ctx, FCalyxCombatStepEvent
 		}
 		else
 		{
+			UpdateSteadyDraw(Ctx, OutEvents);
 			TryConsumeBuffer(Ctx, OutEvents);
 			// Re-evaluate weapon in case TryConsumeBuffer committed a swap on this tick.
 			FCalyxCombatContext PostCtx = Ctx;
@@ -1119,6 +1254,7 @@ void FCalyxCombatSim::Tick(const FCalyxCombatContext& Ctx, FCalyxCombatStepEvent
 				PostCtx.Weapon = OutEvents.NewWeapon;
 			}
 			ResumeHeldSecondary(PostCtx, OutEvents);
+			RepeatHeldPrimary(PostCtx, OutEvents);
 		}
 	}
 
@@ -1158,10 +1294,51 @@ void FCalyxCombatSim::OnDodge(const FCalyxCombatContext& Ctx, FCalyxCombatStepEv
 		StanceState.bCharging = false;
 		StanceState.ChargeDuration = 0.0f;
 	}
-	if (ActionState.Action != ECalAction::None && CanCancelRecovery(Ctx.Now))
+	LowerBow(Ctx, OutEvents);
+	if (ActionState.Action != ECalAction::None && CalyxCombatQuery::CanDodgeOut(ActionState, bImpactResolved, Ctx.Now))
 	{
 		EnterIdle(Ctx.Weapon, false, OutEvents);
 	}
+}
+
+bool FCalyxCombatSim::LowerBow(const FCalyxCombatContext& Ctx, FCalyxCombatStepEvents& OutEvents)
+{
+	bLoosePending = false;
+	bool bLowered = StanceState.bDrawing;
+	StanceState.bDrawing = false;
+	StanceState.bSteady = false;
+	if (CalyxCombatQuery::IsSkillDrawing(ActionState, Ctx.Now))
+	{
+		// No arrow left the string, so the skill is not spent. The shared second still is.
+		Cooldowns.SetEndTime(ActionState.Action, GInactiveTimestamp);
+		ClearActiveAction(OutEvents);
+		bLowered = true;
+	}
+	OutEvents.bStateChanged |= bLowered;
+	return bLowered;
+}
+
+bool FCalyxCombatSim::BreakHold(const FCalyxCombatContext& Ctx, FCalyxCombatStepEvents& OutEvents)
+{
+	AdvanceTimersAndImpact(Ctx, OutEvents);
+	bool bBroken = LowerBow(Ctx, OutEvents);
+	const ECalAction Act = CalyxCombatQuery::ActiveAction(ActionState, Ctx.Now);
+	const bool bBeam = Act == ECalAction::Beam || Act == ECalAction::HealBeam;
+	if (StanceState.bCharging || bBeam)
+	{
+		if (bSecondaryHeld)
+		{
+			bSecondaryLockoutUntilRelease = true;
+		}
+		ClearSecondaryCharge(OutEvents);
+		if (bBeam)
+		{
+			ClearActiveAction(OutEvents);
+			StanceState.bAiming = false;
+		}
+		bBroken = true;
+	}
+	return bBroken;
 }
 
 int32 FCalyxCombatSim::Mitigate(int32 Damage, double Now, ECalyxWeapon Weapon, bool bInsideAnyActiveDome, bool& bOutStateChanged, float DamageTakenScale)
@@ -1215,7 +1392,7 @@ bool FCalyxCombatSim::CanSprint(double Now, ECalyxWeapon Weapon, float RegenScal
 		&& !CalyxCombatQuery::IsDrawing(StanceState, ActionState, SwapState, Weapon, Now)
 		&& !CalyxCombatQuery::IsZoomAiming(StanceState, SwapState, Weapon, Now)
 		&& !CalyxCombatQuery::IsSecondaryCharging(StanceState, ActionState, SwapState, Weapon, Now)
-		&& !CalyxCombatQuery::IsChanneling(ActionState, Now);
+		&& CalyxCombatQuery::ActiveAction(ActionState, Now) == ECalAction::None;
 }
 
 bool FCalyxCombatSim::CanDodge(const FCalyxCombatContext& Ctx) const
@@ -1232,12 +1409,8 @@ bool FCalyxCombatSim::CanDodge(const FCalyxCombatContext& Ctx) const
 	{
 		return false;
 	}
-	// Allowed in idle, draw, guard, secondary charge, swap (swap keeps ticking), active channel, or move recovery.
-	if (CalyxCombatQuery::ActiveAction(ActionState, Ctx.Now) != ECalAction::None)
-	{
-		return CanCancelRecovery(Ctx.Now);
-	}
-	return true;
+	// Everything gives way to a dodge except a skill that has begun and not yet hit.
+	return CalyxCombatQuery::CanDodgeOut(ActionState, bImpactResolved, Ctx.Now);
 }
 
 bool FCalyxCombatSim::CanCancelRecovery(double Now) const
@@ -1282,6 +1455,8 @@ void FCalyxCombatSim::AdvanceTimersAndImpact(const FCalyxCombatContext& Ctx, FCa
 		bPrimaryHeld = false;
 		bSecondaryHeld = false;
 		bSecondaryLockoutUntilRelease = false;
+		bSecondaryWaiting = false;
+		bLoosePending = false;
 		Buffered.Clear();
 		ClearActiveAction(OutEvents);
 		if (StanceState.bDrawing || StanceState.bGuarding || StanceState.bAiming || StanceState.bCharging)
@@ -1317,6 +1492,7 @@ void FCalyxCombatSim::AdvanceTimersAndImpact(const FCalyxCombatContext& Ctx, FCa
 	if (StanceState.bDrawing && Ctx.Weapon != ECalyxWeapon::Bow)
 	{
 		StanceState.bDrawing = false;
+		bLoosePending = false;
 		OutEvents.bStateChanged = true;
 	}
 	if (StanceState.bGuarding && Ctx.Weapon != ECalyxWeapon::Spear)
@@ -1376,6 +1552,12 @@ void FCalyxCombatSim::AdvanceTimersAndImpact(const FCalyxCombatContext& Ctx, FCa
 		}
 	}
 
+	// A string let go too early looses by itself as soon as the arrow can leave.
+	if (bLoosePending && !Ctx.bDodging && CalyxCombatQuery::IsDrawing(StanceState, ActionState, SwapState, Ctx.Weapon, Ctx.Now))
+	{
+		LooseBowArrow(Ctx, OutEvents);
+	}
+
 	// Advance active move or bounded channel; resolve hits before expiry so hitches never skip impacts.
 	if (ActionState.Action != ECalAction::None && ActionState.Duration > 0.0f)
 	{
@@ -1422,7 +1604,7 @@ void FCalyxCombatSim::AdvanceTimersAndImpact(const FCalyxCombatContext& Ctx, FCa
 		}
 	}
 
-	// Expire stale 180 ms input buffer.
+	// Expire a stale kept press.
 	if (Buffered.IsSet() && Ctx.Now > Buffered.ExpireTime + GTimeEpsilon)
 	{
 		Buffered.Clear();
@@ -1478,7 +1660,13 @@ void FCalyxCombatSim::ResolvePendingImpact(const FCalyxCombatContext& Ctx, FCaly
 	const FCalMove& Move = CalyxWeapons::Get(Act);
 	const float DrawAlpha = PendingDrawAlpha;
 	PendingDrawAlpha = 0.0f;
-	bool bEmpowered = false;
+	// On an arrow this says it was drawn standing still.
+	bool bEmpowered = IsSkillArrow(Act) && StanceState.bSteady;
+	if (IsSkillArrow(Act) && StanceState.bSteady)
+	{
+		StanceState.bSteady = false;
+		OutEvents.bStateChanged = true;
+	}
 
 	if (Act == ECalAction::Taunt)
 	{
@@ -1569,7 +1757,7 @@ void FCalyxCombatSim::TryConsumeBuffer(const FCalyxCombatContext& Ctx, FCalyxCom
 		const ECalAction SkillAction = CalyxWeapons::Skill(Ctx.Weapon, Slot);
 		if (SkillAction != ECalAction::None
 			&& CanStartSkill(Ctx.Now)
-			&& CalyxCombatQuery::CooldownLeft(Cooldowns, SkillAction, Ctx.Now, Ctx.CooldownScale) <= 0.0f)
+			&& CalyxCombatQuery::SkillWaitLeft(Cooldowns, SkillAction, Ctx.Now, Ctx.CooldownScale) <= 0.0f)
 		{
 			Buffered.Clear();
 			StartSkill(Slot, Ctx, OutEvents);
@@ -1656,14 +1844,104 @@ void FCalyxCombatSim::ResumeHeldSecondary(const FCalyxCombatContext& Ctx, FCalyx
 		return;
 	}
 
-	// Spear: raise guard whenever idle.
-	// Maul/Pulse/Mender active secondaries require an explicit press (no accidental auto-charge/channel leak).
-	if (Ctx.Weapon == ECalyxWeapon::Spear
-		&& CalyxCombatQuery::ActiveAction(ActionState, Ctx.Now) == ECalAction::None
-		&& !StanceState.bGuarding)
+	const bool bIdle = CalyxCombatQuery::ActiveAction(ActionState, Ctx.Now) == ECalAction::None;
+
+	// Spear: raise guard whenever idle, and out of a skill's recovery if the press came during the skill.
+	if (Ctx.Weapon == ECalyxWeapon::Spear)
 	{
-		EnterGuard(Ctx.Now, OutEvents);
+		if (!StanceState.bGuarding && (bIdle || (bSecondaryWaiting && CanCancelRecovery(Ctx.Now))))
+		{
+			bSecondaryWaiting = false;
+			ClearActiveAction(OutEvents);
+			EnterGuard(Ctx.Now, OutEvents);
+		}
+		return;
 	}
+
+	// Maul, Pulse and Mender need a press of their own: a hold left over from before a swap or a full charge starts nothing.
+	if (!bSecondaryWaiting || !bIdle || Buffered.IsSet())
+	{
+		return;
+	}
+	bSecondaryWaiting = false;
+	if (CalyxCombatQuery::IsSecondaryChargeWeapon(Ctx.Weapon) && !StanceState.bCharging)
+	{
+		StartSecondaryCharge(Ctx, false, OutEvents);
+	}
+	else if (Ctx.Weapon == ECalyxWeapon::Mender)
+	{
+		StartChannelAction(ECalAction::HealBeam, Ctx, true, OutEvents);
+	}
+}
+
+/** Holding the attack button keeps attacking at the weapon's pace. */
+void FCalyxCombatSim::RepeatHeldPrimary(const FCalyxCombatContext& Ctx, FCalyxCombatStepEvents& OutEvents)
+{
+	if (!bPrimaryHeld || Buffered.IsSet() || StanceState.bGuarding || !CanStartPrimary(Ctx.Now, Ctx.Weapon))
+	{
+		return;
+	}
+	// A jump lowered the bow. It comes back up once there is ground to stand on.
+	if (Ctx.Weapon == ECalyxWeapon::Bow && !Ctx.bGrounded)
+	{
+		return;
+	}
+	StartPrimary(Ctx, false, OutEvents);
+}
+
+/** A draw made standing still is faster. Taking a step gives that up, without the string ever moving forward again. */
+void FCalyxCombatSim::UpdateSteadyDraw(const FCalyxCombatContext& Ctx, FCalyxCombatStepEvents& OutEvents)
+{
+	const bool bArrow = CalyxCombatQuery::IsDrawing(StanceState, ActionState, SwapState, Ctx.Weapon, Ctx.Now);
+	const bool bSkill = !bArrow && CalyxCombatQuery::IsSkillDrawing(ActionState, Ctx.Now);
+	if (!bArrow && !bSkill)
+	{
+		return;
+	}
+	const FCalPacing& Rules = CalyxPacing::Get();
+	if (StanceState.bSteady)
+	{
+		if (Ctx.bStill)
+		{
+			return;
+		}
+		StanceState.bSteady = false;
+		if (bArrow)
+		{
+			const double Draw = CalyxCombatQuery::Draw01(StanceState, ActionState, SwapState, Ctx.Weapon, Ctx.Now);
+			StanceState.DrawDuration = CalyxPacing::Scaled(Rules.FullDrawSec);
+			StanceState.DrawStartTime = Ctx.Now - Draw * static_cast<double>(StanceState.DrawDuration);
+		}
+		OutEvents.bStateChanged = true;
+		return;
+	}
+	const double Began = bArrow ? StanceState.DrawStartTime : ActionState.StartTime;
+	if (!Ctx.bStill || Ctx.Now - Began > CalyxCombatConstants::SteadySettleSec)
+	{
+		return;
+	}
+	StanceState.bSteady = true;
+	if (bArrow)
+	{
+		StanceState.DrawDuration = CalyxPacing::Scaled(Rules.FullDrawSec * Rules.SteadyDrawTimeScale);
+	}
+	else
+	{
+		// A skill arrow is one action from draw to recovery, so its head start comes off the front.
+		ActionState.StartTime -= static_cast<double>(CalyxCombatQuery::WindupSec(ActionState) * (1.0f - Rules.SteadyDrawTimeScale));
+	}
+	OutEvents.bStateChanged = true;
+}
+
+void FCalyxCombatSim::StartSharedCooldown(double Now)
+{
+	Cooldowns.SharedEndTime = FMath::Max(Cooldowns.SharedEndTime, Now + static_cast<double>(CalyxPacing::Get().SharedCooldownSec));
+}
+
+/** When an attack that was waiting its turn really began. Frames come late; the weapon's pace should not. */
+double FCalyxCombatSim::PacedStart(double Now) const
+{
+	return NextPrimaryTime < Now && Now - NextPrimaryTime < CalyxCombatConstants::RepeatCatchUpSec ? NextPrimaryTime : Now;
 }
 
 void FCalyxCombatSim::UpdateStaminaState(const FCalyxCombatContext& Ctx, FCalyxCombatStepEvents& OutEvents)
@@ -1729,6 +2007,11 @@ bool FCalyxCombatSim::CanStartPrimary(double Now, ECalyxWeapon Weapon) const
 	{
 		return false;
 	}
+	// However the last attack was cut short, the next one waits for the weapon.
+	if (Now + GTimeEpsilon < NextPrimaryTime)
+	{
+		return false;
+	}
 	const ECalAction Act = CalyxCombatQuery::ActiveAction(ActionState, Now);
 	if (Act == ECalAction::None)
 	{
@@ -1766,7 +2049,9 @@ bool FCalyxCombatSim::CanStartSkill(double Now) const
 		return false;
 	}
 	const ECalAction Act = CalyxCombatQuery::ActiveAction(ActionState, Now);
-	return Act == ECalAction::None || CalyxCombatQuery::IsHeldChannelAction(Act);
+	return Act == ECalAction::None
+		|| CalyxCombatQuery::IsHeldChannelAction(Act)
+		|| (CalyxCombatQuery::IsBasicAction(Act) && CanCancelRecovery(Now));
 }
 
 void FCalyxCombatSim::EnterIdle(ECalyxWeapon Weapon, bool bKeepBowAim, FCalyxCombatStepEvents& OutEvents)
@@ -1796,6 +2081,7 @@ void FCalyxCombatSim::StartSecondaryCharge(const FCalyxCombatContext& Ctx, bool 
 {
 	const float ChargeDur = CalyxCombatQuery::SecondaryChargeDurationSec(Ctx.Weapon, OverdriveEndTime, Ctx.Now);
 
+	bSecondaryWaiting = false;
 	StanceState.bDrawing = false;
 	StanceState.bGuarding = false;
 	StanceState.bCharging = true;
@@ -1834,9 +2120,7 @@ void FCalyxCombatSim::ReleaseSecondaryCharge(const FCalyxCombatContext& Ctx, flo
 
 	const float MinTap = CalyxCombatQuery::SecondaryChargeMinTap(Ctx.Weapon);
 	const float ClampedAlpha = FMath::Clamp(ChargeAlpha, MinTap, 1.0f);
-	const float SpeedScale = IsMaulOffensiveAction(SecondaryAct)
-		? CalyxCombatQuery::AttackSpeedScale(OverdriveEndTime, Ctx.Weapon, Ctx.Now)
-		: 1.0f;
+	const float SpeedScale = PlaySpeed(SecondaryAct, OverdriveEndTime, Ctx.Weapon, Ctx.Now);
 	const float BaseDur = BaseMoveDurationSec(Move);
 	const float EffDur = BaseDur / SpeedScale;
 	const float EffWindup = Move.WindupSec / SpeedScale;
@@ -1846,6 +2130,7 @@ void FCalyxCombatSim::ReleaseSecondaryCharge(const FCalyxCombatContext& Ctx, flo
 	ActionState.Action = SecondaryAct;
 	ActionState.StartTime = Ctx.Now;
 	ActionState.Duration = EffDur;
+	NextPrimaryTime = Ctx.Now + static_cast<double>(EffDur);
 	ActionState.bEmpowered = IsMaulOffensiveAction(SecondaryAct)
 		&& CalyxCombatQuery::IsOverdriveActive(OverdriveEndTime, Ctx.Weapon, Ctx.Now);
 
@@ -1875,9 +2160,13 @@ void FCalyxCombatSim::StartChannelAction(ECalAction ChannelAction, const FCalyxC
 		Cooldowns.SetEndTime(ChannelAction, Ctx.Now + static_cast<double>(EffectiveCd));
 	}
 
-	const float SpeedScale = IsMaulOffensiveAction(ChannelAction)
-		? CalyxCombatQuery::AttackSpeedScale(OverdriveEndTime, Ctx.Weapon, Ctx.Now)
-		: 1.0f;
+	if (IsSkillAction(ChannelAction))
+	{
+		StartSharedCooldown(Ctx.Now);
+	}
+	bSecondaryWaiting = false;
+
+	const float SpeedScale = PlaySpeed(ChannelAction, OverdriveEndTime, Ctx.Weapon, Ctx.Now);
 	const FCalyxChannelSchedule Sched = CalyxCombatQuery::ComputeChannelSchedule(ChannelAction, SpeedScale);
 
 	StanceState.bDrawing = false;
@@ -1924,6 +2213,8 @@ void FCalyxCombatSim::StartPrimary(const FCalyxCombatContext& Ctx, bool bQuickRe
 		const int32 Idx = static_cast<int32>(ComboStepIndex) % CalyxWeapons::ComboCount;
 		const ECalAction StepAction = CalyxWeapons::ComboStep(Idx);
 		const FCalMove& Move = CalyxWeapons::Get(StepAction);
+		const float Speed = PlaySpeed(StepAction, OverdriveEndTime, Ctx.Weapon, Ctx.Now);
+		const double Start = PacedStart(Ctx.Now);
 
 		StanceState.bDrawing = false;
 		StanceState.bGuarding = false;
@@ -1934,16 +2225,17 @@ void FCalyxCombatSim::StartPrimary(const FCalyxCombatContext& Ctx, bool bQuickRe
 		ClearChannelRuntime();
 		ActionState.Serial += 1;
 		ActionState.Action = StepAction;
-		ActionState.StartTime = Ctx.Now;
-		ActionState.Duration = Move.DurationSec;
+		ActionState.StartTime = Start;
+		ActionState.Duration = Move.DurationSec / Speed;
 		ActionState.bEmpowered = false;
 		bImpactResolved = false;
 		PendingDrawAlpha = 0.0f;
-		ActionWindupSec = Move.WindupSec;
-		ActionChainSec = Move.ChainSec;
+		ActionWindupSec = Move.WindupSec / Speed;
+		ActionChainSec = Move.ChainSec / Speed;
+		NextPrimaryTime = Start + static_cast<double>(ActionChainSec > 0.0f ? FMath::Min(ActionChainSec, ActionState.Duration) : ActionState.Duration);
 
 		ComboStepIndex = static_cast<uint8>((Idx + 1) % CalyxWeapons::ComboCount);
-		ComboExpireTime = Ctx.Now + static_cast<double>(Move.DurationSec) + static_cast<double>(CalyxWeapons::Spear().ComboResetSec);
+		ComboExpireTime = Start + static_cast<double>(ActionState.Duration) + static_cast<double>(CalyxWeapons::Spear().ComboResetSec);
 
 		OutEvents.PoseAction = StepAction;
 		OutEvents.bStateChanged = true;
@@ -1952,8 +2244,12 @@ void FCalyxCombatSim::StartPrimary(const FCalyxCombatContext& Ctx, bool bQuickRe
 
 	if (Ctx.Weapon == ECalyxWeapon::Bow)
 	{
+		const FCalPacing& Rules = CalyxPacing::Get();
 		StanceState.bDrawing = true;
-		StanceState.DrawStartTime = Ctx.Now;
+		StanceState.DrawStartTime = PacedStart(Ctx.Now);
+		StanceState.bSteady = Ctx.bStill;
+		StanceState.DrawDuration = CalyxPacing::Scaled(Rules.FullDrawSec * (Ctx.bStill ? Rules.SteadyDrawTimeScale : 1.0f));
+		bLoosePending = false;
 		StanceState.bGuarding = false;
 		StanceState.bCharging = false;
 		StanceState.ChargeDuration = 0.0f;
@@ -1974,9 +2270,8 @@ void FCalyxCombatSim::StartPrimary(const FCalyxCombatContext& Ctx, bool bQuickRe
 		return;
 	}
 	const FCalMove& Move = CalyxWeapons::Get(PrimaryAct);
-	const float SpeedScale = IsMaulOffensiveAction(PrimaryAct)
-		? CalyxCombatQuery::AttackSpeedScale(OverdriveEndTime, Ctx.Weapon, Ctx.Now)
-		: 1.0f;
+	const float SpeedScale = PlaySpeed(PrimaryAct, OverdriveEndTime, Ctx.Weapon, Ctx.Now);
+	const double Start = PacedStart(Ctx.Now);
 	const float BaseDur = BaseMoveDurationSec(Move);
 	const float EffDur = BaseDur / SpeedScale;
 	const float EffWindup = Move.WindupSec / SpeedScale;
@@ -1991,8 +2286,9 @@ void FCalyxCombatSim::StartPrimary(const FCalyxCombatContext& Ctx, bool bQuickRe
 	ClearChannelRuntime();
 	ActionState.Serial += 1;
 	ActionState.Action = PrimaryAct;
-	ActionState.StartTime = Ctx.Now;
+	ActionState.StartTime = Start;
 	ActionState.Duration = EffDur;
+	NextPrimaryTime = Start + static_cast<double>(EffChain > 0.0f ? FMath::Min(EffChain, EffDur) : EffDur);
 	ActionState.bEmpowered = IsMaulOffensiveAction(PrimaryAct)
 		&& CalyxCombatQuery::IsOverdriveActive(OverdriveEndTime, Ctx.Weapon, Ctx.Now);
 	PendingDrawAlpha = 0.0f;
@@ -2015,9 +2311,19 @@ void FCalyxCombatSim::StartPrimary(const FCalyxCombatContext& Ctx, bool bQuickRe
 void FCalyxCombatSim::LooseBowArrow(const FCalyxCombatContext& Ctx, FCalyxCombatStepEvents& OutEvents)
 {
 	const float RawDraw = CalyxCombatQuery::Draw01(StanceState, ActionState, SwapState, ECalyxWeapon::Bow, Ctx.Now);
-	const float DrawAlpha = FMath::Clamp(FMath::Max(CalyxWeapons::Draw().MinTapDraw, RawDraw), 0.0f, 1.0f);
+	const FCalPacing& Rules = CalyxPacing::Get();
+	if (RawDraw + 1e-4f < Rules.SnapDrawAt)
+	{
+		// Too soon for the arrow to leave. It goes by itself the moment it can.
+		bLoosePending = true;
+		return;
+	}
+	const float DrawAlpha = FMath::Clamp(FMath::Max(Rules.SnapDrawAt, RawDraw), 0.0f, 1.0f);
 	const FCalMove& Move = CalyxWeapons::Get(ECalAction::Arrow);
+	const bool bSteady = StanceState.bSteady && DrawAlpha + 1e-4f >= Rules.FullDrawAt;
 
+	bLoosePending = false;
+	StanceState.bSteady = false;
 	StanceState.bDrawing = false;
 	StanceState.bGuarding = false;
 	StanceState.bCharging = false;
@@ -2028,15 +2334,16 @@ void FCalyxCombatSim::LooseBowArrow(const FCalyxCombatContext& Ctx, FCalyxCombat
 	ActionState.Serial += 1;
 	ActionState.Action = ECalAction::Arrow;
 	ActionState.StartTime = Ctx.Now;
-	ActionState.Duration = Move.DurationSec;
-	ActionState.bEmpowered = false;
+	ActionState.Duration = CalyxPacing::Scaled(Move.DurationSec);
+	ActionState.bEmpowered = bSteady;
+	NextPrimaryTime = Ctx.Now + static_cast<double>(ActionState.Duration);
 	bImpactResolved = true;
 	PendingDrawAlpha = 0.0f;
 	ActionWindupSec = 0.0f;
 	ActionChainSec = 0.0f;
 
 	OutEvents.PoseAction = ECalAction::Arrow;
-	OutEvents.ResolvedMoves.Add(FCalyxResolveMoveEvent{ ECalAction::Arrow, DrawAlpha, false });
+	OutEvents.ResolvedMoves.Add(FCalyxResolveMoveEvent{ ECalAction::Arrow, DrawAlpha, bSteady });
 	OutEvents.bStateChanged = true;
 }
 
@@ -2047,6 +2354,11 @@ void FCalyxCombatSim::StartSwap(const FCalyxCombatContext& Ctx, FCalyxCombatStep
 	{
 		return;
 	}
+
+	StartSharedCooldown(Ctx.Now);
+	bLoosePending = false;
+	bSecondaryWaiting = false;
+	StanceState.bSteady = false;
 
 	// Cancel any active channel cleanly with zero leaked ticks.
 	if (CalyxCombatQuery::IsChannelAction(ActionState.Action))
@@ -2118,6 +2430,7 @@ void FCalyxCombatSim::StartSkill(int32 Slot, const FCalyxCombatContext& Ctx, FCa
 		const float EffectiveCd = CalyxCombatQuery::ScaledCooldownSec(SkillAction, Ctx.CooldownScale);
 		Cooldowns.SetEndTime(SkillAction, Ctx.Now + static_cast<double>(EffectiveCd));
 	}
+	StartSharedCooldown(Ctx.Now);
 	ComboStepIndex = 0;
 	ComboExpireTime = GInactiveTimestamp;
 
@@ -2127,13 +2440,13 @@ void FCalyxCombatSim::StartSkill(int32 Slot, const FCalyxCombatContext& Ctx, FCa
 	StanceState.ChargeDuration = 0.0f;
 	StanceState.bAiming = (Ctx.Weapon == ECalyxWeapon::Bow) && bSecondaryHeld;
 
-	const float SpeedScale = IsMaulOffensiveAction(SkillAction)
-		? CalyxCombatQuery::AttackSpeedScale(OverdriveEndTime, Ctx.Weapon, Ctx.Now)
-		: 1.0f;
+	const float SpeedScale = PlaySpeed(SkillAction, OverdriveEndTime, Ctx.Weapon, Ctx.Now);
 	const float BaseDur = BaseMoveDurationSec(Move);
 	const float EffDur = BaseDur / SpeedScale;
 	const float EffWindup = Move.WindupSec / SpeedScale;
 
+	bLoosePending = false;
+	StanceState.bSteady = false;
 	ClearChannelRuntime();
 	ActionState.Serial += 1;
 	ActionState.Action = SkillAction;
@@ -2145,7 +2458,7 @@ void FCalyxCombatSim::StartSkill(int32 Slot, const FCalyxCombatContext& Ctx, FCa
 		|| (SkillAction == ECalAction::Overdrive)
 		|| (IsMaulOffensiveAction(SkillAction) && CalyxCombatQuery::IsOverdriveActive(OverdriveEndTime, Ctx.Weapon, Ctx.Now));
 
-	PendingDrawAlpha = 0.0f;
+	PendingDrawAlpha = IsSkillArrow(SkillAction) ? 1.0f : 0.0f;
 	ActionWindupSec = EffWindup;
 	ActionChainSec = 0.0f;
 
@@ -2186,6 +2499,7 @@ void FCalyxCombatSim::StartSkill(int32 Slot, const FCalyxCombatContext& Ctx, FCa
 	else
 	{
 		bImpactResolved = false;
+		UpdateSteadyDraw(Ctx, OutEvents);
 	}
 }
 
@@ -2212,6 +2526,7 @@ void UCalyxCombatComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>
 	DOREPLIFETIME_CONDITION(UCalyxCombatComponent, RepComboIndex, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(UCalyxCombatComponent, Cooldowns, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(UCalyxCombatComponent, StaminaState, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(UCalyxCombatComponent, Pacing, COND_OwnerOnly);
 }
 
 void UCalyxCombatComponent::BeginPlay()
@@ -2221,6 +2536,7 @@ void UCalyxCombatComponent::BeginPlay()
 	const double Now = GetClockTime();
 	if (HasOwnerAuthority())
 	{
+		Pacing = CalyxPacing::Get();
 		Sim.Reset(Now);
 		PushReplicatedFromSim();
 		LastPoseSerial = ActionState.Serial;
@@ -2288,6 +2604,7 @@ void UCalyxCombatComponent::PrimaryPressed()
 	if (IsOwnerLocallyControlled())
 	{
 		bLocalPrimarySent = true;
+		GuessLocalAttack();
 		ServerPrimaryPressed();
 	}
 }
@@ -2323,6 +2640,10 @@ void UCalyxCombatComponent::SkillPressed(int32 Slot)
 	}
 	if (IsOwnerLocallyControlled())
 	{
+		if (CooldownLeftForSlot(Slot) <= 0.0f)
+		{
+			GuessLocalAttack();
+		}
 		ServerSkillPressed(Slot, CalyxBowView::Pack(CastChecked<ACalyxCharacter>(GetOwner())->GetControlRotation()));
 	}
 }
@@ -2389,6 +2710,10 @@ bool UCalyxCombatComponent::CanSprint() const
 		return false;
 	}
 	const double Now = GetClockTime();
+	if (Now < LocalAttackUntil)
+	{
+		return false;
+	}
 	const ECalyxWeapon Weapon = CurrentWeapon();
 	const float RegenScale = CurrentRegenScale();
 	return !CalyxCombatQuery::EvalExhausted(StaminaState, Now, RegenScale)
@@ -2397,7 +2722,7 @@ bool UCalyxCombatComponent::CanSprint() const
 		&& !CalyxCombatQuery::IsDrawing(StanceState, ActionState, SwapState, Weapon, Now)
 		&& !CalyxCombatQuery::IsZoomAiming(StanceState, SwapState, Weapon, Now)
 		&& !CalyxCombatQuery::IsSecondaryCharging(StanceState, ActionState, SwapState, Weapon, Now)
-		&& !CalyxCombatQuery::IsChanneling(ActionState, Now);
+		&& CalyxCombatQuery::ActiveAction(ActionState, Now) == ECalAction::None;
 }
 
 bool UCalyxCombatComponent::CanDodge() const
@@ -2417,11 +2742,58 @@ bool UCalyxCombatComponent::CanDodge() const
 	{
 		return false;
 	}
-	if (CalyxCombatQuery::ActiveAction(ActionState, Now) != ECalAction::None)
+	return CalyxCombatQuery::CanDodgeOut(ActionState, HasOwnerAuthority() ? Sim.bImpactResolved : true, Now);
+}
+
+/** The server stops a sprint when the attack reaches it. Stopping here first keeps the two from disagreeing about the last few steps. */
+void UCalyxCombatComponent::GuessLocalAttack()
+{
+	LocalAttackUntil = GetClockTime() + CalyxCombatConstants::LocalAttackGuessSec;
+	if (ACalyxCharacter* OwnerChar = Cast<ACalyxCharacter>(GetOwner()))
 	{
-		return CanCancelRecovery();
+		if (OwnerChar->bSprinting)
+		{
+			OwnerChar->SetSprinting(false);
+		}
 	}
-	return true;
+}
+
+ECalMoveClass UCalyxCombatComponent::MoveClass() const
+{
+	return CalyxCombatQuery::MoveClass(StanceState, ActionState, SwapState, CurrentWeapon(), GetClockTime());
+}
+
+bool UCalyxCombatComponent::CanJump() const
+{
+	switch (MoveClass())
+	{
+	case ECalMoveClass::Free:
+		// Free feet also cover the moment after an arrow is loosed, which is still an attack.
+		return CalyxCombatQuery::ActiveAction(ActionState, GetClockTime()) == ECalAction::None;
+	case ECalMoveClass::Drawn:
+	case ECalMoveClass::HealBeam:
+		return true;
+	default:
+		return false;
+	}
+}
+
+void UCalyxCombatComponent::OnJump()
+{
+	if (!HasOwnerAuthority())
+	{
+		return;
+	}
+	FCalyxCombatStepEvents Events;
+	Sim.LowerBow(BuildContext(), Events);
+	FlushStepEvents(Events);
+}
+
+bool UCalyxCombatComponent::IsStepBlocked(const FVector& Direction2D) const
+{
+	const ACalyxCharacter* OwnerChar = Cast<ACalyxCharacter>(GetOwner());
+	const float Step = CalyxPacing::Get().MeleeStepCm;
+	return !OwnerChar || ResolveServerLungeDuration(*OwnerChar, Direction2D, Step, 1.0f) < Step - 1.0f;
 }
 
 void UCalyxCombatComponent::OnDodge()
@@ -2435,7 +2807,18 @@ void UCalyxCombatComponent::OnDodge()
 	FlushStepEvents(Events);
 }
 
-int32 UCalyxCombatComponent::Mitigate(int32 Damage)
+/** How many times over a machine's level and the gap to this Seeker have raised its damage. */
+static float DamageRaisedBy(const AActor* From, const AActor* Seeker)
+{
+	ECalMachine Kind;
+	if (const AScrapHound* Hound = Cast<AScrapHound>(From)) Kind = Hound->Kind();
+	else if (const AReachMachine* Animal = Cast<AReachMachine>(From)) Kind = Animal->Kind();
+	else return 1.0f;
+	return CalyxMachines::GrowthScale(CalyxMachines::Growth().DamagePerLevel, CalyxMachines::Get(Kind).Level, CalyxMachines::LevelOf(From))
+		* CalyxMachines::GapBetween(From, Cast<ACalyxCharacter>(Seeker)).MachineDamage;
+}
+
+int32 UCalyxCombatComponent::Mitigate(int32 Damage, const AActor* From)
 {
 	if (Damage <= 0)
 	{
@@ -2465,6 +2848,13 @@ int32 UCalyxCombatComponent::Mitigate(int32 Damage)
 		{
 			Owner->ForceNetUpdate();
 		}
+	}
+	// Weight is judged before armor and block, so better gear does not turn a charge into a tap. What a shield or a dome stopped breaks nothing.
+	if (Mitigated > 0 && CalyxCombatQuery::IsHeavyHit(Damage, DamageRaisedBy(From, GetOwner())))
+	{
+		FCalyxCombatStepEvents Events;
+		Sim.BreakHold(BuildContext(), Events);
+		FlushStepEvents(Events);
 	}
 	return Mitigated;
 }
@@ -2536,7 +2926,20 @@ bool UCalyxCombatComponent::IsActionEmpowered() const
 
 float UCalyxCombatComponent::Draw01() const
 {
-	return CalyxCombatQuery::Draw01(StanceState, ActionState, SwapState, CurrentWeapon(), GetClockTime());
+	const double Now = GetClockTime();
+	return CalyxCombatQuery::IsSkillDrawing(ActionState, Now)
+		? CalyxCombatQuery::SkillDraw01(ActionState, Now)
+		: CalyxCombatQuery::Draw01(StanceState, ActionState, SwapState, CurrentWeapon(), Now);
+}
+
+bool UCalyxCombatComponent::IsSkillDrawing() const
+{
+	return CalyxCombatQuery::IsSkillDrawing(ActionState, GetClockTime());
+}
+
+bool UCalyxCombatComponent::IsSteadyDraw() const
+{
+	return StanceState.bSteady && (IsDrawing() || IsSkillDrawing());
 }
 
 bool UCalyxCombatComponent::IsDrawing() const
@@ -2619,7 +3022,17 @@ bool UCalyxCombatComponent::IsExhausted() const
 float UCalyxCombatComponent::CooldownLeft(ECalAction InAction) const
 {
 	const ECalyxWeapon ActionWeapon = CalyxWeapons::WeaponFor(InAction);
-	return CalyxCombatQuery::CooldownLeft(Cooldowns, InAction, GetClockTime(), CurrentCooldownScale(ActionWeapon));
+	return CalyxCombatQuery::SkillWaitLeft(Cooldowns, InAction, GetClockTime(), CurrentCooldownScale(ActionWeapon));
+}
+
+float UCalyxCombatComponent::OwnCooldownLeft(ECalAction InAction) const
+{
+	return CalyxCombatQuery::CooldownLeft(Cooldowns, InAction, GetClockTime(), CurrentCooldownScale(CalyxWeapons::WeaponFor(InAction)));
+}
+
+float UCalyxCombatComponent::SharedCooldownLeft() const
+{
+	return CalyxCombatQuery::SharedCooldownLeft(Cooldowns, GetClockTime());
 }
 
 float UCalyxCombatComponent::CooldownLeftForSlot(int32 Slot) const
@@ -2644,7 +3057,7 @@ float UCalyxCombatComponent::CooldownFractionForSlot(int32 Slot) const
 	{
 		return 0.0f;
 	}
-	return FMath::Clamp(CooldownLeft(SkillAction) / MaxCd, 0.0f, 1.0f);
+	return FMath::Clamp(OwnCooldownLeft(SkillAction) / MaxCd, 0.0f, 1.0f);
 }
 
 bool UCalyxCombatComponent::IsSkillUnlocked(ECalAction InAction) const
@@ -2924,6 +3337,14 @@ void UCalyxCombatComponent::OnRep_ActionState()
 	}
 }
 
+void UCalyxCombatComponent::OnRep_Pacing()
+{
+	if (!HasOwnerAuthority() && IsOwnerLocallyControlled())
+	{
+		CalyxPacing::SetLocal(Pacing);
+	}
+}
+
 void UCalyxCombatComponent::OnRep_LungeState()
 {
 	if (HasOwnerAuthority() || !IsOwnerLocallyControlled())
@@ -3022,6 +3443,8 @@ FCalyxCombatContext UCalyxCombatComponent::BuildContext() const
 		const bool bHasAccel = MoveComp && MoveComp->GetCurrentAcceleration().SizeSquared2D() > 1.0f;
 		Ctx.bSprintingMoving = OwnerChar->bSprinting && (bMoving || bHasAccel);
 		Ctx.bGrounded = MoveComp != nullptr && MoveComp->IsMovingOnGround();
+		Ctx.bStill = Ctx.bGrounded && !bHasAccel
+			&& OwnerChar->GetVelocity().SizeSquared2D() < FMath::Square(CalyxCombatConstants::StillSpeedCmPerSec);
 
 		const FRotator AimRot = OwnerChar->GetController()
 			? OwnerChar->GetControlRotation()

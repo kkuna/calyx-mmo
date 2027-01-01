@@ -7,7 +7,7 @@ Generates immutable, strongly typed C++20 constexpr tuning tables in native UE u
 Usage:
   python game/unreal/scripts/weapon_data.py                 # generate CalyxWeaponData.cpp
   python game/unreal/scripts/weapon_data.py --check         # fail non-zero if C++ is stale
-  python game/unreal/scripts/weapon_data.py --check-baseline # compare baseline root/spear/bow to web baseline
+  python game/unreal/scripts/weapon_data.py --check-baseline # show how the spear and bow differ from the old browser prototype
   python game/unreal/scripts/weapon_data.py --self-test     # run offline validation/staleness tests
 """
 
@@ -111,6 +111,27 @@ COMBO_DISPLAY_NAMES = {
     "thrust2": "Thrust 2",
     "thrust3": "Thrust 3",
 }
+
+
+# FCalPacing's members in the order CalyxPacing.h declares them.
+PACING_ORDER = (
+    "AttackTimeScale",
+    "SharedCooldownSec",
+    "KeptPressSec",
+    "FullDrawSec",
+    "SnapDrawAt",
+    "FullDrawAt",
+    "SteadyDrawTimeScale",
+    "SteadyWeakScale",
+    "MeleeMoveShare",
+    "CastMoveShare",
+    "DrawnMoveShare",
+    "ChargingMoveShare",
+    "HealBeamMoveShare",
+    "MeleeStepCm",
+    "MeleeStepSpeedCmPerSec",
+    "HeavyHitShare",
+)
 
 
 class ValidationError(ValueError):
@@ -255,6 +276,7 @@ def parse_and_validate(data: Any) -> dict[str, Any]:
             "swapDurationMs",
             "autoHolsterMs",
             "rollIFrameTicks",
+            "pacing",
             "fighter",
             "target",
             "weapons",
@@ -275,6 +297,40 @@ def parse_and_validate(data: Any) -> dict[str, Any]:
         "AutoHolsterSec": _ms_to_sec(auto_holster_ms),
         "RollIFrameTicks": roll_iframe_ticks,
         "RollIFrameSec": roll_iframe_ticks * tick_sec,
+    }
+
+    pacing_raw = _require_dict(
+        root["pacing"],
+        "pacing",
+        {
+            "attackTimeScale",
+            "sharedCooldownMs",
+            "fullDrawAt",
+            "steadyDrawTimeScale",
+            "steadyWeakScale",
+            "heavyHitShare",
+            "moveShares",
+            "meleeStep",
+        },
+    )
+    shares_raw = _require_dict(pacing_raw["moveShares"], "pacing.moveShares", {"melee", "cast", "drawn", "charging", "healBeam"})
+    step_raw = _require_dict(pacing_raw["meleeStep"], "pacing.meleeStep", {"distance", "speed"})
+    # InputBufferSec, FullDrawSec and SnapDrawAt are filled from their own places in the file below.
+    pacing = {
+        "AttackTimeScale": _require_num(pacing_raw, "attackTimeScale", "pacing", min_val=0.25, max_val=4.0),
+        "SharedCooldownSec": _ms_to_sec(_require_num(pacing_raw, "sharedCooldownMs", "pacing", min_val=0.0, max_val=10000.0)),
+        "KeptPressSec": _ms_to_sec(input_buffer_ms),
+        "FullDrawAt": _require_num(pacing_raw, "fullDrawAt", "pacing", min_val=0.0, max_val=1.0, strict_min=True),
+        "SteadyDrawTimeScale": _require_num(pacing_raw, "steadyDrawTimeScale", "pacing", min_val=0.25, max_val=1.0),
+        "SteadyWeakScale": _require_num(pacing_raw, "steadyWeakScale", "pacing", min_val=1.0, max_val=4.0),
+        "HeavyHitShare": _require_num(pacing_raw, "heavyHitShare", "pacing", min_val=0.0, max_val=1.0, strict_min=True),
+        "MeleeMoveShare": _require_num(shares_raw, "melee", "pacing.moveShares", min_val=0.0, max_val=1.0),
+        "CastMoveShare": _require_num(shares_raw, "cast", "pacing.moveShares", min_val=0.0, max_val=1.0),
+        "DrawnMoveShare": _require_num(shares_raw, "drawn", "pacing.moveShares", min_val=0.0, max_val=1.0),
+        "ChargingMoveShare": _require_num(shares_raw, "charging", "pacing.moveShares", min_val=0.0, max_val=1.0),
+        "HealBeamMoveShare": _require_num(shares_raw, "healBeam", "pacing.moveShares", min_val=0.0, max_val=1.0),
+        "MeleeStepCm": _m_to_cm(_require_num(step_raw, "distance", "pacing.meleeStep", min_val=0.0, max_val=2.0)),
+        "MeleeStepSpeedCmPerSec": _m_to_cm(_require_num(step_raw, "speed", "pacing.meleeStep", min_val=0.0, max_val=8.0, strict_min=True)),
     }
 
     fighter_raw = _require_dict(
@@ -553,6 +609,11 @@ def parse_and_validate(data: Any) -> dict[str, Any]:
         },
     }
 
+    if bow["Draw"]["MinTapDraw"] >= pacing["FullDrawAt"]:
+        raise ValidationError("weapons.bow.draw.minTapDraw: expected below pacing.fullDrawAt")
+    pacing["FullDrawSec"] = bow["Draw"]["FullDrawSec"]
+    pacing["SnapDrawAt"] = bow["Draw"]["MinTapDraw"]
+
     moves["Arrow"] = _blank_move("Arrow", "Arrow", b_bow=True, skill_slot=-1)
     moves["Arrow"].update(
         {
@@ -574,7 +635,7 @@ def parse_and_validate(data: Any) -> dict[str, Any]:
     fire_raw = _require_dict(
         bow_skills_raw[0],
         "weapons.bow.skills[0]",
-        {"name", "action", "cooldownMs", "damage", "speed", "durationMs", "recoveryStartMs", "burnDamage", "burnIntervalMs", "burnTicks"},
+        {"name", "action", "cooldownMs", "damage", "speed", "drawMs", "durationMs", "recoveryStartMs", "burnDamage", "burnIntervalMs", "burnTicks"},
     )
     if _require_str(fire_raw, "action", "weapons.bow.skills[0]") != "fire":
         raise ValidationError("weapons.bow.skills[0].action: expected 'fire'")
@@ -582,15 +643,17 @@ def parse_and_validate(data: Any) -> dict[str, Any]:
     fire_rec_start = _ms_to_sec(_require_num(fire_raw, "recoveryStartMs", "weapons.bow.skills[0]", min_val=0.0))
     if fire_rec_start > fire_dur:
         raise ValidationError("weapons.bow.skills[0]: recoveryStartMs > durationMs")
+    fire_draw = _ms_to_sec(_require_num(fire_raw, "drawMs", "weapons.bow.skills[0]", min_val=0.0))
     moves["Fire"] = _blank_move("Fire", _require_str(fire_raw, "name", "weapons.bow.skills[0]"), b_bow=True, skill_slot=0)
     moves["Fire"].update(
         {
             "Damage": _require_int(fire_raw, "damage", "weapons.bow.skills[0]", min_val=0),
             "CooldownSec": _ms_to_sec(_require_num(fire_raw, "cooldownMs", "weapons.bow.skills[0]", min_val=0.0)),
+            "WindupSec": fire_draw,
             "ActiveSec": fire_rec_start,
-            "RecoveryStartSec": fire_rec_start,
+            "RecoveryStartSec": fire_draw + fire_rec_start,
             "RecoverySec": fire_dur - fire_rec_start,
-            "DurationSec": fire_dur,
+            "DurationSec": fire_draw + fire_dur,
             "SpeedCmPerSec": _m_to_cm(_require_num(fire_raw, "speed", "weapons.bow.skills[0]", min_val=0.0, strict_min=True)),
             "BurnDamage": _require_int(fire_raw, "burnDamage", "weapons.bow.skills[0]", min_val=0),
             "BurnIntervalSec": _ms_to_sec(_require_num(fire_raw, "burnIntervalMs", "weapons.bow.skills[0]", min_val=0.0, strict_min=True)),
@@ -603,7 +666,7 @@ def parse_and_validate(data: Any) -> dict[str, Any]:
     frost_raw = _require_dict(
         bow_skills_raw[1],
         "weapons.bow.skills[1]",
-        {"name", "action", "cooldownMs", "damage", "speed", "durationMs", "recoveryStartMs", "exposedMs", "chillDelayMs"},
+        {"name", "action", "cooldownMs", "damage", "speed", "drawMs", "durationMs", "recoveryStartMs", "exposedMs", "chillDelayMs"},
     )
     if _require_str(frost_raw, "action", "weapons.bow.skills[1]") != "frost":
         raise ValidationError("weapons.bow.skills[1].action: expected 'frost'")
@@ -611,15 +674,17 @@ def parse_and_validate(data: Any) -> dict[str, Any]:
     frost_rec_start = _ms_to_sec(_require_num(frost_raw, "recoveryStartMs", "weapons.bow.skills[1]", min_val=0.0))
     if frost_rec_start > frost_dur:
         raise ValidationError("weapons.bow.skills[1]: recoveryStartMs > durationMs")
+    frost_draw = _ms_to_sec(_require_num(frost_raw, "drawMs", "weapons.bow.skills[1]", min_val=0.0))
     moves["Frost"] = _blank_move("Frost", _require_str(frost_raw, "name", "weapons.bow.skills[1]"), b_bow=True, skill_slot=1)
     moves["Frost"].update(
         {
             "Damage": _require_int(frost_raw, "damage", "weapons.bow.skills[1]", min_val=0),
             "CooldownSec": _ms_to_sec(_require_num(frost_raw, "cooldownMs", "weapons.bow.skills[1]", min_val=0.0)),
+            "WindupSec": frost_draw,
             "ActiveSec": frost_rec_start,
-            "RecoveryStartSec": frost_rec_start,
+            "RecoveryStartSec": frost_draw + frost_rec_start,
             "RecoverySec": frost_dur - frost_rec_start,
-            "DurationSec": frost_dur,
+            "DurationSec": frost_draw + frost_dur,
             "SpeedCmPerSec": _m_to_cm(_require_num(frost_raw, "speed", "weapons.bow.skills[1]", min_val=0.0, strict_min=True)),
             "ExposedSec": _ms_to_sec(_require_num(frost_raw, "exposedMs", "weapons.bow.skills[1]", min_val=0.0)),
             "ChillDelaySec": _ms_to_sec(_require_num(frost_raw, "chillDelayMs", "weapons.bow.skills[1]", min_val=0.0)),
@@ -639,6 +704,7 @@ def parse_and_validate(data: Any) -> dict[str, Any]:
             "blastDamage",
             "blastDelayMs",
             "speed",
+            "drawMs",
             "durationMs",
             "recoveryStartMs",
             "exposedMs",
@@ -651,15 +717,17 @@ def parse_and_validate(data: Any) -> dict[str, Any]:
     tear_rec_start = _ms_to_sec(_require_num(tear_raw, "recoveryStartMs", "weapons.bow.skills[2]", min_val=0.0))
     if tear_rec_start > tear_dur:
         raise ValidationError("weapons.bow.skills[2]: recoveryStartMs > durationMs")
+    tear_draw = _ms_to_sec(_require_num(tear_raw, "drawMs", "weapons.bow.skills[2]", min_val=0.0))
     moves["Tear"] = _blank_move("Tear", _require_str(tear_raw, "name", "weapons.bow.skills[2]"), b_bow=True, skill_slot=2)
     moves["Tear"].update(
         {
             "Damage": _require_int(tear_raw, "damage", "weapons.bow.skills[2]", min_val=0),
             "CooldownSec": _ms_to_sec(_require_num(tear_raw, "cooldownMs", "weapons.bow.skills[2]", min_val=0.0)),
+            "WindupSec": tear_draw,
             "ActiveSec": tear_rec_start,
-            "RecoveryStartSec": tear_rec_start,
+            "RecoveryStartSec": tear_draw + tear_rec_start,
             "RecoverySec": tear_dur - tear_rec_start,
-            "DurationSec": tear_dur,
+            "DurationSec": tear_draw + tear_dur,
             "SpeedCmPerSec": _m_to_cm(_require_num(tear_raw, "speed", "weapons.bow.skills[2]", min_val=0.0, strict_min=True)),
             "ExposedSec": _ms_to_sec(_require_num(tear_raw, "exposedMs", "weapons.bow.skills[2]", min_val=0.0)),
             "StaggerDelaySec": _ms_to_sec(_require_num(tear_raw, "staggerDelayMs", "weapons.bow.skills[2]", min_val=0.0)),
@@ -673,7 +741,7 @@ def parse_and_validate(data: Any) -> dict[str, Any]:
     volley_raw = _require_dict(
         bow_skills_raw[3],
         "weapons.bow.skills[3]",
-        {"name", "action", "cooldownMs", "damage", "speeds", "yawOffsets", "pitchOffsets", "durationMs", "recoveryStartMs"},
+        {"name", "action", "cooldownMs", "damage", "speeds", "yawOffsets", "pitchOffsets", "drawMs", "durationMs", "recoveryStartMs"},
     )
     if _require_str(volley_raw, "action", "weapons.bow.skills[3]") != "volley":
         raise ValidationError("weapons.bow.skills[3].action: expected 'volley'")
@@ -681,6 +749,7 @@ def parse_and_validate(data: Any) -> dict[str, Any]:
     volley_rec_start = _ms_to_sec(_require_num(volley_raw, "recoveryStartMs", "weapons.bow.skills[3]", min_val=0.0))
     if volley_rec_start > volley_dur:
         raise ValidationError("weapons.bow.skills[3]: recoveryStartMs > durationMs")
+    volley_draw = _ms_to_sec(_require_num(volley_raw, "drawMs", "weapons.bow.skills[3]", min_val=0.0))
     half_pi = math.pi * 0.5
     volley_speeds = _require_num_list(volley_raw, "speeds", "weapons.bow.skills[3]", 3, min_val=0.0, strict_min=True)
     volley_yaws = _require_num_list(volley_raw, "yawOffsets", "weapons.bow.skills[3]", 3, min_val=-half_pi, max_val=half_pi)
@@ -698,10 +767,11 @@ def parse_and_validate(data: Any) -> dict[str, Any]:
         {
             "Damage": _require_int(volley_raw, "damage", "weapons.bow.skills[3]", min_val=0),
             "CooldownSec": _ms_to_sec(_require_num(volley_raw, "cooldownMs", "weapons.bow.skills[3]", min_val=0.0)),
+            "WindupSec": volley_draw,
             "ActiveSec": volley_rec_start,
-            "RecoveryStartSec": volley_rec_start,
+            "RecoveryStartSec": volley_draw + volley_rec_start,
             "RecoverySec": volley_dur - volley_rec_start,
-            "DurationSec": volley_dur,
+            "DurationSec": volley_draw + volley_dur,
             "SpeedCmPerSec": volley_shots[0]["SpeedCmPerSec"],
             "ProjectileCount": 3,
         }
@@ -1499,6 +1569,7 @@ def parse_and_validate(data: Any) -> dict[str, Any]:
 
     return {
         "Timing": timing,
+        "Pacing": pacing,
         "Fighter": fighter,
         "Target": target,
         "Spear": spear,
@@ -1585,6 +1656,7 @@ def _render_move(m: dict[str, Any]) -> str:
 
 def render_cpp(model: dict[str, Any]) -> str:
     t = model["Timing"]
+    pacing_rows = "\n".join(f"\t.{key} = {_fmt_float(model['Pacing'][key])}," for key in PACING_ORDER)
     f = model["Fighter"]
     tg = model["Target"]
     sp = model["Spear"]
@@ -1642,9 +1714,14 @@ def render_cpp(model: dict[str, Any]) -> str:
 
 #include "CalyxWeaponData.h"
 #include "Calyx.h"
+#include "CalyxPacing.h"
 
 namespace
 {{
+const FCalPacing GPacing{{
+{pacing_rows}
+}};
+
 constexpr FCalTiming GTiming{{
 	.TickSec = {_fmt_float(t["TickSec"])},
 	.InputBufferSec = {_fmt_float(t["InputBufferSec"])},
@@ -2049,6 +2126,11 @@ const FCalTiming& Timing()
 	return GTiming;
 }}
 
+const FCalPacing& Pacing()
+{{
+	return GPacing;
+}}
+
 const FCalFighter& Fighter()
 {{
 	return GFighter;
@@ -2232,7 +2314,7 @@ def run_check_baseline(input_path: Path, baseline_path: Path) -> int:
     return 1
 
 
-def run_self_test(input_path: Path, baseline_path: Path) -> int:
+def run_self_test(input_path: Path) -> int:
     """Runs offline unit tests covering unit conversions, validation errors, determinism, and --check."""
     raw = load_json(input_path)
     model = parse_and_validate(raw)
@@ -2266,11 +2348,17 @@ def run_self_test(input_path: Path, baseline_path: Path) -> int:
 
     # 2. Verify key conversions from baseline design numbers (unchanged).
     assert math.isclose(model["Timing"]["TickSec"], 0.05)
-    assert math.isclose(model["Timing"]["InputBufferSec"], 0.18)
+    assert math.isclose(model["Timing"]["InputBufferSec"], 0.3)
     assert math.isclose(model["Timing"]["SwapDurationSec"], 0.5)
     assert math.isclose(model["Timing"]["AutoHolsterSec"], 5.0)
     assert model["Timing"]["RollIFrameTicks"] == 7
     assert math.isclose(model["Timing"]["RollIFrameSec"], 0.35)
+    assert set(model["Pacing"]) == set(PACING_ORDER)
+    assert math.isclose(model["Pacing"]["SharedCooldownSec"], 1.0)
+    assert math.isclose(model["Pacing"]["KeptPressSec"], 0.3)
+    assert math.isclose(model["Pacing"]["FullDrawSec"], 0.9)
+    assert math.isclose(model["Pacing"]["SnapDrawAt"], 0.4)
+    assert math.isclose(model["Pacing"]["MeleeStepCm"], 50.0)
 
     assert model["Fighter"]["MaxHp"] == 100
     assert math.isclose(model["Fighter"]["RegenPerSec"], 20.0)
@@ -2282,10 +2370,13 @@ def run_self_test(input_path: Path, baseline_path: Path) -> int:
     assert len(by_action) == 31
     assert math.isclose(by_action["Thrust1"]["ReachCm"], 270.0)
     assert math.isclose(by_action["Thrust1"]["HalfAngleDeg"], math.degrees(0.58))
-    assert math.isclose(by_action["Thrust1"]["DurationSec"], 0.35)
-    assert math.isclose(by_action["Thrust3"]["ChainSec"], 0.5)
+    assert math.isclose(by_action["Thrust1"]["DurationSec"], 0.6)
+    assert math.isclose(by_action["Thrust3"]["ChainSec"], 0.9)
+    # The next thrust may not start before the last one has ended.
+    for thrust in ("Thrust1", "Thrust2", "Thrust3"):
+        assert math.isclose(by_action[thrust]["ChainSec"], by_action[thrust]["DurationSec"])
     assert by_action["Slam"]["EmpoweredChargeCost"] == 30
-    assert by_action["Slam"]["EmpoweredBonusDamage"] == 25
+    assert by_action["Slam"]["EmpoweredBonusDamage"] == raw["weapons"]["spear"]["skills"][2]["empoweredBonusDamage"]
     assert math.isclose(by_action["Slam"]["ExposedSec"], 5.0)
     assert math.isclose(by_action["Slam"]["StaggerDelaySec"], 2.2)
     assert math.isclose(by_action["Taunt"]["RadiusCm"], 650.0)
@@ -2293,15 +2384,18 @@ def run_self_test(input_path: Path, baseline_path: Path) -> int:
     assert math.isclose(by_action["Dome"]["DurationSec"], 0.45)
     assert math.isclose(by_action["Dome"]["FieldDurationSec"], 3.5)
     assert math.isclose(by_action["Dome"]["RadiusCm"], 450.0)
-    assert by_action["Arrow"]["Damage"] == 46
+    assert by_action["Arrow"]["Damage"] == model["Bow"]["Draw"]["MaxDamage"]
     assert math.isclose(by_action["Arrow"]["SpeedCmPerSec"], 4200.0)
-    assert math.isclose(by_action["Arrow"]["RecoverySec"], 0.15)
-    assert by_action["Fire"]["BurnDamage"] == 12
+    assert math.isclose(by_action["Arrow"]["RecoverySec"], 0.25)
+    for skill_arrow, draw_sec in (("Fire", 0.5), ("Frost", 0.5), ("Tear", 0.5), ("Volley", 0.8)):
+        assert math.isclose(by_action[skill_arrow]["WindupSec"], draw_sec)
+        assert math.isclose(by_action[skill_arrow]["DurationSec"], draw_sec + by_action["Arrow"]["DurationSec"])
+    assert by_action["Fire"]["BurnDamage"] == raw["weapons"]["bow"]["skills"][0]["burnDamage"]
     assert math.isclose(by_action["Fire"]["BurnIntervalSec"], 0.75)
     assert by_action["Fire"]["BurnTicks"] == 4
     assert math.isclose(by_action["Frost"]["ExposedSec"], 6.0)
     assert math.isclose(by_action["Frost"]["ChillDelaySec"], 0.25)
-    assert by_action["Tear"]["BlastDamage"] == 34
+    assert by_action["Tear"]["BlastDamage"] == raw["weapons"]["bow"]["skills"][2]["blastDamage"]
     assert math.isclose(by_action["Tear"]["BlastDelaySec"], 0.35)
     assert by_action["Volley"]["ProjectileCount"] == 3
     assert [round(s["SpeedCmPerSec"]) for s in model["VolleyShots"]] == [3800, 3500, 3200]
@@ -2317,46 +2411,48 @@ def run_self_test(input_path: Path, baseline_path: Path) -> int:
     # 4. Verify new roles metadata, native conversions, and repeated-tick vs single-hit invariants.
     assert model["Maul"]["Name"] == "Shock-Maul"
     assert model["Maul"]["Role"] == "Bruiser"
-    assert model["Maul"]["Charge"]["MinDamage"] == 34
-    assert model["Maul"]["Charge"]["MaxDamage"] == 82
-    assert math.isclose(model["Maul"]["Charge"]["FullChargeSec"], 0.8)
+    smash_raw = raw["weapons"]["maul"]["smash"]
+    maul_skills_raw = raw["weapons"]["maul"]["skills"]
+    pulse_skills_raw = raw["weapons"]["pulse"]["skills"]
+    assert model["Maul"]["Charge"]["MinDamage"] == smash_raw["minDamage"]
+    assert model["Maul"]["Charge"]["MaxDamage"] == smash_raw["maxDamage"]
+    assert math.isclose(model["Maul"]["Charge"]["FullChargeSec"], 1.0)
     assert math.isclose(by_action["MaulSwing"]["ReachCm"], 310.0)
     assert math.isclose(by_action["MaulSwing"]["HalfAngleDeg"], math.degrees(0.95))
     assert math.isclose(by_action["MaulSmash"]["ReachCm"], 340.0)
-    assert by_action["MaulSmash"]["Damage"] == 82
-    assert by_action["Cleave"]["SkillSlot"] == 0 and by_action["Cleave"]["Damage"] == 58
-    assert by_action["Whirlwind"]["SkillSlot"] == 1 and by_action["Whirlwind"]["Damage"] == 22
-    assert model["Maul"]["Whirlwind"]["TickDamage"] == 22
+    assert by_action["MaulSmash"]["Damage"] == smash_raw["maxDamage"]
+    assert by_action["Cleave"]["SkillSlot"] == 0 and by_action["Cleave"]["Damage"] == maul_skills_raw[0]["damage"]
+    assert by_action["Whirlwind"]["SkillSlot"] == 1 and by_action["Whirlwind"]["Damage"] == maul_skills_raw[1]["tickDamage"]
+    assert model["Maul"]["Whirlwind"]["TickDamage"] == maul_skills_raw[1]["tickDamage"]
     assert model["Maul"]["Whirlwind"]["TickCount"] == 4
     assert math.isclose(model["Maul"]["Whirlwind"]["TickIntervalSec"], 0.25)
     assert by_action["Whirlwind"]["Damage"] < by_action["Cleave"]["Damage"]
-    assert by_action["Whirlwind"]["Damage"] * model["Maul"]["Whirlwind"]["TickCount"] == 88 > by_action["Cleave"]["Damage"]
-    assert by_action["Leap"]["SkillSlot"] == 2 and by_action["Leap"]["Damage"] == 64
+    assert by_action["Whirlwind"]["Damage"] * model["Maul"]["Whirlwind"]["TickCount"] > by_action["Cleave"]["Damage"]
+    assert by_action["Leap"]["SkillSlot"] == 2 and by_action["Leap"]["Damage"] == maul_skills_raw[2]["damage"]
     assert math.isclose(model["Maul"]["Leap"]["PartTearMultiplier"], 1.75)
     assert by_action["Overdrive"]["SkillSlot"] == 3 and by_action["Overdrive"]["Damage"] == 0
     assert math.isclose(by_action["Overdrive"]["FieldDurationSec"], 6.0)
 
     assert model["Pulse"]["Name"] == "Pulse Staff"
     assert model["Pulse"]["Role"] == "Control"
-    assert by_action["PulseBolt"]["Damage"] == 28 and math.isclose(by_action["PulseBolt"]["SpeedCmPerSec"], 3400.0)
-    assert by_action["PulseLob"]["Damage"] == 62 and math.isclose(by_action["PulseLob"]["RadiusCm"], 400.0)
-    assert by_action["Blaze"]["SkillSlot"] == 0 and by_action["Blaze"]["Damage"] == 24
-    assert by_action["Blaze"]["BurnDamage"] == 14 and by_action["Blaze"]["BurnTicks"] == 5
+    assert by_action["PulseBolt"]["Damage"] == raw["weapons"]["pulse"]["primary"]["damage"] and math.isclose(by_action["PulseBolt"]["SpeedCmPerSec"], 3400.0)
+    assert by_action["PulseLob"]["Damage"] == raw["weapons"]["pulse"]["lob"]["maxDamage"] and math.isclose(by_action["PulseLob"]["RadiusCm"], 400.0)
+    assert by_action["Blaze"]["SkillSlot"] == 0 and by_action["Blaze"]["Damage"] == pulse_skills_raw[0]["damage"]
+    assert by_action["Blaze"]["BurnDamage"] == pulse_skills_raw[0]["burnDamage"] and by_action["Blaze"]["BurnTicks"] == 5
     assert math.isclose(by_action["Blaze"]["BurnIntervalSec"], 0.8)
-    assert by_action["Blaze"]["Damage"] + by_action["Blaze"]["BurnDamage"] * by_action["Blaze"]["BurnTicks"] == 94
-    assert by_action["Tether"]["SkillSlot"] == 1 and by_action["Tether"]["Damage"] == 30
+    assert by_action["Tether"]["SkillSlot"] == 1 and by_action["Tether"]["Damage"] == pulse_skills_raw[1]["damage"]
     assert math.isclose(model["Pulse"]["Tether"]["RootSec"], 2.0)
     assert math.isclose(model["Pulse"]["Tether"]["SlowMultiplier"], 0.45)
-    assert by_action["Nova"]["SkillSlot"] == 2 and by_action["Nova"]["Damage"] == 44
+    assert by_action["Nova"]["SkillSlot"] == 2 and by_action["Nova"]["Damage"] == pulse_skills_raw[2]["damage"]
     assert math.isclose(by_action["Nova"]["ExposedSec"], 6.0)
-    assert by_action["Beam"]["SkillSlot"] == 3 and by_action["Beam"]["Damage"] == 14
+    assert by_action["Beam"]["SkillSlot"] == 3 and by_action["Beam"]["Damage"] == pulse_skills_raw[3]["tickDamage"]
     assert model["Pulse"]["Beam"]["TickCount"] == 8 and math.isclose(model["Pulse"]["Beam"]["TickIntervalSec"], 0.2)
     assert by_action["Beam"]["Damage"] < by_action["PulseBolt"]["Damage"]
-    assert by_action["Beam"]["Damage"] * model["Pulse"]["Beam"]["TickCount"] == 112 > by_action["PulseLob"]["Damage"]
+    assert by_action["Beam"]["Damage"] * model["Pulse"]["Beam"]["TickCount"] > by_action["PulseLob"]["Damage"]
 
     assert model["Mender"]["Name"] == "Mender's Staff"
     assert model["Mender"]["Role"] == "Support"
-    assert by_action["MenderBolt"]["Damage"] == 20 and math.isclose(by_action["MenderBolt"]["SpeedCmPerSec"], 3200.0)
+    assert by_action["MenderBolt"]["Damage"] == raw["weapons"]["mender"]["primary"]["damage"] and math.isclose(by_action["MenderBolt"]["SpeedCmPerSec"], 3200.0)
     assert by_action["HealBeam"]["Damage"] == 0 and model["Mender"]["HealBeam"]["HealPerTick"] == 8
     assert by_action["Circle"]["SkillSlot"] == 0 and by_action["Circle"]["Damage"] == 0
     assert model["Mender"]["Circle"]["HealPerTick"] == 10 and model["Mender"]["Circle"]["TickCount"] == 6
@@ -2404,7 +2500,7 @@ def run_self_test(input_path: Path, baseline_path: Path) -> int:
         assert run_generate(tmp_in, tmp_out, check_only=True) == 1
         # Mutate new role tuning value -> --check must catch stale C++.
         mutated_new = copy.deepcopy(raw)
-        mutated_new["weapons"]["maul"]["skills"][1]["tickDamage"] = 23
+        mutated_new["weapons"]["maul"]["skills"][1]["tickDamage"] += 1
         tmp_in.write_text(json.dumps(mutated_new, indent=2), encoding="utf-8", newline="\n")
         assert run_generate(tmp_in, tmp_out, check_only=True) == 1
 
@@ -2427,7 +2523,7 @@ def run_self_test(input_path: Path, baseline_path: Path) -> int:
     bad_cases.append(("minTapDraw >= 1", c4))
 
     c5 = copy.deepcopy(raw)
-    c5["weapons"]["bow"]["draw"]["minDamage"] = 50
+    c5["weapons"]["bow"]["draw"]["minDamage"] = 500
     bad_cases.append(("minDamage > maxDamage", c5))
 
     c6 = copy.deepcopy(raw)
@@ -2470,7 +2566,7 @@ def run_self_test(input_path: Path, baseline_path: Path) -> int:
     bad_cases.append(("whirlwind ticks exceed activeMs", c14))
 
     c15 = copy.deepcopy(raw)
-    c15["weapons"]["maul"]["skills"][1]["tickDamage"] = 60
+    c15["weapons"]["maul"]["skills"][1]["tickDamage"] = 600
     bad_cases.append(("whirlwind per-tick damage >= single-hit cleave", c15))
 
     c16 = copy.deepcopy(raw)
@@ -2482,7 +2578,7 @@ def run_self_test(input_path: Path, baseline_path: Path) -> int:
     bad_cases.append(("blaze burn ticks exceed fieldDurationMs", c17))
 
     c18 = copy.deepcopy(raw)
-    c18["weapons"]["pulse"]["skills"][3]["tickDamage"] = 30
+    c18["weapons"]["pulse"]["skills"][3]["tickDamage"] = 300
     bad_cases.append(("beam per-tick damage >= single-hit pulseBolt", c18))
 
     c19 = copy.deepcopy(raw)
@@ -2490,7 +2586,7 @@ def run_self_test(input_path: Path, baseline_path: Path) -> int:
     bad_cases.append(("tether slowMultiplier >= 1", c19))
 
     c20 = copy.deepcopy(raw)
-    c20["weapons"]["mender"]["skills"][0]["healPerTick"] = 30
+    c20["weapons"]["mender"]["skills"][0]["healPerTick"] = 300
     bad_cases.append(("circle per-tick heal >= single burst purge heal", c20))
 
     c21 = copy.deepcopy(raw)
@@ -2501,6 +2597,18 @@ def run_self_test(input_path: Path, baseline_path: Path) -> int:
     c22["weapons"]["mender"]["skills"][3]["reviveSpeedMultiplier"] = 1.0
     bad_cases.append(("beacon reviveSpeedMultiplier <= 1", c22))
 
+    c23 = copy.deepcopy(raw)
+    c23["pacing"]["fullDrawAt"] = 0.3
+    bad_cases.append(("a full draw before the snap shot", c23))
+
+    c24 = copy.deepcopy(raw)
+    c24["pacing"]["moveShares"]["melee"] = 1.5
+    bad_cases.append(("moving faster while attacking", c24))
+
+    c25 = copy.deepcopy(raw)
+    del c25["weapons"]["bow"]["skills"][3]["drawMs"]
+    bad_cases.append(("volley without a draw time", c25))
+
     for label, case in bad_cases:
         try:
             parse_and_validate(case)
@@ -2508,10 +2616,6 @@ def run_self_test(input_path: Path, baseline_path: Path) -> int:
             pass
         else:
             raise AssertionError(f"Expected ValidationError for case: {label}")
-
-    # 8. Baseline parity check if baseline exists.
-    if baseline_path.exists():
-        assert run_check_baseline(input_path, baseline_path) == 0
 
     print(f"SELF-TEST OK: verified 31 actions, conversions, determinism, --check staleness, and {len(bad_cases)} invalid-input cases.")
     return 0
@@ -2529,7 +2633,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.self_test:
-            return run_self_test(args.input, args.baseline)
+            return run_self_test(args.input)
         if args.check_baseline:
             return run_check_baseline(args.input, args.baseline)
         return run_generate(args.input, args.output, check_only=args.check)

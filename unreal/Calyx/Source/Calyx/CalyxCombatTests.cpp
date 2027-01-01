@@ -69,30 +69,25 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 bool FCalyxCombatSpearComboAndBufferTest::RunTest(const FString& Parameters)
 {
 	FCalyxCombatSim Sim;
-	Sim.Reset(10.0);
+	const auto Press = [&Sim](double Now) { FCalyxCombatStepEvents Ev; Sim.PrimaryPressed(MakeCtx(Now), Ev); return Ev; };
+	const auto Release = [&Sim](double Now) { FCalyxCombatStepEvents Ev; Sim.PrimaryReleased(MakeCtx(Now), Ev); return Ev; };
+	const auto Tick = [&Sim](double Now) { FCalyxCombatStepEvents Ev; Sim.Tick(MakeCtx(Now), Ev); return Ev; };
+	const auto Active = [&Sim](double Now) { return CalyxCombatQuery::ActiveAction(Sim.ActionState, Now); };
 
-	// 1. Start Thrust1 at t = 10.0
+	// 1. A press starts the first thrust, which hits once after its wind-up of 0.2 s
+	Sim.Reset(10.0);
 	{
-		FCalyxCombatStepEvents Ev;
-		Sim.PrimaryPressed(MakeCtx(10.0, ECalyxWeapon::Spear), Ev);
+		const FCalyxCombatStepEvents Ev = Press(10.0);
 		TestEqual(TEXT("Thrust1 pose emitted"), Ev.PoseAction, ECalAction::Thrust1);
 		TestEqual(TEXT("No immediate resolve during windup"), Ev.ResolvedMoves.Num(), 0);
-		TestEqual(TEXT("Active action is Thrust1"), CalyxCombatQuery::ActiveAction(Sim.ActionState, 10.0), ECalAction::Thrust1);
+		TestEqual(TEXT("Active action is Thrust1"), Active(10.0), ECalAction::Thrust1);
 		TestEqual(TEXT("Combo advanced to step 1"), static_cast<int32>(Sim.ComboStepIndex), 1);
 	}
-
-	// 2. Too-early press at t = 10.05 (expires at 10.23 < ChainSec 10.30) must NOT chain
+	Release(10.05);
+	TestEqual(TEXT("Nothing hits before the wind-up is over"), Tick(10.19).ResolvedMoves.Num(), 0);
 	{
-		FCalyxCombatStepEvents Ev;
-		Sim.PrimaryPressed(MakeCtx(10.05, ECalyxWeapon::Spear), Ev);
-		TestEqual(TEXT("Still Thrust1 before windup"), CalyxCombatQuery::ActiveAction(Sim.ActionState, 10.05), ECalAction::Thrust1);
-	}
-
-	// 3. Impact resolves exactly once at WindupSec (0.10s -> t = 10.10)
-	{
-		FCalyxCombatStepEvents Ev;
-		Sim.Tick(MakeCtx(10.10, ECalyxWeapon::Spear), Ev);
-		TestEqual(TEXT("Thrust1 resolves at 0.10s"), Ev.ResolvedMoves.Num(), 1);
+		const FCalyxCombatStepEvents Ev = Tick(10.20);
+		TestEqual(TEXT("Thrust1 resolves at 0.20s"), Ev.ResolvedMoves.Num(), 1);
 		if (Ev.ResolvedMoves.Num() == 1)
 		{
 			TestEqual(TEXT("Resolved Thrust1"), Ev.ResolvedMoves[0].Action, ECalAction::Thrust1);
@@ -101,98 +96,59 @@ bool FCalyxCombatSpearComboAndBufferTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	// Subsequent tick must not double-resolve Thrust1; stale 10.05 buffer expires by 10.25
-	{
-		FCalyxCombatStepEvents Ev;
-		Sim.Tick(MakeCtx(10.25, ECalyxWeapon::Spear), Ev);
-		TestEqual(TEXT("No double resolve"), Ev.ResolvedMoves.Num(), 0);
-	}
-	{
-		FCalyxCombatStepEvents Ev;
-		Sim.Tick(MakeCtx(10.30, ECalyxWeapon::Spear), Ev);
-		TestEqual(TEXT("Expired buffer did not chain at 10.30"), CalyxCombatQuery::ActiveAction(Sim.ActionState, 10.30), ECalAction::Thrust1);
-	}
+	// 2. A press more than 0.3 s before the end is forgotten
+	Press(10.25);
+	Release(10.28);
+	TestEqual(TEXT("No double resolve"), Tick(10.50).ResolvedMoves.Num(), 0);
+	TestEqual(TEXT("A press at 0.25s of a 0.6s thrust starts nothing"), Tick(10.60).PoseAction, ECalAction::None);
+	TestEqual(TEXT("The thrust is over"), Active(10.60), ECalAction::None);
 
-	// 4. Restart and test valid 180ms buffer chaining Thrust1 -> Thrust2 -> Thrust3
+	// 3. Presses in the last 0.3 s are kept and run through the whole combo: 0.6, 0.6, 0.9 s
 	Sim.Reset(20.0);
+	Press(20.0);
+	Release(20.05);
+	TestEqual(TEXT("Thrust1 impact"), Tick(20.20).ResolvedMoves.Num(), 1);
+	Press(20.35);
+	Release(20.40);
+	TestEqual(TEXT("Kept, still Thrust1 at 20.59"), Active(20.59), ECalAction::Thrust1);
+	TestEqual(TEXT("Not before the weapon is ready"), Tick(20.59).PoseAction, ECalAction::None);
 	{
-		FCalyxCombatStepEvents Ev;
-		Sim.PrimaryPressed(MakeCtx(20.0), Ev);
-		TestEqual(TEXT("Start Thrust1"), Ev.PoseAction, ECalAction::Thrust1);
-	}
-	{
-		FCalyxCombatStepEvents Ev;
-		Sim.Tick(MakeCtx(20.10), Ev);
-		TestEqual(TEXT("Thrust1 impact"), Ev.ResolvedMoves.Num(), 1);
-	}
-	// Press at t = 20.20 (within 180ms of ChainSec at 20.30)
-	{
-		FCalyxCombatStepEvents Ev;
-		Sim.PrimaryPressed(MakeCtx(20.20), Ev);
-		TestEqual(TEXT("Buffered, still Thrust1 at 20.20"), CalyxCombatQuery::ActiveAction(Sim.ActionState, 20.20), ECalAction::Thrust1);
-	}
-	// At t = 20.30 (ChainSec), buffer consumes into Thrust2 before Thrust1's 0.35s duration
-	{
-		FCalyxCombatStepEvents Ev;
-		Sim.Tick(MakeCtx(20.30), Ev);
-		TestEqual(TEXT("Chained into Thrust2 at 0.30s"), Ev.PoseAction, ECalAction::Thrust2);
-		TestEqual(TEXT("Active action is Thrust2"), CalyxCombatQuery::ActiveAction(Sim.ActionState, 20.30), ECalAction::Thrust2);
+		const FCalyxCombatStepEvents Ev = Tick(20.60);
+		TestEqual(TEXT("Chained into Thrust2 at 0.60s"), Ev.PoseAction, ECalAction::Thrust2);
 		TestEqual(TEXT("Combo step is 2"), static_cast<int32>(Sim.ComboStepIndex), 2);
 	}
-	// Thrust2 resolves at 20.40, chain into Thrust3 at 20.60
 	{
-		FCalyxCombatStepEvents Ev;
-		Sim.Tick(MakeCtx(20.40), Ev);
+		const FCalyxCombatStepEvents Ev = Tick(20.80);
 		TestEqual(TEXT("Thrust2 impact"), Ev.ResolvedMoves.Num(), 1);
-		TestEqual(TEXT("Resolved Thrust2"), Ev.ResolvedMoves[0].Action, ECalAction::Thrust2);
+		TestTrue(TEXT("Resolved Thrust2"), Ev.ResolvedMoves.Num() == 1 && Ev.ResolvedMoves[0].Action == ECalAction::Thrust2);
 	}
+	TestEqual(TEXT("A press the moment it is over chains into Thrust3"), Press(21.20).PoseAction, ECalAction::Thrust3);
+	Release(21.25);
 	{
-		FCalyxCombatStepEvents Ev;
-		Sim.PrimaryPressed(MakeCtx(20.60), Ev);
-		TestEqual(TEXT("Chained into Thrust3 at 20.60"), Ev.PoseAction, ECalAction::Thrust3);
+		const FCalyxCombatStepEvents Ev = Tick(21.50);
+		TestTrue(TEXT("Thrust3 hits after 0.3s"), Ev.ResolvedMoves.Num() == 1 && Ev.ResolvedMoves[0].Action == ECalAction::Thrust3);
 	}
-	// Thrust3 cannot chain early at 20.90 (Duration = ChainSec = 0.50s -> 21.10); resolves at 20.75
-	{
-		FCalyxCombatStepEvents Ev;
-		Sim.Tick(MakeCtx(20.75), Ev);
-		TestEqual(TEXT("Thrust3 impact at +0.15s"), Ev.ResolvedMoves.Num(), 1);
-		TestEqual(TEXT("Resolved Thrust3"), Ev.ResolvedMoves[0].Action, ECalAction::Thrust3);
-	}
-	{
-		FCalyxCombatStepEvents Ev;
-		Sim.PrimaryPressed(MakeCtx(20.95), Ev); // within 180ms of 21.10
-		TestEqual(TEXT("Thrust3 still active at 20.95"), CalyxCombatQuery::ActiveAction(Sim.ActionState, 20.95), ECalAction::Thrust3);
-	}
-	{
-		FCalyxCombatStepEvents Ev;
-		Sim.Tick(MakeCtx(21.10), Ev);
-		TestEqual(TEXT("Thrust3 finished and wrapped to Thrust1"), Ev.PoseAction, ECalAction::Thrust1);
-	}
+	Press(21.85);
+	Release(21.90);
+	TestEqual(TEXT("Thrust3 takes its 0.9s"), Tick(22.09).PoseAction, ECalAction::None);
+	TestEqual(TEXT("Thrust3 finished and wrapped to Thrust1"), Tick(22.10).PoseAction, ECalAction::Thrust1);
 
-	// 5. Combo reset after Duration (0.35) + ComboResetSec (0.75) = 1.10s
+	// 4. Combo reset after Duration (0.6) + ComboResetSec (0.75) = 1.35s
 	Sim.Reset(30.0);
-	{
-		FCalyxCombatStepEvents Ev;
-		Sim.PrimaryPressed(MakeCtx(30.0), Ev);
-		Sim.Tick(MakeCtx(30.10), Ev);
-		Sim.Tick(MakeCtx(30.35), Ev);
-		TestEqual(TEXT("Combo step kept at 1 while inside reset window"), static_cast<int32>(Sim.ComboStepIndex), 1);
+	Press(30.0);
+	Release(30.05);
+	Tick(30.20);
+	Tick(30.60);
+	TestEqual(TEXT("Combo step kept at 1 while inside reset window"), static_cast<int32>(Sim.ComboStepIndex), 1);
+	Tick(31.36);
+	TestEqual(TEXT("Combo step reset to 0 after ComboResetSec"), static_cast<int32>(Sim.ComboStepIndex), 0);
 
-		FCalyxCombatStepEvents ExpireEv;
-		Sim.Tick(MakeCtx(31.11), ExpireEv);
-		TestEqual(TEXT("Combo step reset to 0 after ComboResetSec"), static_cast<int32>(Sim.ComboStepIndex), 0);
-	}
-
-	// 6. Server frame hitch jumping past both windup and duration still resolves impact once
+	// 5. Server frame hitch jumping past both windup and duration still resolves impact once
 	Sim.Reset(40.0);
-	{
-		FCalyxCombatStepEvents StartEv;
-		Sim.PrimaryPressed(MakeCtx(40.0), StartEv);
-		FCalyxCombatStepEvents HitchEv;
-		Sim.Tick(MakeCtx(40.60), HitchEv);
-		TestEqual(TEXT("Hitch still resolved Thrust1 once"), HitchEv.ResolvedMoves.Num(), 1);
-		TestEqual(TEXT("Action ended cleanly after hitch"), CalyxCombatQuery::ActiveAction(Sim.ActionState, 40.60), ECalAction::None);
-	}
+	Press(40.0);
+	Release(40.05);
+	TestEqual(TEXT("Hitch still resolved Thrust1 once"), Tick(40.90).ResolvedMoves.Num(), 1);
+	TestEqual(TEXT("Action ended cleanly after hitch"), Active(40.90), ECalAction::None);
 
 	return true;
 }
@@ -205,35 +161,29 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 bool FCalyxCombatBowDrawReleaseAndBufferTest::RunTest(const FString& Parameters)
 {
 	FCalyxCombatSim Sim;
-	Sim.Reset(10.0);
+	const auto Press = [&Sim](double Now) { FCalyxCombatStepEvents Ev; Sim.PrimaryPressed(MakeCtx(Now, ECalyxWeapon::Bow), Ev); return Ev; };
+	const auto Release = [&Sim](double Now) { FCalyxCombatStepEvents Ev; Sim.PrimaryReleased(MakeCtx(Now, ECalyxWeapon::Bow), Ev); return Ev; };
+	const auto Tick = [&Sim](double Now) { FCalyxCombatStepEvents Ev; Sim.Tick(MakeCtx(Now, ECalyxWeapon::Bow), Ev); return Ev; };
+	const auto Drawing = [&Sim](double Now) { return CalyxCombatQuery::IsDrawing(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Bow, Now); };
+	const auto Draw = [&Sim](double Now) { return CalyxCombatQuery::Draw01(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Bow, Now); };
+	const auto Aiming = [&Sim](double Now) { return CalyxCombatQuery::IsZoomAiming(Sim.StanceState, Sim.SwapState, ECalyxWeapon::Bow, Now); };
 
 	// 1. Measured draw & release
+	Sim.Reset(10.0);
 	{
-		FCalyxCombatStepEvents Ev;
-		Sim.PrimaryPressed(MakeCtx(10.0, ECalyxWeapon::Bow), Ev);
+		const FCalyxCombatStepEvents Ev = Press(10.0);
 		TestEqual(TEXT("Drawing does not trigger CombatPose yet"), Ev.PoseAction, ECalAction::None);
 		TestEqual(TEXT("Drawing does not resolve yet"), Ev.ResolvedMoves.Num(), 0);
-		TestTrue(TEXT("IsDrawing true"), CalyxCombatQuery::IsDrawing(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Bow, 10.0));
-		TestEqual(TEXT("Draw01 at start is 0"), CalyxCombatQuery::Draw01(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Bow, 10.0), 0.0f, 1e-4f);
+		TestTrue(TEXT("IsDrawing true"), Drawing(10.0));
+		TestEqual(TEXT("Draw01 at start is 0"), Draw(10.0), 0.0f, 1e-4f);
 	}
-
-	// Duplicate PrimaryPressed while drawing is ignored (no phantom buffer)
+	Press(10.10);
+	TestFalse(TEXT("No kept press created while already drawing"), Sim.Buffered.IsSet());
+	TestEqual(TEXT("Draw01 at half draw"), Draw(10.45), 0.5f, 1e-3f);
+	TestEqual(TEXT("Draw01 clamped at 1.0"), Draw(11.20), 1.0f, 1e-4f);
 	{
-		FCalyxCombatStepEvents Ev;
-		Sim.PrimaryPressed(MakeCtx(10.10, ECalyxWeapon::Bow), Ev);
-		TestFalse(TEXT("No buffered input created while already drawing"), Sim.Buffered.IsSet());
-	}
-
-	// Half draw at +0.325s (FullDrawSec = 0.65s)
-	TestEqual(TEXT("Draw01 at half draw"), CalyxCombatQuery::Draw01(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Bow, 10.325), 0.5f, 1e-3f);
-	// Clamped full draw past +0.65s
-	TestEqual(TEXT("Draw01 clamped at 1.0"), CalyxCombatQuery::Draw01(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Bow, 11.20), 1.0f, 1e-4f);
-
-	// Release at half draw (10.325s)
-	{
-		FCalyxCombatStepEvents Ev;
-		Sim.PrimaryReleased(MakeCtx(10.325, ECalyxWeapon::Bow), Ev);
-		TestFalse(TEXT("No longer drawing after release"), CalyxCombatQuery::IsDrawing(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Bow, 10.325));
+		const FCalyxCombatStepEvents Ev = Release(10.45);
+		TestFalse(TEXT("No longer drawing after release"), Drawing(10.45));
 		TestEqual(TEXT("Arrow pose emitted on release"), Ev.PoseAction, ECalAction::Arrow);
 		TestEqual(TEXT("Arrow resolved once on release"), Ev.ResolvedMoves.Num(), 1);
 		if (Ev.ResolvedMoves.Num() == 1)
@@ -243,58 +193,54 @@ bool FCalyxCombatBowDrawReleaseAndBufferTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	// 2. Buffered quick-release during Arrow loose (ends at 10.325 + 0.25 = 10.575)
+	// 2. A click during the wait after loosing (ends at 10.80) is kept, and becomes a snap shot at 40% of its own draw
+	Press(10.60);
+	TestTrue(TEXT("Primary kept during Arrow loose"), Sim.Buffered.Kind == ECalyxBufferedKind::Primary);
+	TestEqual(TEXT("Does not fire before loose finishes"), Release(10.65).ResolvedMoves.Num(), 0);
+	TestTrue(TEXT("Kept press flagged quickRelease"), Sim.Buffered.bQuickRelease);
+	TestEqual(TEXT("The string starts back at loose end"), Tick(10.80).ResolvedMoves.Num(), 0);
+	TestTrue(TEXT("Drawing although the button is up"), Drawing(10.80));
+	TestEqual(TEXT("Nothing leaves before 40%"), Tick(11.15).ResolvedMoves.Num(), 0);
 	{
-		FCalyxCombatStepEvents PressEv;
-		Sim.PrimaryPressed(MakeCtx(10.45, ECalyxWeapon::Bow), PressEv);
-		TestTrue(TEXT("Primary buffered during Arrow loose"), Sim.Buffered.Kind == ECalyxBufferedKind::Primary);
-
-		FCalyxCombatStepEvents RelEv;
-		Sim.PrimaryReleased(MakeCtx(10.48, ECalyxWeapon::Bow), RelEv);
-		TestTrue(TEXT("Buffered press flagged quickRelease"), Sim.Buffered.bQuickRelease);
-		TestEqual(TEXT("Does not fire before loose finishes"), RelEv.ResolvedMoves.Num(), 0);
-
-		FCalyxCombatStepEvents ConsumeEv;
-		Sim.Tick(MakeCtx(10.575, ECalyxWeapon::Bow), ConsumeEv);
-		TestEqual(TEXT("Buffered quick-release fires Arrow at loose end"), ConsumeEv.PoseAction, ECalAction::Arrow);
-		TestEqual(TEXT("Buffered quick-release resolves once"), ConsumeEv.ResolvedMoves.Num(), 1);
-		if (ConsumeEv.ResolvedMoves.Num() == 1)
+		const FCalyxCombatStepEvents Ev = Tick(11.161);
+		TestEqual(TEXT("The snap shot leaves at 40%"), Ev.PoseAction, ECalAction::Arrow);
+		TestEqual(TEXT("It resolves once"), Ev.ResolvedMoves.Num(), 1);
+		if (Ev.ResolvedMoves.Num() == 1)
 		{
-			TestEqual(TEXT("Tap arrow uses MinTapDraw"), ConsumeEv.ResolvedMoves[0].DrawAlpha, CalyxWeapons::Draw().MinTapDraw, 1e-4f);
+			TestEqual(TEXT("It was drawn 40%"), Ev.ResolvedMoves[0].DrawAlpha, CalyxWeapons::Draw().MinTapDraw, 2e-3f);
 		}
 	}
 
 	// 3. CancelInput aborts draw cleanly without firing an arrow
+	Press(13.0);
+	TestTrue(TEXT("Drawing started"), Drawing(13.0));
 	{
-		FCalyxCombatStepEvents Ev;
-		Sim.PrimaryPressed(MakeCtx(12.0, ECalyxWeapon::Bow), Ev);
-		TestTrue(TEXT("Drawing started"), CalyxCombatQuery::IsDrawing(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Bow, 12.0));
-
 		FCalyxCombatStepEvents CancelEv;
-		Sim.CancelInput(MakeCtx(12.2, ECalyxWeapon::Bow), CancelEv);
-		TestFalse(TEXT("CancelInput stopped draw"), CalyxCombatQuery::IsDrawing(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Bow, 12.2));
-
-		FCalyxCombatStepEvents RelEv;
-		Sim.PrimaryReleased(MakeCtx(12.25, ECalyxWeapon::Bow), RelEv);
-		TestEqual(TEXT("Release after cancel fires no arrow"), RelEv.ResolvedMoves.Num(), 0);
+		Sim.CancelInput(MakeCtx(13.2, ECalyxWeapon::Bow), CancelEv);
+		TestFalse(TEXT("CancelInput stopped draw"), Drawing(13.2));
+		TestEqual(TEXT("Release after cancel fires no arrow"), Release(13.25).ResolvedMoves.Num(), 0);
+		TestEqual(TEXT("Nor does one leave later"), Tick(13.6).ResolvedMoves.Num(), 0);
 	}
 
-	// 4. Bow skill interrupts draw and fires immediately while preserving zoom aim
+	// 4. A bow skill takes over the draw, holds its own for 0.5 s, and keeps the zoom
 	{
 		FCalyxCombatStepEvents Ev;
 		Sim.Guard(true, MakeCtx(15.0, ECalyxWeapon::Bow), Ev);
-		TestTrue(TEXT("Bow zoom aiming active"), CalyxCombatQuery::IsZoomAiming(Sim.StanceState, Sim.SwapState, ECalyxWeapon::Bow, 15.0));
-
-		Sim.PrimaryPressed(MakeCtx(15.05, ECalyxWeapon::Bow), Ev);
-		TestTrue(TEXT("Drawing while zoomed"), CalyxCombatQuery::IsDrawing(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Bow, 15.05));
+		TestTrue(TEXT("Bow zoom aiming active"), Aiming(15.0));
+		Press(15.05);
+		TestTrue(TEXT("Drawing while zoomed"), Drawing(15.05));
 
 		FCalyxCombatStepEvents SkillEv;
 		Sim.SkillPressed(0, MakeCtx(15.20, ECalyxWeapon::Bow), SkillEv); // Fire Arrow
-		TestFalse(TEXT("Skill cancelled draw"), CalyxCombatQuery::IsDrawing(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Bow, 15.20));
-		TestTrue(TEXT("Zoom aiming preserved during bow skill"), CalyxCombatQuery::IsZoomAiming(Sim.StanceState, Sim.SwapState, ECalyxWeapon::Bow, 15.20));
+		TestFalse(TEXT("Skill replaced the draw"), Drawing(15.20));
+		TestTrue(TEXT("Zoom aiming preserved during bow skill"), Aiming(15.20));
 		TestEqual(TEXT("Fire Arrow pose emitted"), SkillEv.PoseAction, ECalAction::Fire);
-		TestEqual(TEXT("Fire Arrow resolves immediately"), SkillEv.ResolvedMoves.Num(), 1);
+		TestEqual(TEXT("Fire Arrow is still on the string"), SkillEv.ResolvedMoves.Num(), 0);
 		TestEqual(TEXT("Fire Arrow cooldown set to 6.0s"), CalyxCombatQuery::CooldownLeft(Sim.Cooldowns, ECalAction::Fire, 15.20), 6.0f, 1e-4f);
+		Release(15.30);
+		TestEqual(TEXT("Not before its draw"), Tick(15.69).ResolvedMoves.Num(), 0);
+		const FCalyxCombatStepEvents Loosed = Tick(15.70);
+		TestTrue(TEXT("Fire Arrow leaves after 0.5 s"), Loosed.ResolvedMoves.Num() == 1 && Loosed.ResolvedMoves[0].Action == ECalAction::Fire);
 	}
 
 	return true;
@@ -422,22 +368,36 @@ bool FCalyxCombatGuardChargeSlamAndMitigationTest::RunTest(const FString& Parame
 		TestFalse(TEXT("Ally no longer protected after expiration"), CalyxCombatQuery::IsPointInsideDome(AllyInside, Sim.DomeState, 33.66));
 	}
 
-	// 6. Guard buffer overrides earlier buffered Primary during Thrust1
+	// 6. Blocking always works: it drops a thrust at once and forgets the press kept behind it
 	{
 		Sim.Reset(50.0);
 		FCalyxCombatStepEvents Ev;
 		Sim.PrimaryPressed(MakeCtx(50.0), Ev);
-		Sim.Tick(MakeCtx(50.10), Ev);
-		Sim.PrimaryPressed(MakeCtx(50.20), Ev); // buffers Primary
-		Sim.Guard(true, MakeCtx(50.25), Ev);    // overrides buffer with Guard
+		Sim.PrimaryReleased(MakeCtx(50.05), Ev);
+		Sim.Tick(MakeCtx(50.20), Ev);
+		Sim.PrimaryPressed(MakeCtx(50.35), Ev); // kept
+		Sim.PrimaryReleased(MakeCtx(50.38), Ev);
+		Sim.Guard(true, MakeCtx(50.40), Ev);
+		TestTrue(TEXT("Guard is up at once"), CalyxCombatQuery::IsGuarding(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Spear, 50.40));
 
-		FCalyxCombatStepEvents ChainEv;
-		Sim.Tick(MakeCtx(50.30), ChainEv); // ChainSec: must NOT fire Thrust2
-		TestEqual(TEXT("Guard buffer prevented Thrust2 chain"), CalyxCombatQuery::ActiveAction(Sim.ActionState, 50.30), ECalAction::Thrust1);
+		FCalyxCombatStepEvents LaterEv;
+		Sim.Tick(MakeCtx(50.60), LaterEv);
+		TestEqual(TEXT("No thrust follows"), LaterEv.PoseAction, ECalAction::None);
+		TestTrue(TEXT("Guard stays up"), CalyxCombatQuery::IsGuarding(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Spear, 50.60));
+	}
 
-		FCalyxCombatStepEvents EndEv;
-		Sim.Tick(MakeCtx(50.35), EndEv); // Thrust1 ends -> Guard raises
-		TestTrue(TEXT("Guard raised immediately at Thrust1 end"), CalyxCombatQuery::IsGuarding(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Spear, 50.35));
+	// 7. A skill is a commitment: blocking waits until it has hit
+	{
+		Sim.Reset(60.0);
+		FCalyxCombatStepEvents Ev;
+		Sim.SkillPressed(0, MakeCtx(60.0), Ev);
+		Sim.Guard(true, MakeCtx(60.05), Ev);
+		TestEqual(TEXT("The lunge goes on"), CalyxCombatQuery::ActiveAction(Sim.ActionState, 60.05), ECalAction::Lunge);
+		FCalyxCombatStepEvents HitEv;
+		Sim.Tick(MakeCtx(60.15), HitEv);
+		TestEqual(TEXT("It hits"), HitEv.ResolvedMoves.Num(), 1);
+		Sim.Tick(MakeCtx(60.20), HitEv);
+		TestTrue(TEXT("Then the guard is up"), CalyxCombatQuery::IsGuarding(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Spear, 60.20));
 	}
 
 	return true;
@@ -478,39 +438,43 @@ bool FCalyxCombatSwapAndCooldownsTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("SwapProgress01 at +0.25s"), CalyxCombatQuery::SwapProgress01(Sim.SwapState, 10.75), 0.50f, 1e-4f);
 	}
 
-	// Buffer Bow Skill 0 (Fire) within 180ms of swap end (swap ends at 11.00)
+	// The swap (ends at 11.00) started the shared second (ends at 11.50), and Fire waits for it
 	{
 		FCalyxCombatStepEvents Ev;
-		Sim.SkillPressed(0, MakeCtx(10.90, ECalyxWeapon::Bow), Ev);
-		TestEqual(TEXT("Skill did not fire mid-swap"), Ev.PoseAction, ECalAction::None);
+		Sim.SkillPressed(0, MakeCtx(11.10, ECalyxWeapon::Bow), Ev);
+		TestFalse(TEXT("A press 0.4s early is not kept"), Sim.Buffered.IsSet());
+		Sim.SkillPressed(0, MakeCtx(11.25, ECalyxWeapon::Bow), Ev);
+		TestTrue(TEXT("A press 0.25s early is"), Sim.Buffered.Kind == ECalyxBufferedKind::Skill);
+		TestEqual(TEXT("Skill did not fire yet"), Ev.PoseAction, ECalAction::None);
+		TestFalse(TEXT("Swap completed"), CalyxCombatQuery::IsSwapping(Sim.SwapState, 11.25));
+		Sim.Tick(MakeCtx(11.45, ECalyxWeapon::Bow), Ev);
+		TestEqual(TEXT("Still waiting for the shared second"), Ev.PoseAction, ECalAction::None);
 
 		FCalyxCombatStepEvents FinishEv;
-		Sim.Tick(MakeCtx(11.00, ECalyxWeapon::Bow), FinishEv);
-		TestFalse(TEXT("Swap completed at 11.00"), CalyxCombatQuery::IsSwapping(Sim.SwapState, 11.00));
-		TestEqual(TEXT("Buffered Fire Arrow fired at swap end"), FinishEv.PoseAction, ECalAction::Fire);
-		TestTrue(TEXT("Held RMB resumed Bow zoom aim after swap"), CalyxCombatQuery::IsZoomAiming(Sim.StanceState, Sim.SwapState, ECalyxWeapon::Bow, 11.00));
-		TestEqual(TEXT("Spear Lunge CD still ticking (4.5s left)"), CalyxCombatQuery::CooldownLeft(Sim.Cooldowns, ECalAction::Lunge, 11.00), 4.5f, 1e-4f);
-		TestEqual(TEXT("Bow Fire CD started (6.0s left)"), CalyxCombatQuery::CooldownLeft(Sim.Cooldowns, ECalAction::Fire, 11.00), 6.0f, 1e-4f);
+		Sim.Tick(MakeCtx(11.50, ECalyxWeapon::Bow), FinishEv);
+		TestEqual(TEXT("Kept Fire Arrow starts with the shared second over"), FinishEv.PoseAction, ECalAction::Fire);
+		TestTrue(TEXT("Held RMB resumed Bow zoom aim after swap"), CalyxCombatQuery::IsZoomAiming(Sim.StanceState, Sim.SwapState, ECalyxWeapon::Bow, 11.50));
+		TestEqual(TEXT("Spear Lunge CD still ticking (4.0s left)"), CalyxCombatQuery::CooldownLeft(Sim.Cooldowns, ECalAction::Lunge, 11.50), 4.0f, 1e-4f);
+		TestEqual(TEXT("Bow Fire CD started (6.0s left)"), CalyxCombatQuery::CooldownLeft(Sim.Cooldowns, ECalAction::Fire, 11.50), 6.0f, 1e-4f);
 	}
 
-	// 2. Skill cooldown buffering: >180ms left must NOT buffer; <=180ms left MUST buffer & fire
+	// 2. Skill cooldown: a press more than 0.3 s early is dropped; a later one is kept and fires
 	{
 		FCalyxCombatStepEvents IdleEv;
-		Sim.Tick(MakeCtx(11.30, ECalyxWeapon::Bow), IdleEv);
+		Sim.Tick(MakeCtx(12.00, ECalyxWeapon::Bow), IdleEv);
+		Sim.Tick(MakeCtx(12.50, ECalyxWeapon::Bow), IdleEv);
 
-		// At t = 15.00, Fire has 2.0s left (> 0.18s) -> not buffered
 		FCalyxCombatStepEvents TooEarlyEv;
-		Sim.SkillPressed(0, MakeCtx(15.00, ECalyxWeapon::Bow), TooEarlyEv);
-		TestFalse(TEXT("Skill with 2.0s CD left not buffered"), Sim.Buffered.IsSet());
+		Sim.SkillPressed(0, MakeCtx(17.10, ECalyxWeapon::Bow), TooEarlyEv);
+		TestFalse(TEXT("Skill with 0.4s CD left not kept"), Sim.Buffered.IsSet());
 
-		// At t = 16.90, Fire has 0.10s left (<= 0.18s) -> buffered and fires at 17.00
 		FCalyxCombatStepEvents NearCdEv;
-		Sim.SkillPressed(0, MakeCtx(16.90, ECalyxWeapon::Bow), NearCdEv);
-		TestTrue(TEXT("Skill with 0.10s CD left buffered"), Sim.Buffered.Kind == ECalyxBufferedKind::Skill);
+		Sim.SkillPressed(0, MakeCtx(17.25, ECalyxWeapon::Bow), NearCdEv);
+		TestTrue(TEXT("Skill with 0.25s CD left kept"), Sim.Buffered.Kind == ECalyxBufferedKind::Skill);
 
 		FCalyxCombatStepEvents ReadyEv;
-		Sim.Tick(MakeCtx(17.00, ECalyxWeapon::Bow), ReadyEv);
-		TestEqual(TEXT("Buffered skill fired when CD hit 0"), ReadyEv.PoseAction, ECalAction::Fire);
+		Sim.Tick(MakeCtx(17.50, ECalyxWeapon::Bow), ReadyEv);
+		TestEqual(TEXT("Kept skill fired when CD hit 0"), ReadyEv.PoseAction, ECalAction::Fire);
 	}
 
 	// Invalid slots safely ignored
@@ -573,30 +537,45 @@ bool FCalyxCombatStaminaDodgeAndRecoveryCancelTest::RunTest(const FString& Param
 		TestTrue(TEXT("Can dodge once recovered"), Sim.CanDodge(MakeCtx(7.25)));
 	}
 
-	// 3. Recovery cancel rules: windup/active locked, recovery cancellable, draw/guard cancellable, swap preserved
+	// 3. A dodge gets out of a basic attack at any time, of a skill only once it has hit, of any draw or guard; a swap survives it
 	{
 		Sim.Reset(10.0);
 		FCalyxCombatStepEvents Ev;
-		Sim.PrimaryPressed(MakeCtx(10.0, ECalyxWeapon::Spear), Ev); // Thrust1: Windup 0.10, RecoveryStart 0.15, Dur 0.35
-
-		TestFalse(TEXT("Cannot dodge-cancel Thrust1 windup (0.05s)"), Sim.CanDodge(MakeCtx(10.05)));
-		Sim.Tick(MakeCtx(10.10), Ev); // Impact fires
-		TestFalse(TEXT("Cannot dodge-cancel active frames (0.12s < 0.15s)"), Sim.CanDodge(MakeCtx(10.12)));
-		TestTrue(TEXT("Can dodge-cancel Thrust1 recovery (0.15s)"), Sim.CanDodge(MakeCtx(10.15)));
+		Sim.PrimaryPressed(MakeCtx(10.0, ECalyxWeapon::Spear), Ev); // Thrust1: Windup 0.20, RecoveryStart 0.25, Dur 0.60
+		Sim.PrimaryReleased(MakeCtx(10.05, ECalyxWeapon::Spear), Ev);
+		TestTrue(TEXT("Can dodge out of Thrust1 windup"), Sim.CanDodge(MakeCtx(10.10)));
+		Sim.Tick(MakeCtx(10.20), Ev); // Impact fires
+		TestTrue(TEXT("Can dodge out of Thrust1 recovery"), Sim.CanDodge(MakeCtx(10.30)));
 
 		FCalyxCombatStepEvents DodgeEv;
-		Sim.OnDodge(MakeCtx(10.16), DodgeEv);
-		TestEqual(TEXT("Dodge cancelled Thrust1 recovery to None"), CalyxCombatQuery::ActiveAction(Sim.ActionState, 10.16), ECalAction::None);
-		TestEqual(TEXT("Dodge spent 25 stamina (100 -> 75)"), CalyxCombatQuery::EvalStamina(Sim.StaminaState, 10.16), 75.0f, 1e-3f);
+		Sim.OnDodge(MakeCtx(10.30), DodgeEv);
+		TestEqual(TEXT("Dodge cancelled Thrust1 recovery to None"), CalyxCombatQuery::ActiveAction(Sim.ActionState, 10.30), ECalAction::None);
+		TestEqual(TEXT("Attacks cost no stamina, the dodge 25 (100 -> 75)"), CalyxCombatQuery::EvalStamina(Sim.StaminaState, 10.30), 75.0f, 1e-3f);
 		TestEqual(TEXT("Combo step preserved across recovery cancel"), static_cast<int32>(Sim.ComboStepIndex), 1);
 
+		FCalyxCombatStepEvents CutEv;
+		Sim.PrimaryPressed(MakeCtx(11.50, ECalyxWeapon::Spear), CutEv);
+		Sim.PrimaryReleased(MakeCtx(11.52, ECalyxWeapon::Spear), CutEv);
+		Sim.OnDodge(MakeCtx(11.55), CutEv);
+		Sim.Tick(MakeCtx(11.90), CutEv);
+		TestEqual(TEXT("A thrust dodged out of in its wind-up hits nothing"), CutEv.ResolvedMoves.Num(), 0);
+
+		Sim.Reset(12.0);
+		Sim.SkillPressed(2, MakeCtx(12.0, ECalyxWeapon::Spear), Ev); // Slam: Windup 0.20, RecoveryStart 0.25
+		TestFalse(TEXT("Cannot dodge out of a skill's windup"), Sim.CanDodge(MakeCtx(12.10)));
+		Sim.Tick(MakeCtx(12.20), Ev);
+		TestFalse(TEXT("Nor out of its hit"), Sim.CanDodge(MakeCtx(12.22)));
+		TestTrue(TEXT("Its recovery can be cut"), Sim.CanDodge(MakeCtx(12.25)));
+		Sim.Reset(12.9);
+
 		// Bow draw cancelled by dodge
-		Sim.PrimaryPressed(MakeCtx(12.0, ECalyxWeapon::Bow), Ev);
-		TestTrue(TEXT("Can dodge out of Bow draw"), Sim.CanDodge(MakeCtx(12.10, ECalyxWeapon::Bow)));
-		Sim.OnDodge(MakeCtx(12.10, ECalyxWeapon::Bow), DodgeEv);
-		TestFalse(TEXT("Dodge cancelled Bow draw"), CalyxCombatQuery::IsDrawing(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Bow, 12.10));
+		Sim.PrimaryPressed(MakeCtx(13.0, ECalyxWeapon::Bow), Ev);
+		TestTrue(TEXT("Can dodge out of Bow draw"), Sim.CanDodge(MakeCtx(13.10, ECalyxWeapon::Bow)));
+		Sim.OnDodge(MakeCtx(13.10, ECalyxWeapon::Bow), DodgeEv);
+		TestFalse(TEXT("Dodge cancelled Bow draw"), CalyxCombatQuery::IsDrawing(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Bow, 13.10));
 
 		// Swap survives dodge roll
+		Sim.PrimaryReleased(MakeCtx(13.20, ECalyxWeapon::Bow), Ev);
 		Sim.RequestSwap(MakeCtx(14.0, ECalyxWeapon::Bow), Ev);
 		TestTrue(TEXT("Can dodge during Swap"), Sim.CanDodge(MakeCtx(14.10, ECalyxWeapon::Spear)));
 		Sim.OnDodge(MakeCtx(14.10, ECalyxWeapon::Spear), DodgeEv);
@@ -647,7 +626,7 @@ bool FCalyxCombatReplicatedClockQueriesTest::RunTest(const FString& Parameters)
 	FCalyxCombatSwapRep NoSwap;
 
 	TestEqual(TEXT("Remote draw clamps to 0 if clock lags"), CalyxCombatQuery::Draw01(StanceRep, IdleAction, NoSwap, ECalyxWeapon::Bow, 59.95), 0.0f, 1e-5f);
-	TestEqual(TEXT("Remote draw at +0.325s = 0.5"), CalyxCombatQuery::Draw01(StanceRep, IdleAction, NoSwap, ECalyxWeapon::Bow, 60.325), 0.5f, 1e-3f);
+	TestEqual(TEXT("Remote draw at +0.45s = 0.5"), CalyxCombatQuery::Draw01(StanceRep, IdleAction, NoSwap, ECalyxWeapon::Bow, 60.45), 0.5f, 1e-3f);
 	TestEqual(TEXT("Remote draw at +1.5s = 1.0"), CalyxCombatQuery::Draw01(StanceRep, IdleAction, NoSwap, ECalyxWeapon::Bow, 61.5), 1.0f, 1e-4f);
 	TestFalse(TEXT("Remote draw false if weapon is Spear"), CalyxCombatQuery::IsDrawing(StanceRep, IdleAction, NoSwap, ECalyxWeapon::Spear, 60.325));
 
@@ -740,21 +719,21 @@ bool FCalyxCombatShockLungeMovementTest::RunTest(const FString& Parameters)
 		FCalyxCombatStepEvents SwapEv;
 		Sim.RequestSwap(MakeCtx(40.0, ECalyxWeapon::Bow), SwapEv); // Swaps Bow -> Spear (ends at 40.50)
 
-		// Buffer Skill 0 at 40.40 while facing +X
+		// Keep Skill 0 at 40.80, before the shared second the swap started is over, while facing +X
 		FCalyxCombatStepEvents BufEv;
-		Sim.SkillPressed(0, MakeCtx(40.40, ECalyxWeapon::Spear, true, false, false, FVector::ZeroVector, true, FVector(1.f, 0.f, 0.f)), BufEv);
-		TestFalse(TEXT("Buffered Lunge does not move during swap"), BufEv.bStartLunge);
+		Sim.SkillPressed(0, MakeCtx(40.80, ECalyxWeapon::Spear, true, false, false, FVector::ZeroVector, true, FVector(1.f, 0.f, 0.f)), BufEv);
+		TestFalse(TEXT("Kept Lunge does not move yet"), BufEv.bStartLunge);
 
-		// Turn camera to +Y by the time swap finishes at 40.50
+		// Turn camera to +Y by the time it may start at 41.0
 		FCalyxCombatStepEvents FireEv;
-		Sim.Tick(MakeCtx(40.50, ECalyxWeapon::Spear, true, false, false, FVector::ZeroVector, true, FVector(0.f, 1.f, 0.f)), FireEv);
-		TestEqual(TEXT("Buffered Lunge starts at swap end"), FireEv.PoseAction, ECalAction::Lunge);
+		Sim.Tick(MakeCtx(41.0, ECalyxWeapon::Spear, true, false, false, FVector::ZeroVector, true, FVector(0.f, 1.f, 0.f)), FireEv);
+		TestEqual(TEXT("Kept Lunge starts with the shared second over"), FireEv.PoseAction, ECalAction::Lunge);
 		TestTrue(TEXT("Buffered Lunge triggers movement when move begins"), FireEv.bStartLunge);
 		TestTrue(TEXT("Buffered Lunge uses current +Y aim yaw"), FireEv.LungeDirection.Equals(FVector(0.f, 1.f, 0.f), 1e-4f));
 
 		// Defeat mid-lunge requests root-motion cancel
 		FCalyxCombatStepEvents CancelEv;
-		Sim.Tick(MakeCtx(40.55, ECalyxWeapon::Spear, false), CancelEv);
+		Sim.Tick(MakeCtx(41.05, ECalyxWeapon::Spear, false), CancelEv);
 		TestTrue(TEXT("Defeat during Lunge cancels root motion"), CancelEv.bCancelLungeMotion);
 	}
 
@@ -765,10 +744,10 @@ bool FCalyxCombatShockLungeMovementTest::RunTest(const FString& Parameters)
 		FCalyxCombatStepEvents SwapEv;
 		Sim.RequestSwap(MakeCtx(50.0, ECalyxWeapon::Bow), SwapEv);
 		FCalyxCombatStepEvents BufEv;
-		Sim.SkillPressed(0, MakeCtx(50.40, ECalyxWeapon::Spear, true, false, false, FVector::ZeroVector, true), BufEv);
+		Sim.SkillPressed(0, MakeCtx(50.80, ECalyxWeapon::Spear, true, false, false, FVector::ZeroVector, true), BufEv);
 
 		FCalyxCombatStepEvents AirFireEv;
-		Sim.Tick(MakeCtx(50.50, ECalyxWeapon::Spear, true, false, false, FVector::ZeroVector, false), AirFireEv);
+		Sim.Tick(MakeCtx(51.0, ECalyxWeapon::Spear, true, false, false, FVector::ZeroVector, false), AirFireEv);
 		TestEqual(TEXT("Buffered Lunge starts in air"), AirFireEv.PoseAction, ECalAction::Lunge);
 		TestFalse(TEXT("Buffered Lunge consumed in air emits no impulse"), AirFireEv.bStartLunge);
 	}
@@ -973,7 +952,7 @@ bool FCalyxCombatGearMitigationRegenCooldownAndUnlocksTest::RunTest(const FStrin
 			CalyxCombatQuery::EvalStamina(Sim.StaminaState, 11.75, 0.5f), 96.0f, 1e-2f);
 	}
 
-	// 3. Light armor CooldownScale shortens cooldowns and cooperates with 180ms buffering
+	// 3. Light armor CooldownScale shortens cooldowns and cooperates with the kept press
 	{
 		FCalyxCombatSim Sim;
 		Sim.Reset(10.0);
@@ -986,11 +965,11 @@ bool FCalyxCombatGearMitigationRegenCooldownAndUnlocksTest::RunTest(const FStrin
 		TestEqual(TEXT("Fire Arrow CD scaled to 5.1s"),
 			CalyxCombatQuery::CooldownLeft(Sim.Cooldowns, ECalAction::Fire, 10.0, 0.85f), 5.1f, 1e-4f);
 
-		// At t = 15.00 (0.10s left <= 0.18s buffer), pressing Fire buffers and fires at 15.10
+		// At t = 15.00 (0.10s left), a press of Fire is kept and fires at 15.10
 		HasteCtx.Now = 15.00;
 		FCalyxCombatStepEvents BufEv;
 		Sim.SkillPressed(0, HasteCtx, BufEv);
-		TestTrue(TEXT("Hasted Fire buffered within 180ms of 5.1s expiry"), Sim.Buffered.Kind == ECalyxBufferedKind::Skill);
+		TestTrue(TEXT("Hasted Fire kept just before its 5.1s are over"), Sim.Buffered.Kind == ECalyxBufferedKind::Skill);
 
 		HasteCtx.Now = 15.10;
 		FCalyxCombatStepEvents ReadyEv;
@@ -1024,13 +1003,13 @@ bool FCalyxCombatGearMitigationRegenCooldownAndUnlocksTest::RunTest(const FStrin
 		Sim.SkillPressed(0, Ctx, UnlockedEv);
 		TestEqual(TEXT("Unlocked Spear slot 0 (Lunge) allowed"), UnlockedEv.PoseAction, ECalAction::Lunge);
 
-		// Buffer unlocked Spear slot 2 during Lunge, then swap context to Bow where slot 2 is locked -> must clear, not cast
-		Ctx.Now = 10.35;
+		// Keep unlocked Spear slot 2 during the shared second, then swap context to Bow where slot 2 is locked -> must clear, not cast
+		Ctx.Now = 10.75;
 		FCalyxCombatStepEvents BufEv;
 		Sim.SkillPressed(2, Ctx, BufEv);
-		TestTrue(TEXT("Unlocked Spear slot 2 buffered during Lunge"), Sim.Buffered.Kind == ECalyxBufferedKind::Skill);
+		TestTrue(TEXT("Unlocked Spear slot 2 kept during the shared second"), Sim.Buffered.Kind == ECalyxBufferedKind::Skill);
 
-		FCalyxCombatContext BowLockedCtx = MakeCtx(10.45, ECalyxWeapon::Bow);
+		FCalyxCombatContext BowLockedCtx = MakeCtx(11.0, ECalyxWeapon::Bow);
 		BowLockedCtx.SetSkillMask(ECalyxWeapon::Spear, 0x07);
 		BowLockedCtx.SetSkillMask(ECalyxWeapon::Bow, 0x01);
 		FCalyxCombatStepEvents ConsumeEv;
@@ -1310,6 +1289,7 @@ bool FCalyxCombatSecondaryChargeReleaseTest::RunTest(const FString& Parameters)
 
 		FCalyxCombatStepEvents Ev;
 		Sim.PrimaryPressed(MakePairCtx(50.0, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), Ev);
+		Sim.PrimaryReleased(MakePairCtx(50.005, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), Ev);
 		const double TapTime = FMath::Max(50.01, SwingEnd - 0.10);
 		Sim.Guard(true, MakePairCtx(TapTime, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), Ev);
 		Sim.Guard(false, MakePairCtx(TapTime + 0.02, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), Ev);
@@ -1524,6 +1504,7 @@ bool FCalyxCombatOverdriveTimingAndShockTest::RunTest(const FString& Parameters)
 	const double SwingAt = 10.0 + static_cast<double>(SafeTestMoveDuration(OdMove)) + 0.05;
 	FCalyxCombatStepEvents SwingEv;
 	Sim.PrimaryPressed(MakePairCtx(SwingAt, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), SwingEv);
+	Sim.PrimaryReleased(MakePairCtx(SwingAt + 0.02, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), SwingEv);
 	TestEqual(TEXT("MaulSwing started"), SwingEv.PoseAction, ECalAction::MaulSwing);
 	TestEqual(TEXT("MaulSwing duration compressed by Overdrive"),
 		Sim.ActionState.Duration, SafeTestMoveDuration(SwingMove) / Speed, 1e-4f);
@@ -1676,6 +1657,7 @@ bool FCalyxCombatAllRolesCooldownsMasteryAndBufferingTest::RunTest(const FString
 			else
 			{
 				Sim.PrimaryPressed(MakePairCtx(Now, Weapon, Weapon, Alt), StartEv);
+				Sim.PrimaryReleased(MakePairCtx(Now + 0.01, Weapon, Weapon, Alt), StartEv);
 			}
 			TestEqual(FString::Printf(TEXT("Pose emitted for %s"), Move.Name), StartEv.PoseAction, Expected);
 
@@ -1691,7 +1673,7 @@ bool FCalyxCombatAllRolesCooldownsMasteryAndBufferingTest::RunTest(const FString
 				TestEqual(FString::Printf(TEXT("Cooldown set for %s"), Move.Name),
 					CalyxCombatQuery::CooldownLeft(Sim.Cooldowns, Expected, Now), Move.CooldownSec, 1e-4f);
 			}
-			Now = EndAt + 0.10;
+			Now = EndAt + 1.0; // past the shared second
 		};
 
 		// Maul: MaulSwing + Cleave, Whirlwind, Leap, Overdrive
@@ -1751,7 +1733,7 @@ bool FCalyxCombatAllRolesCooldownsMasteryAndBufferingTest::RunTest(const FString
 			TestTrue(TEXT("Mender Circle CD preserved while holding Pulse"),
 				CalyxCombatQuery::CooldownLeft(Sim.Cooldowns, ECalAction::Circle, AfterCast + 0.5, 0.80f) > 0.0f);
 
-			// Buffer Circle within 180ms of scaled cooldown expiry
+			// Press Circle just before its scaled cooldown is over
 			const double ReadyAt = 200.0 + static_cast<double>(ScaledCd);
 			if (ReadyAt > AfterCast + 1.2)
 			{
@@ -1760,7 +1742,7 @@ bool FCalyxCombatAllRolesCooldownsMasteryAndBufferingTest::RunTest(const FString
 				ReturnCtx.Now = ReadyAt - 0.10;
 				FCalyxCombatStepEvents BufEv;
 				Sim.SkillPressed(0, ReturnCtx, BufEv);
-				TestTrue(TEXT("Hasted Mender Circle buffered within 180ms"), Sim.Buffered.Kind == ECalyxBufferedKind::Skill);
+				TestTrue(TEXT("Hasted Mender Circle kept"), Sim.Buffered.Kind == ECalyxBufferedKind::Skill);
 
 				ReturnCtx.Now = ReadyAt;
 				FCalyxCombatStepEvents FireEv;

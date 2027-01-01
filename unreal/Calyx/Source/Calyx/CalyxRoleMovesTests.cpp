@@ -192,13 +192,13 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FCalyxRoleMovesBlazeAndBeamBoundsTest::RunTest(const FString& Parameters)
 {
-	// Live table Blaze Bomb spec matches Weapons.json (400 cm, 14 dmg, 0.8s, 5 ticks).
+	// The live table reaches the pool unchanged.
 	const CalyxRoleMoveRules::FBlazePoolSpec LiveBlaze =
 		CalyxRoleMoveRules::ComputeBlazePoolSpec(CalyxWeapons::Get(ECalAction::Blaze), CalyxWeapons::Pulse().Blaze);
-	TestEqual(TEXT("Blaze radius"), LiveBlaze.RadiusCm, 400.f, 1e-3f);
-	TestEqual(TEXT("Blaze tick damage"), LiveBlaze.TickDamage, 14);
-	TestEqual(TEXT("Blaze tick interval"), LiveBlaze.IntervalSec, 0.8f, 1e-3f);
-	TestEqual(TEXT("Blaze tick count"), LiveBlaze.TickCount, 5);
+	TestEqual(TEXT("Blaze radius"), LiveBlaze.RadiusCm, CalyxWeapons::Get(ECalAction::Blaze).RadiusCm, 1e-3f);
+	TestEqual(TEXT("Blaze tick damage"), LiveBlaze.TickDamage, CalyxWeapons::Pulse().Blaze.PoolTickDamage);
+	TestEqual(TEXT("Blaze tick interval"), LiveBlaze.IntervalSec, CalyxWeapons::Pulse().Blaze.PoolTickIntervalSec, 1e-3f);
+	TestEqual(TEXT("Blaze tick count"), LiveBlaze.TickCount, CalyxWeapons::Pulse().Blaze.PoolTicks);
 
 	// Pathological tuning inputs must NEVER allow per-frame ticking or unbounded tick storms.
 	FCalMove BadMove;
@@ -213,11 +213,11 @@ bool FCalyxRoleMovesBlazeAndBeamBoundsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Blaze interval clamped >= MinBlazePoolIntervalSec"), SafeBlaze.IntervalSec >= CalyxRoleMoveRules::MinBlazePoolIntervalSec);
 	TestTrue(TEXT("Blaze ticks clamped <= MaxBlazePoolTicks"), SafeBlaze.TickCount <= CalyxRoleMoveRules::MaxBlazePoolTicks);
 
-	// Live table Overload Beam spec matches Weapons.json (2200 cm range, 85 cm width -> 42.5 cm half-radius).
+	// The live table reaches the beam unchanged. It sweeps half its width to each side.
 	const CalyxRoleMoveRules::FBeamSpec LiveBeam =
 		CalyxRoleMoveRules::ComputeBeamSpec(CalyxWeapons::Get(ECalAction::Beam), CalyxWeapons::Pulse().Beam);
-	TestEqual(TEXT("Beam range"), LiveBeam.RangeCm, 2200.f, 1e-3f);
-	TestEqual(TEXT("Beam sweep radius (half of 85cm width)"), LiveBeam.SweepRadiusCm, 42.5f, 1e-3f);
+	TestEqual(TEXT("Beam range"), LiveBeam.RangeCm, CalyxWeapons::Pulse().Beam.RangeCm, 1e-3f);
+	TestEqual(TEXT("Beam sweep radius"), LiveBeam.SweepRadiusCm, CalyxWeapons::Pulse().Beam.WidthCm * 0.5f, 1e-3f);
 	TestEqual(TEXT("Beam max pierced targets"), LiveBeam.MaxPiercedTargets, CalyxRoleMoveRules::MaxBeamPiercedTargets);
 
 	// Flight timing clamps cleanly for zero/NaN speed and large distances.

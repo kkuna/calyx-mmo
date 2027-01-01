@@ -20,6 +20,7 @@
 #include "SeekerAppearanceComponent.h"
 #include "SunreachPeople.h"
 #include "GameFramework/RootMotionSource.h"
+#include "GameFramework/PlayerState.h"
 #include "Camera/CameraComponent.h"
 #include "Camera/CameraTypes.h"
 #include "CollisionQueryParams.h"
@@ -73,6 +74,145 @@ void UCalyxMovement::OnClientCorrectionReceived(FNetworkPredictionData_Client_Ch
 	LargestCorrection = FMath::Max(LargestCorrection, Error);
 	UE_LOG(LogCalyx, Display, TEXT("CORRECTION client=%.1f,%.1f server=%.1f,%.1f"), Mine.X, Mine.Y, NewLocation.X, NewLocation.Y);
 	Super::OnClientCorrectionReceived(ClientData, TimeStamp, NewLocation, NewVelocity, NewBase, NewBaseBoneName, bHasBase, bBaseRelativePosition, ServerMovementMode, ServerGravityDirection);
+}
+
+float FCalyxFeetJudge::Limit(float RealShare, double Now, double Grace)
+{
+	if (RealShare > Last + 1e-3f) RoseAt = Now;
+	else if (RealShare < Last - 1e-3f)
+	{
+		// The blink between two repeated swings is not a pause, or every swing would bring a new moment of running.
+		if (Now - RoseAt > 0.12) { Before = Last; FellAt = Now; }
+	}
+	Last = RealShare;
+	return Now - FellAt <= Grace ? FMath::Max(Before, RealShare) : RealShare;
+}
+
+namespace
+{
+/** The move a client sends, with the class of movement it was made in. Three of the four bits Unreal keeps free. */
+class FCalyxSavedMove : public FSavedMove_Character
+{
+public:
+	using Super = FSavedMove_Character;
+	uint8 Feet = 0;
+
+	virtual void Clear() override { Super::Clear(); Feet = 0; }
+	virtual uint8 GetCompressedFlags() const override { return Super::GetCompressedFlags() | uint8(Feet * FLAG_Custom_0); }
+	virtual bool CanCombineWith(const FSavedMovePtr& NewMove, ACharacter* Character, float MaxDelta) const override
+	{
+		return Feet == static_cast<const FCalyxSavedMove*>(NewMove.Get())->Feet && Super::CanCombineWith(NewMove, Character, MaxDelta);
+	}
+	virtual void SetMoveFor(ACharacter* C, float Dt, FVector const& NewAccel, FNetworkPredictionData_Client_Character& Data) override
+	{
+		Super::SetMoveFor(C, Dt, NewAccel, Data);
+		if (const UCalyxMovement* Move = Cast<UCalyxMovement>(C->GetCharacterMovement())) Feet = uint8(Move->Feet);
+	}
+	virtual void PrepMoveFor(ACharacter* C) override
+	{
+		Super::PrepMoveFor(C);
+		if (UCalyxMovement* Move = Cast<UCalyxMovement>(C->GetCharacterMovement())) Move->Feet = ECalMoveClass(Feet);
+	}
+};
+
+class FCalyxPredictionData : public FNetworkPredictionData_Client_Character
+{
+public:
+	explicit FCalyxPredictionData(const UCharacterMovementComponent& Movement) : FNetworkPredictionData_Client_Character(Movement) {}
+	virtual FSavedMovePtr AllocateNewMove() override { return FSavedMovePtr(new FCalyxSavedMove()); }
+};
+
+/** Attacks that open with a step: the spear's thrusts and the maul's swing and smash. */
+bool OpensWithStep(ECalAction Action)
+{
+	return Action == ECalAction::Thrust1 || Action == ECalAction::Thrust2 || Action == ECalAction::Thrust3
+		|| Action == ECalAction::MaulSwing || Action == ECalAction::MaulSmash;
+}
+
+float StepSec()
+{
+	const FCalPacing& Rules = CalyxPacing::Get();
+	return Rules.MeleeStepCm / FMath::Max(Rules.MeleeStepSpeedCmPerSec, 1.f);
+}
+}
+
+FNetworkPredictionData_Client* UCalyxMovement::GetPredictionData_Client() const
+{
+	if (!ClientPredictionData)
+	{
+		UCalyxMovement* Self = const_cast<UCalyxMovement*>(this);
+		Self->ClientPredictionData = new FCalyxPredictionData(*this);
+	}
+	return ClientPredictionData;
+}
+
+FVector UCalyxMovement::Ahead() const
+{
+	return CharacterOwner ? FRotator(0, CharacterOwner->GetControlRotation().Yaw, 0).Vector() : FVector::ForwardVector;
+}
+
+ECalMoveClass UCalyxMovement::ChooseFeet()
+{
+	const ACalyxCharacter* Me = Cast<ACalyxCharacter>(CharacterOwner);
+	if (!Me || !Me->Combat || Me->IsPracticePilot()) return ECalMoveClass::Free;
+	const ECalMoveClass Class = Me->Combat->MoveClass();
+	if (Class != ECalMoveClass::Melee) return Class;
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (StepSerial != Me->LastAttack.Serial)
+	{
+		StepSerial = Me->LastAttack.Serial;
+		// Somebody backing off while they swing means it, and nobody steps into a machine's legs.
+		const FVector Forward = Ahead();
+		const bool bBackingOff = (GetCurrentAcceleration().GetSafeNormal2D() | Forward) < -0.3;
+		const bool bStep = OpensWithStep(Me->Combat->Action()) && IsMovingOnGround() && !bBackingOff && !Me->Combat->IsStepBlocked(Forward);
+		StepUntil = bStep ? Now + StepSec() : -1000;
+	}
+	return Now < StepUntil ? ECalMoveClass::Step : Class;
+}
+
+void UCalyxMovement::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+	if (CharacterOwner && CharacterOwner->IsLocallyControlled()) Feet = ChooseFeet();
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+}
+
+float UCalyxMovement::GetMaxSpeed() const
+{
+	const float Most = Super::GetMaxSpeed();
+	return IsMovingOnGround() ? Most * CalyxPacing::MoveShare(Feet) : Most;
+}
+
+void UCalyxMovement::CalcVelocity(float DeltaTime, float Friction, bool bFluid, float BrakingDeceleration)
+{
+	if (Feet != ECalMoveClass::Step || !IsMovingOnGround())
+	{
+		Super::CalcVelocity(DeltaTime, Friction, bFluid, BrakingDeceleration);
+		return;
+	}
+	const FVector Step = Ahead() * CalyxPacing::Get().MeleeStepSpeedCmPerSec;
+	Velocity = FVector(Step.X, Step.Y, Velocity.Z);
+}
+
+void UCalyxMovement::UpdateFromCompressedFlags(uint8 Flags)
+{
+	Super::UpdateFromCompressedFlags(Flags);
+	const ECalMoveClass Claim = ECalMoveClass((Flags / FSavedMove_Character::FLAG_Custom_0) & 7);
+	Feet = Claim;
+	const ACalyxCharacter* Me = Cast<ACalyxCharacter>(CharacterOwner);
+	if (!Me || !Me->HasAuthority() || !Me->Combat || Me->IsPracticePilot()) return; // a client replaying its own moves
+
+	const ECalMoveClass Real = Me->Combat->MoveClass();
+	const APlayerState* State = Me->GetPlayerState();
+	const double Ping = State ? State->GetPingInMilliseconds() * 0.001 : 0.;
+	const double Grace = FMath::Clamp(Ping + 0.1, 0.1, 0.4), Now = GetWorld()->GetTimeSeconds();
+	const float Limit = Judge.Limit(CalyxPacing::MoveShare(Real), Now, Grace);
+	if (Claim == ECalMoveClass::Step)
+	{
+		const float Asked = CalyxPacing::Get().MeleeStepSpeedCmPerSec / FMath::Max(Super::GetMaxSpeed(), 1.f);
+		const bool bStepping = Real == ECalMoveClass::Melee && OpensWithStep(Me->Combat->Action()) && Me->Combat->ActionAge() <= StepSec() + Grace;
+		if (!bStepping && Asked > Limit + 1e-3f) Feet = Real;
+	}
+	else if (CalyxPacing::MoveShare(Claim) > Limit + 1e-3f) Feet = Real;
 }
 
 // ---------------------------------------------------------------- character
@@ -245,6 +385,14 @@ void ACalyxCharacter::ServerSprint_Implementation(bool bRequested)
 
 void ACalyxCharacter::Dodge(const FVector& Wish)
 {
+	KeptDodgeUntil = -100.f;
+	if (!bPracticePilot && CanAct() && !IsDodging() && Combat->Action() != ECalAction::None && !Combat->CanDodge())
+	{
+		// A skill has to land first. Go the moment it has.
+		KeptDodge = Wish;
+		KeptDodgeUntil = GetWorld()->GetTimeSeconds() + CalyxPacing::Get().KeptPressSec;
+		return;
+	}
 	if (!CanAct() || !GetCharacterMovement()->IsMovingOnGround() ||
 		(!bPracticePilot && !Combat->CanDodge()) || GetWorld()->GetTimeSeconds() - DodgeStart < 1.05f) return;
 	const FVector Direction = Wish.IsNearlyZero() ? GetActorForwardVector() : Wish.GetSafeNormal2D();
@@ -258,6 +406,34 @@ void ACalyxCharacter::ServerDodge_Implementation(FVector_NetQuantizeNormal Direc
 		(!bPracticePilot && !Combat->CanDodge()) || GetWorld()->GetTimeSeconds() - DodgeStart < 1.f || Direction.ContainsNaN()) return;
 	const FVector Heading = Direction.GetSafeNormal2D();
 	if (!Heading.IsNearlyZero()) BeginDodge(Heading);
+}
+
+bool ACalyxCharacter::CanJumpInternal_Implementation() const
+{
+	return Super::CanJumpInternal_Implementation() && (bPracticePilot || !Combat || Combat->CanJump());
+}
+
+void ACalyxCharacter::OnJumped_Implementation()
+{
+	Super::OnJumped_Implementation();
+	if (HasAuthority() && !bPracticePilot && Combat) Combat->OnJump();
+}
+
+/** Holding the button repeats, so letting go must never be missed: not behind a panel, not while typing. */
+void ACalyxCharacter::FollowAttackKey()
+{
+	if (!bAttackKey) return;
+	const ACalyxController* PC = Cast<ACalyxController>(GetController());
+	if (!PC || PC->IsSocialOpen() || PC->IsProfileOpen() || PC->IsJobsOpen() || PC->IsDesktopOpen())
+	{
+		bAttackKey = false;
+		Combat->CancelInput();
+	}
+	else if (!PC->ActionDown(ECalBind::Primary))
+	{
+		bAttackKey = false;
+		Combat->PrimaryReleased();
+	}
 }
 
 void ACalyxCharacter::BeginDodge(const FVector& Direction)
@@ -343,7 +519,13 @@ void ACalyxCharacter::CombatPose(ECalAction Action)
 
 void ACalyxCharacter::Attack()
 {
-	if (!bPracticePilot) { Combat->PrimaryPressed(); return; }
+	if (!bPracticePilot)
+	{
+		const ACalyxController* PC = Cast<ACalyxController>(GetController());
+		bAttackKey = PC && PC->ActionDown(ECalBind::Primary);
+		Combat->PrimaryPressed();
+		return;
+	}
 	const float Now = GetWorld()->GetTimeSeconds();
 	if (!CanAct() || IsDodging() || Now - LastLocalAttack < Cooldown() || Now - SwapStart < 0.4f) return;
 	LastLocalAttack = Now;
@@ -605,7 +787,7 @@ void ACalyxCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 void ACalyxCharacter::UpdateFacing()
 {
 	const bool bFaceView = bAiming || Combat->IsDrawing() || Combat->IsSecondaryCharging()
-		|| Combat->IsChanneling() || GetWorld()->GetTimeSeconds() - AttackStart < 0.6f;
+		|| Combat->Action() != ECalAction::None || (bPracticePilot && GetWorld()->GetTimeSeconds() - AttackStart < 0.6f);
 	GetCharacterMovement()->bOrientRotationToMovement = !bFaceView;
 	GetCharacterMovement()->bUseControllerDesiredRotation = bFaceView;
 }
@@ -614,6 +796,11 @@ void ACalyxCharacter::Tick(float Dt)
 {
 	Super::Tick(Dt);
 	UpdateFacing();
+	if (IsLocallyControlled())
+	{
+		FollowAttackKey();
+		if (GetWorld()->GetTimeSeconds() < KeptDodgeUntil && Combat->CanDodge()) Dodge(KeptDodge);
+	}
 	const FVector Accel = GetCharacterMovement()->GetCurrentAcceleration();
 	if (HasAuthority())
 		WishHeading = Accel.SizeSquared2D() < 1.f ? 0 : 1 + FMath::RoundToInt(FRotator::ClampAxis(Accel.Rotation().Yaw) / 360.f * 254.f) % 254;
@@ -656,14 +843,16 @@ void ACalyxCharacter::Tick(float Dt)
 		? CalyxWeapons::Get(P.Action).DurationSec / Lasts : 1.f;
 	P.Guard = FMath::FInterpTo(P.Guard, Combat->GuardRaise01(), Dt, 20.f);
 	P.bDrawing = Combat->IsDrawing();
-	if (P.Action != ECalAction::None) P.AttackTime = P.ActionAge;
-	const bool bUp = (bAiming || P.bDrawing || P.bCharging || Combat->IsChanneling() || (P.AttackTime >= 0 && P.AttackTime < 0.62f)) && P.SwapTime < 0;
+	// The weapon stays up for as long as the attack lasts, and comes down at once when a dodge or a block cuts it short.
+	if (!bPracticePilot) P.AttackTime = P.Action != ECalAction::None ? P.ActionAge : -1.f;
+	const bool bUp = (bAiming || P.bDrawing || P.bCharging || P.Action != ECalAction::None || (P.AttackTime >= 0 && P.AttackTime < 0.62f)) && P.SwapTime < 0;
 	P.Aim = FMath::FInterpTo(P.Aim, bUp ? 1.f : 0.f, Dt, bUp ? 16.f : 9.f);
 	const bool bBowAttack = P.AttackTime >= 0 && AttackWeapon == ECalyxWeapon::Bow;
 	if (!bPracticePilot)
 	{
-		const float Hold = P.bDrawing ? FMath::Max(0.14f, Combat->Draw01()) : (bAiming && !bBowAttack && Weapon == ECalyxWeapon::Bow ? 0.12f : 0.f);
-		P.Draw = FMath::FInterpTo(P.Draw, Hold, Dt, bBowAttack && !P.bDrawing ? 55.f : 24.f);
+		const bool bPulling = P.bDrawing || Combat->IsSkillDrawing();
+		const float Hold = bPulling ? FMath::Max(0.14f, Combat->Draw01()) : (bAiming && !bBowAttack && Weapon == ECalyxWeapon::Bow ? 0.12f : 0.f);
+		P.Draw = FMath::FInterpTo(P.Draw, Hold, Dt, bBowAttack && !bPulling ? 55.f : 24.f);
 	}
 	else if (bBowAttack && P.AttackTime >= 0.28f && P.AttackTime < 0.5f) P.Draw = 0.f;
 	else P.Draw = FMath::FInterpTo(P.Draw, bBowAttack && P.AttackTime < 0.28f ? 1.f : (bUp && Weapon == ECalyxWeapon::Bow ? 0.6f : 0.f), Dt, 14.f);
@@ -675,7 +864,7 @@ void ACalyxCharacter::Tick(float Dt)
 		Boom->TargetArmLength = FMath::FInterpTo(Boom->TargetArmLength, bZoom ? 235.f : 378.f, Dt, 11.f);
 	}
 	UpdateGear(Dt);
-	BattleFx->Present(Dt, P.Action, P.ActionAge, Combat->DomeTimeLeft(), Combat->DomeCenter(), Combat->ShieldTimeLeft());
+	BattleFx->Present(Dt, P.Action, P.ActionAge * P.ActionPace, Combat->DomeTimeLeft(), Combat->DomeCenter(), Combat->ShieldTimeLeft());
 	FVector Tip;
 	const bool bTip = Implements && Implements->GlowPoint(Tip);
 	BattleFx->PresentKits(Dt, *this, bTip ? &Tip : nullptr);

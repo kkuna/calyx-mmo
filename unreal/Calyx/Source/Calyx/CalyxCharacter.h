@@ -6,6 +6,7 @@
 #include "CalyxWeaponData.h"
 #include "CalyxImpactCamera.h"
 #include "CalyxFireField.h"
+#include "CalyxPacing.h"
 #include "CalyxCharacter.generated.h"
 
 class USpringArmComponent;
@@ -14,7 +15,22 @@ class UStaticMeshComponent;
 class UStaticMesh;
 struct FMinimalViewInfo;
 
-/** Stock predicted movement. The one change: an about-turn always swings through the camera's forward side. */
+/**
+ * How fast the server lets a client move while its hands are busy. The client sends what it believes with every move.
+ * Slower than the server thinks is always fine. Faster is believed only for a moment after the server slowed the player,
+ * because word of it takes that long to come back. So nobody rubber-bands at the start of a swing and nobody runs through one.
+ */
+struct FCalyxFeetJudge
+{
+	/** The most this player may move at, as a share of walking speed. Call with every move. */
+	float Limit(float RealShare, double Now, double Grace);
+
+private:
+	float Last = 1, Before = 1;
+	double RoseAt = -1000, FellAt = -1000;
+};
+
+/** Stock predicted movement, with two changes: an about-turn swings through the camera's forward side, and busy hands slow the feet. */
 UCLASS()
 class UCalyxMovement : public UCharacterMovementComponent
 {
@@ -25,6 +41,23 @@ public:
 	virtual void OnClientCorrectionReceived(class FNetworkPredictionData_Client_Character& ClientData, float TimeStamp, FVector NewLocation, FVector NewVelocity, FMovementBaseInterfaceData* NewMovementBaseInterfaceData, FName NewBaseBoneName, bool bHasBase, bool bBaseRelativePosition, uint8 ServerMovementMode, FVector ServerGravityDirection) override;
 	int32 Corrections = 0;
 	float LargestCorrection = 0;
+
+	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+	virtual float GetMaxSpeed() const override;
+	virtual void CalcVelocity(float DeltaTime, float Friction, bool bFluid, float BrakingDeceleration) override;
+	virtual void UpdateFromCompressedFlags(uint8 Flags) override;
+	virtual class FNetworkPredictionData_Client* GetPredictionData_Client() const override;
+
+	/** What the feet may do during the move being made. Chosen by the owner, judged by the server. */
+	ECalMoveClass Feet = ECalMoveClass::Free;
+
+private:
+	ECalMoveClass ChooseFeet();
+	FVector Ahead() const;
+
+	FCalyxFeetJudge Judge;
+	uint8 StepSerial = 0;      // the attack the step was last decided for
+	double StepUntil = -1000;
 };
 
 /** Everything the pose needs, gathered on the game thread once per frame. */
@@ -122,6 +155,7 @@ public:
 	void SetAiming(bool bInAiming);
 	void SwapWeapon();
 	void Attack();
+	virtual void OnJumped_Implementation() override;
 	void ServerResolveMove(ECalAction Action, float DrawAlpha, bool bEmpowered, const FRotator* BowView = nullptr);
 	void CommitSwap(ECalyxWeapon NewWeapon);
 	void CombatPose(ECalAction Action);
@@ -180,8 +214,16 @@ public:
 	UPROPERTY() TObjectPtr<USpringArmComponent> Boom;
 	UPROPERTY() TObjectPtr<UCameraComponent> Camera;
 
+protected:
+	virtual bool CanJumpInternal_Implementation() const override;
+
 private:
 	float DodgeStart = -100.f;
+	// Owner only. A dodge pressed during a skill's wind-up waits for the hit instead of being lost.
+	FVector KeptDodge = FVector::ZeroVector;
+	float KeptDodgeUntil = -100.f;
+	bool bAttackKey = false;
+	void FollowAttackKey();
 	UFUNCTION() void OnRep_Dodge();
 	void BeginDodge(const FVector& Direction);
 	UFUNCTION() void OnRep_Weapon();

@@ -45,6 +45,8 @@ enum class ECalAction : uint8
 	Beacon = 30,
 };
 
+struct FCalPacing;
+
 /** Global combat timing constants in native UE units (seconds, ticks). */
 struct FCalTiming
 {
@@ -391,6 +393,10 @@ namespace CalyxWeapons
 	bool IsBow(ECalAction Action);
 
 	const FCalTiming& Timing();
+
+	/** The pacing rules as the file has them. Combat reads CalyxPacing::Get, which a server may override while playing. */
+	const FCalPacing& Pacing();
+
 	const FCalFighter& Fighter();
 	const FCalTarget& Target();
 	const FCalSpear& Spear();

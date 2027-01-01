@@ -2,6 +2,7 @@
 #include "Calyx.h"
 #include "CalyxCombatComponent.h"
 #include "CalyxCombatStats.h"
+#include "CalyxDebugRegistry.h"
 #include "CalyxBattleFx.h"
 #include "CalyxTrainingDummy.h"
 #include "ScrapHound.h"
@@ -89,6 +90,7 @@ struct FContact
 	{
 		AActor* Target = Actor.Get();
 		if (!Target || Damage <= 0 || !CalyxCombatStats::AllowsPlay(&Hunter)) return 0;
+		Damage = FMath::RoundToInt(Damage * CalyxDebug::DamageScale(&Hunter)); // 1 unless the debug menu says otherwise
 		// A Tear shot exposes on its delayed blast. Fire ticks only deal damage.
 		const bool bAppliesEffect = Skill == ECalAction::Tear ? bSecondary : !bSecondary;
 		const ECalAction Effect = bAppliesEffect ? Skill : ECalAction::None;
@@ -176,7 +178,7 @@ struct FContact
 };
 
 void Launch(ACalyxCharacter& Hunter, const FCalMove& Move, const FRotator& Aim, const FVector& Chest,
-	const FVector& Sight, const FRotator& Spread, int32 Damage, float Speed, float Critical, float HitScale)
+	const FVector& Sight, const FRotator& Spread, int32 Damage, float Speed, float Critical, float HitScale, bool bFullDraw)
 {
 	if (Speed <= 0.f) return;
 	UWorld* World = Hunter.GetWorld();
@@ -205,8 +207,14 @@ void Launch(ACalyxCharacter& Hunter, const FCalMove& Move, const FRotator& Aim, 
 	const FVector Start = Chest + Direction * FMath::Min(52.f, Distance * 0.3f);
 	const float Flight = FMath::Max(0.025f, Distance / Speed);
 	Hunter.MulticastArrow(Start, End, Flight, Move.Action);
-	const FContact Contact(Hit);
+	FContact Contact(Hit);
 	if (!Contact.Actor.IsValid()) return;
+	if (!bFullDraw)
+	{
+		// A rushed arrow has no bite: wherever it lands, it lands on the body.
+		Contact.bWeak = false;
+		Contact.Part = INDEX_NONE;
+	}
 	FTimerHandle Arrival;
 	Hunter.GetWorldTimerManager().SetTimer(Arrival, FTimerDelegate::CreateWeakLambda(&Hunter,
 		[Contact, By = &Hunter, Skill = Move.Action, Damage, Critical, HitScale, CastEpoch = Hunter.CombatEpoch]()
@@ -247,12 +255,14 @@ void ACalyxCharacter::ServerResolveMove(ECalAction Action, float DrawAlpha, bool
 		const FRotationMatrix Basis(Aim);
 		const FVector Sight = Origin + FVector(0, 0, 55) + Basis.GetUnitAxis(EAxis::Y) * 48.f + Basis.GetUnitAxis(EAxis::Z) * 22.f;
 		const float BaseCrit = Combat->IsZoomAiming() ? CalyxWeapons::Draw().ZoomWeakMultiplier : CalyxWeapons::Draw().WeakMultiplier;
-		const float Crit = CalyxCombatStats::ScaleWeakCrit(BaseCrit, GearStats.WeakScale);
+		// On a bow shot, empowered means drawn standing still from start to finish.
+		const float Crit = CalyxCombatStats::ScaleWeakCrit(BaseCrit, GearStats.WeakScale) * (bEmpowered ? CalyxPacing::Get().SteadyWeakScale : 1.f);
+		const bool bFullDraw = DrawAlpha + 1e-3f >= CalyxPacing::Get().FullDrawAt;
 		if (Action == ECalAction::Volley)
 		{
 			const int32 ShotDamage = CalyxCombatStats::ScaleDirectDamage(Move.Damage, GearStats.HitScale);
 			for (const FCalVolleyShot& Shot : CalyxWeapons::VolleyShots())
-				Launch(*this, Move, Aim, Chest, Sight, FRotator(Shot.PitchOffsetDeg, Shot.YawOffsetDeg, 0), ShotDamage, Shot.SpeedCmPerSec, Crit, GearStats.HitScale);
+				Launch(*this, Move, Aim, Chest, Sight, FRotator(Shot.PitchOffsetDeg, Shot.YawOffsetDeg, 0), ShotDamage, Shot.SpeedCmPerSec, Crit, GearStats.HitScale, bFullDraw);
 		}
 		else
 		{
@@ -261,7 +271,7 @@ void ACalyxCharacter::ServerResolveMove(ECalAction Action, float DrawAlpha, bool
 			const int32 ShotDamage = CalyxCombatStats::ScaleDirectDamage(RawDamage, GearStats.HitScale);
 			Launch(*this, Move, Aim, Chest, Sight, FRotator::ZeroRotator,
 				ShotDamage,
-				bNormal ? CalyxWeapons::EvalDrawSpeedCmPerSec(DrawAlpha) : Move.SpeedCmPerSec, Crit, GearStats.HitScale);
+				bNormal ? CalyxWeapons::EvalDrawSpeedCmPerSec(DrawAlpha) : Move.SpeedCmPerSec, Crit, GearStats.HitScale, bFullDraw);
 		}
 		return;
 	}

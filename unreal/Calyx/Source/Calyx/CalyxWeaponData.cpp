@@ -5,12 +5,32 @@
 
 #include "CalyxWeaponData.h"
 #include "Calyx.h"
+#include "CalyxPacing.h"
 
 namespace
 {
+const FCalPacing GPacing{
+	.AttackTimeScale = 1.0f,
+	.SharedCooldownSec = 1.0f,
+	.KeptPressSec = 0.3f,
+	.FullDrawSec = 0.9f,
+	.SnapDrawAt = 0.4f,
+	.FullDrawAt = 0.9f,
+	.SteadyDrawTimeScale = 0.8f,
+	.SteadyWeakScale = 1.15f,
+	.MeleeMoveShare = 0.35f,
+	.CastMoveShare = 0.6f,
+	.DrawnMoveShare = 0.45f,
+	.ChargingMoveShare = 0.45f,
+	.HealBeamMoveShare = 0.6f,
+	.MeleeStepCm = 50.0f,
+	.MeleeStepSpeedCmPerSec = 350.0f,
+	.HeavyHitShare = 0.25f,
+};
+
 constexpr FCalTiming GTiming{
 	.TickSec = 0.05f,
-	.InputBufferSec = 0.18f,
+	.InputBufferSec = 0.3f,
 	.SwapDurationSec = 0.5f,
 	.AutoHolsterSec = 5.0f,
 	.RollIFrameTicks = 7,
@@ -53,15 +73,15 @@ constexpr FCalBow GBow{
 	.Name = TEXT("Hunter Bow"),
 	.Role = TEXT("Precision"),
 	.Draw = FCalBowDraw{
-		.FullDrawSec = 0.65f,
-		.MinTapDraw = 0.1f,
+		.FullDrawSec = 0.9f,
+		.MinTapDraw = 0.4f,
 		.MinDamage = 20,
-		.MaxDamage = 46,
+		.MaxDamage = 51,
 		.MinSpeedCmPerSec = 3000.0f,
 		.MaxSpeedCmPerSec = 4200.0f,
-		.WeakMultiplier = 1.8f,
-		.ZoomWeakMultiplier = 2.0f,
-		.LooseDurationSec = 0.25f,
+		.WeakMultiplier = 1.75f,
+		.ZoomWeakMultiplier = 1.85f,
+		.LooseDurationSec = 0.35f,
 		.LooseRecoveryStartSec = 0.1f,
 	},
 };
@@ -70,13 +90,13 @@ constexpr FCalMaul GMaul{
 	.Name = TEXT("Shock-Maul"),
 	.Role = TEXT("Bruiser"),
 	.Charge = FCalMaulCharge{
-		.FullChargeSec = 0.8f,
+		.FullChargeSec = 1.0f,
 		.MinTapCharge = 0.15f,
-		.MinDamage = 34,
+		.MinDamage = 30,
 		.MaxDamage = 82,
 	},
 	.Whirlwind = FCalMaulWhirlwind{
-		.TickDamage = 22,
+		.TickDamage = 14,
 		.TickIntervalSec = 0.25f,
 		.TickCount = 4,
 		.MoveSpeedMultiplier = 0.75f,
@@ -90,7 +110,7 @@ constexpr FCalMaul GMaul{
 	.Overdrive = FCalMaulOverdrive{
 		.DurationSec = 6.0f,
 		.AttackSpeedMultiplier = 1.35f,
-		.BonusShockDamage = 12,
+		.BonusShockDamage = 4,
 		.ShockBuildupPerHit = 25.0f,
 	},
 };
@@ -99,9 +119,9 @@ constexpr FCalPulse GPulse{
 	.Name = TEXT("Pulse Staff"),
 	.Role = TEXT("Control"),
 	.Charge = FCalPulseCharge{
-		.FullChargeSec = 0.75f,
+		.FullChargeSec = 1.0f,
 		.MinTapCharge = 0.15f,
-		.MinDamage = 26,
+		.MinDamage = 18,
 		.MaxDamage = 62,
 		.MinSpeedCmPerSec = 1800.0f,
 		.MaxSpeedCmPerSec = 2800.0f,
@@ -109,7 +129,7 @@ constexpr FCalPulse GPulse{
 		.MaxRadiusCm = 400.0f,
 	},
 	.Blaze = FCalPulseBlaze{
-		.PoolTickDamage = 14,
+		.PoolTickDamage = 9,
 		.PoolTickIntervalSec = 0.8f,
 		.PoolTicks = 5,
 		.FireBuildupPerTick = 20.0f,
@@ -124,7 +144,7 @@ constexpr FCalPulse GPulse{
 		.FrostBuildup = 65.0f,
 	},
 	.Beam = FCalPulseBeam{
-		.TickDamage = 14,
+		.TickDamage = 11,
 		.TickIntervalSec = 0.2f,
 		.TickCount = 8,
 		.RangeCm = 2200.0f,
@@ -303,8 +323,8 @@ constexpr FCalMove GMoves[CalyxWeapons::ActionCount] = {
 	// Thrust1
 	FCalMove{
 		.Action = ECalAction::Thrust1, .Name = TEXT("Thrust 1"), .bBow = false, .SkillSlot = -1,
-		.Damage = 22, .CooldownSec = 0.0f, .WindupSec = 0.1f, .ActiveSec = 0.05f,
-		.RecoveryStartSec = 0.15f, .RecoverySec = 0.2f, .DurationSec = 0.35f, .ChainSec = 0.3f,
+		.Damage = 18, .CooldownSec = 0.0f, .WindupSec = 0.2f, .ActiveSec = 0.05f,
+		.RecoveryStartSec = 0.25f, .RecoverySec = 0.35f, .DurationSec = 0.6f, .ChainSec = 0.6f,
 		.ReachCm = 270.0f, .HalfAngleDeg = 33.2315521f, .RadiusCm = 0.0f, .SpeedCmPerSec = 0.0f,
 		.ChargeGain = 8, .EmpoweredChargeCost = 0, .EmpoweredBonusDamage = 0,
 		.ShieldSec = 0.0f, .FieldDurationSec = 0.0f, .ExposedSec = 0.0f, .StaggerDelaySec = 0.0f, .ChillDelaySec = 0.0f,
@@ -313,8 +333,8 @@ constexpr FCalMove GMoves[CalyxWeapons::ActionCount] = {
 	// Thrust2
 	FCalMove{
 		.Action = ECalAction::Thrust2, .Name = TEXT("Thrust 2"), .bBow = false, .SkillSlot = -1,
-		.Damage = 26, .CooldownSec = 0.0f, .WindupSec = 0.1f, .ActiveSec = 0.05f,
-		.RecoveryStartSec = 0.15f, .RecoverySec = 0.2f, .DurationSec = 0.35f, .ChainSec = 0.3f,
+		.Damage = 22, .CooldownSec = 0.0f, .WindupSec = 0.2f, .ActiveSec = 0.05f,
+		.RecoveryStartSec = 0.25f, .RecoverySec = 0.35f, .DurationSec = 0.6f, .ChainSec = 0.6f,
 		.ReachCm = 285.0f, .HalfAngleDeg = 35.5233833f, .RadiusCm = 0.0f, .SpeedCmPerSec = 0.0f,
 		.ChargeGain = 10, .EmpoweredChargeCost = 0, .EmpoweredBonusDamage = 0,
 		.ShieldSec = 0.0f, .FieldDurationSec = 0.0f, .ExposedSec = 0.0f, .StaggerDelaySec = 0.0f, .ChillDelaySec = 0.0f,
@@ -323,8 +343,8 @@ constexpr FCalMove GMoves[CalyxWeapons::ActionCount] = {
 	// Thrust3
 	FCalMove{
 		.Action = ECalAction::Thrust3, .Name = TEXT("Thrust 3"), .bBow = false, .SkillSlot = -1,
-		.Damage = 42, .CooldownSec = 0.0f, .WindupSec = 0.15f, .ActiveSec = 0.05f,
-		.RecoveryStartSec = 0.2f, .RecoverySec = 0.3f, .DurationSec = 0.5f, .ChainSec = 0.5f,
+		.Damage = 36, .CooldownSec = 0.0f, .WindupSec = 0.3f, .ActiveSec = 0.05f,
+		.RecoveryStartSec = 0.35f, .RecoverySec = 0.55f, .DurationSec = 0.9f, .ChainSec = 0.9f,
 		.ReachCm = 320.0f, .HalfAngleDeg = 41.2529612f, .RadiusCm = 0.0f, .SpeedCmPerSec = 0.0f,
 		.ChargeGain = 16, .EmpoweredChargeCost = 0, .EmpoweredBonusDamage = 0,
 		.ShieldSec = 0.0f, .FieldDurationSec = 0.0f, .ExposedSec = 0.0f, .StaggerDelaySec = 0.0f, .ChillDelaySec = 0.0f,
@@ -333,7 +353,7 @@ constexpr FCalMove GMoves[CalyxWeapons::ActionCount] = {
 	// Lunge
 	FCalMove{
 		.Action = ECalAction::Lunge, .Name = TEXT("Shock Lunge"), .bBow = false, .SkillSlot = 0,
-		.Damage = 48, .CooldownSec = 5.5f, .WindupSec = 0.15f, .ActiveSec = 0.05f,
+		.Damage = 40, .CooldownSec = 5.5f, .WindupSec = 0.15f, .ActiveSec = 0.05f,
 		.RecoveryStartSec = 0.2f, .RecoverySec = 0.25f, .DurationSec = 0.45f, .ChainSec = 0.0f,
 		.ReachCm = 340.0f, .HalfAngleDeg = 42.9718346f, .RadiusCm = 0.0f, .SpeedCmPerSec = 0.0f,
 		.ChargeGain = 18, .EmpoweredChargeCost = 0, .EmpoweredBonusDamage = 0,
@@ -343,7 +363,7 @@ constexpr FCalMove GMoves[CalyxWeapons::ActionCount] = {
 	// Taunt
 	FCalMove{
 		.Action = ECalAction::Taunt, .Name = TEXT("Pulse Taunt"), .bBow = false, .SkillSlot = 1,
-		.Damage = 18, .CooldownSec = 8.0f, .WindupSec = 0.1f, .ActiveSec = 0.05f,
+		.Damage = 14, .CooldownSec = 8.0f, .WindupSec = 0.1f, .ActiveSec = 0.05f,
 		.RecoveryStartSec = 0.15f, .RecoverySec = 0.25f, .DurationSec = 0.4f, .ChainSec = 0.0f,
 		.ReachCm = 0.0f, .HalfAngleDeg = 0.0f, .RadiusCm = 650.0f, .SpeedCmPerSec = 0.0f,
 		.ChargeGain = 15, .EmpoweredChargeCost = 0, .EmpoweredBonusDamage = 0,
@@ -353,10 +373,10 @@ constexpr FCalMove GMoves[CalyxWeapons::ActionCount] = {
 	// Slam
 	FCalMove{
 		.Action = ECalAction::Slam, .Name = TEXT("Arc Slam"), .bBow = false, .SkillSlot = 2,
-		.Damage = 55, .CooldownSec = 7.0f, .WindupSec = 0.2f, .ActiveSec = 0.05f,
+		.Damage = 48, .CooldownSec = 7.0f, .WindupSec = 0.2f, .ActiveSec = 0.05f,
 		.RecoveryStartSec = 0.25f, .RecoverySec = 0.3f, .DurationSec = 0.55f, .ChainSec = 0.0f,
 		.ReachCm = 390.0f, .HalfAngleDeg = 60.1605685f, .RadiusCm = 0.0f, .SpeedCmPerSec = 0.0f,
-		.ChargeGain = 12, .EmpoweredChargeCost = 30, .EmpoweredBonusDamage = 25,
+		.ChargeGain = 12, .EmpoweredChargeCost = 30, .EmpoweredBonusDamage = 20,
 		.ShieldSec = 0.0f, .FieldDurationSec = 0.0f, .ExposedSec = 5.0f, .StaggerDelaySec = 2.2f, .ChillDelaySec = 0.0f,
 		.BurnDamage = 0, .BurnIntervalSec = 0.0f, .BurnTicks = 0, .BlastDamage = 0, .BlastDelaySec = 0.0f, .ProjectileCount = 0,
 	},
@@ -373,8 +393,8 @@ constexpr FCalMove GMoves[CalyxWeapons::ActionCount] = {
 	// Arrow
 	FCalMove{
 		.Action = ECalAction::Arrow, .Name = TEXT("Arrow"), .bBow = true, .SkillSlot = -1,
-		.Damage = 46, .CooldownSec = 0.0f, .WindupSec = 0.0f, .ActiveSec = 0.1f,
-		.RecoveryStartSec = 0.1f, .RecoverySec = 0.15f, .DurationSec = 0.25f, .ChainSec = 0.0f,
+		.Damage = 51, .CooldownSec = 0.0f, .WindupSec = 0.0f, .ActiveSec = 0.1f,
+		.RecoveryStartSec = 0.1f, .RecoverySec = 0.25f, .DurationSec = 0.35f, .ChainSec = 0.0f,
 		.ReachCm = 0.0f, .HalfAngleDeg = 0.0f, .RadiusCm = 0.0f, .SpeedCmPerSec = 4200.0f,
 		.ChargeGain = 0, .EmpoweredChargeCost = 0, .EmpoweredBonusDamage = 0,
 		.ShieldSec = 0.0f, .FieldDurationSec = 0.0f, .ExposedSec = 0.0f, .StaggerDelaySec = 0.0f, .ChillDelaySec = 0.0f,
@@ -383,18 +403,18 @@ constexpr FCalMove GMoves[CalyxWeapons::ActionCount] = {
 	// Fire
 	FCalMove{
 		.Action = ECalAction::Fire, .Name = TEXT("Fire Arrow"), .bBow = true, .SkillSlot = 0,
-		.Damage = 36, .CooldownSec = 6.0f, .WindupSec = 0.0f, .ActiveSec = 0.1f,
-		.RecoveryStartSec = 0.1f, .RecoverySec = 0.2f, .DurationSec = 0.3f, .ChainSec = 0.0f,
+		.Damage = 36, .CooldownSec = 6.0f, .WindupSec = 0.5f, .ActiveSec = 0.1f,
+		.RecoveryStartSec = 0.6f, .RecoverySec = 0.25f, .DurationSec = 0.85f, .ChainSec = 0.0f,
 		.ReachCm = 0.0f, .HalfAngleDeg = 0.0f, .RadiusCm = 0.0f, .SpeedCmPerSec = 3800.0f,
 		.ChargeGain = 0, .EmpoweredChargeCost = 0, .EmpoweredBonusDamage = 0,
 		.ShieldSec = 0.0f, .FieldDurationSec = 0.0f, .ExposedSec = 0.0f, .StaggerDelaySec = 0.0f, .ChillDelaySec = 0.0f,
-		.BurnDamage = 12, .BurnIntervalSec = 0.75f, .BurnTicks = 4, .BlastDamage = 0, .BlastDelaySec = 0.0f, .ProjectileCount = 1,
+		.BurnDamage = 9, .BurnIntervalSec = 0.75f, .BurnTicks = 4, .BlastDamage = 0, .BlastDelaySec = 0.0f, .ProjectileCount = 1,
 	},
 	// Frost
 	FCalMove{
 		.Action = ECalAction::Frost, .Name = TEXT("Frost Arrow"), .bBow = true, .SkillSlot = 1,
-		.Damage = 32, .CooldownSec = 7.0f, .WindupSec = 0.0f, .ActiveSec = 0.1f,
-		.RecoveryStartSec = 0.1f, .RecoverySec = 0.2f, .DurationSec = 0.3f, .ChainSec = 0.0f,
+		.Damage = 32, .CooldownSec = 7.0f, .WindupSec = 0.5f, .ActiveSec = 0.1f,
+		.RecoveryStartSec = 0.6f, .RecoverySec = 0.25f, .DurationSec = 0.85f, .ChainSec = 0.0f,
 		.ReachCm = 0.0f, .HalfAngleDeg = 0.0f, .RadiusCm = 0.0f, .SpeedCmPerSec = 3600.0f,
 		.ChargeGain = 0, .EmpoweredChargeCost = 0, .EmpoweredBonusDamage = 0,
 		.ShieldSec = 0.0f, .FieldDurationSec = 0.0f, .ExposedSec = 6.0f, .StaggerDelaySec = 0.0f, .ChillDelaySec = 0.25f,
@@ -403,18 +423,18 @@ constexpr FCalMove GMoves[CalyxWeapons::ActionCount] = {
 	// Tear
 	FCalMove{
 		.Action = ECalAction::Tear, .Name = TEXT("Tearblast Shot"), .bBow = true, .SkillSlot = 2,
-		.Damage = 42, .CooldownSec = 8.5f, .WindupSec = 0.0f, .ActiveSec = 0.1f,
-		.RecoveryStartSec = 0.1f, .RecoverySec = 0.25f, .DurationSec = 0.35f, .ChainSec = 0.0f,
+		.Damage = 42, .CooldownSec = 8.5f, .WindupSec = 0.5f, .ActiveSec = 0.1f,
+		.RecoveryStartSec = 0.6f, .RecoverySec = 0.25f, .DurationSec = 0.85f, .ChainSec = 0.0f,
 		.ReachCm = 0.0f, .HalfAngleDeg = 0.0f, .RadiusCm = 0.0f, .SpeedCmPerSec = 3400.0f,
 		.ChargeGain = 0, .EmpoweredChargeCost = 0, .EmpoweredBonusDamage = 0,
 		.ShieldSec = 0.0f, .FieldDurationSec = 0.0f, .ExposedSec = 4.0f, .StaggerDelaySec = 1.8f, .ChillDelaySec = 0.0f,
-		.BurnDamage = 0, .BurnIntervalSec = 0.0f, .BurnTicks = 0, .BlastDamage = 34, .BlastDelaySec = 0.35f, .ProjectileCount = 1,
+		.BurnDamage = 0, .BurnIntervalSec = 0.0f, .BurnTicks = 0, .BlastDamage = 28, .BlastDelaySec = 0.35f, .ProjectileCount = 1,
 	},
 	// Volley
 	FCalMove{
 		.Action = ECalAction::Volley, .Name = TEXT("Volley Rain"), .bBow = true, .SkillSlot = 3,
-		.Damage = 24, .CooldownSec = 10.0f, .WindupSec = 0.0f, .ActiveSec = 0.15f,
-		.RecoveryStartSec = 0.15f, .RecoverySec = 0.25f, .DurationSec = 0.4f, .ChainSec = 0.0f,
+		.Damage = 24, .CooldownSec = 10.0f, .WindupSec = 0.8f, .ActiveSec = 0.15f,
+		.RecoveryStartSec = 0.95f, .RecoverySec = 0.2f, .DurationSec = 1.15f, .ChainSec = 0.0f,
 		.ReachCm = 0.0f, .HalfAngleDeg = 0.0f, .RadiusCm = 0.0f, .SpeedCmPerSec = 3800.0f,
 		.ChargeGain = 0, .EmpoweredChargeCost = 0, .EmpoweredBonusDamage = 0,
 		.ShieldSec = 0.0f, .FieldDurationSec = 0.0f, .ExposedSec = 0.0f, .StaggerDelaySec = 0.0f, .ChillDelaySec = 0.0f,
@@ -423,8 +443,8 @@ constexpr FCalMove GMoves[CalyxWeapons::ActionCount] = {
 	// MaulSwing
 	FCalMove{
 		.Action = ECalAction::MaulSwing, .Name = TEXT("Maul Swing"), .bBow = false, .SkillSlot = -1,
-		.Damage = 36, .CooldownSec = 0.0f, .WindupSec = 0.18f, .ActiveSec = 0.06f,
-		.RecoveryStartSec = 0.24f, .RecoverySec = 0.26f, .DurationSec = 0.5f, .ChainSec = 0.0f,
+		.Damage = 48, .CooldownSec = 0.0f, .WindupSec = 0.4f, .ActiveSec = 0.08f,
+		.RecoveryStartSec = 0.48f, .RecoverySec = 0.52f, .DurationSec = 1.0f, .ChainSec = 0.0f,
 		.ReachCm = 310.0f, .HalfAngleDeg = 54.4309905f, .RadiusCm = 0.0f, .SpeedCmPerSec = 0.0f,
 		.ChargeGain = 0, .EmpoweredChargeCost = 0, .EmpoweredBonusDamage = 0,
 		.ShieldSec = 0.0f, .FieldDurationSec = 0.0f, .ExposedSec = 0.0f, .StaggerDelaySec = 0.0f, .ChillDelaySec = 0.0f,
@@ -433,8 +453,8 @@ constexpr FCalMove GMoves[CalyxWeapons::ActionCount] = {
 	// MaulSmash
 	FCalMove{
 		.Action = ECalAction::MaulSmash, .Name = TEXT("Maul Smash"), .bBow = false, .SkillSlot = -1,
-		.Damage = 82, .CooldownSec = 0.0f, .WindupSec = 0.2f, .ActiveSec = 0.06f,
-		.RecoveryStartSec = 0.26f, .RecoverySec = 0.3f, .DurationSec = 0.56f, .ChainSec = 0.0f,
+		.Damage = 82, .CooldownSec = 0.0f, .WindupSec = 0.25f, .ActiveSec = 0.06f,
+		.RecoveryStartSec = 0.31f, .RecoverySec = 0.39f, .DurationSec = 0.7f, .ChainSec = 0.0f,
 		.ReachCm = 340.0f, .HalfAngleDeg = 48.7014126f, .RadiusCm = 0.0f, .SpeedCmPerSec = 0.0f,
 		.ChargeGain = 0, .EmpoweredChargeCost = 0, .EmpoweredBonusDamage = 0,
 		.ShieldSec = 0.0f, .FieldDurationSec = 0.0f, .ExposedSec = 0.0f, .StaggerDelaySec = 1.4f, .ChillDelaySec = 0.0f,
@@ -443,7 +463,7 @@ constexpr FCalMove GMoves[CalyxWeapons::ActionCount] = {
 	// Cleave
 	FCalMove{
 		.Action = ECalAction::Cleave, .Name = TEXT("Rending Cleave"), .bBow = false, .SkillSlot = 0,
-		.Damage = 58, .CooldownSec = 6.0f, .WindupSec = 0.18f, .ActiveSec = 0.06f,
+		.Damage = 46, .CooldownSec = 6.0f, .WindupSec = 0.18f, .ActiveSec = 0.06f,
 		.RecoveryStartSec = 0.24f, .RecoverySec = 0.26f, .DurationSec = 0.5f, .ChainSec = 0.0f,
 		.ReachCm = 380.0f, .HalfAngleDeg = 71.6197244f, .RadiusCm = 0.0f, .SpeedCmPerSec = 0.0f,
 		.ChargeGain = 0, .EmpoweredChargeCost = 0, .EmpoweredBonusDamage = 0,
@@ -453,7 +473,7 @@ constexpr FCalMove GMoves[CalyxWeapons::ActionCount] = {
 	// Whirlwind
 	FCalMove{
 		.Action = ECalAction::Whirlwind, .Name = TEXT("Whirlwind Surge"), .bBow = false, .SkillSlot = 1,
-		.Damage = 22, .CooldownSec = 8.0f, .WindupSec = 0.15f, .ActiveSec = 1.0f,
+		.Damage = 14, .CooldownSec = 8.0f, .WindupSec = 0.15f, .ActiveSec = 1.0f,
 		.RecoveryStartSec = 1.15f, .RecoverySec = 0.25f, .DurationSec = 1.4f, .ChainSec = 0.0f,
 		.ReachCm = 0.0f, .HalfAngleDeg = 0.0f, .RadiusCm = 420.0f, .SpeedCmPerSec = 0.0f,
 		.ChargeGain = 0, .EmpoweredChargeCost = 0, .EmpoweredBonusDamage = 0,
@@ -463,7 +483,7 @@ constexpr FCalMove GMoves[CalyxWeapons::ActionCount] = {
 	// Leap
 	FCalMove{
 		.Action = ECalAction::Leap, .Name = TEXT("Breaker Leap"), .bBow = false, .SkillSlot = 2,
-		.Damage = 64, .CooldownSec = 8.5f, .WindupSec = 0.56f, .ActiveSec = 0.1f,
+		.Damage = 52, .CooldownSec = 8.5f, .WindupSec = 0.56f, .ActiveSec = 0.1f,
 		.RecoveryStartSec = 0.66f, .RecoverySec = 0.3f, .DurationSec = 0.96f, .ChainSec = 0.0f,
 		.ReachCm = 750.0f, .HalfAngleDeg = 0.0f, .RadiusCm = 360.0f, .SpeedCmPerSec = 1400.0f,
 		.ChargeGain = 0, .EmpoweredChargeCost = 0, .EmpoweredBonusDamage = 0,
@@ -483,8 +503,8 @@ constexpr FCalMove GMoves[CalyxWeapons::ActionCount] = {
 	// PulseBolt
 	FCalMove{
 		.Action = ECalAction::PulseBolt, .Name = TEXT("Pulse Bolt"), .bBow = false, .SkillSlot = -1,
-		.Damage = 28, .CooldownSec = 0.0f, .WindupSec = 0.1f, .ActiveSec = 0.05f,
-		.RecoveryStartSec = 0.15f, .RecoverySec = 0.25f, .DurationSec = 0.4f, .ChainSec = 0.0f,
+		.Damage = 37, .CooldownSec = 0.0f, .WindupSec = 0.4f, .ActiveSec = 0.05f,
+		.RecoveryStartSec = 0.45f, .RecoverySec = 0.45f, .DurationSec = 0.9f, .ChainSec = 0.0f,
 		.ReachCm = 0.0f, .HalfAngleDeg = 0.0f, .RadiusCm = 0.0f, .SpeedCmPerSec = 3400.0f,
 		.ChargeGain = 0, .EmpoweredChargeCost = 0, .EmpoweredBonusDamage = 0,
 		.ShieldSec = 0.0f, .FieldDurationSec = 0.0f, .ExposedSec = 0.0f, .StaggerDelaySec = 0.0f, .ChillDelaySec = 0.0f,
@@ -493,8 +513,8 @@ constexpr FCalMove GMoves[CalyxWeapons::ActionCount] = {
 	// PulseLob
 	FCalMove{
 		.Action = ECalAction::PulseLob, .Name = TEXT("Pulse Lob"), .bBow = false, .SkillSlot = -1,
-		.Damage = 62, .CooldownSec = 0.0f, .WindupSec = 0.1f, .ActiveSec = 0.05f,
-		.RecoveryStartSec = 0.15f, .RecoverySec = 0.25f, .DurationSec = 0.4f, .ChainSec = 0.0f,
+		.Damage = 62, .CooldownSec = 0.0f, .WindupSec = 0.15f, .ActiveSec = 0.05f,
+		.RecoveryStartSec = 0.2f, .RecoverySec = 0.3f, .DurationSec = 0.5f, .ChainSec = 0.0f,
 		.ReachCm = 0.0f, .HalfAngleDeg = 0.0f, .RadiusCm = 400.0f, .SpeedCmPerSec = 2800.0f,
 		.ChargeGain = 0, .EmpoweredChargeCost = 0, .EmpoweredBonusDamage = 0,
 		.ShieldSec = 0.0f, .FieldDurationSec = 0.0f, .ExposedSec = 0.0f, .StaggerDelaySec = 0.0f, .ChillDelaySec = 0.0f,
@@ -508,12 +528,12 @@ constexpr FCalMove GMoves[CalyxWeapons::ActionCount] = {
 		.ReachCm = 0.0f, .HalfAngleDeg = 0.0f, .RadiusCm = 400.0f, .SpeedCmPerSec = 2800.0f,
 		.ChargeGain = 0, .EmpoweredChargeCost = 0, .EmpoweredBonusDamage = 0,
 		.ShieldSec = 0.0f, .FieldDurationSec = 4.0f, .ExposedSec = 0.0f, .StaggerDelaySec = 0.0f, .ChillDelaySec = 0.0f,
-		.BurnDamage = 14, .BurnIntervalSec = 0.8f, .BurnTicks = 5, .BlastDamage = 0, .BlastDelaySec = 0.0f, .ProjectileCount = 1,
+		.BurnDamage = 9, .BurnIntervalSec = 0.8f, .BurnTicks = 5, .BlastDamage = 0, .BlastDelaySec = 0.0f, .ProjectileCount = 1,
 	},
 	// Tether
 	FCalMove{
 		.Action = ECalAction::Tether, .Name = TEXT("Shock Tether"), .bBow = false, .SkillSlot = 1,
-		.Damage = 30, .CooldownSec = 9.0f, .WindupSec = 0.1f, .ActiveSec = 0.05f,
+		.Damage = 24, .CooldownSec = 9.0f, .WindupSec = 0.1f, .ActiveSec = 0.05f,
 		.RecoveryStartSec = 0.15f, .RecoverySec = 0.2f, .DurationSec = 0.35f, .ChainSec = 0.0f,
 		.ReachCm = 0.0f, .HalfAngleDeg = 0.0f, .RadiusCm = 350.0f, .SpeedCmPerSec = 3400.0f,
 		.ChargeGain = 0, .EmpoweredChargeCost = 0, .EmpoweredBonusDamage = 0,
@@ -523,7 +543,7 @@ constexpr FCalMove GMoves[CalyxWeapons::ActionCount] = {
 	// Nova
 	FCalMove{
 		.Action = ECalAction::Nova, .Name = TEXT("Cryo Nova"), .bBow = false, .SkillSlot = 2,
-		.Damage = 44, .CooldownSec = 8.5f, .WindupSec = 0.2f, .ActiveSec = 0.05f,
+		.Damage = 36, .CooldownSec = 8.5f, .WindupSec = 0.2f, .ActiveSec = 0.05f,
 		.RecoveryStartSec = 0.25f, .RecoverySec = 0.25f, .DurationSec = 0.5f, .ChainSec = 0.0f,
 		.ReachCm = 2000.0f, .HalfAngleDeg = 0.0f, .RadiusCm = 450.0f, .SpeedCmPerSec = 0.0f,
 		.ChargeGain = 0, .EmpoweredChargeCost = 0, .EmpoweredBonusDamage = 0,
@@ -533,7 +553,7 @@ constexpr FCalMove GMoves[CalyxWeapons::ActionCount] = {
 	// Beam
 	FCalMove{
 		.Action = ECalAction::Beam, .Name = TEXT("Overload Beam"), .bBow = false, .SkillSlot = 3,
-		.Damage = 14, .CooldownSec = 12.0f, .WindupSec = 0.2f, .ActiveSec = 1.6f,
+		.Damage = 11, .CooldownSec = 12.0f, .WindupSec = 0.2f, .ActiveSec = 1.6f,
 		.RecoveryStartSec = 1.8f, .RecoverySec = 0.3f, .DurationSec = 2.1f, .ChainSec = 0.0f,
 		.ReachCm = 2200.0f, .HalfAngleDeg = 0.0f, .RadiusCm = 85.0f, .SpeedCmPerSec = 0.0f,
 		.ChargeGain = 0, .EmpoweredChargeCost = 0, .EmpoweredBonusDamage = 0,
@@ -543,8 +563,8 @@ constexpr FCalMove GMoves[CalyxWeapons::ActionCount] = {
 	// MenderBolt
 	FCalMove{
 		.Action = ECalAction::MenderBolt, .Name = TEXT("Mender Bolt"), .bBow = false, .SkillSlot = -1,
-		.Damage = 20, .CooldownSec = 0.0f, .WindupSec = 0.1f, .ActiveSec = 0.05f,
-		.RecoveryStartSec = 0.15f, .RecoverySec = 0.25f, .DurationSec = 0.4f, .ChainSec = 0.0f,
+		.Damage = 19, .CooldownSec = 0.0f, .WindupSec = 0.4f, .ActiveSec = 0.05f,
+		.RecoveryStartSec = 0.45f, .RecoverySec = 0.45f, .DurationSec = 0.9f, .ChainSec = 0.0f,
 		.ReachCm = 0.0f, .HalfAngleDeg = 0.0f, .RadiusCm = 0.0f, .SpeedCmPerSec = 3200.0f,
 		.ChargeGain = 0, .EmpoweredChargeCost = 0, .EmpoweredBonusDamage = 0,
 		.ShieldSec = 0.0f, .FieldDurationSec = 0.0f, .ExposedSec = 0.0f, .StaggerDelaySec = 0.0f, .ChillDelaySec = 0.0f,
@@ -842,6 +862,11 @@ bool IsBow(ECalAction Action)
 const FCalTiming& Timing()
 {
 	return GTiming;
+}
+
+const FCalPacing& Pacing()
+{
+	return GPacing;
 }
 
 const FCalFighter& Fighter()
