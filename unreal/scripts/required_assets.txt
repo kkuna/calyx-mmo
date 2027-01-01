@@ -183,3 +183,9 @@
 /Game/Hunt/Wardrobe/T_Wardrobe_Normal
 /Game/Hunt/Wardrobe/T_Wardrobe_Pattern
 /Game/Hunt/Wardrobe/T_Wardrobe_Weave
+/Game/Hunt/Implements/Materials/M_Implements
+/Game/Hunt/Implements/Meshes/SM_Implement_Maul
+/Game/Hunt/Implements/Meshes/SM_Implement_Mender
+/Game/Hunt/Implements/Meshes/SM_Implement_Sling
+/Game/Hunt/Implements/Textures/T_Implements_Craft
+/Game/Hunt/Implements/Textures/T_Implements_Palette

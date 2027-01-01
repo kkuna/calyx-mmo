@@ -79,6 +79,9 @@ void ABellowBull::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifet
 	DOREPLIFETIME(ABellowBull, Elements);
 	DOREPLIFETIME(ABellowBull, Cast);
 	DOREPLIFETIME(ABellowBull, LastHit);
+	DOREPLIFETIME(ABellowBull, ThreatCue);
+	DOREPLIFETIME(ABellowBull, ActiveMarks);
+	DOREPLIFETIME(ABellowBull, RootedUntil);
 }
 
 void ABellowBull::BeginPlay()
@@ -92,6 +95,8 @@ void ABellowBull::BeginPlay()
 	{
 		SetActorLocationAndRotation(HomeLocation, FRotator(0.f, HomeYaw, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
 
+		CalyxThreat::RegisterBull(*this);
+
 		CachedPlayers.Reserve(BellowBullRules::MaxPlayers);
 		CastHitGuests.Reserve(BellowBullRules::MaxPlayers);
 		VentHitStateByGuest.Reserve(BellowBullRules::MaxPlayers);
@@ -103,6 +108,8 @@ void ABellowBull::BeginPlay()
 		PhaseStartServerTime = GetSyncedTimeSeconds();
 		PhaseDuration = 0.f;
 		ClearCastGeometry();
+		ThreatCue.Reset();
+		CalyxThreat::ClearMarks(ActiveMarks, MarkCasters);
 	}
 
 	PrevTickLocation = GetActorLocation();
@@ -129,6 +136,10 @@ void ABellowBull::BeginPlay()
 
 void ABellowBull::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (HasAuthority())
+	{
+		CalyxThreat::UnregisterBull(*this);
+	}
 	CachedPlayers.Reset();
 	Ledger.Reset();
 	Participants.Reset();
@@ -136,6 +147,8 @@ void ABellowBull::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	VentHitStateByGuest.Reset();
 	CurrentTargetGuestId.Reset();
 	TauntedGuestId.Reset();
+	ThreatCue.Reset();
+	CalyxThreat::ClearMarks(ActiveMarks, MarkCasters);
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -500,16 +513,7 @@ float ABellowBull::LastHitAge() const
 
 FString ABellowBull::ResolveGuestId(const ACalyxCharacter* Player)
 {
-	if (!IsValid(Player))
-	{
-		return FString();
-	}
-	const FString& StableId = Player->HuntGuestId();
-	if (!StableId.IsEmpty())
-	{
-		return StableId;
-	}
-	return FString::Printf(TEXT("seat:%u"), static_cast<uint32>(Player->Seat));
+	return CalyxThreat::ResolveGuestId(Player);
 }
 
 FString ABellowBull::PlayerTag(const ACalyxCharacter* Player)
@@ -519,6 +523,232 @@ FString ABellowBull::PlayerTag(const ACalyxCharacter* Player)
 		return TEXT("unknown");
 	}
 	return Player->Seat <= 1 ? Player->SeatName() : FString::Printf(TEXT("P%d"), Player->Seat + 1);
+}
+
+// ============================================================================
+// Hunter's Mark & Replicated Threat Cues
+// ============================================================================
+
+bool ABellowBull::ServerMark(ACalyxCharacter* Caster)
+{
+	if (!HasAuthority() || IsActorBeingDestroyed() || IsDead())
+	{
+		return false;
+	}
+	if (!IsValid(Caster) || Caster->IsActorBeingDestroyed() || Caster->IsHidden()
+		|| !Caster->GetController() || !CalyxCombatStats::AllowsPlay(Caster))
+	{
+		return false;
+	}
+	if (!BellowBullRules::IsInFoundryYard(Caster->GetActorLocation(), ArenaCenter)
+		|| BellowBullRules::IsInArrivalAlcove(Caster->GetActorLocation(), ArenaCenter))
+	{
+		return false;
+	}
+	if (const ACalyxPlayerState* PS = Caster->GetPlayerState<ACalyxPlayerState>(); PS && (PS->IsAway() || PS->IsInactive()))
+	{
+		return false;
+	}
+	if (Caster->Hunt && Caster->Hunt->IsDefeated())
+	{
+		return false;
+	}
+
+	CachedPlayers.AddUnique(TWeakObjectPtr<ACalyxCharacter>(Caster));
+	const double Now = GetSyncedTimeSeconds();
+	if (!CalyxThreat::ApplyMark(ActiveMarks, MarkCasters, Caster, EncounterEpoch, Now, CachedPlayers))
+	{
+		return false;
+	}
+
+	FCalyxTelemetry::Event(GetWorld(), TEXT("mark"), FString::Printf(
+		TEXT("\"kind\":\"bellow_bull\",\"by\":\"%s\",\"dur\":%.1f,\"epoch\":%u"),
+		*PlayerTag(Caster), CalyxWeapons::Mender().Mark.DurationSec, EncounterEpoch));
+	ForceNetUpdate();
+	return true;
+}
+
+bool ABellowBull::MarkedFor(const ACalyxCharacter* Seeker) const
+{
+	if (IsDead())
+	{
+		return false;
+	}
+	return CalyxThreat::IsMarkedFor(ActiveMarks, MarkCasters, HasAuthority(), Seeker, EncounterEpoch, GetSyncedTimeSeconds());
+}
+
+float ABellowBull::MarkRemainingSec(const ACalyxCharacter* Seeker) const
+{
+	if (IsDead())
+	{
+		return 0.f;
+	}
+	return CalyxThreat::GetMarkRemainingSec(ActiveMarks, MarkCasters, HasAuthority(), Seeker, EncounterEpoch, GetSyncedTimeSeconds());
+}
+
+bool ABellowBull::HasAggroOn(const ACalyxCharacter* Player) const
+{
+	if (IsDead() || !IsEngaged() || !IsValid(Player) || Player->IsActorBeingDestroyed()
+		|| Player->IsHidden() || !CalyxCombatStats::AllowsPlay(Player))
+	{
+		return false;
+	}
+	if (HasAuthority())
+	{
+		return !CurrentTargetGuestId.IsEmpty() && CurrentTargetGuestId == ResolveGuestId(Player);
+	}
+	return ThreatCue.HasAggroSeat(Player->Seat);
+}
+
+float ABellowBull::ThreatRatio(const ACalyxCharacter* Player) const
+{
+	if (IsDead() || !IsEngaged() || !IsValid(Player) || Player->IsActorBeingDestroyed()
+		|| Player->IsHidden() || !CalyxCombatStats::AllowsPlay(Player))
+	{
+		return 0.f;
+	}
+	if (HasAuthority())
+	{
+		const float Ratio = Ledger.GetThreatRatio(ResolveGuestId(Player));
+		return (Ratio <= 0.f && HasAggroOn(Player)) ? 1.f : Ratio;
+	}
+	return ThreatCue.GetSeatRatio(Player->Seat);
+}
+
+bool ABellowBull::HasRecentCombatContribution(const FString& GuestId, double Now) const
+{
+	return !IsDead() && IsEngaged()
+		&& Ledger.HasRecentDamageContribution(GuestId, Now, CalyxThreat::RecentContributionWindowSec);
+}
+
+bool ABellowBull::ServerRecordHealingThreat(
+	ACalyxCharacter& Healer,
+	ACalyxCharacter& Patient,
+	int32 Restored,
+	float ThreatGain,
+	double Now)
+{
+	if (!HasAuthority() || IsActorBeingDestroyed() || IsDead() || !IsEngaged() || Restored <= 0)
+	{
+		return false;
+	}
+	if (!BellowBullRules::IsInFoundryYard(Healer.GetActorLocation(), ArenaCenter)
+		|| BellowBullRules::IsInArrivalAlcove(Healer.GetActorLocation(), ArenaCenter)
+		|| !BellowBullRules::IsInFoundryYard(Patient.GetActorLocation(), ArenaCenter))
+	{
+		return false;
+	}
+
+	const FString HealerId = ResolveGuestId(&Healer);
+	const FString PatientId = ResolveGuestId(&Patient);
+	bool bNewlyEarnedCredit = false;
+	if (!Ledger.RecordHealing(
+		HealerId,
+		PatientId,
+		Restored,
+		ThreatGain,
+		Now,
+		bNewlyEarnedCredit,
+		CalyxThreat::RecentContributionWindowSec,
+		CalyxThreat::MinHealingCreditHp))
+	{
+		return false;
+	}
+
+	CachedPlayers.AddUnique(TWeakObjectPtr<ACalyxCharacter>(&Healer));
+	if (Healer.Hunt)
+	{
+		Healer.Hunt->ServerMarkFoundryEngaged();
+	}
+	DisengageElapsed = 0.f;
+
+	if (bNewlyEarnedCredit)
+	{
+		const FString StableId = Healer.HuntGuestId();
+		if (!StableId.IsEmpty())
+		{
+			Participants.Participate(StableId, ECalyxWeapon::Mender);
+		}
+		FCalyxTelemetry::Event(GetWorld(), TEXT("support"), FString::Printf(
+			TEXT("\"kind\":\"bellow_bull\",\"cause\":\"heal\",\"who\":\"%s\",\"ally\":\"%s\",\"epoch\":%u"),
+			*PlayerTag(&Healer), *PlayerTag(&Patient), EncounterEpoch));
+	}
+
+	SyncThreatCue();
+	return true;
+}
+
+void ABellowBull::SyncThreatCue(const ACalyxCharacter* ResolvedAggroTarget)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	if (IsDead() || !IsEngaged())
+	{
+		if (CalyxThreat::UpdateThreatCue(ThreatCue, FCalyxThreatCueRep::NoSeat, {}))
+		{
+			ForceNetUpdate();
+		}
+		return;
+	}
+
+	uint8 AggroSeat = FCalyxThreatCueRep::NoSeat;
+	if (IsValid(ResolvedAggroTarget) && !ResolvedAggroTarget->IsActorBeingDestroyed() && ResolvedAggroTarget->Seat < BellowBullRules::MaxPlayers)
+	{
+		AggroSeat = ResolvedAggroTarget->Seat;
+	}
+
+	TArray<uint16, TInlineAllocator<20>> PackedRatios;
+	uint32 SeenSeatBits = 0u;
+	for (const TWeakObjectPtr<ACalyxCharacter>& WeakChar : CachedPlayers)
+	{
+		const ACalyxCharacter* Char = WeakChar.Get();
+		if (!IsValid(Char) || Char->IsActorBeingDestroyed() || Char->IsHidden() || Char->Seat >= BellowBullRules::MaxPlayers)
+		{
+			continue;
+		}
+		if (!BellowBullRules::IsInFoundryYard(Char->GetActorLocation(), ArenaCenter))
+		{
+			continue;
+		}
+		if (const ACalyxPlayerState* PS = Char->GetPlayerState<ACalyxPlayerState>(); PS && (PS->IsAway() || PS->IsInactive()))
+		{
+			continue;
+		}
+		if (const UHuntPlayerComponent* HuntComp = Char->Hunt.Get(); !HuntComp || HuntComp->IsDefeated())
+		{
+			continue;
+		}
+
+		const FString GId = ResolveGuestId(Char);
+		if (AggroSeat == FCalyxThreatCueRep::NoSeat && !CurrentTargetGuestId.IsEmpty() && GId == CurrentTargetGuestId)
+		{
+			AggroSeat = Char->Seat;
+		}
+
+		const uint32 SeatBit = 1u << Char->Seat;
+		if ((SeenSeatBits & SeatBit) != 0u)
+		{
+			continue;
+		}
+
+		const float Ratio = Ledger.GetThreatRatio(GId);
+		const bool bIsAggro = (AggroSeat != FCalyxThreatCueRep::NoSeat && Char->Seat == AggroSeat);
+		if (Ratio > 0.f || bIsAggro)
+		{
+			SeenSeatBits |= SeatBit;
+			const uint8 Quantized = CalyxThreat::QuantizeRatio(Ratio > 0.f ? Ratio : 1.f);
+			PackedRatios.Add(CalyxThreat::PackSeatRatio(Char->Seat, Quantized));
+		}
+	}
+
+	PackedRatios.Sort();
+	if (CalyxThreat::UpdateThreatCue(ThreatCue, AggroSeat, PackedRatios))
+	{
+		ForceNetUpdate();
+	}
 }
 
 // ============================================================================
@@ -791,13 +1021,13 @@ int32 ABellowBull::ServerHit(
 	int32 PartIndex,
 	ECalAction Action,
 	float Critical,
-	bool bEmpowered)
+	bool bEmpowered,
+	ECalAction SourceAction)
 {
 	if (!HasAuthority() || IsActorBeingDestroyed() || IsDead() || Damage <= 0)
 	{
 		return 0;
 	}
-
 	if (By != nullptr)
 	{
 		if (!IsValid(By) || By->IsActorBeingDestroyed() || By->IsHidden() || !CalyxCombatStats::AllowsPlay(By))
@@ -823,10 +1053,9 @@ int32 ABellowBull::ServerHit(
 	const double Now = GetSyncedTimeSeconds();
 	const ECalAction SafeAction = CalyxWeapons::IsValid(Action) ? Action : ECalAction::None;
 	const FCalMove& Move = CalyxWeapons::Get(SafeAction);
-	const bool bBowAction = (SafeAction != ECalAction::None)
-		? CalyxWeapons::IsBow(SafeAction)
-		: (IsValid(By) && By->Weapon == ECalyxWeapon::Bow);
-	const FCalGearStats AttackerStats = CalyxCombatStats::StatsFor(By, bBowAction);
+	const ECalyxWeapon ActionWeapon = CalyxCombatStats::CreditWeapon(
+		IsValid(By) ? By->Weapon : ECalyxWeapon::Spear, SafeAction, SourceAction);
+	const FCalGearStats AttackerStats = CalyxCombatStats::StatsFor(By, ActionWeapon);
 
 	// Validate struck weakpoint/part index (0 = Left Valve, 1 = Right Valve, 2 = Throat).
 	bool bValidWeakHit = false;
@@ -883,7 +1112,8 @@ int32 ABellowBull::ServerHit(
 	const int32 PostVulnDamage = VulnMult > 1.0f
 		? FMath::Max(1, FMath::RoundToInt(static_cast<float>(DirectDamage) * VulnMult))
 		: DirectDamage;
-	const int32 AppliedDamage = FMath::Min(CurrentHp, PostVulnDamage);
+	const int32 FinalDamage = CalyxThreat::ApplyMarkedWeakDamage(PostVulnDamage, bValidWeakHit, MarkedFor(By));
+	const int32 AppliedDamage = FMath::Min(CurrentHp, FinalDamage);
 	if (AppliedDamage <= 0)
 	{
 		return 0;
@@ -898,37 +1128,40 @@ int32 ABellowBull::ServerHit(
 	const FString GuestId = ResolveGuestId(By);
 	if (!GuestId.IsEmpty())
 	{
-		float ThreatGain = static_cast<float>(AppliedDamage);
-		if (SafeAction == ECalAction::Lunge)
+		if (SafeAction == ECalAction::Taunt)
 		{
-			ThreatGain *= BellowBullRules::LungeThreatMultiplier;
+			const float BaseTauntThreat = CalyxThreat::ComputeHitThreat(AppliedDamage, SafeAction, bEmpowered, AttackerStats.ThreatScale)
+				+ CalyxCombatStats::ScaleThreat(BellowBullRules::TauntThreatBonus, AttackerStats.ThreatScale);
+			Ledger.RecordTaunt(GuestId, AppliedDamage, BaseTauntThreat, Now,
+				CalyxThreat::TauntLeadMultiplier, CalyxThreat::TauntLeadFlat);
 		}
-		else if (SafeAction == ECalAction::Taunt)
+		else
 		{
-			ThreatGain += BellowBullRules::TauntThreatBonus;
+			const float ThreatGain = CalyxThreat::ComputeHitThreat(AppliedDamage, SafeAction, bEmpowered, AttackerStats.ThreatScale);
+			Ledger.RecordHit(GuestId, AppliedDamage, ThreatGain, Now);
 		}
-		ThreatGain = CalyxCombatStats::ScaleThreat(ThreatGain, AttackerStats.ThreatScale);
-		Ledger.RecordHit(GuestId, AppliedDamage, ThreatGain, Now);
 	}
 	if (IsValid(By))
 	{
-		Participants.Participate(By->HuntGuestId());
+		Participants.Participate(By->HuntGuestId(), ActionWeapon);
 	}
 
-	// Valve part damage & break detection (direct valve hit OR Tearblast sonic tear).
+	// Valve part damage & break detection (direct valve hit, Tearblast sonic tear, or Breaker Leap).
 	bool bJustBrokeValve = false;
 	int32 BrokenPartIdx = INDEX_NONE;
 	const TCHAR* BrokenPartName = TEXT("");
 
 	int32 TearTargetIndex = INDEX_NONE;
 	int32 PartDamage = 0;
-	if (SafeAction == ECalAction::Tear)
+	if (SafeAction == ECalAction::Tear || SafeAction == ECalAction::Leap)
 	{
 		TearTargetIndex = ResolveTearPartIndex(By, PartIndex);
 		if (TearTargetIndex != INDEX_NONE)
 		{
-			PartDamage = CalyxCombatStats::ScalePartDamage(
-				AppliedDamage, BellowBullRules::TearPartDamageMultiplier, AttackerStats.TearScale);
+			const float BasePartMult = (SafeAction == ECalAction::Tear)
+				? BellowBullRules::TearPartDamageMultiplier
+				: CalyxWeapons::Maul().Leap.PartTearMultiplier;
+			PartDamage = CalyxCombatStats::ScalePartDamage(AppliedDamage, BasePartMult, AttackerStats.TearScale);
 		}
 	}
 	else if (bBreakableValveHit)
@@ -1003,11 +1236,14 @@ int32 ABellowBull::ServerHit(
 		return AppliedDamage;
 	}
 
-	// Elemental buildup and reactions (Frost Brittle, Shock Stun, Fire burn buildup).
+	// Elemental buildup and reactions (Frost/Nova Brittle, Shock/Tether/Beam/Overdrive-Maul Stun, Fire/Blaze burn buildup).
+	const bool bOverdriveMaul = (ActionWeapon == ECalyxWeapon::Maul)
+		&& (SafeAction != ECalAction::Overdrive)
+		&& (bEmpowered || (IsValid(By) && By->Combat && By->Combat->IsOverdriveActive()));
 	FCalElementResult ElemRes;
 	if (SafeAction != ECalAction::None)
 	{
-		ElemRes = Elements.Apply(SafeAction, Now, false, false, bEmpowered, AttackerStats.FrostScale);
+		ElemRes = Elements.Apply(SafeAction, Now, false, false, bEmpowered || bOverdriveMaul, AttackerStats.FrostScale);
 		if (ElemRes.bFrostTriggered)
 		{
 			UE_LOG(LogCalyx, Display, TEXT("BellowBull status=Brittle dur=%.1fs"), CalyxMachines::Status().FrostDurationSec);
@@ -1018,16 +1254,19 @@ int32 ABellowBull::ServerHit(
 		}
 	}
 
-	// Move effects (Taunt, Exposed, Frost windup chill).
+	// Move effects (Taunt, Exposed / Cleave armor shred, Frost windup chill).
 	if (SafeAction == ECalAction::Taunt && !GuestId.IsEmpty())
 	{
 		TauntedGuestId = GuestId;
-		TauntedUntil = Now + static_cast<double>(Move.ShieldSec);
+		TauntedUntil = Now + static_cast<double>(FMath::Max(Move.ShieldSec, CalyxThreat::TauntFixateSec));
 		CurrentTargetGuestId = GuestId;
 	}
-	if (Move.ExposedSec > 0.f)
+	const float ExposeSec = Move.ExposedSec > 0.f
+		? Move.ExposedSec
+		: (SafeAction == ECalAction::Cleave ? CalyxThreat::DefaultCleaveExposeSec : 0.f);
+	if (ExposeSec > 0.f)
 	{
-		ExposedUntil = FMath::Max(ExposedUntil, Now + static_cast<double>(Move.ExposedSec));
+		ExposedUntil = FMath::Max(ExposedUntil, Now + static_cast<double>(ExposeSec));
 	}
 	if (Move.ChillDelaySec > 0.f && IsWindingUp())
 	{
@@ -1041,7 +1280,8 @@ int32 ABellowBull::ServerHit(
 		}
 	}
 
-	// Valve break triggers full 3.2s stagger; Shock status triggers 3.5s stun respecting stun-DR cooldown.
+	// Valve break triggers full 3.2s stagger; Shock status triggers 3.5s stun respecting stun-DR cooldown;
+	// Shock Tether disrupts charging Brace/Rush (boss resists part of duration) or briefly roots pursuit.
 	float StaggerSec = 0.f;
 	if (bJustBrokeValve)
 	{
@@ -1051,11 +1291,29 @@ int32 ABellowBull::ServerHit(
 	{
 		StaggerSec = FMath::Max(StaggerSec, ElemRes.StunDurationSec);
 		ShockStunImmuneUntil = Now + static_cast<double>(ElemRes.StunDurationSec + BellowBullRules::ShockStunCooldownSec);
+		TetherImmuneUntil = FMath::Max(TetherImmuneUntil, Now + static_cast<double>(ElemRes.StunDurationSec + CalyxThreat::TetherBossResistCooldownSec));
+	}
+	if (SafeAction == ECalAction::Tether && Now >= TetherImmuneUntil)
+	{
+		const bool bChargingRam = (CurrentPhase == EBellowBullPhase::Brace || CurrentPhase == EBellowBullPhase::Rush);
+		if (bChargingRam)
+		{
+			RootedUntil = FMath::Max(RootedUntil, Now + static_cast<double>(CalyxThreat::TetherBossRootSec));
+			StaggerSec = FMath::Max(StaggerSec, CalyxThreat::TetherBossRootSec);
+			TetherImmuneUntil = Now + static_cast<double>(CalyxThreat::TetherBossRootSec + CalyxThreat::TetherBossResistCooldownSec);
+			UE_LOG(LogCalyx, Display, TEXT("BellowBull tethered during charge: resisted stun %.1fs"), CalyxThreat::TetherBossRootSec);
+		}
+		else if (CurrentPhase == EBellowBullPhase::Pursue)
+		{
+			RootedUntil = FMath::Max(RootedUntil, Now + static_cast<double>(CalyxThreat::TetherBossPursuitRootSec));
+			TetherImmuneUntil = Now + static_cast<double>(CalyxThreat::TetherBossPursuitRootSec + CalyxThreat::TetherBossResistCooldownSec);
+		}
 	}
 
 	if (StaggerSec > 0.f)
 	{
 		EnterPhase(EBellowBullPhase::Stagger, StaggerSec);
+		SyncThreatCue(IsValid(By) && CurrentTargetGuestId == GuestId ? By : nullptr);
 		return AppliedDamage;
 	}
 
@@ -1071,9 +1329,11 @@ int32 ABellowBull::ServerHit(
 		SmashReadyAt = Now + 0.8;
 		PressureReadyAt = Now + static_cast<double>(BellowBullRules::PressureInitialDelaySec);
 		EnterPhase(EBellowBullPhase::Pursue, 0.f);
+		SyncThreatCue(IsValid(By) && CurrentTargetGuestId == GuestId ? By : nullptr);
 		return AppliedDamage;
 	}
 
+	SyncThreatCue(IsValid(By) && CurrentTargetGuestId == GuestId ? By : nullptr);
 	ForceNetUpdate();
 	return AppliedDamage;
 }
@@ -1119,12 +1379,16 @@ void ABellowBull::ServerResetEncounter()
 	CastHitGuests.Reset();
 	VentHitStateByGuest.Reset();
 	ClearCastGeometry();
+	ThreatCue.Reset();
+	CalyxThreat::ClearMarks(ActiveMarks, MarkCasters);
 
 	SweepReadyAt = 0.0;
 	RushReadyAt = 0.0;
 	SmashReadyAt = 0.0;
 	PressureReadyAt = 0.0;
 	ShockStunImmuneUntil = 0.0;
+	TetherImmuneUntil = 0.0;
+	RootedUntil = 0.0;
 	LastAttackChoice = BellowBullRules::EAttackChoice::None;
 	bDidPhaseImpact = false;
 	PrevVent01 = 0.f;
@@ -1188,6 +1452,18 @@ void ABellowBull::EnterPhase(EBellowBullPhase NewPhase, float DurationSeconds, b
 	CastHitGuests.Reset();
 	VentHitStateByGuest.Reset();
 
+	if (NewPhase == EBellowBullPhase::Dead)
+	{
+		RootedUntil = 0.0;
+		ThreatCue.Reset();
+		CalyxThreat::ClearMarks(ActiveMarks, MarkCasters);
+	}
+	else if (NewPhase == EBellowBullPhase::Idle)
+	{
+		RootedUntil = 0.0;
+		ThreatCue.Reset();
+	}
+
 	if (NewPhase == EBellowBullPhase::Idle
 		|| NewPhase == EBellowBullPhase::Pursue
 		|| NewPhase == EBellowBullPhase::Recover
@@ -1230,7 +1506,7 @@ void ABellowBull::CreditRescue(const ACalyxCharacter& Helper, const ACalyxCharac
 	if (!BellowBullRules::IsInFoundryYard(Helper.GetActorLocation(), ArenaCenter)
 		|| !BellowBullRules::IsInFoundryYard(Ally.GetActorLocation(), ArenaCenter)) return;
 	if (!Ledger.RecordRescue(Helper.HuntGuestId(), Ally.HuntGuestId())) return;
-	Participants.Participate(Helper.HuntGuestId());
+	Participants.Participate(Helper.HuntGuestId(), Helper.Weapon);
 	// A rescue can finish while the Bull falls. The old award is no longer available after reset.
 	if (IsDead()) UHuntPlayerComponent::NotifyWreck(*this, EncounterEpoch, Participants);
 	FCalyxTelemetry::Event(GetWorld(), TEXT("support"), FString::Printf(
@@ -1548,6 +1824,23 @@ void ABellowBull::StartPressureCast(const ACalyxCharacter* AnchorPlayer, int32 A
 // Authoritative Attack Damage Delivery (Routes Through Hunt->ServerApplyDamage)
 // ============================================================================
 
+void ABellowBull::DeliverAttackDamage(ACalyxCharacter* Player, int32 AttackDamage, const FVector& SourceOrigin, int32 AttackIndex)
+{
+	if (!IsValid(Player) || !Player->Hunt || AttackDamage <= 0)
+	{
+		return;
+	}
+	const bool bGuarding = Player->Combat && Player->Combat->IsGuarding();
+	Player->Hunt->ServerApplyDamage(AttackDamage, SourceOrigin, this, AttackIndex);
+	if (bGuarding && IsEngaged() && !Player->Hunt->IsDefeated())
+	{
+		const FCalGearStats GuardStats = CalyxCombatStats::StatsFor(Player, ECalyxWeapon::Spear);
+		const float GuardThreat = CalyxThreat::ComputeGuardBlockThreat(AttackDamage, GuardStats.ThreatScale);
+		Ledger.RecordGuardBlock(ResolveGuestId(Player), GuardThreat, GetSyncedTimeSeconds());
+		SyncThreatCue();
+	}
+}
+
 void ABellowBull::DeliverVentTickDamage(float InPrevVent01, float InCurrVent01, double Now)
 {
 	if (!HasAuthority() || AreBothValvesBroken())
@@ -1591,7 +1884,7 @@ void ABellowBull::DeliverVentTickDamage(float InPrevVent01, float InCurrVent01, 
 			continue;
 		}
 
-		Player->Hunt->ServerApplyDamage(TickDamage, Origin, this, AttackIdxSweep);
+		DeliverAttackDamage(Player, TickDamage, Origin, AttackIdxSweep);
 	}
 }
 
@@ -1634,7 +1927,7 @@ void ABellowBull::DeliverRushSweepDamage(float PrevTravelCm, float CurrTravelCm)
 			continue;
 		}
 
-		Player->Hunt->ServerApplyDamage(RushDamage, SourceAt, this, AttackIdxRush);
+		DeliverAttackDamage(Player, RushDamage, SourceAt, AttackIdxRush);
 	}
 }
 
@@ -1668,7 +1961,7 @@ void ABellowBull::DeliverSmashDamage()
 			continue;
 		}
 
-		Player->Hunt->ServerApplyDamage(SmashDamage, Center, this, AttackIdxSmash);
+		DeliverAttackDamage(Player, SmashDamage, Center, AttackIdxSmash);
 	}
 }
 
@@ -1725,7 +2018,7 @@ void ABellowBull::DeliverPressureCollapseDamage()
 					*PlayerTag(Player), EncounterEpoch));
 				continue;
 			}
-			Player->Hunt->ServerApplyDamage(Outcome.UnsoakedDamage, Center, this, AttackIdxPressure);
+			DeliverAttackDamage(Player, Outcome.UnsoakedDamage, Center, AttackIdxPressure);
 		}
 		return;
 	}
@@ -1743,7 +2036,7 @@ void ABellowBull::DeliverPressureCollapseDamage()
 				*PlayerTag(Player), EncounterEpoch));
 			continue;
 		}
-		Player->Hunt->ServerApplyDamage(Outcome.SoakerDamage, Center, this, AttackIdxPressure);
+		DeliverAttackDamage(Player, Outcome.SoakerDamage, Center, AttackIdxPressure);
 	}
 }
 
@@ -1834,6 +2127,10 @@ void ABellowBull::ServerTickAI(float Dt)
 		PerceptionCooldown = PerceptionIntervalSec;
 		RefreshCachedPlayers();
 		Ledger.PruneExpiredThreat(Now, static_cast<double>(BellowBullRules::ThreatHoldGraceSec));
+		if (IsEngaged())
+		{
+			SyncThreatCue();
+		}
 	}
 
 	FYardSnapshot Snapshot;
@@ -1913,6 +2210,7 @@ void ABellowBull::ServerTickAI(float Dt)
 			SmashReadyAt = Now + 0.8;
 			PressureReadyAt = Now + static_cast<double>(BellowBullRules::PressureInitialDelaySec);
 			EnterPhase(EBellowBullPhase::Pursue, 0.f);
+			SyncThreatCue(Intruder);
 		}
 		break;
 	}
@@ -1922,6 +2220,8 @@ void ABellowBull::ServerTickAI(float Dt)
 		ACalyxCharacter* Target = SelectCombatTarget(Snapshot);
 		if (!Target)
 		{
+			CurrentTargetGuestId.Reset();
+			SyncThreatCue(nullptr);
 			// Walk back toward HomeLocation while waiting on wipe/away grace.
 			if (FVector::Dist2D(GetActorLocation(), HomeLocation) > 40.f)
 			{
@@ -1936,7 +2236,13 @@ void ABellowBull::ServerTickAI(float Dt)
 			return;
 		}
 
-		CurrentTargetGuestId = ResolveGuestId(Target);
+		const FString NewTargetId = ResolveGuestId(Target);
+		if (NewTargetId != CurrentTargetGuestId)
+		{
+			CurrentTargetGuestId = NewTargetId;
+			SyncThreatCue(Target);
+		}
+
 		const FVector MyLoc = GetActorLocation();
 		const FVector TargetLoc = Target->GetActorLocation();
 		FVector ToTarget = TargetLoc - MyLoc;
@@ -1965,7 +2271,7 @@ void ABellowBull::ServerTickAI(float Dt)
 			StartSweepCast(DirToTarget);
 			return;
 		}
-		if (Choice == BellowBullRules::EAttackChoice::Rush)
+		if (Choice == BellowBullRules::EAttackChoice::Rush && Now >= RootedUntil)
 		{
 			StartRushCast(DirToTarget, Sel.RushAvailableLengthCm);
 			return;
@@ -1982,9 +2288,16 @@ void ABellowBull::ServerTickAI(float Dt)
 			return;
 		}
 
-		// Close distance within capped pursuit radius (2350 cm) and align facing.
-		const float DesiredStandoff = AreBothValvesBroken() ? 320.f : BellowBullRules::MinStandoffCm;
-		StepToward2D(TargetLoc, BellowBullRules::PursueSpeedCmPerSec, Dt, DesiredStandoff);
+		// Close distance within capped pursuit radius (2350 cm) and align facing (unless Shock-tethered in place).
+		if (Now < RootedUntil)
+		{
+			CurrentVelocity = FVector::ZeroVector;
+		}
+		else
+		{
+			const float DesiredStandoff = AreBothValvesBroken() ? 320.f : BellowBullRules::MinStandoffCm;
+			StepToward2D(TargetLoc, BellowBullRules::PursueSpeedCmPerSec, Dt, DesiredStandoff);
+		}
 		TurnToward(TargetLoc, BellowBullRules::PursueTurnDegPerSec, Dt);
 		break;
 	}
@@ -2118,7 +2431,12 @@ void ABellowBull::ServerTickAI(float Dt)
 		CurrentVelocity = FVector::ZeroVector;
 		if (ACalyxCharacter* Target = SelectCombatTarget(Snapshot))
 		{
-			CurrentTargetGuestId = ResolveGuestId(Target);
+			const FString NewTargetId = ResolveGuestId(Target);
+			if (NewTargetId != CurrentTargetGuestId)
+			{
+				CurrentTargetGuestId = NewTargetId;
+				SyncThreatCue(Target);
+			}
 			TurnToward(Target->GetActorLocation(), BellowBullRules::RecoverTurnDegPerSec, Dt);
 		}
 		if (Elapsed >= PhaseDuration)

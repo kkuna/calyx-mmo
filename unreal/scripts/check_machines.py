@@ -1,5 +1,6 @@
 """Two desktop clients on one local server verifying Part 4 Fanear, Sower, late join, fuel blast, and salvage."""
 import argparse
+import re
 import socket
 import time
 
@@ -19,6 +20,21 @@ LATE_JOIN_TOKEN = "MACHINECHECK MILESTONE role=1 ready_for_late_join"
 
 def _read_text(path):
     return path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+
+
+def _release_view_matches(client, server):
+    """Role 1 fires at fuel first. Role 2 may fire again once the fuse lights."""
+    pattern = r" pitch=(-?\d+\.\d+) yaw=(-?\d+\.\d+)"
+    sent = re.findall("MACHINECHECK LEAD" + pattern, client)
+    fired = re.findall("MACHINECHECK SERVER shot" + pattern, server)
+    if not sent or len(fired) < len(sent):
+        return False
+    # Each axis is quantized to 16 bits. Include rounding to four log decimals.
+    return all(
+        abs((float(a) - float(b) + 180) % 360 - 180) <= 0.004
+        for request, release in zip(sent, fired)
+        for a, b in zip(request, release)
+    )
 
 
 def run(lag=50, render=False):
@@ -171,6 +187,7 @@ def run(lag=50, render=False):
             passed = False
         checks[path.stem] = passed
 
+    aim_ok = _release_view_matches(_read_text(out / "machine1.log"), _read_text(server_log))
     telemetry_ok = telemetry_path.is_file() and telemetry_path.stat().st_size > 0
     if not telemetry_ok:
         print(f"Missing or empty hit telemetry: {telemetry_path}", flush=True)
@@ -182,9 +199,9 @@ def run(lag=50, render=False):
             if not png.is_file() or png.stat().st_size == 0 or png.stat().st_mtime < run_started - 1.0:
                 bad_shots.append(f"{name}.png")
 
-    if not complete or len(checks) != 3 or not all(checks.values()) or not telemetry_ok or bad_shots:
+    if not complete or len(checks) != 3 or not all(checks.values()) or not aim_ok or not telemetry_ok or bad_shots:
         raise SystemExit(
-            f"Machine check failed. Complete={complete} Results={checks} Telemetry={telemetry_ok} BadShots={bad_shots}. See {out}"
+            f"Machine check failed. Complete={complete} Results={checks} ReleaseView={aim_ok} Telemetry={telemetry_ok} BadShots={bad_shots}. See {out}"
         )
     print("Shared two-client Part 4 machine check passed:", out, flush=True)
 

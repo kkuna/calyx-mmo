@@ -305,7 +305,7 @@ namespace
 		OutCoilId.Invalidate();
 		OutCoilKind = ECalItem::None;
 
-		const ECalSlot PreferredSlots[] = { ECalSlot::Bow, ECalSlot::Chest, ECalSlot::Spear };
+		const ECalSlot PreferredSlots[] = { ECalSlot::Secondary, ECalSlot::Chest, ECalSlot::Primary };
 		for (ECalSlot Slot : PreferredSlots)
 		{
 			const FCalItemRow* Host = CalyxGear::Worn(State, Slot);

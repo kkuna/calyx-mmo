@@ -1,5 +1,7 @@
 #include "CalyxCombatComponent.h"
 #include "CalyxCombatStats.h"
+#include "CalyxBowView.h"
+#include "CalyxHuntCredit.h"
 #include "CalyxElements.h"
 #include "Misc/AutomationTest.h"
 #include <limits>
@@ -16,11 +18,15 @@ FCalyxCombatContext MakeCtx(
 	bool bSprintingMoving = false,
 	const FVector& Location = FVector::ZeroVector,
 	bool bGrounded = true,
-	const FVector& AimDir2D = FVector::ForwardVector)
+	const FVector& AimDir2D = FVector::ForwardVector,
+	ECalyxWeapon PrimaryWeapon = ECalyxWeapon::Spear,
+	ECalyxWeapon SecondaryWeapon = ECalyxWeapon::Bow)
 {
 	FCalyxCombatContext Ctx;
 	Ctx.Now = Now;
 	Ctx.Weapon = Weapon;
+	Ctx.PrimaryWeapon = PrimaryWeapon;
+	Ctx.SecondaryWeapon = SecondaryWeapon;
 	Ctx.bCanAct = bCanAct;
 	Ctx.bDodging = bDodging;
 	Ctx.bSprintingMoving = bSprintingMoving;
@@ -28,6 +34,30 @@ FCalyxCombatContext MakeCtx(
 	Ctx.OwnerLocation = Location;
 	Ctx.AimDirection2D = AimDir2D;
 	return Ctx;
+}
+
+FCalyxCombatContext MakePairCtx(
+	double Now,
+	ECalyxWeapon Weapon,
+	ECalyxWeapon PrimaryWeapon,
+	ECalyxWeapon SecondaryWeapon,
+	bool bCanAct = true,
+	bool bDodging = false,
+	bool bSprintingMoving = false,
+	bool bGrounded = true,
+	const FVector& AimDir2D = FVector::ForwardVector)
+{
+	return MakeCtx(Now, Weapon, bCanAct, bDodging, bSprintingMoving, FVector::ZeroVector, bGrounded, AimDir2D, PrimaryWeapon, SecondaryWeapon);
+}
+
+float SafeTestMoveDuration(const FCalMove& Move)
+{
+	if (Move.DurationSec > 0.0f)
+	{
+		return Move.DurationSec;
+	}
+	const float Sum = Move.WindupSec + Move.ActiveSec + Move.RecoverySec;
+	return Sum > 0.0f ? Sum : 0.25f;
 }
 }
 
@@ -832,7 +862,7 @@ bool FCalyxCombatGearStatsScalingTest::RunTest(const FString& Parameters)
 
 	// 4. Null character defaults to Guest-safe play/stats/skills
 	TestFalse(TEXT("Null character cannot play"), CalyxCombatStats::AllowsPlay(nullptr));
-	const FCalGearStats NullStats = CalyxCombatStats::StatsFor(nullptr, false);
+	const FCalGearStats NullStats = CalyxCombatStats::StatsFor(nullptr, ECalyxWeapon::Spear);
 	TestEqual(TEXT("Null character HitScale is 1.0"), NullStats.HitScale, 1.0f, 1e-6f);
 	TestEqual(TEXT("Null character DamageTaken is 1.0"), NullStats.DamageTaken, 1.0f, 1e-6f);
 
@@ -982,8 +1012,8 @@ bool FCalyxCombatGearMitigationRegenCooldownAndUnlocksTest::RunTest(const FStrin
 
 		// Spear slots 0,1,2 unlocked (0x07), slot 3 (Dome) locked; Bow only slot 0 unlocked (0x01)
 		FCalyxCombatContext Ctx = MakeCtx(10.0, ECalyxWeapon::Spear);
-		Ctx.SpearSkillMask = 0x07;
-		Ctx.BowSkillMask = 0x01;
+		Ctx.SetSkillMask(ECalyxWeapon::Spear, 0x07);
+		Ctx.SetSkillMask(ECalyxWeapon::Bow, 0x01);
 
 		FCalyxCombatStepEvents LockedEv;
 		Sim.SkillPressed(3, Ctx, LockedEv);
@@ -1001,8 +1031,8 @@ bool FCalyxCombatGearMitigationRegenCooldownAndUnlocksTest::RunTest(const FStrin
 		TestTrue(TEXT("Unlocked Spear slot 2 buffered during Lunge"), Sim.Buffered.Kind == ECalyxBufferedKind::Skill);
 
 		FCalyxCombatContext BowLockedCtx = MakeCtx(10.45, ECalyxWeapon::Bow);
-		BowLockedCtx.SpearSkillMask = 0x07;
-		BowLockedCtx.BowSkillMask = 0x01;
+		BowLockedCtx.SetSkillMask(ECalyxWeapon::Spear, 0x07);
+		BowLockedCtx.SetSkillMask(ECalyxWeapon::Bow, 0x01);
 		FCalyxCombatStepEvents ConsumeEv;
 		Sim.Tick(BowLockedCtx, ConsumeEv);
 		TestEqual(TEXT("Buffered slot 2 rejected on Bow where locked"), ConsumeEv.PoseAction, ECalAction::None);
@@ -1010,8 +1040,8 @@ bool FCalyxCombatGearMitigationRegenCooldownAndUnlocksTest::RunTest(const FStrin
 
 		// Non-playing profile (bCanAct = false, masks 0) cannot act at all
 		FCalyxCombatContext BlockedCtx = MakeCtx(12.0, ECalyxWeapon::Spear, false);
-		BlockedCtx.SpearSkillMask = 0;
-		BlockedCtx.BowSkillMask = 0;
+		BlockedCtx.SetSkillMask(ECalyxWeapon::Spear, 0);
+		BlockedCtx.SetSkillMask(ECalyxWeapon::Bow, 0);
 		FCalyxCombatStepEvents NoActEv;
 		Sim.PrimaryPressed(BlockedCtx, NoActEv);
 		Sim.SkillPressed(0, BlockedCtx, NoActEv);
@@ -1021,6 +1051,773 @@ bool FCalyxCombatGearMitigationRegenCooldownAndUnlocksTest::RunTest(const FStrin
 		TestFalse(TEXT("Non-playing profile cannot dodge"), Sim.CanDodge(BlockedCtx));
 	}
 
+	return true;
+}
+
+// ---------------------------------------------------------------- Part 8: All 5 Weapons, Charge, Channels, Overdrive
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCalyxCombatWeaponPairSwapAndNoLeaksTest,
+	"Calyx.Combat.WeaponPairSwapAndNoLeaks",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxCombatWeaponPairSwapAndNoLeaksTest::RunTest(const FString& Parameters)
+{
+	FCalyxCombatSim Sim;
+	Sim.Reset(10.0);
+
+	// 1. Non-default equipped pair (Maul primary + Mender secondary) swaps cleanly via CalyxRoster::Alternate
+	{
+		FCalyxCombatStepEvents SwapEv;
+		Sim.RequestSwap(MakePairCtx(10.0, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Mender), SwapEv);
+		TestTrue(TEXT("Swap emitted for Maul -> Mender"), SwapEv.bCommitSwap);
+		TestEqual(TEXT("New weapon is Mender"), SwapEv.NewWeapon, ECalyxWeapon::Mender);
+		TestTrue(TEXT("IsSwapping active"), CalyxCombatQuery::IsSwapping(Sim.SwapState, 10.0));
+
+		FCalyxCombatStepEvents MidSwapEv;
+		Sim.Tick(MakePairCtx(10.50, ECalyxWeapon::Mender, ECalyxWeapon::Maul, ECalyxWeapon::Mender), MidSwapEv);
+		TestFalse(TEXT("Swap ended at +0.50s"), CalyxCombatQuery::IsSwapping(Sim.SwapState, 10.50));
+
+		FCalyxCombatStepEvents SwapBackEv;
+		Sim.RequestSwap(MakePairCtx(10.55, ECalyxWeapon::Mender, ECalyxWeapon::Maul, ECalyxWeapon::Mender), SwapBackEv);
+		TestTrue(TEXT("Swap back emitted for Mender -> Maul"), SwapBackEv.bCommitSwap);
+		TestEqual(TEXT("New weapon is Maul"), SwapBackEv.NewWeapon, ECalyxWeapon::Maul);
+	}
+
+	// 2. Leftover held RMB from Spear Guard swapping to Maul must NOT auto-start MaulSmash charge
+	{
+		Sim.Reset(20.0);
+		FCalyxCombatStepEvents GuardEv;
+		Sim.Guard(true, MakePairCtx(20.0, ECalyxWeapon::Spear, ECalyxWeapon::Spear, ECalyxWeapon::Maul), GuardEv);
+		TestTrue(TEXT("Spear Guard raised"), CalyxCombatQuery::IsGuarding(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Spear, 20.0));
+
+		FCalyxCombatStepEvents SwapEv;
+		Sim.RequestSwap(MakePairCtx(20.1, ECalyxWeapon::Spear, ECalyxWeapon::Spear, ECalyxWeapon::Maul), SwapEv);
+		TestEqual(TEXT("Swapped Spear -> Maul"), SwapEv.NewWeapon, ECalyxWeapon::Maul);
+
+		// Swap completes at 20.60 while RMB is still held from Spear Guard
+		FCalyxCombatStepEvents FinishEv;
+		Sim.Tick(MakePairCtx(20.60, ECalyxWeapon::Maul, ECalyxWeapon::Spear, ECalyxWeapon::Maul), FinishEv);
+		TestFalse(TEXT("Leftover Spear RMB hold does not auto-charge MaulSmash"),
+			CalyxCombatQuery::IsSecondaryCharging(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Maul, 20.60));
+		TestEqual(TEXT("No leaked MaulSmash fired"), FinishEv.ResolvedMoves.Num(), 0);
+
+		// Releasing leftover RMB and pressing freshly starts MaulSmash charge normally
+		FCalyxCombatStepEvents RelEv;
+		Sim.Guard(false, MakePairCtx(20.65, ECalyxWeapon::Maul, ECalyxWeapon::Spear, ECalyxWeapon::Maul), RelEv);
+		TestEqual(TEXT("Releasing locked-out RMB fires nothing"), RelEv.ResolvedMoves.Num(), 0);
+
+		FCalyxCombatStepEvents FreshEv;
+		Sim.Guard(true, MakePairCtx(20.70, ECalyxWeapon::Maul, ECalyxWeapon::Spear, ECalyxWeapon::Maul), FreshEv);
+		TestTrue(TEXT("Fresh RMB press starts MaulSmash charge"),
+			CalyxCombatQuery::IsSecondaryCharging(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Maul, 20.70));
+	}
+
+	// 3. Leftover held RMB from Bow Zoom swapping to Mender must NOT auto-start HealBeam; intentional post-swap buffer DOES
+	{
+		Sim.Reset(30.0);
+		FCalyxCombatStepEvents ZoomEv;
+		Sim.Guard(true, MakePairCtx(30.0, ECalyxWeapon::Bow, ECalyxWeapon::Bow, ECalyxWeapon::Mender), ZoomEv);
+
+		FCalyxCombatStepEvents SwapEv;
+		Sim.RequestSwap(MakePairCtx(30.1, ECalyxWeapon::Bow, ECalyxWeapon::Bow, ECalyxWeapon::Mender), SwapEv);
+		TestEqual(TEXT("Swapped Bow -> Mender"), SwapEv.NewWeapon, ECalyxWeapon::Mender);
+
+		FCalyxCombatStepEvents FinishEv;
+		Sim.Tick(MakePairCtx(30.60, ECalyxWeapon::Mender, ECalyxWeapon::Bow, ECalyxWeapon::Mender), FinishEv);
+		TestFalse(TEXT("Leftover Bow RMB hold does not leak HealBeam"), CalyxCombatQuery::IsChanneling(Sim.ActionState, 30.60));
+		TestEqual(TEXT("No leaked HealBeam tick"), FinishEv.ResolvedMoves.Num(), 0);
+
+		// Clean swap Mender -> Pulse -> buffer RMB near end of swap -> starts PulseLob charge cleanly
+		Sim.Guard(false, MakePairCtx(30.65, ECalyxWeapon::Mender, ECalyxWeapon::Pulse, ECalyxWeapon::Mender), FinishEv);
+		Sim.RequestSwap(MakePairCtx(30.70, ECalyxWeapon::Mender, ECalyxWeapon::Pulse, ECalyxWeapon::Mender), SwapEv);
+		TestEqual(TEXT("Swapped Mender -> Pulse"), SwapEv.NewWeapon, ECalyxWeapon::Pulse);
+
+		FCalyxCombatStepEvents BufEv;
+		Sim.Guard(true, MakePairCtx(31.10, ECalyxWeapon::Pulse, ECalyxWeapon::Pulse, ECalyxWeapon::Mender), BufEv);
+		TestFalse(TEXT("PulseLob does not charge during swap"),
+			CalyxCombatQuery::IsSecondaryCharging(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Pulse, 31.10));
+
+		FCalyxCombatStepEvents PostSwapEv;
+		Sim.Tick(MakePairCtx(31.20, ECalyxWeapon::Pulse, ECalyxWeapon::Pulse, ECalyxWeapon::Mender), PostSwapEv);
+		TestTrue(TEXT("Buffered RMB starts PulseLob charge at swap end"),
+			CalyxCombatQuery::IsSecondaryCharging(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Pulse, 31.20));
+	}
+
+	// 4. External armory weapon change mid-action/channel/charge clears stale state with zero action leaks
+	{
+		Sim.Reset(40.0);
+		FCalyxCombatStepEvents StartEv;
+		Sim.SkillPressed(3, MakePairCtx(40.0, ECalyxWeapon::Pulse, ECalyxWeapon::Pulse, ECalyxWeapon::Bow), StartEv); // Beam channel
+		TestEqual(TEXT("Beam channel active"), CalyxCombatQuery::ActiveAction(Sim.ActionState, 40.0), ECalAction::Beam);
+
+		// Simulate external weapon replacement (now holding Spear)
+		FCalyxCombatStepEvents MismatchEv;
+		Sim.Tick(MakePairCtx(40.10, ECalyxWeapon::Spear, ECalyxWeapon::Spear, ECalyxWeapon::Bow), MismatchEv);
+		TestEqual(TEXT("Stale Beam cancelled on weapon mismatch"), CalyxCombatQuery::ActiveAction(Sim.ActionState, 40.10), ECalAction::None);
+		TestEqual(TEXT("No leaked Beam tick on mismatched weapon"), MismatchEv.ResolvedMoves.Num(), 0);
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCalyxCombatSecondaryChargeReleaseTest,
+	"Calyx.Combat.SecondaryChargeRelease",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxCombatSecondaryChargeReleaseTest::RunTest(const FString& Parameters)
+{
+	const FCalMove& SmashMove = CalyxWeapons::Get(ECalAction::MaulSmash);
+	const FCalMove& LobMove = CalyxWeapons::Get(ECalAction::PulseLob);
+
+	// 1. MaulSmash partial charge release preserves exact DrawAlpha through windup
+	{
+		FCalyxCombatSim Sim;
+		Sim.Reset(10.0);
+
+		FCalyxCombatStepEvents PressEv;
+		Sim.Guard(true, MakePairCtx(10.0, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), PressEv);
+		TestTrue(TEXT("MaulSmash charging active"),
+			CalyxCombatQuery::IsSecondaryCharging(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Maul, 10.0));
+		TestFalse(TEXT("Cannot sprint while charging MaulSmash"), Sim.CanSprint(10.0, ECalyxWeapon::Maul));
+		TestTrue(TEXT("Can dodge out of MaulSmash charge"), Sim.CanDodge(MakePairCtx(10.1, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow)));
+
+		// Duplicate Guard(true) while already charging must not reset ChargeStartTime or create a buffer
+		FCalyxCombatStepEvents DupEv;
+		Sim.Guard(true, MakePairCtx(10.15, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), DupEv);
+		TestEqual(TEXT("Duplicate press kept ChargeStartTime"), Sim.StanceState.ChargeStartTime, 10.0, 1e-5);
+		TestFalse(TEXT("Duplicate press created no buffer"), Sim.Buffered.IsSet());
+
+		// Half charge release
+		const float FullChargeSec = CalyxCombatQuery::SecondaryChargeDurationSec(ECalyxWeapon::Maul, -1000.0, 10.0);
+		const double HalfTime = 10.0 + static_cast<double>(FullChargeSec * 0.5f);
+		TestEqual(TEXT("SecondaryCharge01 at midpoint is 0.5"),
+			CalyxCombatQuery::SecondaryCharge01(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Maul, HalfTime), 0.5f, 1e-3f);
+
+		FCalyxCombatStepEvents RelEv;
+		Sim.Guard(false, MakePairCtx(HalfTime, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), RelEv);
+		TestFalse(TEXT("No longer charging after release"),
+			CalyxCombatQuery::IsSecondaryCharging(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Maul, HalfTime));
+		TestEqual(TEXT("MaulSmash pose emitted"), RelEv.PoseAction, ECalAction::MaulSmash);
+
+		FCalyxCombatStepEvents ImpactEv;
+		if (SmashMove.WindupSec > 0.0f)
+		{
+			TestEqual(TEXT("No resolve before MaulSmash windup"), RelEv.ResolvedMoves.Num(), 0);
+			Sim.Tick(MakePairCtx(HalfTime + static_cast<double>(SmashMove.WindupSec), ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), ImpactEv);
+		}
+		else
+		{
+			ImpactEv = RelEv;
+		}
+		TestEqual(TEXT("MaulSmash resolved once"), ImpactEv.ResolvedMoves.Num(), 1);
+		if (ImpactEv.ResolvedMoves.Num() == 1)
+		{
+			TestEqual(TEXT("Resolved MaulSmash"), ImpactEv.ResolvedMoves[0].Action, ECalAction::MaulSmash);
+			TestEqual(TEXT("MaulSmash DrawAlpha preserved at 0.5"), ImpactEv.ResolvedMoves[0].DrawAlpha, 0.5f, 1e-3f);
+		}
+	}
+
+	// 2. PulseLob auto-release at full charge (DrawAlpha == 1.0) and no auto-re-charge while RMB remains held
+	{
+		FCalyxCombatSim Sim;
+		Sim.Reset(20.0);
+
+		FCalyxCombatStepEvents PressEv;
+		Sim.Guard(true, MakePairCtx(20.0, ECalyxWeapon::Pulse, ECalyxWeapon::Pulse, ECalyxWeapon::Bow), PressEv);
+		TestTrue(TEXT("PulseLob charging started"),
+			CalyxCombatQuery::IsSecondaryCharging(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Pulse, 20.0));
+
+		const float LobFullChargeSec = CalyxCombatQuery::SecondaryChargeDurationSec(ECalyxWeapon::Pulse, -1000.0, 20.0);
+		const double FullTime = 20.0 + static_cast<double>(LobFullChargeSec);
+		FCalyxCombatStepEvents AutoEv;
+		Sim.Tick(MakePairCtx(FullTime, ECalyxWeapon::Pulse, ECalyxWeapon::Pulse, ECalyxWeapon::Bow), AutoEv);
+		TestEqual(TEXT("PulseLob auto-released on full charge"), AutoEv.PoseAction, ECalAction::PulseLob);
+
+		FCalyxCombatStepEvents ResolveEv;
+		if (LobMove.WindupSec > 0.0f)
+		{
+			Sim.Tick(MakePairCtx(FullTime + static_cast<double>(LobMove.WindupSec), ECalyxWeapon::Pulse, ECalyxWeapon::Pulse, ECalyxWeapon::Bow), ResolveEv);
+		}
+		else
+		{
+			ResolveEv = AutoEv;
+		}
+		TestEqual(TEXT("Full-charge PulseLob resolved once"), ResolveEv.ResolvedMoves.Num(), 1);
+		if (ResolveEv.ResolvedMoves.Num() == 1)
+		{
+			TestEqual(TEXT("Resolved PulseLob"), ResolveEv.ResolvedMoves[0].Action, ECalAction::PulseLob);
+			TestEqual(TEXT("Auto-released PulseLob DrawAlpha is 1.0"), ResolveEv.ResolvedMoves[0].DrawAlpha, 1.0f, 1e-4f);
+		}
+
+		// After PulseLob ends, continuing to hold RMB must NOT auto-start a second charge
+		const double AfterLob = FullTime + static_cast<double>(SafeTestMoveDuration(LobMove)) + static_cast<double>(LobMove.CooldownSec) + 0.2;
+		FCalyxCombatStepEvents StillHeldEv;
+		Sim.Tick(MakePairCtx(AfterLob, ECalyxWeapon::Pulse, ECalyxWeapon::Pulse, ECalyxWeapon::Bow), StillHeldEv);
+		TestFalse(TEXT("Holding RMB after full auto-release does not auto-restart charge"),
+			CalyxCombatQuery::IsSecondaryCharging(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Pulse, AfterLob));
+		TestEqual(TEXT("No unintended second PulseLob"), StillHeldEv.PoseAction, ECalAction::None);
+	}
+
+	// 3. Cancellation on Dodge, Swap, CancelInput, Defeat, and Skill interruption never fires Smash/Lob
+	{
+		FCalyxCombatSim Sim;
+		Sim.Reset(30.0);
+
+		// Cancel via Dodge
+		FCalyxCombatStepEvents Ev;
+		Sim.Guard(true, MakePairCtx(30.0, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), Ev);
+		FCalyxCombatStepEvents DodgeEv;
+		Sim.OnDodge(MakePairCtx(30.2, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), DodgeEv);
+		TestFalse(TEXT("Dodge cancelled MaulSmash charge"),
+			CalyxCombatQuery::IsSecondaryCharging(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Maul, 30.2));
+		TestEqual(TEXT("Dodge cancel did not fire MaulSmash"), DodgeEv.ResolvedMoves.Num(), 0);
+		Sim.Guard(false, MakePairCtx(30.25, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), Ev);
+		TestEqual(TEXT("Release after dodge cancel fires nothing"), Ev.ResolvedMoves.Num(), 0);
+
+		// Cancel via CancelInput (focus loss)
+		Sim.Guard(true, MakePairCtx(32.0, ECalyxWeapon::Pulse, ECalyxWeapon::Pulse, ECalyxWeapon::Bow), Ev);
+		FCalyxCombatStepEvents CancelEv;
+		Sim.CancelInput(MakePairCtx(32.2, ECalyxWeapon::Pulse, ECalyxWeapon::Pulse, ECalyxWeapon::Bow), CancelEv);
+		TestFalse(TEXT("CancelInput aborted PulseLob charge"),
+			CalyxCombatQuery::IsSecondaryCharging(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Pulse, 32.2));
+		TestEqual(TEXT("CancelInput fired nothing"), CancelEv.ResolvedMoves.Num(), 0);
+
+		// Cancel via Swap
+		Sim.Guard(true, MakePairCtx(34.0, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Pulse), Ev);
+		FCalyxCombatStepEvents SwapEv;
+		Sim.RequestSwap(MakePairCtx(34.2, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Pulse), SwapEv);
+		TestTrue(TEXT("Swap allowed out of charge"), SwapEv.bCommitSwap);
+		TestEqual(TEXT("Swap cancelled charge without firing"), SwapEv.ResolvedMoves.Num(), 0);
+
+		// Skill press interrupts charge immediately
+		Sim.Reset(40.0);
+		Sim.Guard(true, MakePairCtx(40.0, ECalyxWeapon::Pulse, ECalyxWeapon::Pulse, ECalyxWeapon::Bow), Ev);
+		FCalyxCombatStepEvents SkillEv;
+		Sim.SkillPressed(0, MakePairCtx(40.2, ECalyxWeapon::Pulse, ECalyxWeapon::Pulse, ECalyxWeapon::Bow), SkillEv); // Blaze
+		TestEqual(TEXT("Skill Blaze interrupted PulseLob charge"), SkillEv.PoseAction, ECalAction::Blaze);
+		TestFalse(TEXT("No longer charging after skill interrupt"),
+			CalyxCombatQuery::IsSecondaryCharging(Sim.StanceState, Sim.ActionState, Sim.SwapState, ECalyxWeapon::Pulse, 40.2));
+	}
+
+	// 4. Buffered quick-release tap during MaulSwing fires tap-charged MaulSmash (SecondaryMinChargeAlpha)
+	{
+		FCalyxCombatSim Sim;
+		Sim.Reset(50.0);
+		const FCalMove& SwingMove = CalyxWeapons::Get(ECalAction::MaulSwing);
+		const double SwingEnd = 50.0 + static_cast<double>(SafeTestMoveDuration(SwingMove));
+
+		FCalyxCombatStepEvents Ev;
+		Sim.PrimaryPressed(MakePairCtx(50.0, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), Ev);
+		const double TapTime = FMath::Max(50.01, SwingEnd - 0.10);
+		Sim.Guard(true, MakePairCtx(TapTime, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), Ev);
+		Sim.Guard(false, MakePairCtx(TapTime + 0.02, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), Ev);
+		TestTrue(TEXT("Quick-tap secondary buffered"), Sim.Buffered.Kind == ECalyxBufferedKind::Guard && Sim.Buffered.bQuickRelease);
+
+		FCalyxCombatStepEvents ConsumeEv;
+		Sim.Tick(MakePairCtx(SwingEnd, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), ConsumeEv);
+		TestEqual(TEXT("Buffered tap released MaulSmash at swing end"), ConsumeEv.PoseAction, ECalAction::MaulSmash);
+		const float ExpectedMinTap = CalyxCombatQuery::SecondaryChargeMinTap(ECalyxWeapon::Maul);
+		if (SmashMove.WindupSec > 0.0f)
+		{
+			FCalyxCombatStepEvents ImpactEv;
+			Sim.Tick(MakePairCtx(SwingEnd + static_cast<double>(SmashMove.WindupSec), ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), ImpactEv);
+			TestEqual(TEXT("Buffered tap MaulSmash resolved"), ImpactEv.ResolvedMoves.Num(), 1);
+			if (ImpactEv.ResolvedMoves.Num() == 1)
+			{
+				TestEqual(TEXT("Tap MaulSmash uses MinTapCharge"), ImpactEv.ResolvedMoves[0].DrawAlpha, ExpectedMinTap, 1e-4f);
+			}
+		}
+		else
+		{
+			bool bFoundSmash = false;
+			for (const FCalyxResolveMoveEvent& R : ConsumeEv.ResolvedMoves)
+			{
+				if (R.Action == ECalAction::MaulSmash)
+				{
+					bFoundSmash = true;
+					TestEqual(TEXT("Tap MaulSmash uses MinTapCharge"), R.DrawAlpha, ExpectedMinTap, 1e-4f);
+				}
+			}
+			TestTrue(TEXT("Immediate tap MaulSmash resolved"), bFoundSmash);
+		}
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCalyxCombatBoundedChannelsTest,
+	"Calyx.Combat.BoundedChannels",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxCombatBoundedChannelsTest::RunTest(const FString& Parameters)
+{
+	// 1. Pulse Overload Beam (Skill 3): exact repeated pulse schedule, bounded finish, and hitch safety
+	{
+		FCalyxCombatSim Sim;
+		Sim.Reset(10.0);
+		const FCalyxChannelSchedule Sched = CalyxCombatQuery::ComputeChannelSchedule(ECalAction::Beam, 1.0f);
+		TestEqual(TEXT("Beam schedule matches Pulse.Beam.TickCount"), Sched.MaxTicks, CalyxWeapons::Pulse().Beam.TickCount);
+		const FCalyxChannelSchedule WwSched = CalyxCombatQuery::ComputeChannelSchedule(ECalAction::Whirlwind, 1.0f);
+		TestEqual(TEXT("Whirlwind schedule matches Maul.Whirlwind.TickCount"), WwSched.MaxTicks, CalyxWeapons::Maul().Whirlwind.TickCount);
+
+		int32 TotalPulses = 0;
+		FCalyxCombatStepEvents StartEv;
+		Sim.SkillPressed(3, MakePairCtx(10.0, ECalyxWeapon::Pulse, ECalyxWeapon::Pulse, ECalyxWeapon::Bow), StartEv);
+		TestEqual(TEXT("Beam pose emitted"), StartEv.PoseAction, ECalAction::Beam);
+		TestTrue(TEXT("IsChanneling true during Beam"), CalyxCombatQuery::IsChanneling(Sim.ActionState, 10.0));
+		TestEqual(TEXT("Replicated Duration matches channel schedule"), Sim.ActionState.Duration, Sched.DurationSec, 1e-4f);
+		TestFalse(TEXT("Cannot sprint while channeling Beam"), Sim.CanSprint(10.0, ECalyxWeapon::Pulse));
+		TestTrue(TEXT("Can dodge-cancel Beam"), Sim.CanDodge(MakePairCtx(10.05, ECalyxWeapon::Pulse, ECalyxWeapon::Pulse, ECalyxWeapon::Bow)));
+		TotalPulses += StartEv.ResolvedMoves.Num();
+
+		// Step in small increments across the full bounded duration
+		const double Step = 0.05;
+		for (double T = 10.05; T <= 10.0 + static_cast<double>(Sched.DurationSec) + 0.15; T += Step)
+		{
+			FCalyxCombatStepEvents Ev;
+			Sim.Tick(MakePairCtx(T, ECalyxWeapon::Pulse, ECalyxWeapon::Pulse, ECalyxWeapon::Bow), Ev);
+			for (const FCalyxResolveMoveEvent& R : Ev.ResolvedMoves)
+			{
+				TestEqual(TEXT("Channel pulse is Beam"), R.Action, ECalAction::Beam);
+				++TotalPulses;
+			}
+		}
+		TestEqual(TEXT("Beam emitted exact bounded pulse count"), TotalPulses, Sched.MaxTicks);
+		TestFalse(TEXT("Beam ended cleanly after bounded duration"),
+			CalyxCombatQuery::IsChanneling(Sim.ActionState, 10.0 + static_cast<double>(Sched.DurationSec) + 0.01));
+	}
+
+	// 2. Beam cancellation on Dodge / Swap / CancelInput stops remaining pulses and preserves cooldown (no bypass)
+	{
+		FCalyxCombatSim Sim;
+		Sim.Reset(20.0);
+		const FCalMove& BeamMove = CalyxWeapons::Get(ECalAction::Beam);
+		const FCalyxChannelSchedule Sched = CalyxCombatQuery::ComputeChannelSchedule(ECalAction::Beam, 1.0f);
+
+		FCalyxCombatStepEvents StartEv;
+		Sim.SkillPressed(3, MakePairCtx(20.0, ECalyxWeapon::Pulse, ECalyxWeapon::Pulse, ECalyxWeapon::Bow), StartEv);
+		const double CancelAt = 20.0 + static_cast<double>(Sched.FirstTickSec) + static_cast<double>(Sched.TickIntervalSec * 0.5f);
+
+		FCalyxCombatStepEvents DodgeEv;
+		Sim.OnDodge(MakePairCtx(CancelAt, ECalyxWeapon::Pulse, ECalyxWeapon::Pulse, ECalyxWeapon::Bow), DodgeEv);
+		TestEqual(TEXT("Dodge cancelled Beam to None"), CalyxCombatQuery::ActiveAction(Sim.ActionState, CancelAt), ECalAction::None);
+
+		// Ticking past original Beam duration must emit zero leaked pulses
+		FCalyxCombatStepEvents LaterEv;
+		Sim.Tick(MakePairCtx(20.0 + static_cast<double>(Sched.DurationSec), ECalyxWeapon::Pulse, ECalyxWeapon::Pulse, ECalyxWeapon::Bow), LaterEv);
+		TestEqual(TEXT("Zero leaked pulses after Beam dodge-cancel"), LaterEv.ResolvedMoves.Num(), 0);
+		if (BeamMove.CooldownSec > 0.0f)
+		{
+			TestTrue(TEXT("Beam cooldown still active after early cancel"),
+				CalyxCombatQuery::CooldownLeft(Sim.Cooldowns, ECalAction::Beam, CancelAt) > 0.0f);
+		}
+	}
+
+	// 3. Mender HealBeam (hold RMB): cancels immediately on RMB release, stops at bound without looping, and yields to skills
+	{
+		FCalyxCombatSim Sim;
+		Sim.Reset(30.0);
+		const FCalyxChannelSchedule Sched = CalyxCombatQuery::ComputeChannelSchedule(ECalAction::HealBeam, 1.0f);
+
+		FCalyxCombatStepEvents HoldEv;
+		Sim.Guard(true, MakePairCtx(30.0, ECalyxWeapon::Mender, ECalyxWeapon::Mender, ECalyxWeapon::Bow), HoldEv);
+		TestEqual(TEXT("HealBeam started on RMB hold"), HoldEv.PoseAction, ECalAction::HealBeam);
+		TestTrue(TEXT("IsChanneling true during HealBeam"), CalyxCombatQuery::IsChanneling(Sim.ActionState, 30.0));
+		TestTrue(TEXT("IsAiming true during HealBeam"), CalyxCombatQuery::IsAiming(Sim.StanceState, Sim.SwapState, 30.0));
+
+		// Release RMB before second pulse
+		const double RelAt = 30.0 + static_cast<double>(Sched.FirstTickSec) + static_cast<double>(Sched.TickIntervalSec * 0.5f);
+		FCalyxCombatStepEvents RelEv;
+		Sim.Guard(false, MakePairCtx(RelAt, ECalyxWeapon::Mender, ECalyxWeapon::Mender, ECalyxWeapon::Bow), RelEv);
+		TestEqual(TEXT("HealBeam cancelled on RMB release"), CalyxCombatQuery::ActiveAction(Sim.ActionState, RelAt), ECalAction::None);
+		TestFalse(TEXT("IsAiming cleared on HealBeam release"), CalyxCombatQuery::IsAiming(Sim.StanceState, Sim.SwapState, RelAt));
+
+		FCalyxCombatStepEvents PostRelEv;
+		Sim.Tick(MakePairCtx(RelAt + static_cast<double>(Sched.TickIntervalSec), ECalyxWeapon::Mender, ECalyxWeapon::Mender, ECalyxWeapon::Bow), PostRelEv);
+		TestEqual(TEXT("No HealBeam pulse after release"), PostRelEv.ResolvedMoves.Num(), 0);
+
+		// Bounded end while RMB remains held: terminates cleanly and does not loop
+		Sim.Reset(40.0);
+		Sim.Guard(true, MakePairCtx(40.0, ECalyxWeapon::Mender, ECalyxWeapon::Mender, ECalyxWeapon::Bow), HoldEv);
+		int32 BoundedPulses = HoldEv.ResolvedMoves.Num();
+		const double EndAt = 40.0 + static_cast<double>(Sched.DurationSec);
+		FCalyxCombatStepEvents HitchToEndEv;
+		Sim.Tick(MakePairCtx(EndAt + 0.05, ECalyxWeapon::Mender, ECalyxWeapon::Mender, ECalyxWeapon::Bow), HitchToEndEv);
+		BoundedPulses += HitchToEndEv.ResolvedMoves.Num();
+		TestEqual(TEXT("Hitch to HealBeam bound emitted exact MaxTicks"), BoundedPulses, Sched.MaxTicks);
+		TestEqual(TEXT("HealBeam stopped at bound even while RMB held"), CalyxCombatQuery::ActiveAction(Sim.ActionState, EndAt + 0.05), ECalAction::None);
+
+		FCalyxCombatStepEvents AfterBoundEv;
+		Sim.Tick(MakePairCtx(EndAt + 0.50, ECalyxWeapon::Mender, ECalyxWeapon::Mender, ECalyxWeapon::Bow), AfterBoundEv);
+		TestEqual(TEXT("HealBeam did not auto-loop while RMB stayed held"), AfterBoundEv.ResolvedMoves.Num(), 0);
+
+		// Emergency Mender skill (Purge, slot 1) interrupts active HealBeam cleanly
+		Sim.Reset(50.0);
+		Sim.Guard(true, MakePairCtx(50.0, ECalyxWeapon::Mender, ECalyxWeapon::Mender, ECalyxWeapon::Bow), HoldEv);
+		FCalyxCombatStepEvents PurgeEv;
+		Sim.SkillPressed(1, MakePairCtx(50.10, ECalyxWeapon::Mender, ECalyxWeapon::Mender, ECalyxWeapon::Bow), PurgeEv);
+		TestEqual(TEXT("Purge interrupted HealBeam immediately"), PurgeEv.PoseAction, ECalAction::Purge);
+		TestEqual(TEXT("Active action is now Purge"), CalyxCombatQuery::ActiveAction(Sim.ActionState, 50.10), ECalAction::Purge);
+	}
+
+	// 4. CancelInput and Defeat cancel Whirlwind cleanly with zero leaked ticks
+	{
+		FCalyxCombatSim Sim;
+		Sim.Reset(60.0);
+		FCalyxCombatStepEvents StartEv;
+		Sim.SkillPressed(1, MakePairCtx(60.0, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), StartEv);
+		TestEqual(TEXT("Whirlwind started"), StartEv.PoseAction, ECalAction::Whirlwind);
+
+		FCalyxCombatStepEvents CancelEv;
+		Sim.CancelInput(MakePairCtx(60.05, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), CancelEv);
+		TestEqual(TEXT("CancelInput aborted Whirlwind"), CalyxCombatQuery::ActiveAction(Sim.ActionState, 60.05), ECalAction::None);
+
+		FCalyxCombatStepEvents LaterEv;
+		Sim.Tick(MakePairCtx(61.0, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), LaterEv);
+		TestEqual(TEXT("No leaked Whirlwind pulses after CancelInput"), LaterEv.ResolvedMoves.Num(), 0);
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCalyxCombatOverdriveTimingAndShockTest,
+	"Calyx.Combat.OverdriveTimingAndShock",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxCombatOverdriveTimingAndShockTest::RunTest(const FString& Parameters)
+{
+	const FCalMove& OdMove = CalyxWeapons::Get(ECalAction::Overdrive);
+	const FCalMove& SwingMove = CalyxWeapons::Get(ECalAction::MaulSwing);
+	const float ExpectedOdBuffSec = (CalyxWeapons::Maul().Overdrive.DurationSec > 0.0f)
+		? CalyxWeapons::Maul().Overdrive.DurationSec
+		: CalyxCombatConstants::OverdriveDefaultDurationSec;
+	const float Speed = (CalyxWeapons::Maul().Overdrive.AttackSpeedMultiplier > 1.0f)
+		? CalyxWeapons::Maul().Overdrive.AttackSpeedMultiplier
+		: CalyxCombatConstants::OverdriveAttackSpeedScale;
+
+	FCalyxCombatSim Sim;
+	Sim.Reset(10.0);
+
+	// 1. Cast Overdrive (Maul Skill 3) -> activates Overdrive buff at windup (or immediately if WindupSec == 0)
+	FCalyxCombatStepEvents StartOdEv;
+	Sim.SkillPressed(3, MakePairCtx(10.0, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), StartOdEv);
+	TestEqual(TEXT("Overdrive pose emitted"), StartOdEv.PoseAction, ECalAction::Overdrive);
+
+	const double OdActiveAt = 10.0 + static_cast<double>(OdMove.WindupSec);
+	if (OdMove.WindupSec > 0.0f)
+	{
+		FCalyxCombatStepEvents OdImpactEv;
+		Sim.Tick(MakePairCtx(OdActiveAt, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), OdImpactEv);
+		TestEqual(TEXT("Overdrive resolved at windup"), OdImpactEv.ResolvedMoves.Num(), 1);
+	}
+	TestTrue(TEXT("Overdrive active on Maul"), CalyxCombatQuery::IsOverdriveActive(Sim.OverdriveEndTime, ECalyxWeapon::Maul, OdActiveAt));
+	TestEqual(TEXT("Overdrive duration matches table/default"),
+		CalyxCombatQuery::OverdriveTimeLeft(Sim.OverdriveEndTime, ECalyxWeapon::Maul, OdActiveAt), ExpectedOdBuffSec, 1e-4f);
+	TestEqual(TEXT("AttackSpeedScale is OverdriveAttackSpeedScale"),
+		CalyxCombatQuery::AttackSpeedScale(Sim.OverdriveEndTime, ECalyxWeapon::Maul, OdActiveAt), Speed, 1e-4f);
+
+	// 2. MaulSwing during Overdrive runs at compressed speed and resolves with bEmpowered = true (shock!)
+	const double SwingAt = 10.0 + static_cast<double>(SafeTestMoveDuration(OdMove)) + 0.05;
+	FCalyxCombatStepEvents SwingEv;
+	Sim.PrimaryPressed(MakePairCtx(SwingAt, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), SwingEv);
+	TestEqual(TEXT("MaulSwing started"), SwingEv.PoseAction, ECalAction::MaulSwing);
+	TestEqual(TEXT("MaulSwing duration compressed by Overdrive"),
+		Sim.ActionState.Duration, SafeTestMoveDuration(SwingMove) / Speed, 1e-4f);
+
+	const float CompressedWindup = SwingMove.WindupSec / Speed;
+	FCalyxCombatStepEvents SwingImpactEv;
+	if (CompressedWindup > 0.0f)
+	{
+		Sim.Tick(MakePairCtx(SwingAt + static_cast<double>(CompressedWindup), ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), SwingImpactEv);
+	}
+	else
+	{
+		SwingImpactEv = SwingEv;
+	}
+	TestEqual(TEXT("Overdrive MaulSwing resolved once"), SwingImpactEv.ResolvedMoves.Num(), 1);
+	if (SwingImpactEv.ResolvedMoves.Num() == 1)
+	{
+		TestTrue(TEXT("Overdrive MaulSwing resolved shock-empowered"), SwingImpactEv.ResolvedMoves[0].bEmpowered);
+	}
+
+	// 3. MaulSmash charge duration compressed by Overdrive
+	const double ChargeAt = SwingAt + static_cast<double>(Sim.ActionState.Duration) + 0.05;
+	FCalyxCombatStepEvents ChargeEv;
+	Sim.Guard(true, MakePairCtx(ChargeAt, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), ChargeEv);
+	const float BaseMaulChargeSec = (CalyxWeapons::Maul().Charge.FullChargeSec > 0.0f)
+		? CalyxWeapons::Maul().Charge.FullChargeSec
+		: CalyxCombatConstants::MaulSmashFullChargeSec;
+	TestEqual(TEXT("MaulSmash charge duration compressed by Overdrive"),
+		Sim.StanceState.ChargeDuration, BaseMaulChargeSec / Speed, 1e-4f);
+	Sim.CancelInput(MakePairCtx(ChargeAt + 0.05, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), ChargeEv);
+	TestTrue(TEXT("CancelInput preserves Overdrive buff timer"),
+		CalyxCombatQuery::IsOverdriveActive(Sim.OverdriveEndTime, ECalyxWeapon::Maul, ChargeAt + 0.05));
+
+	// 4. Whirlwind started near Overdrive expiry empowers ticks before expiry and unempowers ticks after expiry
+	{
+		const FCalyxChannelSchedule FastWw = CalyxCombatQuery::ComputeChannelSchedule(ECalAction::Whirlwind, Speed);
+		const double OdExpiresAt = Sim.OverdriveEndTime;
+		const double WwStart = OdExpiresAt - static_cast<double>(FastWw.FirstTickSec) - static_cast<double>(FastWw.TickIntervalSec * 0.5f);
+		if (WwStart > ChargeAt + 0.10 && FastWw.MaxTicks >= 2)
+		{
+			FCalyxCombatStepEvents WwEv;
+			Sim.SkillPressed(1, MakePairCtx(WwStart, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), WwEv);
+			TestEqual(TEXT("Whirlwind started with compressed Overdrive duration"), Sim.ActionState.Duration, FastWw.DurationSec, 1e-4f);
+
+			bool bSawEmpowered = false;
+			bool bSawUnempowered = false;
+			for (const FCalyxResolveMoveEvent& R : WwEv.ResolvedMoves)
+			{
+				bSawEmpowered |= R.bEmpowered;
+				bSawUnempowered |= !R.bEmpowered;
+			}
+			for (double T = WwStart + 0.02; T <= WwStart + static_cast<double>(FastWw.DurationSec) + 0.05; T += 0.02)
+			{
+				FCalyxCombatStepEvents StepEv;
+				Sim.Tick(MakePairCtx(T, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), StepEv);
+				for (const FCalyxResolveMoveEvent& R : StepEv.ResolvedMoves)
+				{
+					bSawEmpowered |= R.bEmpowered;
+					bSawUnempowered |= !R.bEmpowered;
+				}
+			}
+			TestTrue(TEXT("Whirlwind tick before Overdrive expiry is shock-empowered"), bSawEmpowered);
+			TestTrue(TEXT("Whirlwind tick after Overdrive expiry is not shock-empowered"), bSawUnempowered);
+		}
+	}
+
+	// 5. Swapping away from Maul clears Overdrive immediately (no role buff leak, no cooldown bypass)
+	{
+		FCalyxCombatSim SwapSim;
+		SwapSim.Reset(100.0);
+		FCalyxCombatStepEvents Ev;
+		SwapSim.SkillPressed(3, MakePairCtx(100.0, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), Ev);
+		if (OdMove.WindupSec > 0.0f)
+		{
+			SwapSim.Tick(MakePairCtx(100.0 + static_cast<double>(OdMove.WindupSec), ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), Ev);
+		}
+		const double SwapAt = 100.0 + static_cast<double>(SafeTestMoveDuration(OdMove)) + 0.05;
+		TestTrue(TEXT("Overdrive active before swap"), CalyxCombatQuery::IsOverdriveActive(SwapSim.OverdriveEndTime, ECalyxWeapon::Maul, SwapAt));
+
+		FCalyxCombatStepEvents SwapEv;
+		SwapSim.RequestSwap(MakePairCtx(SwapAt, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow), SwapEv);
+		TestEqual(TEXT("Swapped Maul -> Bow"), SwapEv.NewWeapon, ECalyxWeapon::Bow);
+		TestFalse(TEXT("Overdrive cleared on swap to Bow"), CalyxCombatQuery::IsOverdriveActive(SwapSim.OverdriveEndTime, ECalyxWeapon::Bow, SwapAt));
+		TestFalse(TEXT("Overdrive stays cleared even if queried as Maul"), CalyxCombatQuery::IsOverdriveActive(SwapSim.OverdriveEndTime, ECalyxWeapon::Maul, SwapAt));
+		if (OdMove.CooldownSec > 0.0f)
+		{
+			TestTrue(TEXT("Overdrive cooldown preserved after swap (no bypass)"),
+				CalyxCombatQuery::CooldownLeft(SwapSim.Cooldowns, ECalAction::Overdrive, SwapAt + 0.5) > 0.0f);
+		}
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCalyxCombatAllRolesCooldownsMasteryAndBufferingTest,
+	"Calyx.Combat.AllRolesCooldownsMasteryAndBuffering",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxCombatAllRolesCooldownsMasteryAndBufferingTest::RunTest(const FString& Parameters)
+{
+	// 1. Verify Breaker Leap (Maul Skill 2) grounded root-motion burst and airborne suppression
+	{
+		FCalyxCombatSim Sim;
+		Sim.Reset(10.0);
+		const FVector AimDir(0.0f, 1.0f, 0.0f);
+		FCalyxCombatStepEvents LeapEv;
+		Sim.SkillPressed(2, MakePairCtx(10.0, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow, true, false, false, true, AimDir), LeapEv);
+		const float ExpectedLeapDist = (CalyxWeapons::Maul().Leap.MaxDistanceCm > 0.0f)
+			? CalyxWeapons::Maul().Leap.MaxDistanceCm
+			: CalyxCombatConstants::LeapMaxDistanceCm;
+		const float ExpectedLeapSpeed = (CalyxWeapons::Maul().Leap.SpeedCmPerSec > 0.0f)
+			? CalyxWeapons::Maul().Leap.SpeedCmPerSec
+			: CalyxCombatConstants::LeapSpeedCmPerSec;
+		TestEqual(TEXT("Leap pose emitted"), LeapEv.PoseAction, ECalAction::Leap);
+		TestTrue(TEXT("Grounded Leap triggers forward movement burst"), LeapEv.bStartLunge);
+		TestEqual(TEXT("Leap uses Maul.Leap.MaxDistanceCm"), LeapEv.LungeMaxDistanceCm, ExpectedLeapDist, 1e-3f);
+		TestEqual(TEXT("Leap uses Maul.Leap.SpeedCmPerSec"), LeapEv.LungeSpeedCmPerSec, ExpectedLeapSpeed, 1e-3f);
+
+		const FCalMove& LeapMove = CalyxWeapons::Get(ECalAction::Leap);
+		TestTrue(TEXT("Landing after full travel"), LeapMove.WindupSec >= ExpectedLeapDist / ExpectedLeapSpeed);
+		Sim.Reset(15.0);
+		Sim.OverdriveEndTime = 20.0;
+		FCalyxCombatStepEvents FastLeap;
+		Sim.SkillPressed(2, MakePairCtx(15.0, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow, true, false, false, true, AimDir), FastLeap);
+		const float FastImpact = LeapMove.WindupSec * Sim.ActionState.Duration / LeapMove.DurationSec;
+		TestTrue(TEXT("Overdrive speeds up travel"), FastLeap.LungeSpeedCmPerSec > ExpectedLeapSpeed);
+		TestTrue(TEXT("Overdrive landing after full travel"), FastImpact * FastLeap.LungeSpeedCmPerSec >= ExpectedLeapDist);
+		Sim.Reset(20.0);
+		FCalyxCombatStepEvents AirLeapEv;
+		Sim.SkillPressed(2, MakePairCtx(20.0, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Bow, true, false, false, false, AimDir), AirLeapEv);
+		TestEqual(TEXT("Airborne Leap still starts"), AirLeapEv.PoseAction, ECalAction::Leap);
+		TestFalse(TEXT("Airborne Leap emits no movement burst"), AirLeapEv.bStartLunge);
+	}
+
+	// 2. Exercise all 18 new actions across Maul, Pulse, and Mender + verify independent enum-based cooldowns
+	{
+		FCalyxCombatSim Sim;
+		double Now = 50.0;
+		Sim.Reset(Now);
+
+		auto VerifySingleAction = [&](ECalyxWeapon Weapon, ECalyxWeapon Alt, int32 SkillSlot, ECalAction Expected)
+		{
+			const FCalMove& Move = CalyxWeapons::Get(Expected);
+			FCalyxCombatStepEvents StartEv;
+			if (SkillSlot >= 0)
+			{
+				Sim.SkillPressed(SkillSlot, MakePairCtx(Now, Weapon, Weapon, Alt), StartEv);
+			}
+			else
+			{
+				Sim.PrimaryPressed(MakePairCtx(Now, Weapon, Weapon, Alt), StartEv);
+			}
+			TestEqual(FString::Printf(TEXT("Pose emitted for %s"), Move.Name), StartEv.PoseAction, Expected);
+
+			int32 Hits = StartEv.ResolvedMoves.Num();
+			const double EndAt = Now + static_cast<double>(Sim.ActionState.Duration) + 0.05;
+			FCalyxCombatStepEvents EndEv;
+			Sim.Tick(MakePairCtx(EndAt, Weapon, Weapon, Alt), EndEv);
+			Hits += EndEv.ResolvedMoves.Num();
+			TestTrue(FString::Printf(TEXT("At least one ServerResolveMove for %s"), Move.Name), Hits >= 1);
+
+			if (Move.CooldownSec > 0.0f)
+			{
+				TestEqual(FString::Printf(TEXT("Cooldown set for %s"), Move.Name),
+					CalyxCombatQuery::CooldownLeft(Sim.Cooldowns, Expected, Now), Move.CooldownSec, 1e-4f);
+			}
+			Now = EndAt + 0.10;
+		};
+
+		// Maul: MaulSwing + Cleave, Whirlwind, Leap, Overdrive
+		VerifySingleAction(ECalyxWeapon::Maul, ECalyxWeapon::Pulse, -1, ECalAction::MaulSwing);
+		VerifySingleAction(ECalyxWeapon::Maul, ECalyxWeapon::Pulse, 0, ECalAction::Cleave);
+		VerifySingleAction(ECalyxWeapon::Maul, ECalyxWeapon::Pulse, 1, ECalAction::Whirlwind);
+		VerifySingleAction(ECalyxWeapon::Maul, ECalyxWeapon::Pulse, 2, ECalAction::Leap);
+		VerifySingleAction(ECalyxWeapon::Maul, ECalyxWeapon::Pulse, 3, ECalAction::Overdrive);
+
+		// Pulse: PulseBolt + Blaze, Tether, Nova, Beam
+		VerifySingleAction(ECalyxWeapon::Pulse, ECalyxWeapon::Mender, -1, ECalAction::PulseBolt);
+		VerifySingleAction(ECalyxWeapon::Pulse, ECalyxWeapon::Mender, 0, ECalAction::Blaze);
+		VerifySingleAction(ECalyxWeapon::Pulse, ECalyxWeapon::Mender, 1, ECalAction::Tether);
+		VerifySingleAction(ECalyxWeapon::Pulse, ECalyxWeapon::Mender, 2, ECalAction::Nova);
+		VerifySingleAction(ECalyxWeapon::Pulse, ECalyxWeapon::Mender, 3, ECalAction::Beam);
+
+		// Mender: MenderBolt + Circle, Purge, Mark, Beacon
+		VerifySingleAction(ECalyxWeapon::Mender, ECalyxWeapon::Maul, -1, ECalAction::MenderBolt);
+		VerifySingleAction(ECalyxWeapon::Mender, ECalyxWeapon::Maul, 0, ECalAction::Circle);
+		VerifySingleAction(ECalyxWeapon::Mender, ECalyxWeapon::Maul, 1, ECalAction::Purge);
+		VerifySingleAction(ECalyxWeapon::Mender, ECalyxWeapon::Maul, 2, ECalAction::Mark);
+		VerifySingleAction(ECalyxWeapon::Mender, ECalyxWeapon::Maul, 3, ECalAction::Beacon);
+	}
+
+	// 3. Per-weapon mastery masks across Maul, Pulse, and Mender + cooldown haste buffering
+	{
+		FCalyxCombatSim Sim;
+		Sim.Reset(200.0);
+
+		FCalyxCombatContext Ctx = MakePairCtx(200.0, ECalyxWeapon::Mender, ECalyxWeapon::Mender, ECalyxWeapon::Pulse);
+		Ctx.SetSkillMask(ECalyxWeapon::Mender, 0x05); // Circle (0) + Mark (2) unlocked; Purge (1) + Beacon (3) locked
+		Ctx.SetSkillMask(ECalyxWeapon::Pulse, 0x01);  // Blaze (0) unlocked; Tether/Nova/Beam locked
+		Ctx.CooldownScale = 0.80f;
+
+		FCalyxCombatStepEvents LockedEv;
+		Sim.SkillPressed(1, Ctx, LockedEv); // Purge locked
+		TestEqual(TEXT("Locked Mender Purge rejected"), LockedEv.PoseAction, ECalAction::None);
+		TestFalse(TEXT("Locked Mender Purge not buffered"), Sim.Buffered.IsSet());
+
+		FCalyxCombatStepEvents CastEv;
+		Sim.SkillPressed(0, Ctx, CastEv); // Circle unlocked
+		TestEqual(TEXT("Unlocked Mender Circle allowed"), CastEv.PoseAction, ECalAction::Circle);
+
+		const FCalMove& CircleMove = CalyxWeapons::Get(ECalAction::Circle);
+		if (CircleMove.CooldownSec > 0.0f)
+		{
+			const float ScaledCd = CircleMove.CooldownSec * 0.80f;
+			TestEqual(TEXT("Mender Circle CD scaled by 0.80x"),
+				CalyxCombatQuery::CooldownLeft(Sim.Cooldowns, ECalAction::Circle, 200.0, 0.80f), ScaledCd, 1e-4f);
+
+			// Swap Mender -> Pulse -> swap back to Mender: Circle cooldown cannot be bypassed!
+			const double AfterCast = 200.0 + static_cast<double>(Sim.ActionState.Duration) + 0.05;
+			FCalyxCombatStepEvents SwapEv;
+			Ctx.Now = AfterCast;
+			Sim.RequestSwap(Ctx, SwapEv);
+			TestEqual(TEXT("Swapped Mender -> Pulse"), SwapEv.NewWeapon, ECalyxWeapon::Pulse);
+			TestTrue(TEXT("Mender Circle CD preserved while holding Pulse"),
+				CalyxCombatQuery::CooldownLeft(Sim.Cooldowns, ECalAction::Circle, AfterCast + 0.5, 0.80f) > 0.0f);
+
+			// Buffer Circle within 180ms of scaled cooldown expiry
+			const double ReadyAt = 200.0 + static_cast<double>(ScaledCd);
+			if (ReadyAt > AfterCast + 1.2)
+			{
+				FCalyxCombatContext ReturnCtx = Ctx;
+				ReturnCtx.Weapon = ECalyxWeapon::Mender;
+				ReturnCtx.Now = ReadyAt - 0.10;
+				FCalyxCombatStepEvents BufEv;
+				Sim.SkillPressed(0, ReturnCtx, BufEv);
+				TestTrue(TEXT("Hasted Mender Circle buffered within 180ms"), Sim.Buffered.Kind == ECalyxBufferedKind::Skill);
+
+				ReturnCtx.Now = ReadyAt;
+				FCalyxCombatStepEvents FireEv;
+				Sim.Tick(ReturnCtx, FireEv);
+				TestEqual(TEXT("Buffered hasted Mender Circle cast at expiry"), FireEv.PoseAction, ECalAction::Circle);
+			}
+		}
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCalyxDelayedWeaponCreditTest,
+	"Calyx.Combat.DelayedWeaponCredit",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxDelayedWeaponCreditTest::RunTest(const FString&)
+{
+	using namespace CalyxCombatStats;
+	FCalyxHuntCredit Life;
+	const FString Id(TEXT("archer"));
+	const auto Bow = ECalyxWeapon::Bow;
+	const auto Spear = ECalyxWeapon::Spear;
+	const auto None = ECalAction::None;
+	Life.Participate(Id, CreditWeapon(Bow, ECalAction::Fire, ECalAction::Fire));
+	// Q to spear, then the final burn tick kills the machine without re-applying Fire.
+	Life.Participate(Id, CreditWeapon(Spear, None, ECalAction::Fire));
+	TestTrue(TEXT("Burn kill awards Bow at claim"), Life.EarnedWith(Id).Get(Spear) == Bow);
+	TestTrue(TEXT("One claim"), Life.Claim(Id));
+	TestFalse(TEXT("Duplicate claim"), Life.Claim(Id));
+	TestTrue(TEXT("Delayed Tear impact before blast"), CreditWeapon(Spear, None, ECalAction::Tear) == Bow);
+	TestTrue(TEXT("Ordinary actions still use their own weapon"), CreditWeapon(Bow, ECalAction::Thrust1, None) == Spear);
+	TestTrue(TEXT("Legacy generic damage falls back to equipped weapon"), CreditWeapon(Spear, None, None) == Spear);
+	TestEqual(TEXT("Leap tears a 40-point part hit for 70"), ScalePartDamage(40, CalyxWeapons::Maul().Leap.PartTearMultiplier, 1.f), 70);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCalyxReleaseViewTest,
+	"Calyx.Combat.Bow.ReleaseView",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxReleaseViewTest::RunTest(const FString& Parameters)
+{
+	using namespace CalyxBowView;
+	// Moving Sower, a nearly vertical seam crossing, and replicated pitch wrapped to 0..360.
+	for (const FRotator View : {FRotator(-9.90, -13.36, 0), FRotator(20., 179.999, 0.), FRotator(349.22, 345.40, 0.)})
+	{
+		const FRotator Shot = Unpack(Pack(View));
+		TestTrue(TEXT("65 m sightline drifts by less than one centimetre"),
+			FVector::Dist(Shot.Vector() * 6500., View.Vector() * 6500.) < 1.);
+	}
+	TestTrue(TEXT("Below the view range"), Unpack(Pack(FRotator(-88., -13., 30.))).Pitch == MinPitch);
+	TestTrue(TEXT("Above the view range"), Unpack(Pack(FRotator(85., 170., -23.))).Pitch == MaxPitch);
+	TestTrue(TEXT("Roll never accompanies a shot"), Unpack(Pack(FRotator(10., -20., 120.))).Roll == 0.);
+	TestTrue(TEXT("All bits high give a finite, bounded direction"), !Unpack(0xffffffffu).ContainsNaN());
 	return true;
 }
 

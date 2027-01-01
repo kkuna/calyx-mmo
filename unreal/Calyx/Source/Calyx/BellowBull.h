@@ -5,6 +5,7 @@
 #include "GameFramework/Actor.h"
 #include "CalyxElements.h"
 #include "CalyxHuntCredit.h"
+#include "CalyxThreat.h"
 #include "CalyxWeaponData.h"
 #include "BellowBullRules.h"
 #include "BellowBull.generated.h"
@@ -198,7 +199,22 @@ public:
 		int32 PartIndex = INDEX_NONE,
 		ECalAction Action = ECalAction::None,
 		float Critical = 0.f,
-		bool bEmpowered = false);
+		bool bEmpowered = false,
+		ECalAction SourceAction = ECalAction::None);
+
+	/** Authority-only Hunter's Mark: applies a synced 8s weakpoint mark for caster and eligible allies. */
+	bool ServerMark(ACalyxCharacter* Caster);
+	bool MarkedFor(const ACalyxCharacter* Seeker) const;
+	float MarkRemainingSec(const ACalyxCharacter* Seeker) const;
+	double TetherRemaining() const { return IsDead() || RootedUntil <= 0.0 ? 0.0 : FMath::Max(0.0, RootedUntil - GetSyncedTimeSeconds()); }
+
+	/** Replicated threat and aggro cues for HUD (server + client + late-join safe). */
+	bool HasAggroOn(const ACalyxCharacter* Player) const;
+	float ThreatRatio(const ACalyxCharacter* Player) const;
+
+	/** Authority healing-threat and support-credit hooks invoked by CalyxThreat::RecordHealing. */
+	bool HasRecentCombatContribution(const FString& GuestId, double Now) const;
+	bool ServerRecordHealingThreat(ACalyxCharacter& Healer, ACalyxCharacter& Patient, int32 Restored, float ThreatGain, double Now);
 
 	/** Authority-only full encounter reset back to fixed home (+500, 0) yaw 180 with fresh Epoch() and BurnSerial. */
 	void ServerResetEncounter();
@@ -392,6 +408,7 @@ private:
 	void StartPressureCast(const ACalyxCharacter* AnchorPlayer, int32 ActiveYardCount);
 	void ClearCastGeometry();
 
+	void DeliverAttackDamage(ACalyxCharacter* Player, int32 AttackDamage, const FVector& SourceOrigin, int32 AttackIndex);
 	void DeliverVentTickDamage(float PrevVent01, float CurrVent01, double Now);
 	void DeliverRushSweepDamage(float PrevTravelCm, float CurrTravelCm);
 	void DeliverSmashDamage();
@@ -404,6 +421,7 @@ private:
 	int32 ResolveTearPartIndex(const ACalyxCharacter* By, int32 ExplicitPartIndex) const;
 
 	// ---- Utilities ----
+	void SyncThreatCue(const ACalyxCharacter* ResolvedAggroTarget = nullptr);
 	double GetSyncedTimeSeconds() const;
 	void RecordHitFeedback(
 		int32 AppliedDamage,
@@ -473,6 +491,12 @@ private:
 	UPROPERTY(Replicated)
 	FBellowBullHitRep LastHit;
 
+	UPROPERTY(Replicated)
+	FCalyxThreatCueRep ThreatCue;
+
+	UPROPERTY(Replicated)
+	TArray<FCalyxMarkRep> ActiveMarks;
+
 	// ---- Server-only encounter & AI state ----
 	FVector ArenaCenter = FVector(BellowBullRules::ArenaCenterX, 0.0, 0.0);
 	FVector HomeLocation = FVector(BellowBullRules::ArenaCenterX + BellowBullRules::HomeOffsetX, 0.0, 0.0);
@@ -483,12 +507,15 @@ private:
 	FString CurrentTargetGuestId;
 	FString TauntedGuestId;
 	double TauntedUntil = 0.0;
+	TArray<TWeakObjectPtr<ACalyxCharacter>> MarkCasters;
 
 	double SweepReadyAt = 0.0;
 	double RushReadyAt = 0.0;
 	double SmashReadyAt = 0.0;
 	double PressureReadyAt = 0.0;
 	double ShockStunImmuneUntil = 0.0;
+	double TetherImmuneUntil = 0.0;
+	UPROPERTY(Replicated) double RootedUntil = 0.0;
 	BellowBullRules::EAttackChoice LastAttackChoice = BellowBullRules::EAttackChoice::None;
 
 	bool bDidPhaseImpact = false;

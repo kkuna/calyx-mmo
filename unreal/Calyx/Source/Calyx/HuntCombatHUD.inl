@@ -4,22 +4,34 @@
 
 	static constexpr float DummyCrownRadiusCm = 24.5f;
 
-	// ------------------------------------------------------------------ 8 original distinct weapon skill glyphs
+	// ------------------------------------------------------------------ 20 distinct weapon skill glyphs across all 5 roles
 
 	static FLinearColor SkillAccentColor(ECalAction Action)
 	{
 		const FPalette& P = Colors();
 		switch (Action)
 		{
-		case ECalAction::Lunge:  return P.AmberBright;
-		case ECalAction::Taunt:  return P.TealBright;
-		case ECalAction::Slam:   return P.Amber;
-		case ECalAction::Dome:   return P.TealBright;
-		case ECalAction::Fire:   return P.EmberBright;
-		case ECalAction::Frost:  return P.Frost;
-		case ECalAction::Tear:   return P.TealBright;
-		case ECalAction::Volley: return P.AmberBright;
-		default:                 return P.IvorySoft;
+		case ECalAction::Lunge:     return P.AmberBright;
+		case ECalAction::Taunt:     return P.TealBright;
+		case ECalAction::Slam:      return P.Amber;
+		case ECalAction::Dome:      return P.TealBright;
+		case ECalAction::Fire:      return P.EmberBright;
+		case ECalAction::Frost:     return P.Frost;
+		case ECalAction::Tear:      return P.TealBright;
+		case ECalAction::Volley:    return P.AmberBright;
+		case ECalAction::Cleave:    return P.AmberBright;
+		case ECalAction::Whirlwind: return P.Amber;
+		case ECalAction::Leap:      return P.EmberBright;
+		case ECalAction::Overdrive: return P.TealBright;
+		case ECalAction::Blaze:     return P.EmberBright;
+		case ECalAction::Tether:    return P.AmberBright;
+		case ECalAction::Nova:      return P.Frost;
+		case ECalAction::Beam:      return P.TealBright;
+		case ECalAction::Circle:    return P.TealBright;
+		case ECalAction::Purge:     return P.Frost;
+		case ECalAction::Mark:      return P.AmberBright;
+		case ECalAction::Beacon:    return P.TealBright;
+		default:                    return P.IvorySoft;
 		}
 	}
 
@@ -27,15 +39,27 @@
 	{
 		switch (Action)
 		{
-		case ECalAction::Lunge:  return TEXT("Lunge");
-		case ECalAction::Taunt:  return TEXT("Taunt");
-		case ECalAction::Slam:   return TEXT("Slam");
-		case ECalAction::Dome:   return TEXT("Dome");
-		case ECalAction::Fire:   return TEXT("Fire");
-		case ECalAction::Frost:  return TEXT("Frost");
-		case ECalAction::Tear:   return TEXT("Tear");
-		case ECalAction::Volley: return TEXT("Volley");
-		default:                 return TEXT("");
+		case ECalAction::Lunge:     return TEXT("Lunge");
+		case ECalAction::Taunt:     return TEXT("Taunt");
+		case ECalAction::Slam:      return TEXT("Slam");
+		case ECalAction::Dome:      return TEXT("Dome");
+		case ECalAction::Fire:      return TEXT("Fire");
+		case ECalAction::Frost:     return TEXT("Frost");
+		case ECalAction::Tear:      return TEXT("Tear");
+		case ECalAction::Volley:    return TEXT("Volley");
+		case ECalAction::Cleave:    return TEXT("Cleave");
+		case ECalAction::Whirlwind: return TEXT("Whirl");
+		case ECalAction::Leap:      return TEXT("Leap");
+		case ECalAction::Overdrive: return TEXT("Drive");
+		case ECalAction::Blaze:     return TEXT("Blaze");
+		case ECalAction::Tether:    return TEXT("Tether");
+		case ECalAction::Nova:      return TEXT("Nova");
+		case ECalAction::Beam:      return TEXT("Beam");
+		case ECalAction::Circle:    return TEXT("Circle");
+		case ECalAction::Purge:     return TEXT("Purge");
+		case ECalAction::Mark:      return TEXT("Mark");
+		case ECalAction::Beacon:    return TEXT("Beacon");
+		default:                    return TEXT("");
 		}
 	}
 
@@ -43,19 +67,31 @@
 	{
 		switch (Action)
 		{
-		case ECalAction::Lunge:  return TEXT("Gap close \u00B7 +18 charge");
-		case ECalAction::Taunt:  return TEXT("AoE provoke \u00B7 2.6s shield");
-		case ECalAction::Slam:   return TEXT("Expose \u00B7 30 chg empowers");
-		case ECalAction::Dome:   return TEXT("3.5s ally barrier dome");
-		case ECalAction::Fire:   return TEXT("Ignites target \u00B7 burn DoT");
-		case ECalAction::Frost:  return TEXT("Expose +50% \u00B7 chill windup");
-		case ECalAction::Tear:   return TEXT("Delayed sonic blast \u00B7 stun");
-		case ECalAction::Volley: return TEXT("3-arrow fanned barrage");
-		default:                 return TEXT("");
+		case ECalAction::Lunge:     return TEXT("Gap close \u00B7 +18 charge");
+		case ECalAction::Taunt:     return TEXT("AoE provoke \u00B7 2.6s shield");
+		case ECalAction::Slam:      return TEXT("Expose \u00B7 30 chg empowers");
+		case ECalAction::Dome:      return TEXT("3.5s ally barrier dome");
+		case ECalAction::Fire:      return TEXT("Ignites target \u00B7 burn DoT");
+		case ECalAction::Frost:     return TEXT("Expose +50% \u00B7 chill windup");
+		case ECalAction::Tear:      return TEXT("Delayed sonic blast \u00B7 stun");
+		case ECalAction::Volley:    return TEXT("3-arrow fanned barrage");
+		case ECalAction::Cleave:    return TEXT("Wide arc \u00B7 armor shred");
+		case ECalAction::Whirlwind: return TEXT("Spinning 4-hit AoE sweep");
+		case ECalAction::Leap:      return TEXT("Leap slam \u00B7 bonus part tear");
+		case ECalAction::Overdrive: return TEXT("6s haste \u00B7 bonus Shock hits");
+		case ECalAction::Blaze:     return TEXT("4s fire pool \u00B7 Burn & fuse");
+		case ECalAction::Tether:    return TEXT("Shock root \u00B7 stops charges");
+		case ECalAction::Nova:      return TEXT("Frost burst \u00B7 Expose +50%");
+		case ECalAction::Beam:      return TEXT("Piercing channeled Shock");
+		case ECalAction::Circle:    return TEXT("6s ground AoE heal zone");
+		case ECalAction::Purge:     return TEXT("Cleanses ailments \u00B7 burst heal");
+		case ECalAction::Mark:      return TEXT("8s mark \u00B7 +20% weak dmg");
+		case ECalAction::Beacon:    return TEXT("Ally shield \u00B7 2\u00D7 downed rescue");
+		default:                    return TEXT("");
 		}
 	}
 
-	/** Distinct geometric icon per Part 3 weapon skill (4 Spear + 4 Bow), centered at C with half-extent R. */
+	/** Distinct geometric icon per weapon skill (all 5 roles / 20 skills), centered at C with half-extent R. */
 	static void DrawSkillGlyph(FTriBatch& B, ECalAction Action, const FVector2D& C, float R,
 		const FLinearColor& Ink, const FLinearColor& Accent)
 	{
@@ -185,6 +221,142 @@
 			}
 			break;
 		}
+		case ECalAction::Cleave:
+		{
+			// Wide horizontal rending slash arc + armor-shred fracture notch
+			B.AddArc(C + FVector2D(-R * 0.10f, R * 0.24f), R * 0.82f, -152.f, -24.f, 12, Thick * 1.25f, Ink);
+			B.AddArc(C + FVector2D(-R * 0.10f, R * 0.24f), R * 0.56f, -142.f, -34.f, 10, Thick * 0.85f, Accent);
+			B.AddStroke(C + FVector2D(-R * 0.72f, R * 0.42f), C + FVector2D(R * 0.68f, -R * 0.46f), Thick * 0.95f, Accent);
+			break;
+		}
+		case ECalAction::Whirlwind:
+		{
+			// Opposing vortex blades spinning around central hub
+			B.AddArc(C, R * 0.78f, -155.f, -25.f, 10, Thick * 1.1f, Ink);
+			B.AddArc(C, R * 0.78f, 25.f, 155.f, 10, Thick * 1.1f, Ink);
+			B.AddArc(C, R * 0.48f, -70.f, 55.f, 8, Thick * 0.85f, Accent);
+			B.AddArc(C, R * 0.48f, 110.f, 235.f, 8, Thick * 0.85f, Accent);
+			B.AddDiamond(C, R * 0.22f, Accent);
+			break;
+		}
+		case ECalAction::Leap:
+		{
+			// High parabolic leap arc diving onto a cracked impact diamond
+			B.AddArc(C + FVector2D(-R * 0.14f, R * 0.26f), R * 0.78f, -172.f, -36.f, 12, Thick * 1.05f, Ink);
+			const FVector2D Impact = C + FVector2D(R * 0.42f, R * 0.36f);
+			B.AddDiamond(Impact, R * 0.30f, Accent);
+			B.AddStroke(Impact + FVector2D(-R * 0.46f, R * 0.30f), Impact + FVector2D(R * 0.44f, R * 0.30f), Thick * 0.9f, WithAlpha(Ink, 0.85f));
+			break;
+		}
+		case ECalAction::Overdrive:
+		{
+			// Sharp kinetic lightning bolt + twin speed chevrons
+			const FVector2D Bolt[4] = {
+				C + FVector2D( R * 0.20f, -R * 0.90f),
+				C + FVector2D(-R * 0.32f,  R * 0.04f),
+				C + FVector2D( R * 0.30f, -R * 0.04f),
+				C + FVector2D(-R * 0.20f,  R * 0.90f)
+			};
+			B.AddPolyline(Bolt, 4, false, Thick * 1.35f, Accent);
+			B.AddArc(C, R * 0.82f, -35.f, 35.f, 6, Thick * 0.85f, WithAlpha(Ink, 0.82f));
+			B.AddArc(C, R * 0.82f, 145.f, 215.f, 6, Thick * 0.85f, WithAlpha(Ink, 0.82f));
+			break;
+		}
+		case ECalAction::Blaze:
+		{
+			// Ground fire ring pool + rising blaze plume
+			const FVector2D Flame[4] = {
+				C + FVector2D( 0.0,       -R * 0.88f),
+				C + FVector2D( R * 0.44f, -R * 0.04f),
+				C + FVector2D( 0.0,        R * 0.34f),
+				C + FVector2D(-R * 0.44f, -R * 0.04f)
+			};
+			B.AddConvexPoly(Flame, 4, Accent);
+			B.AddDiamond(C + FVector2D(0.0, -R * 0.14f), R * 0.22f, Ink);
+			B.AddArc(C + FVector2D(0.0, R * 0.46f), R * 0.78f, -160.f, -20.f, 10, Thick * 0.95f, WithAlpha(Ink, 0.86f));
+			B.AddStroke(C + FVector2D(-R * 0.82f, R * 0.54f), C + FVector2D(R * 0.82f, R * 0.54f), Thick * 0.95f, Accent);
+			break;
+		}
+		case ECalAction::Tether:
+		{
+			// Twin shock anchor nodes linked by taut zig-zag tether
+			const FVector2D LeftN = C + FVector2D(-R * 0.66f, R * 0.30f);
+			const FVector2D RightN = C + FVector2D(R * 0.66f, -R * 0.30f);
+			B.AddDiamond(LeftN, R * 0.26f, Ink);
+			B.AddDiamond(RightN, R * 0.26f, Ink);
+			const FVector2D Link[4] = {
+				LeftN,
+				C + FVector2D(-R * 0.12f, -R * 0.24f),
+				C + FVector2D( R * 0.12f,  R * 0.24f),
+				RightN
+			};
+			B.AddPolyline(Link, 4, false, Thick * 1.05f, Accent);
+			break;
+		}
+		case ECalAction::Nova:
+		{
+			// Expanding frost burst ring + 6-point cryo star
+			B.AddArc(C, R * 0.82f, 0.f, 360.f, 18, Thick * 0.90f, WithAlpha(Accent, 0.82f));
+			for (int32 I = 0; I < 3; ++I)
+			{
+				const float Ang = FMath::DegreesToRadians(I * 60.f - 90.f);
+				const FVector2D D(FMath::Cos(Ang), FMath::Sin(Ang));
+				B.AddStroke(C - D * (R * 0.62f), C + D * (R * 0.62f), Thick * 0.90f, Ink);
+			}
+			B.AddDiamond(C, R * 0.24f, Accent);
+			break;
+		}
+		case ECalAction::Beam:
+		{
+			// Focused emitter diamond projecting twin parallel piercing rays
+			const FVector2D Dir(0.866, -0.5);
+			const FVector2D Perp(-Dir.Y, Dir.X);
+			const FVector2D Src = C - Dir * (R * 0.68f);
+			const FVector2D End = C + Dir * (R * 0.90f);
+			B.AddDiamond(Src, R * 0.28f, Ink);
+			B.AddStroke(Src, End, Thick * 1.35f, Accent);
+			B.AddStroke(Src + Perp * (R * 0.22f), End + Perp * (R * 0.12f), Thick * 0.70f, WithAlpha(Ink, 0.78f));
+			B.AddStroke(Src - Perp * (R * 0.22f), End - Perp * (R * 0.12f), Thick * 0.70f, WithAlpha(Ink, 0.78f));
+			break;
+		}
+		case ECalAction::Circle:
+		{
+			// Verdant ground healing circle + inner restorative cross
+			B.AddArc(C, R * 0.82f, 0.f, 360.f, 18, Thick * 1.05f, Accent);
+			B.AddStroke(C + FVector2D(-R * 0.42f, 0.0), C + FVector2D(R * 0.42f, 0.0), Thick * 1.15f, Ink);
+			B.AddStroke(C + FVector2D(0.0, -R * 0.42f), C + FVector2D(0.0, R * 0.42f), Thick * 1.15f, Ink);
+			break;
+		}
+		case ECalAction::Purge:
+		{
+			// Cleansing starburst diamond + outward purge wave arcs
+			B.AddDiamond(C, R * 0.36f, Ink);
+			B.AddArc(C, R * 0.72f, -135.f, -45.f, 6, Thick * 1.05f, Accent);
+			B.AddArc(C, R * 0.72f, 45.f, 135.f, 6, Thick * 1.05f, Accent);
+			B.AddArc(C, R * 0.72f, 145.f, 215.f, 6, Thick * 0.90f, WithAlpha(Accent, 0.78f));
+			B.AddArc(C, R * 0.72f, -35.f, 35.f, 6, Thick * 0.90f, WithAlpha(Accent, 0.78f));
+			break;
+		}
+		case ECalAction::Mark:
+		{
+			// Precision Hunter's Mark diamond + 4 cardinal target ticks
+			B.AddDiamondOutline(C, R * 0.52f, Thick * 1.05f, Accent);
+			B.AddDiamond(C, R * 0.22f, Ink);
+			B.AddStroke(C + FVector2D(0.0, -R * 0.92f), C + FVector2D(0.0, -R * 0.58f), Thick * 0.95f, Ink);
+			B.AddStroke(C + FVector2D(0.0,  R * 0.58f), C + FVector2D(0.0,  R * 0.92f), Thick * 0.95f, Ink);
+			B.AddStroke(C + FVector2D(-R * 0.92f, 0.0), C + FVector2D(-R * 0.58f, 0.0), Thick * 0.95f, Ink);
+			B.AddStroke(C + FVector2D( R * 0.58f, 0.0), C + FVector2D( R * 0.92f, 0.0), Thick * 0.95f, Ink);
+			break;
+		}
+		case ECalAction::Beacon:
+		{
+			// Vertical revive beacon beam + shield diamond + restorative cross
+			B.AddStroke(C + FVector2D(0.0, -R * 0.92f), C + FVector2D(0.0, R * 0.84f), Thick * 1.05f, WithAlpha(Accent, 0.78f));
+			B.AddDiamondOutline(C + FVector2D(0.0, R * 0.12f), R * 0.58f, Thick * 1.05f, Accent);
+			B.AddStroke(C + FVector2D(-R * 0.30f, R * 0.12f), C + FVector2D(R * 0.30f, R * 0.12f), Thick * 1.1f, Ink);
+			B.AddStroke(C + FVector2D(0.0, -R * 0.18f), C + FVector2D(0.0, R * 0.42f), Thick * 1.1f, Ink);
+			break;
+		}
 		default:
 			B.AddDiamondOutline(C, R * 0.45f, Thick, Ink);
 			break;
@@ -227,43 +399,62 @@
 	// ------------------------------------------------------------------ Bottom-Right Restrained Combat Bar (Weapon [Q] + 4 Skills + Resource)
 
 	/**
-	 * Bottom-right edge-anchored combat instrument:
+	 * Bottom-right edge-anchored combat instrument (all 5 weapon roles):
 	 * - Economizes softly while exploring peacefully; expands to crisp full clarity when fighting, aiming,
-	 *   guarding, drawing, carrying kinetic charge, or cooling down.
-	 * - Displays active weapon crest ([Q] swap + combo pips + swap sweep), 4 distinct weapon skill glyphs
-	 *   (1-4) with live cooldown sweeps/timers, and real Spear Kinetic Charge (30-charge empower notch)
-	 *   or Bow Draw / Zoom focus strip.
+	 *   guarding, drawing, charging, channeling, overdriven, carrying kinetic charge, or cooling down.
+	 * - Displays active weapon crest ([Q] swap to actual stowed weapon via Worn() + combo pips + swap sweep),
+	 *   4 distinct weapon skill glyphs (1-4) with live cooldown sweeps/timers, and weapon-appropriate resource strip.
 	 */
 	static float DrawCombatDock(FTriBatch& B, const FTextDrawer& Text,
 		const ACalyxCharacter* Me, const UCalyxCombatComponent* Combat, const FHudKeyLabels& Keys,
-		float RightAnchorX, float BottomAnchorY, float S, float Now, float ActiveAlpha)
+		float RightAnchorX, float BottomAnchorY, float S, float Now, float ActiveAlpha,
+		const UCalyxSupportComponent* Support = nullptr)
 	{
 		const FPalette& P = Colors();
-		const ECalyxWeapon Weapon = Combat ? Combat->CurrentWeapon() : Me->Weapon;
+		const ECalyxWeapon Weapon = ResolveHeldWeapon(Me, Combat);
+		const ECalyxWeapon Stowed = ResolveStowedWeapon(Me, Combat, Me ? Me->Profile.Get() : nullptr);
 		const bool bSpear = (Weapon == ECalyxWeapon::Spear);
-		const bool bBow = !bSpear;
+		const bool bBow = (Weapon == ECalyxWeapon::Bow);
+		const bool bMaul = (Weapon == ECalyxWeapon::Maul);
+		const bool bPulse = (Weapon == ECalyxWeapon::Pulse);
+		const bool bMender = (Weapon == ECalyxWeapon::Mender);
 
 		const bool bSwapping = Combat ? Combat->IsSwapping() : (Me->PoseInput.SwapTime >= 0.f && Me->PoseInput.SwapTime < 0.45f);
 		const float SwapFrac = Combat ? Combat->SwapProgress01() : (bSwapping ? FMath::Clamp(Me->PoseInput.SwapTime / 0.40f, 0.f, 1.f) : 0.f);
 		const float DrawFrac = Combat ? Combat->Draw01() : (bBow ? FMath::Clamp(Me->PoseInput.Draw, 0.f, 1.f) : 0.f);
 		const bool bZoomAim = Combat ? Combat->IsZoomAiming() : (bBow && Me->bAiming);
 		const bool bGuarding = Combat ? Combat->IsGuarding() : false;
+		const bool bSecCharging = Combat ? Combat->IsSecondaryCharging() : false;
+		const float SecCharge01 = Combat ? Combat->SecondaryCharge01() : 0.f;
+		const bool bOverdrive = Combat ? Combat->IsOverdriveActive() : false;
+		const float OverdriveLeft = Combat ? Combat->OverdriveTimeLeft() : 0.f;
 		const int32 ChargeVal = Combat ? FMath::Clamp(Combat->Charge(), 0, CalyxWeapons::MaxCharge) : 0;
 		const float ChargeFrac = Combat ? Combat->Charge01() : 0.f;
 		const int32 EmpowerCost = CalyxWeapons::Get(ECalAction::Slam).EmpoweredChargeCost;
 		const bool bEmpowered = bSpear && ChargeVal >= EmpowerCost;
 		const ECalAction ActiveAct = Combat ? Combat->Action() : ECalAction::None;
+		const bool bChanneling = Combat ? Combat->IsChanneling() : false;
+		const float ActProgress01 = Combat ? Combat->ActionProgress01() : 0.f;
+		const float ActRemSec = Combat ? FMath::Max(0.f, Combat->ActionDuration() - Combat->ActionAge()) : 0.f;
 		const int32 ComboStep = Combat ? Combat->ComboIndex() : 0;
 		const float DomeLeft = Combat ? Combat->DomeTimeLeft() : 0.f;
 		const float ShieldLeft = Combat ? Combat->ShieldTimeLeft() : 0.f;
+		const bool bCircleActive = Support && Support->HasActiveCircle();
+		const float CircleLeft = bCircleActive ? Support->CircleRemaining() : 0.f;
+		const bool bBeamConnected = Support && Support->IsBeamConnected();
 
 		const float Vis = FMath::Lerp(0.74f, 1.00f, ActiveAlpha);
-		const bool bShowResourceBar = (ActiveAlpha > 0.12f) || (ChargeVal > 0) || (DrawFrac > 0.02f) || bZoomAim || bGuarding || (DomeLeft > 0.05f) || (ShieldLeft > 0.05f);
+		const bool bShowResourceBar =
+			(bSpear && ((ActiveAlpha > 0.12f) || (ChargeVal > 0) || bGuarding || (DomeLeft > 0.05f) || (ShieldLeft > 0.05f)))
+			|| (bBow && ((ActiveAlpha > 0.12f) || (DrawFrac > 0.02f) || bZoomAim))
+			|| (bMaul && (bSecCharging || bOverdrive || (bChanneling && ActiveAct == ECalAction::Whirlwind)))
+			|| (bPulse && (bSecCharging || (bChanneling && ActiveAct == ECalAction::Beam)))
+			|| (bMender && ((bChanneling && ActiveAct == ECalAction::HealBeam) || bCircleActive));
 
 		const float TileSize = 44.f * S;
 		const float TileGap = 4.5f * S;
 		const float SkillsW = TileSize * 4.f + TileGap * 3.f;
-		const float CrestW = 136.f * S;
+		const float CrestW = 144.f * S;
 		const float DividerGap = 7.f * S;
 		const float Pad = 6.f * S;
 		const float ResourceH = bShowResourceBar ? (16.f * S) : 0.f;
@@ -274,21 +465,43 @@
 		const float X = RightAnchorX - PanelW;
 		const float Y = BottomAnchorY - PanelH;
 
-		const FLinearColor ActiveAccent = bSpear
-			? (bGuarding ? P.TealBright : (bEmpowered ? P.AmberBright : P.Amber))
-			: (DrawFrac >= 0.96f ? P.TealBright : (bZoomAim ? P.AmberBright : P.Amber));
+		FLinearColor ActiveAccent = P.Amber;
+		if (bSpear)
+		{
+			ActiveAccent = bGuarding ? P.TealBright : (bEmpowered ? P.AmberBright : P.Amber);
+		}
+		else if (bBow)
+		{
+			ActiveAccent = DrawFrac >= 0.96f ? P.TealBright : (bZoomAim ? P.AmberBright : P.Amber);
+		}
+		else if (bMaul)
+		{
+			ActiveAccent = bOverdrive ? P.TealBright : (bSecCharging && SecCharge01 >= 0.96f ? P.AmberBright : P.Amber);
+		}
+		else if (bPulse)
+		{
+			ActiveAccent = (bChanneling && ActiveAct == ECalAction::Beam) ? P.TealBright : (bSecCharging ? P.EmberBright : P.Frost);
+		}
+		else if (bMender)
+		{
+			ActiveAccent = (bBeamConnected || bCircleActive || ActiveAct == ECalAction::HealBeam) ? P.TealBright : P.Teal;
+		}
 
 		// Unified restrained bottom-right slate-pine housing
+		const bool bAccentBorder = bSwapping || bGuarding || bOverdrive || bSecCharging || bChanneling;
 		B.AddChamferPanel(X, Y, PanelW, PanelH, 6.f * S, 8.f * S, 3.f * S, 8.f * S,
 			WithAlpha(P.ScrimSoft, Vis * 0.90f), WithAlpha(P.ScrimDark, Vis * 0.94f),
-			WithAlpha(bSwapping ? P.AmberBright : (bGuarding ? P.TealBright : P.Hairline), Vis * (bSwapping || bGuarding ? 0.78f : 0.85f)),
+			WithAlpha(bSwapping ? P.AmberBright : (bAccentBorder ? ActiveAccent : P.Hairline), Vis * (bAccentBorder ? 0.78f : 0.85f)),
 			FMath::Max(1.f, 1.05f * S));
 		B.AddRect(X + PanelW - 34.f * S, Y, 24.f * S, FMath::Max(1.5f, 1.8f * S), WithAlpha(ActiveAccent, Vis));
 
 		const float SkillsX = X + Pad;
 		const float RowY = Y + Pad + ResourceH + ResourceGap;
 
-		// Top resource strip (Spear Kinetic Charge / Bow Draw-Zoom + active Dome timer)
+		// Top weapon-specific resource / charge / channel / buff strip
+		FString ResLeftLabel;
+		FString ResRightLabel;
+		FLinearColor ResTextCol = P.IvorySoft;
 		if (bShowResourceBar)
 		{
 			const float ResY = Y + Pad;
@@ -314,7 +527,7 @@
 				B.AddRect(NotchX, BarY - 1.2f * S, FMath::Max(1.2f, 1.4f * S), BarH + 2.4f * S,
 					WithAlpha(bEmpowered ? P.Ivory : P.AmberBright, Vis * 0.90f));
 			}
-			else
+			else if (bBow)
 			{
 				const float LabelSlotW = 58.f * S;
 				const float RightSlotW = 46.f * S;
@@ -329,6 +542,99 @@
 					B.AddRectGradH(BarX, BarY, BarW * Fill, BarH,
 						WithAlpha(bFull ? P.Teal : P.Copper, Vis),
 						WithAlpha(bFull ? P.TealBright : P.AmberBright, Vis));
+				}
+			}
+			else
+			{
+				float Fill = 0.f;
+				FLinearColor FillL = P.Copper;
+				FLinearColor FillR = P.AmberBright;
+
+				if (bMaul)
+				{
+					if (bSecCharging)
+					{
+						const bool bFull = SecCharge01 >= 0.96f;
+						ResLeftLabel = bFull ? TEXT("FULL SMASH") : TEXT("SMASH");
+						ResRightLabel = FString::Printf(TEXT("%d%%"), FMath::RoundToInt(SecCharge01 * 100.f));
+						ResTextCol = bFull ? P.TealBright : P.AmberBright;
+						Fill = SecCharge01;
+						FillL = bFull ? P.Teal : P.Copper;
+						FillR = bFull ? P.TealBright : P.AmberBright;
+					}
+					else if (bChanneling && ActiveAct == ECalAction::Whirlwind)
+					{
+						ResLeftLabel = TEXT("WHIRLWIND");
+						ResRightLabel = FString::Printf(TEXT("%.1fs"), ActRemSec);
+						ResTextCol = P.AmberBright;
+						Fill = FMath::Clamp(1.f - ActProgress01, 0.f, 1.f);
+						FillL = P.Copper;
+						FillR = P.AmberBright;
+					}
+					else if (bOverdrive)
+					{
+						const float MaxOd = FMath::Max(0.1f, CalyxWeapons::Maul().Overdrive.DurationSec);
+						ResLeftLabel = TEXT("OVERDRIVE");
+						ResRightLabel = FString::Printf(TEXT("%.1fs"), OverdriveLeft);
+						ResTextCol = P.TealBright;
+						Fill = FMath::Clamp(OverdriveLeft / MaxOd, 0.f, 1.f);
+						FillL = P.TealDeep;
+						FillR = P.TealBright;
+					}
+				}
+				else if (bPulse)
+				{
+					if (bSecCharging)
+					{
+						const bool bFull = SecCharge01 >= 0.96f;
+						ResLeftLabel = bFull ? TEXT("FULL LOB") : TEXT("PULSE LOB");
+						ResRightLabel = FString::Printf(TEXT("%d%%"), FMath::RoundToInt(SecCharge01 * 100.f));
+						ResTextCol = bFull ? P.AmberBright : P.EmberBright;
+						Fill = SecCharge01;
+						FillL = P.EmberDeep;
+						FillR = bFull ? P.AmberBright : P.EmberBright;
+					}
+					else if (bChanneling && ActiveAct == ECalAction::Beam)
+					{
+						ResLeftLabel = TEXT("OVERLOAD");
+						ResRightLabel = FString::Printf(TEXT("%.1fs"), ActRemSec);
+						ResTextCol = P.TealBright;
+						Fill = FMath::Clamp(1.f - ActProgress01, 0.f, 1.f);
+						FillL = P.TealDeep;
+						FillR = P.TealBright;
+					}
+				}
+				else if (bMender)
+				{
+					if (bChanneling && ActiveAct == ECalAction::HealBeam)
+					{
+						ResLeftLabel = bBeamConnected ? TEXT("HEALING") : TEXT("HEAL BEAM");
+						ResRightLabel = FString::Printf(TEXT("%.1fs"), ActRemSec);
+						ResTextCol = P.TealBright;
+						Fill = FMath::Clamp(1.f - ActProgress01, 0.f, 1.f);
+						FillL = P.TealDeep;
+						FillR = P.TealBright;
+					}
+					else if (bCircleActive)
+					{
+						const float MaxCir = FMath::Max(0.1f, CalyxWeapons::Mender().Circle.DurationSec);
+						ResLeftLabel = TEXT("CIRCLE");
+						ResRightLabel = FString::Printf(TEXT("%.1fs"), CircleLeft);
+						ResTextCol = P.TealBright;
+						Fill = FMath::Clamp(CircleLeft / MaxCir, 0.f, 1.f);
+						FillL = P.TealDeep;
+						FillR = P.TealBright;
+					}
+				}
+
+				const float LabelSlotW = 64.f * S;
+				const float RightSlotW = 38.f * S;
+				const float BarX = SkillsX + LabelSlotW;
+				const float BarW = FMath::Max(48.f * S, ResW - LabelSlotW - RightSlotW);
+				B.AddRect(BarX, BarY, BarW, BarH, WithAlpha(P.Well, Vis));
+				if (Fill > 0.004f)
+				{
+					B.AddRectGradH(BarX, BarY, BarW * Fill, BarH, WithAlpha(FillL, Vis), WithAlpha(FillR, Vis));
 				}
 			}
 		}
@@ -348,11 +654,14 @@
 		for (int32 Slot = 0; Slot < CalyxWeapons::SkillSlotCount; ++Slot)
 		{
 			FSkillTileDraw& T = Tiles[Slot];
-			T.Action = CalyxWeapons::Skill(bBow, Slot);
+			T.Action = CalyxWeapons::Skill(Weapon, Slot);
 			T.X = SkillsX + Slot * (TileSize + TileGap);
 			T.CdLeft = Combat ? Combat->CooldownLeftForSlot(Slot) : 0.f;
 			T.CdFrac = Combat ? Combat->CooldownFractionForSlot(Slot) : 0.f;
-			T.bActive = (ActiveAct != ECalAction::None && ActiveAct == T.Action);
+			T.bActive = (ActiveAct != ECalAction::None && ActiveAct == T.Action)
+				|| (T.Action == ECalAction::Overdrive && bOverdrive)
+				|| (T.Action == ECalAction::Circle && bCircleActive)
+				|| (T.Action == ECalAction::Dome && DomeLeft > 0.05f);
 			T.bEmpReady = (T.Action == ECalAction::Slam && bEmpowered && T.CdLeft <= 0.05f);
 
 			const bool bOnCd = (T.CdLeft > 0.05f);
@@ -400,14 +709,7 @@
 		}
 
 		const FVector2D IconC(IconBoxX + IconBoxSize * 0.5f, RowY + IconBoxSize * 0.5f);
-		if (bSpear)
-		{
-			DrawSpearGlyph(B, IconC, IconBoxSize * 0.36f, WithAlpha(P.Ivory, Vis), WithAlpha(P.Copper, Vis));
-		}
-		else
-		{
-			DrawBowGlyph(B, IconC, IconBoxSize * 0.36f, WithAlpha(P.Ivory, Vis), WithAlpha(P.Amber, Vis));
-		}
+		DrawWeaponGlyph(B, Weapon, IconC, IconBoxSize * 0.36f, WithAlpha(P.Ivory, Vis), WithAlpha(ActiveAccent, Vis));
 
 		const float LabelRightX = IconBoxX - 8.f * S;
 		if (bSpear && (ComboStep > 0 || ActiveAct == ECalAction::Thrust1 || ActiveAct == ECalAction::Thrust2 || ActiveAct == ECalAction::Thrust3))
@@ -450,7 +752,7 @@
 					WithAlpha(DomeLeft > 0.05f ? P.TealBright : (bEmpowered ? P.AmberBright : P.IvorySoft), Vis),
 					EWeight::Bold, 1.f, 0.5f, 0.25f * S, 0.75f);
 			}
-			else
+			else if (bBow)
 			{
 				const TCHAR* BowState = (DrawFrac >= 0.96f) ? TEXT("FULL DRAW")
 					: (DrawFrac > 0.04f ? TEXT("DRAW") : (bZoomAim ? TEXT("ZOOM 2\u00D7") : TEXT("FOCUS")));
@@ -465,6 +767,14 @@
 				else if (bZoomAim)
 				{
 					Text.Draw(TEXT("WEAK+"), ResRightX, ResMidY, 8.2f * S, WithAlpha(P.AmberBright, Vis), EWeight::Bold, 1.f, 0.5f, 0.5f * S, 0.72f);
+				}
+			}
+			else if (!ResLeftLabel.IsEmpty())
+			{
+				Text.Draw(ResLeftLabel, SkillsX, ResMidY, 8.4f * S, WithAlpha(ResTextCol, Vis), EWeight::Bold, 0.f, 0.5f, 0.70f * S, 0.72f);
+				if (!ResRightLabel.IsEmpty())
+				{
+					Text.Draw(ResRightLabel, ResRightX, ResMidY, 8.8f * S, WithAlpha(ResTextCol, Vis), EWeight::Bold, 1.f, 0.5f, 0.2f * S, 0.72f);
 				}
 			}
 		}
@@ -493,17 +803,18 @@
 			}
 		}
 
-		Text.Draw(bSpear ? TEXT("SPEAR") : TEXT("BOW"), LabelRightX, RowY + 11.5f * S, 12.2f * S,
-			WithAlpha(P.Ivory, Vis), EWeight::Bold, 1.f, 0.5f, 1.2f * S, 0.82f);
+		Text.Draw(WeaponShortUpperName(Weapon), LabelRightX, RowY + 11.5f * S, 11.8f * S,
+			WithAlpha(P.Ivory, Vis), EWeight::Bold, 1.f, 0.5f, 1.05f * S, 0.82f);
 
-		const TCHAR* AltName = bSpear ? TEXT("BOW") : TEXT("SPEAR");
-		const float AltPt = 9.2f * S;
-		const FVector2D AltSz = Text.Measure(AltName, AltPt, EWeight::Regular, 0.55f * S);
+		const TCHAR* AltName = WeaponShortUpperName(Stowed);
+		const float AltPt = 9.0f * S;
+		const FVector2D AltSz = Text.Measure(AltName, AltPt, EWeight::Regular, 0.50f * S);
 		const float AltY = RowY + 32.5f * S;
-		Text.Draw(AltName, LabelRightX, AltY, AltPt, WithAlpha(P.IvorySoft, Vis), EWeight::Regular, 1.f, 0.5f, 0.55f * S, 0.78f);
+		Text.Draw(AltName, LabelRightX, AltY, AltPt, WithAlpha(P.IvorySoft, Vis), EWeight::Regular, 1.f, 0.5f, 0.50f * S, 0.78f);
 		const FStringView SwapKey = Keys.Get(ECalBind::Swap);
 		const float SwapKeyW = MeasureKeycapWidth(Text, SwapKey, S * 0.86f);
-		DrawKeycap(B, Text, SwapKey, LabelRightX - static_cast<float>(AltSz.X) - SwapKeyW - 6.f * S, AltY, S * 0.86f,
+		const float SwapKeyX = FMath::Max(DivX + 4.f * S, LabelRightX - static_cast<float>(AltSz.X) - SwapKeyW - 6.f * S);
+		DrawKeycap(B, Text, SwapKey, SwapKeyX, AltY, S * 0.86f,
 			P.HairlineHi, P.Ivory, Vis * 0.94f);
 		return Y;
 	}
@@ -713,11 +1024,12 @@
 		float X, float Y, float W, float FS, float Alpha)
 	{
 		const FPalette& P = Colors();
-		const ECalyxWeapon Weapon = Combat ? Combat->CurrentWeapon() : Me->Weapon;
-		const bool bBow = (Weapon == ECalyxWeapon::Bow);
+		const ECalyxWeapon Weapon = ResolveHeldWeapon(Me, Combat);
+		const ECalyxWeapon Stowed = ResolveStowedWeapon(Me, Combat, Me ? Me->Profile.Get() : nullptr);
+		const bool bSpear = (Weapon == ECalyxWeapon::Spear);
 		const int32 ChargeVal = Combat ? Combat->Charge() : 0;
 		const int32 EmpowerCost = CalyxWeapons::Get(ECalAction::Slam).EmpoweredChargeCost;
-		const bool bEmpowered = !bBow && ChargeVal >= EmpowerCost;
+		const bool bEmpowered = bSpear && ChargeVal >= EmpowerCost;
 
 		const float HeaderH = 18.f * FS;
 		const float CellGapX = 10.f * FS;
@@ -739,7 +1051,7 @@
 		for (int32 Slot = 0; Slot < CalyxWeapons::SkillSlotCount; ++Slot)
 		{
 			FCellInfo& C = Cells[Slot];
-			C.Action = CalyxWeapons::Skill(bBow, Slot);
+			C.Action = CalyxWeapons::Skill(Weapon, Slot);
 			C.CX = X + (Slot % 2) * (CellW + CellGapX);
 			C.CY = GridY + (Slot / 2) * (CellH + CellGapY);
 			C.CdLeft = Combat ? Combat->CooldownLeftForSlot(Slot) : 0.f;
@@ -759,11 +1071,11 @@
 
 		B.Flush(Text.Canvas);
 
-		const FString KitHeading = bBow
-			? FString::Printf(TEXT("%s  \u00B7  %s"), CalyxWeapons::Bow().Name, CalyxWeapons::Bow().Role)
-			: FString::Printf(TEXT("%s  \u00B7  %s"), CalyxWeapons::Spear().Name, CalyxWeapons::Spear().Role);
+		const FCalWeaponInfo& WInfo = CalyxWeapons::WeaponInfo(Weapon);
+		const FString KitHeading = FString::Printf(TEXT("%s  \u00B7  %s"), WInfo.Name, WInfo.Role);
 		const FStringView SwapKey = Keys.Get(ECalBind::Swap);
-		const FString SwapPrompt = FString::Printf(TEXT("Press %.*s to swap kit"), SwapKey.Len(), SwapKey.GetData());
+		const FString SwapPrompt = FString::Printf(TEXT("Press %.*s for %s"),
+			SwapKey.Len(), SwapKey.GetData(), CalyxRoster::Label(Stowed));
 		Text.Draw(KitHeading, X, Y + HeaderH * 0.5f, 9.0f * FS, WithAlpha(P.AmberBright, Alpha), EWeight::Bold, 0.f, 0.5f, 0.8f * FS, 0.72f);
 		Text.Draw(SwapPrompt, X + W, Y + HeaderH * 0.5f, 8.6f * FS, WithAlpha(P.IvoryMuted, Alpha), EWeight::Regular, 1.f, 0.5f, 0.2f * FS, 0.68f);
 
@@ -825,7 +1137,7 @@
 		return true;
 	}
 
-	/** Compact glyph for elemental status chips (0=Fuse, 1=Shock, 2=Frost/Brittle, 3=Burn, 4=Exposed). */
+	/** Compact glyph for elemental, mark, and threat chips (0=Fuse, 1=Shock, 2=Frost/Brittle, 3=Burn, 4=Exposed, 5=Corrupt, 6=Mark, 7=Aggro/Threat). */
 	static void DrawStatusIconGlyph(FTriBatch& B, int32 IconKind, const FVector2D& C, float R, const FLinearColor& Col)
 	{
 		const float Thick = FMath::Max(1.0f, R * 0.24f);
@@ -866,6 +1178,27 @@
 			B.AddConvexPoly(Flame, 4, Col);
 			break;
 		}
+		case 5: // Corrupt fractured diamond + cross
+			B.AddDiamondOutline(C, R * 0.82f, Thick, Col);
+			B.AddStroke(C + FVector2D(-R * 0.42f, -R * 0.42f), C + FVector2D(R * 0.42f, R * 0.42f), Thick * 0.9f, Col);
+			B.AddStroke(C + FVector2D(-R * 0.42f,  R * 0.42f), C + FVector2D(R * 0.42f, -R * 0.42f), Thick * 0.9f, Col);
+			break;
+		case 6: // Hunter's Mark precision target reticle
+			B.AddDiamondOutline(C, R * 0.66f, Thick, Col);
+			B.AddDiamond(C, R * 0.28f, Col);
+			B.AddStroke(C + FVector2D(0.0, -R), C + FVector2D(0.0, -R * 0.68f), Thick * 0.9f, Col);
+			B.AddStroke(C + FVector2D(0.0,  R * 0.68f), C + FVector2D(0.0, R), Thick * 0.9f, Col);
+			break;
+		case 7: // Threat / Aggro shield chevron
+		{
+			const FVector2D Crest[3] = {
+				C + FVector2D( 0.0,       -R * 0.88f),
+				C + FVector2D( R * 0.78f,  R * 0.62f),
+				C + FVector2D(-R * 0.78f,  R * 0.62f)
+			};
+			B.AddConvexPoly(Crest, 3, Col);
+			break;
+		}
 		default: // Exposed / break diamond outline
 			B.AddDiamondOutline(C, R * 0.78f, Thick, Col);
 			B.AddDiamond(C, R * 0.32f, Col);
@@ -874,13 +1207,15 @@
 	}
 
 	/**
-	 * Renders a compact, restrained horizontal row of active elemental statuses (Fuel Fuse, Shock Stun,
-	 * Brittle, Exposed, Burn) and active buildup mini-meters directly above an enemy nameplate.
-	 * Shared by AReachMachine and AScrapHound. Returns the top Y coordinate used (or BottomY if empty).
+	 * Renders a compact, restrained horizontal row of active role & elemental statuses
+	 * (Fuel Fuse, Hunter's Mark, Aggro/High Threat, Shock Stun, Brittle, Exposed, Burn)
+	 * and active buildup mini-meters directly above an enemy nameplate or below the boss bar.
+	 * Shared by ABellowBull, AReachMachine, and AScrapHound. Returns the top Y coordinate used.
 	 */
 	static float DrawElementalStatusChips(FTriBatch& B, const FTextDrawer& Text,
 		const FCalElements& Elem, double ServerNow, bool bExposed, float ExposedLeftSec,
-		float CenterX, float BottomY, float MaxRowW, float S, float Alpha, float Now)
+		float CenterX, float BottomY, float MaxRowW, float S, float Alpha, float Now,
+		bool bMarked = false, bool bHasAggro = false, float ThreatRatio01 = 0.f)
 	{
 		if (Alpha <= 0.03f)
 		{
@@ -900,7 +1235,7 @@
 
 		const FPalette& P = Colors();
 		const FCalStatusTuning& StatusTune = CalyxMachines::Status();
-		TArray<FChip, TInlineAllocator<5>> Chips;
+		TArray<FChip, TInlineAllocator<6>> Chips;
 
 		const bool bFuse = Elem.IsFuelFuseLit(ServerNow);
 		const bool bShocked = Elem.IsShocked(ServerNow);
@@ -919,7 +1254,35 @@
 			C.IconKind = 0;
 			C.bUrgent = true;
 		}
-		if (bShocked)
+		if (bMarked && Chips.Num() < 4)
+		{
+			FChip& C = Chips.AddDefaulted_GetRef();
+			C.Label = TEXT("MARK +20%");
+			C.Accent = P.AmberBright;
+			C.Fill = P.AmberTint;
+			C.Meter01 = -1.f;
+			C.IconKind = 6;
+		}
+		if (bHasAggro && Chips.Num() < 4)
+		{
+			FChip& C = Chips.AddDefaulted_GetRef();
+			C.Label = TEXT("AGGRO");
+			C.Accent = P.EmberBright;
+			C.Fill = SRGB(52, 17, 13, 0.92f);
+			C.Meter01 = -1.f;
+			C.IconKind = 7;
+			C.bUrgent = true;
+		}
+		else if (!bHasAggro && ThreatRatio01 >= 0.75f && Chips.Num() < 4)
+		{
+			FChip& C = Chips.AddDefaulted_GetRef();
+			C.Label = FString::Printf(TEXT("THREAT %d%%"), FMath::RoundToInt(FMath::Clamp(ThreatRatio01, 0.f, 1.f) * 100.f));
+			C.Accent = P.AmberBright;
+			C.Fill = P.AmberTint;
+			C.Meter01 = FMath::Clamp(ThreatRatio01, 0.f, 1.f);
+			C.IconKind = 7;
+		}
+		if (bShocked && Chips.Num() < 4)
 		{
 			const float Rem = Elem.ShockRemainingSec(ServerNow);
 			FChip& C = Chips.AddDefaulted_GetRef();
@@ -929,7 +1292,7 @@
 			C.Meter01 = FMath::Clamp(Rem / FMath::Max(0.1f, StatusTune.ShockStunSec), 0.f, 1.f);
 			C.IconKind = 1;
 		}
-		if (bBrittle)
+		if (bBrittle && Chips.Num() < 4)
 		{
 			const float Rem = Elem.FrostRemainingSec(ServerNow);
 			FChip& C = Chips.AddDefaulted_GetRef();
@@ -939,7 +1302,7 @@
 			C.Meter01 = FMath::Clamp(Rem / FMath::Max(0.1f, StatusTune.FrostDurationSec), 0.f, 1.f);
 			C.IconKind = 2;
 		}
-		else if (bExposed)
+		else if (bExposed && Chips.Num() < 4)
 		{
 			FChip& C = Chips.AddDefaulted_GetRef();
 			C.Label = ExposedLeftSec > 0.05f
@@ -950,7 +1313,7 @@
 			C.Meter01 = -1.f;
 			C.IconKind = 4;
 		}
-		if (bBurning)
+		if (bBurning && Chips.Num() < 4)
 		{
 			const float Rem = Elem.FireRemainingSec(ServerNow);
 			FChip& C = Chips.AddDefaulted_GetRef();
@@ -1328,13 +1691,17 @@
 		const bool bShocked = !bDead && Elem.IsShocked(ServerNow);
 		const bool bBrittle = !bDead && Elem.IsBrittle(ServerNow);
 		const bool bExposed = !bDead && Machine->IsExposed();
-		const bool bHasActiveElem = bFuseLit || bShocked || bBrittle || bExposed || (!bDead && Elem.IsBurning(ServerNow));
+		const bool bMarked = !bDead && Me && Machine->MarkedFor(Me);
+		const bool bHasAggro = !bDead && Me && Machine->HasAggroOn(Me);
+		const float Threat01 = (!bDead && Me) ? FMath::Clamp(Machine->ThreatRatio(Me), 0.f, 1.f) : 0.f;
+		const bool bHasActiveElem = bFuseLit || bShocked || bBrittle || bExposed || bMarked || bHasAggro
+			|| (!bDead && Elem.IsBurning(ServerNow));
 
 		const FVector BodyW = Machine->TargetCenter();
 		const float PlayerDist = static_cast<float>(FVector::Dist(PlayerLoc, BodyW));
 
 		// Cull distant machines cleanly; quiet patrolling machines stay hidden until close or scanned
-		const float CullMaxDist = (bUnderReticle || bPrimaryFocus || bTelegraphing || bFuseLit) ? 4200.f : 3600.f;
+		const float CullMaxDist = (bUnderReticle || bPrimaryFocus || bTelegraphing || bFuseLit || bMarked || bHasAggro) ? 4200.f : 3600.f;
 		const float DistAlpha = 1.f - FMath::SmoothStep(CullMaxDist - 900.f, CullMaxDist, PlayerDist);
 		const bool bCombatRelevant = bUnderReticle || bPrimaryFocus || bEngaged || bAlert || bDamaged
 			|| bRecentlyHit || bHasActiveElem || PlayerDist < 1350.f;
@@ -1462,6 +1829,11 @@
 						WithAlpha(PartCol, MarkerBaseAlpha), SRGB(4, 9, 10, 0.76f * MarkerBaseAlpha));
 					B.AddDiamond(PartPr.Pos, (bHovered ? 2.1f : 1.6f) * S,
 						WithAlpha(bHovered ? P.Ivory : PartCol, MarkerBaseAlpha));
+					if (bMarked)
+					{
+						B.AddDiamondOutline(PartPr.Pos, R + 3.4f * S, FMath::Max(1.0f, 1.15f * S),
+							WithAlpha(P.AmberBright, MarkerBaseAlpha * 0.78f));
+					}
 
 					if (Part.bBreakable)
 					{
@@ -1587,8 +1959,21 @@
 					B.AddChamferPanel(LeftX - FramePadX, FrameTopY, BW + FramePadX * 2.f, TotalFrameH,
 						4.f * S, 4.f * S, 3.f * S, 3.f * S,
 						WithAlpha(P.ScrimDark, PlateAlpha * 0.92f), WithAlpha(P.ScrimSoft, PlateAlpha * 0.90f),
-						WithAlpha(FrameBorder, PlateAlpha * (bTelegraphing || bFuseLit || bBrittle || bShocked ? 0.90f : 0.68f)),
+						WithAlpha(FrameBorder, PlateAlpha * (bTelegraphing || bFuseLit || bBrittle || bShocked || bMarked ? 0.90f : 0.68f)),
 						FMath::Max(1.f, 1.0f * S));
+
+					// Restrained left-edge threat rail (Ember when holding aggro, Amber proportional when >= 65%)
+					if (bHasAggro)
+					{
+						B.AddRect(LeftX - FramePadX, FrameTopY + 3.f * S, 2.4f * S, TotalFrameH - 6.f * S,
+							WithAlpha(P.EmberBright, PlateAlpha));
+					}
+					else if (Threat01 >= 0.65f)
+					{
+						const float RailH = (TotalFrameH - 6.f * S) * Threat01;
+						B.AddRect(LeftX - FramePadX, FrameTopY + TotalFrameH - 3.f * S - RailH, 2.0f * S, RailH,
+							WithAlpha(P.AmberBright, PlateAlpha * 0.88f));
+					}
 
 					// Main HP well, ghost damage trail, and state-tinted fill
 					B.AddRect(LeftX, PY, BW, BH, WithAlpha(P.Well, PlateAlpha * 0.95f));
@@ -1738,13 +2123,14 @@
 							EWeight::Bold, 1.f, 0.5f, 0.25f * S, 0.84f);
 					}
 
-					// Elemental status & buildup chips stacked cleanly above frame
+					// Elemental, Mark, and Threat status chips stacked cleanly above frame
 					float AboveY = FrameTopY - 3.5f * S;
 					if (!bDead)
 					{
 						AboveY = DrawElementalStatusChips(B, Text, Elem, ServerNow,
 							bExposed, Machine->RemainingExposedSec(),
-							PX, AboveY, BW + 54.f * S, S, PlateAlpha, Now);
+							PX, AboveY, BW + 54.f * S, S, PlateAlpha, Now,
+							bMarked, bHasAggro, bExpanded ? Threat01 : 0.f);
 					}
 
 					// Attack telegraph banner with directional arrow above elemental chips

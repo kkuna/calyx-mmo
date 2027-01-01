@@ -20,6 +20,8 @@
 #include "AssetCompilingManager.h"
 #include "Camera/PlayerCameraManager.h"
 #include "CoreGlobals.h"
+#include "DynamicRHI.h"
+#include "RenderTimer.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
@@ -237,7 +239,7 @@ namespace
 
 		void Record(double WallDtMs)
 		{
-			if (!FMath::IsFinite(WallDtMs) || WallDtMs <= 0.05 || WallDtMs > 5000.0)
+			if (!FMath::IsFinite(WallDtMs) || WallDtMs <= 0.05)
 			{
 				return;
 			}
@@ -720,6 +722,18 @@ namespace
 			if (FAssetCompilingManager::Get().GetNumRemainingAssets() > 0)
 			{
 				return;
+			}
+			// A functional pass alone can hide menu stalls. Record the stage and the latest
+			// available thread timings only on slow frames. These counters can lag by a frame.
+			if (WallDtMs >= 50.0)
+			{
+				const TCHAR* Panel = PC.IsProfileOpen() ? TEXT("profile") : PC.IsDesktopOpen() ? TEXT("menu")
+					: PC.IsSocialOpen() ? TEXT("social") : TEXT("game");
+				UE_LOG(LogCalyx, Display, TEXT("LOOPPLAY SLOW loop=%d stage=%d panel=%s wallMs=%.2f gameMs=%.2f gameWaitMs=%.2f renderMs=%.2f renderWaitMs=%.2f gpuMs=%.2f"),
+					LoopIndex, static_cast<int32>(Stage), Panel, WallDtMs,
+					FPlatformTime::ToMilliseconds(GGameThreadTime), FPlatformTime::ToMilliseconds(GGameThreadWaitTime),
+					FPlatformTime::ToMilliseconds(GRenderThreadTime), FPlatformTime::ToMilliseconds(GRenderThreadWaitTime),
+					GDynamicRHI ? FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()) : 0.f);
 			}
 			AllWarmTotal.Record(WallDtMs);
 			if (PC.IsDesktopOpen() || PC.IsProfileOpen() || PC.IsSocialOpen())

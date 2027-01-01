@@ -1,8 +1,10 @@
 #include "ScrapHound.h"
 #include "Calyx.h"
 #include "CalyxCharacter.h"
+#include "CalyxCombatComponent.h"
 #include "CalyxCombatStats.h"
 #include "CalyxFitting.h"
+#include "CalyxRescue.h"
 #include "CalyxSocial.h"
 #include "CalyxWorld.h"
 #include "HuntPlayerComponent.h"
@@ -147,6 +149,9 @@ void AScrapHound::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifet
 	DOREPLIFETIME(AScrapHound, ScaledPlayerCount);
 	DOREPLIFETIME(AScrapHound, ExposedUntil);
 	DOREPLIFETIME(AScrapHound, Elements);
+	DOREPLIFETIME(AScrapHound, ThreatCue);
+	DOREPLIFETIME(AScrapHound, ActiveMarks);
+	DOREPLIFETIME(AScrapHound, RootedUntil);
 }
 
 void AScrapHound::BeginPlay()
@@ -165,6 +170,7 @@ void AScrapHound::BeginPlay()
 	{
 		TryGroundHome();
 		ReachNavigation::DisableNavigationOnActor(*this);
+		CalyxThreat::RegisterHound(*this);
 
 		CachedPlayers.Reserve(20);
 		AttackHitPlayers.Reserve(20);
@@ -176,6 +182,8 @@ void AScrapHound::BeginPlay()
 
 		PhaseStartServerTime = GetSyncedTimeSeconds();
 		PhaseDuration = 0.f;
+		ThreatCue.Reset();
+		CalyxThreat::ClearMarks(ActiveMarks, MarkCasters);
 		UpdateCollisionForPhase();
 
 		FCalyxTelemetry::Event(GetWorld(), TEXT("phase"), FString::Printf(
@@ -197,11 +205,19 @@ void AScrapHound::BeginPlay()
 
 void AScrapHound::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (HasAuthority())
+	{
+		CalyxThreat::UnregisterHound(*this);
+	}
 	NavPath.Reset();
 	CachedPlayers.Reset();
 	AttackHitPlayers.Reset();
-	ThreatMap.Reset();
+	ThreatTable.Reset();
 	Participants.Reset();
+	TauntedGuestId.Reset();
+	CurrentTargetGuestId.Reset();
+	ThreatCue.Reset();
+	CalyxThreat::ClearMarks(ActiveMarks, MarkCasters);
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -255,6 +271,11 @@ const TCHAR* AScrapHound::PhaseName(EScrapHoundPhase InPhase)
 	}
 }
 
+FString AScrapHound::ResolveGuestId(const ACalyxCharacter* Player)
+{
+	return CalyxThreat::ResolveGuestId(Player);
+}
+
 FString AScrapHound::PlayerTag(const ACalyxCharacter* Player)
 {
 	if (!Player)
@@ -262,6 +283,226 @@ FString AScrapHound::PlayerTag(const ACalyxCharacter* Player)
 		return TEXT("unknown");
 	}
 	return Player->Seat <= 1 ? Player->SeatName() : FString::Printf(TEXT("P%d"), Player->Seat + 1);
+}
+
+// ============================================================================
+// Hunter's Mark & Replicated Threat Cues
+// ============================================================================
+
+bool AScrapHound::ServerMark(ACalyxCharacter* Caster)
+{
+	if (!HasAuthority() || IsActorBeingDestroyed() || IsDead())
+	{
+		return false;
+	}
+	if (!IsValid(Caster) || Caster->IsActorBeingDestroyed() || Caster->IsHidden()
+		|| !Caster->GetController() || !CalyxCombatStats::AllowsPlay(Caster))
+	{
+		return false;
+	}
+	if (CalyxRescue::IsInFoundry(Caster->GetActorLocation()))
+	{
+		return false;
+	}
+	if (const ACalyxPlayerState* PS = Caster->GetPlayerState<ACalyxPlayerState>(); PS && (PS->IsAway() || PS->IsInactive()))
+	{
+		return false;
+	}
+	if (Caster->Hunt && Caster->Hunt->IsDefeated())
+	{
+		return false;
+	}
+
+	CachedPlayers.AddUnique(TWeakObjectPtr<ACalyxCharacter>(Caster));
+	const double Now = GetSyncedTimeSeconds();
+	if (!CalyxThreat::ApplyMark(ActiveMarks, MarkCasters, Caster, EncounterEpoch, Now, CachedPlayers))
+	{
+		return false;
+	}
+
+	FCalyxTelemetry::Event(GetWorld(), TEXT("mark"), FString::Printf(
+		TEXT("\"kind\":\"hound\",\"by\":\"%s\",\"dur\":%.1f,\"epoch\":%u"),
+		*PlayerTag(Caster), CalyxWeapons::Mender().Mark.DurationSec, EncounterEpoch));
+	ForceNetUpdate();
+	return true;
+}
+
+bool AScrapHound::MarkedFor(const ACalyxCharacter* Seeker) const
+{
+	if (IsDead())
+	{
+		return false;
+	}
+	return CalyxThreat::IsMarkedFor(ActiveMarks, MarkCasters, HasAuthority(), Seeker, EncounterEpoch, GetSyncedTimeSeconds());
+}
+
+float AScrapHound::MarkRemainingSec(const ACalyxCharacter* Seeker) const
+{
+	if (IsDead())
+	{
+		return 0.f;
+	}
+	return CalyxThreat::GetMarkRemainingSec(ActiveMarks, MarkCasters, HasAuthority(), Seeker, EncounterEpoch, GetSyncedTimeSeconds());
+}
+
+bool AScrapHound::HasAggroOn(const ACalyxCharacter* Player) const
+{
+	if (IsDead() || !IsEngaged() || !IsValid(Player) || Player->IsActorBeingDestroyed()
+		|| Player->IsHidden() || !CalyxCombatStats::AllowsPlay(Player))
+	{
+		return false;
+	}
+	if (HasAuthority())
+	{
+		return !CurrentTargetGuestId.IsEmpty() && CurrentTargetGuestId == ResolveGuestId(Player);
+	}
+	return ThreatCue.HasAggroSeat(Player->Seat);
+}
+
+float AScrapHound::ThreatRatio(const ACalyxCharacter* Player) const
+{
+	if (IsDead() || !IsEngaged() || !IsValid(Player) || Player->IsActorBeingDestroyed()
+		|| Player->IsHidden() || !CalyxCombatStats::AllowsPlay(Player))
+	{
+		return 0.f;
+	}
+	if (HasAuthority())
+	{
+		const float Ratio = ThreatTable.GetThreatRatio(ResolveGuestId(Player));
+		return (Ratio <= 0.f && HasAggroOn(Player)) ? 1.f : Ratio;
+	}
+	return ThreatCue.GetSeatRatio(Player->Seat);
+}
+
+bool AScrapHound::HasRecentCombatContribution(const FString& GuestId, double Now) const
+{
+	return !IsDead() && IsEngaged()
+		&& ThreatTable.HasRecentDamageContribution(GuestId, Now, CalyxThreat::RecentContributionWindowSec);
+}
+
+bool AScrapHound::ServerRecordHealingThreat(
+	ACalyxCharacter& Healer,
+	ACalyxCharacter& Patient,
+	int32 Restored,
+	float ThreatGain,
+	double Now)
+{
+	if (!HasAuthority() || IsActorBeingDestroyed() || IsDead() || !IsEngaged() || Restored <= 0)
+	{
+		return false;
+	}
+	if (CalyxRescue::IsInFoundry(Healer.GetActorLocation()) || CalyxRescue::IsInFoundry(Patient.GetActorLocation()))
+	{
+		return false;
+	}
+
+	const FString HealerId = ResolveGuestId(&Healer);
+	const FString PatientId = ResolveGuestId(&Patient);
+	bool bNewlyEarnedCredit = false;
+	if (!ThreatTable.RecordHealing(
+		HealerId,
+		PatientId,
+		Restored,
+		ThreatGain,
+		Now,
+		bNewlyEarnedCredit,
+		CalyxThreat::RecentContributionWindowSec,
+		CalyxThreat::MinHealingCreditHp))
+	{
+		return false;
+	}
+
+	CachedPlayers.AddUnique(TWeakObjectPtr<ACalyxCharacter>(&Healer));
+	DisengageElapsed = 0.f;
+
+	if (bNewlyEarnedCredit)
+	{
+		const FString StableId = Healer.HuntGuestId();
+		if (!StableId.IsEmpty())
+		{
+			Participants.Participate(StableId, ECalyxWeapon::Mender);
+		}
+		FCalyxTelemetry::Event(GetWorld(), TEXT("support"), FString::Printf(
+			TEXT("\"kind\":\"hound\",\"cause\":\"heal\",\"who\":\"%s\",\"ally\":\"%s\",\"epoch\":%u"),
+			*PlayerTag(&Healer), *PlayerTag(&Patient), EncounterEpoch));
+	}
+
+	SyncThreatCue();
+	return true;
+}
+
+void AScrapHound::SyncThreatCue(const ACalyxCharacter* ResolvedAggroTarget)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	if (IsDead() || !IsEngaged())
+	{
+		if (CalyxThreat::UpdateThreatCue(ThreatCue, FCalyxThreatCueRep::NoSeat, {}))
+		{
+			ForceNetUpdate();
+		}
+		return;
+	}
+
+	uint8 AggroSeat = FCalyxThreatCueRep::NoSeat;
+	const ACalyxCharacter* ActiveTarget = IsValid(ResolvedAggroTarget) ? ResolvedAggroTarget : CurrentTarget.Get();
+	if (IsValid(ActiveTarget) && !ActiveTarget->IsActorBeingDestroyed() && ActiveTarget->Seat < 20)
+	{
+		AggroSeat = ActiveTarget->Seat;
+	}
+
+	TArray<uint16, TInlineAllocator<20>> PackedRatios;
+	uint32 SeenSeatBits = 0u;
+	for (const TWeakObjectPtr<ACalyxCharacter>& WeakChar : CachedPlayers)
+	{
+		const ACalyxCharacter* Char = WeakChar.Get();
+		if (!IsValid(Char) || Char->IsActorBeingDestroyed() || Char->IsHidden() || Char->Seat >= 20)
+		{
+			continue;
+		}
+		if (CalyxRescue::IsInFoundry(Char->GetActorLocation()))
+		{
+			continue;
+		}
+		if (const ACalyxPlayerState* PS = Char->GetPlayerState<ACalyxPlayerState>(); PS && (PS->IsAway() || PS->IsInactive()))
+		{
+			continue;
+		}
+		if (const UHuntPlayerComponent* HuntComp = Char->Hunt.Get(); HuntComp && HuntComp->IsDefeated())
+		{
+			continue;
+		}
+
+		const FString GId = ResolveGuestId(Char);
+		if (AggroSeat == FCalyxThreatCueRep::NoSeat && !CurrentTargetGuestId.IsEmpty() && GId == CurrentTargetGuestId)
+		{
+			AggroSeat = Char->Seat;
+		}
+
+		const uint32 SeatBit = 1u << Char->Seat;
+		if ((SeenSeatBits & SeatBit) != 0u)
+		{
+			continue;
+		}
+
+		const float Ratio = ThreatTable.GetThreatRatio(GId);
+		const bool bIsAggro = (AggroSeat != FCalyxThreatCueRep::NoSeat && Char->Seat == AggroSeat);
+		if (Ratio > 0.f || bIsAggro)
+		{
+			SeenSeatBits |= SeatBit;
+			const uint8 Quantized = CalyxThreat::QuantizeRatio(Ratio > 0.f ? Ratio : 1.f);
+			PackedRatios.Add(CalyxThreat::PackSeatRatio(Char->Seat, Quantized));
+		}
+	}
+
+	PackedRatios.Sort();
+	if (CalyxThreat::UpdateThreatCue(ThreatCue, AggroSeat, PackedRatios))
+	{
+		ForceNetUpdate();
+	}
 }
 
 double AScrapHound::GetSyncedTimeSeconds() const
@@ -568,7 +809,7 @@ int32 AScrapHound::CountActiveEncounterPlayers() const
 		}
 	}
 
-	const int32 Engaged = FMath::Max(Participants.Num(), ThreatMap.Num());
+	const int32 Engaged = FMath::Max(Participants.Num(), ThreatTable.ActiveThreatCount());
 	return FMath::Clamp(FMath::Max(Nearby, Engaged), 1, Rules.Scaling.MaxPlayers);
 }
 
@@ -654,7 +895,8 @@ int32 AScrapHound::ServerHit(
 	ECalAction Action,
 	float Critical,
 	bool bEmpowered,
-	bool bCell)
+	bool bCell,
+	ECalAction SourceAction)
 {
 	if (!HasAuthority() || IsActorBeingDestroyed() || IsDead() || Damage <= 0)
 	{
@@ -669,10 +911,9 @@ int32 AScrapHound::ServerHit(
 	const FCalMachine& Rules = CalyxMachines::Get(ECalMachine::Hound);
 	const ECalAction SafeAction = CalyxWeapons::IsValid(Action) ? Action : ECalAction::None;
 	const FCalMove& Move = CalyxWeapons::Get(SafeAction);
-	const bool bBowAction = (SafeAction != ECalAction::None)
-		? CalyxWeapons::IsBow(SafeAction)
-		: (IsValid(By) && By->Weapon == ECalyxWeapon::Bow);
-	const FCalGearStats AttackerStats = CalyxCombatStats::StatsFor(By, bBowAction);
+	const ECalyxWeapon ActionWeapon = CalyxCombatStats::CreditWeapon(
+		IsValid(By) ? By->Weapon : ECalyxWeapon::Spear, SafeAction, SourceAction);
+	const FCalGearStats AttackerStats = CalyxCombatStats::StatsFor(By, ActionWeapon);
 
 	const bool bAttackerAway = IsValid(By)
 		&& ([By]()
@@ -684,7 +925,7 @@ int32 AScrapHound::ServerHit(
 	if (IsValid(By) && !bAttackerAway)
 	{
 		CachedPlayers.AddUnique(TWeakObjectPtr<ACalyxCharacter>(By));
-		Participants.Participate(By->HuntGuestId());
+		Participants.Participate(By->HuntGuestId(), ActionWeapon);
 	}
 
 	RefreshEncounterScaling(false);
@@ -703,7 +944,8 @@ int32 AScrapHound::ServerHit(
 		? FMath::Max(1, FMath::RoundToInt(static_cast<float>(Damage) * EffectiveCrit))
 		: Damage;
 
-	// Cap Exposed and Brittle vulnerability so they never stack above 1.5x (consistent with ReachMachine).
+	// Cap Exposed and Brittle vulnerability so they never stack above 1.5x (consistent with ReachMachine),
+	// then apply Hunter's Mark (+20% final damage on marked weak hits) before HP cap.
 	const float ExposedMult = IsExposed() ? CalyxWeapons::Target().ExposedMultiplier : 1.0f;
 	const float BrittleMult = Elements.DamageMultiplier(Now);
 	const float VulnCap = FMath::Max(CalyxWeapons::Target().ExposedMultiplier, CalyxMachines::Status().FrostDamageMultiplier);
@@ -711,26 +953,34 @@ int32 AScrapHound::ServerHit(
 	const int32 PostVulnDamage = VulnMult > 1.0f
 		? FMath::Max(1, FMath::RoundToInt(static_cast<float>(DirectDamage) * VulnMult))
 		: DirectDamage;
-	const int32 AppliedDamage = FMath::Min(Hp, PostVulnDamage);
+	const int32 FinalDamage = CalyxThreat::ApplyMarkedWeakDamage(PostVulnDamage, bWeakHit, MarkedFor(By));
+	const int32 AppliedDamage = FMath::Min(Hp, FinalDamage);
 	if (AppliedDamage <= 0)
 	{
 		return 0;
 	}
 
-	if (IsValid(By) && !bAttackerAway)
+	const FString GuestId = (IsValid(By) && !bAttackerAway) ? ResolveGuestId(By) : FString();
+	if (!GuestId.IsEmpty())
 	{
-		float ThreatGain = static_cast<float>(AppliedDamage);
 		if (SafeAction == ECalAction::Taunt)
 		{
-			ThreatGain += ScrapHoundTune::TauntThreatBonus;
+			const float BaseTauntThreat = CalyxThreat::ComputeHitThreat(AppliedDamage, SafeAction, bEmpowered, AttackerStats.ThreatScale)
+				+ CalyxCombatStats::ScaleThreat(ScrapHoundTune::TauntThreatBonus, AttackerStats.ThreatScale);
+			ThreatTable.RecordTaunt(GuestId, AppliedDamage, BaseTauntThreat, Now,
+				CalyxThreat::TauntLeadMultiplier, CalyxThreat::TauntLeadFlat);
 		}
-		ThreatMap.FindOrAdd(FObjectKey(By)) += CalyxCombatStats::ScaleThreat(ThreatGain, AttackerStats.ThreatScale);
+		else
+		{
+			const float ThreatGain = CalyxThreat::ComputeHitThreat(AppliedDamage, SafeAction, bEmpowered, AttackerStats.ThreatScale);
+			ThreatTable.RecordHit(GuestId, AppliedDamage, ThreatGain, Now);
+		}
 		DisengageElapsed = 0.f;
 	}
 
 	Hp = FMath::Max(0, Hp - AppliedDamage);
 
-	// Apply part damage to intact jaw spring (direct weakpoint hit or Tearblast sonic blast).
+	// Apply part damage to intact jaw spring (direct weakpoint hit, Tearblast sonic blast, or Breaker Leap).
 	bool bJustBrokeJaw = false;
 	if (bJawWasIntact)
 	{
@@ -738,6 +988,10 @@ int32 AScrapHound::ServerHit(
 		if (SafeAction == ECalAction::Tear)
 		{
 			JawDamage = CalyxCombatStats::ScalePartDamage(AppliedDamage, ScrapHoundTune::TearPartDamageMultiplier, AttackerStats.TearScale);
+		}
+		else if (SafeAction == ECalAction::Leap)
+		{
+			JawDamage = CalyxCombatStats::ScalePartDamage(AppliedDamage, CalyxWeapons::Maul().Leap.PartTearMultiplier, AttackerStats.TearScale);
 		}
 		else if (bJawWeak)
 		{
@@ -779,11 +1033,14 @@ int32 AScrapHound::ServerHit(
 		return AppliedDamage;
 	}
 
-	// Authoritative elemental buildup & reactions (Frost -> Brittle, Shock / Shock Cell -> Stun, Fire -> Burning).
+	// Authoritative elemental buildup & reactions (Frost/Nova -> Brittle, Shock/Tether/Beam/Overdrive-Maul / Shock Cell -> Stun, Fire/Blaze -> Burning).
+	const bool bOverdriveMaul = (ActionWeapon == ECalyxWeapon::Maul)
+		&& (SafeAction != ECalAction::Overdrive)
+		&& (bEmpowered || (IsValid(By) && By->Combat && By->Combat->IsOverdriveActive()));
 	FCalElementResult ElemRes;
 	if (SafeAction != ECalAction::None)
 	{
-		ElemRes = Elements.Apply(SafeAction, Now, bCellWeak, /*bFuel=*/false, bEmpowered, AttackerStats.FrostScale);
+		ElemRes = Elements.Apply(SafeAction, Now, bCellWeak, /*bFuel=*/false, bEmpowered || bOverdriveMaul, AttackerStats.FrostScale);
 		if (ElemRes.bFrostTriggered)
 		{
 			UE_LOG(LogCalyx, Display, TEXT("ScrapHound status=Brittle dur=%.1fs"), CalyxMachines::Status().FrostDurationSec);
@@ -795,20 +1052,36 @@ int32 AScrapHound::ServerHit(
 		}
 	}
 
-	if (SafeAction == ECalAction::Taunt && IsValid(By) && !bAttackerAway)
+	if (SafeAction == ECalAction::Taunt && IsValid(By) && !GuestId.IsEmpty())
 	{
-		Taunter = By;
-		TauntedUntil = Now + static_cast<double>(Move.ShieldSec);
+		TauntedGuestId = GuestId;
+		TauntedUntil = Now + static_cast<double>(FMath::Max(Move.ShieldSec, CalyxThreat::TauntFixateSec));
 		CurrentTarget = By;
+		CurrentTargetGuestId = GuestId;
 	}
-	if (Move.ExposedSec > 0.f)
+	const float ExposeSec = Move.ExposedSec > 0.f
+		? Move.ExposedSec
+		: (SafeAction == ECalAction::Cleave ? CalyxThreat::DefaultCleaveExposeSec : 0.f);
+	if (ExposeSec > 0.f)
 	{
-		ExposedUntil = FMath::Max(ExposedUntil, Now + static_cast<double>(Move.ExposedSec));
+		ExposedUntil = FMath::Max(ExposedUntil, Now + static_cast<double>(ExposeSec));
 	}
 	if (Move.ChillDelaySec > 0.f && Phase == EScrapHoundPhase::Windup)
 	{
 		// Extend the warning by delaying its progress without rewinding past the first visible frame.
 		PhaseStartServerTime = FMath::Min(Now, PhaseStartServerTime + static_cast<double>(Move.ChillDelaySec));
+	}
+
+	// Shock Tether disrupts pouncing/winding Scrap-Hounds via Shock disruption, or roots chase movement.
+	float TetherDisruptSec = 0.f;
+	if (SafeAction == ECalAction::Tether)
+	{
+		const bool bChargingPounce = (Phase == EScrapHoundPhase::Windup
+			|| Phase == EScrapHoundPhase::Swipe1
+			|| Phase == EScrapHoundPhase::Swipe2);
+		const float HoldSeconds = CalyxWeapons::Pulse().Tether.RootSec;
+		RootedUntil = FMath::Max(RootedUntil, Now + static_cast<double>(HoldSeconds));
+		if (bChargingPounce) TetherDisruptSec = HoldSeconds;
 	}
 
 	float StaggerSec = 0.f;
@@ -820,6 +1093,10 @@ int32 AScrapHound::ServerHit(
 	{
 		StaggerSec = FMath::Max(StaggerSec, ElemRes.StunDurationSec);
 	}
+	if (TetherDisruptSec > 0.f)
+	{
+		StaggerSec = FMath::Max(StaggerSec, TetherDisruptSec);
+	}
 	if (Move.StaggerDelaySec > 0.f)
 	{
 		StaggerSec = FMath::Max(StaggerSec, Move.StaggerDelaySec);
@@ -827,6 +1104,7 @@ int32 AScrapHound::ServerHit(
 	if (StaggerSec > 0.f)
 	{
 		EnterPhase(EScrapHoundPhase::Stagger, StaggerSec);
+		SyncThreatCue(IsValid(By) && CurrentTargetGuestId == GuestId ? By : nullptr);
 		return AppliedDamage;
 	}
 
@@ -836,11 +1114,14 @@ int32 AScrapHound::ServerHit(
 		if (IsValid(By) && !bAttackerAway)
 		{
 			CurrentTarget = By;
+			CurrentTargetGuestId = GuestId;
 		}
 		EnterPhase(EScrapHoundPhase::Chase, 0.f);
+		SyncThreatCue(IsValid(By) && CurrentTargetGuestId == GuestId ? By : nullptr);
 		return AppliedDamage;
 	}
 
+	SyncThreatCue(IsValid(By) && CurrentTargetGuestId == GuestId ? By : nullptr);
 	ForceNetUpdate();
 	return AppliedDamage;
 }
@@ -905,6 +1186,19 @@ void AScrapHound::EnterPhase(EScrapHoundPhase NewPhase, float DurationSeconds, b
 	bDidPhaseHit = false;
 	AttackHitPlayers.Reset();
 
+	if (NewPhase == EScrapHoundPhase::Dead)
+	{
+		RootedUntil = 0.0;
+		ThreatCue.Reset();
+		CalyxThreat::ClearMarks(ActiveMarks, MarkCasters);
+	}
+	else if (NewPhase == EScrapHoundPhase::Patrol)
+	{
+		RootedUntil = 0.0;
+		CurrentTargetGuestId.Reset();
+		ThreatCue.Reset();
+	}
+
 	if (NewPhase == EScrapHoundPhase::Dead
 		|| NewPhase == EScrapHoundPhase::Stagger
 		|| NewPhase == EScrapHoundPhase::Windup
@@ -963,11 +1257,15 @@ void AScrapHound::ServerResetEncounter()
 	Elements.Reset();
 	ExposedUntil = 0.0;
 	TauntedUntil = 0.0;
-	Taunter.Reset();
+	RootedUntil = 0.0;
+	TauntedGuestId.Reset();
+	CurrentTargetGuestId.Reset();
 	Participants.Reset();
-	ThreatMap.Reset();
+	ThreatTable.Reset();
 	CurrentTarget.Reset();
 	AttackHitPlayers.Reset();
+	ThreatCue.Reset();
+	CalyxThreat::ClearMarks(ActiveMarks, MarkCasters);
 
 	PatrolIndex = 0;
 	bHasPatrolWaypoint = false;
@@ -1051,7 +1349,7 @@ bool AScrapHound::IsValidTarget(const ACalyxCharacter* Candidate, float MaxDistF
 		return false;
 	}
 	// Protect players previewing outfits at the workshop unless they already engaged this hound.
-	if (!bAllowFitting && Candidate->Fitting && Candidate->Fitting->IsPreviewing() && !ThreatMap.Contains(FObjectKey(Candidate)))
+	if (!bAllowFitting && Candidate->Fitting && Candidate->Fitting->IsPreviewing() && !ThreatTable.HasThreat(ResolveGuestId(Candidate)))
 	{
 		return false;
 	}
@@ -1080,27 +1378,20 @@ ACalyxCharacter* AScrapHound::SelectTarget(bool bProximityOnly) const
 {
 	const FCalMachine& Rules = CalyxMachines::Get(ECalMachine::Hound);
 	const FVector MyLoc = GetActorLocation();
+	const double Now = GetSyncedTimeSeconds();
 
-	if (!bProximityOnly && GetSyncedTimeSeconds() < TauntedUntil && IsValidTarget(Taunter.Get(), Rules.LeashRadiusCm, true))
+	if (bProximityOnly)
 	{
-		return Taunter.Get();
-	}
-
-	ACalyxCharacter* BestTarget = nullptr;
-	float BestScore = -FLT_MAX;
-
-	for (const TWeakObjectPtr<ACalyxCharacter>& WeakCandidate : CachedPlayers)
-	{
-		ACalyxCharacter* Candidate = WeakCandidate.Get();
-		const bool bHasThreat = ThreatMap.Contains(FObjectKey(Candidate));
-		if (!IsValidTarget(Candidate, Rules.LeashRadiusCm, !bProximityOnly && bHasThreat))
+		ACalyxCharacter* BestTarget = nullptr;
+		float BestScore = -FLT_MAX;
+		for (const TWeakObjectPtr<ACalyxCharacter>& WeakCandidate : CachedPlayers)
 		{
-			continue;
-		}
-
-		const float DistToHound = FVector::Dist2D(MyLoc, Candidate->GetActorLocation());
-		if (bProximityOnly)
-		{
+			ACalyxCharacter* Candidate = WeakCandidate.Get();
+			if (!IsValidTarget(Candidate, Rules.LeashRadiusCm, false))
+			{
+				continue;
+			}
+			const float DistToHound = FVector::Dist2D(MyLoc, Candidate->GetActorLocation());
 			if (DistToHound <= Rules.DetectRadiusCm && HasClearAttackLOS(Candidate))
 			{
 				const float Score = -DistToHound;
@@ -1110,22 +1401,42 @@ ACalyxCharacter* AScrapHound::SelectTarget(bool bProximityOnly) const
 					BestTarget = Candidate;
 				}
 			}
-			continue;
 		}
-
-		const float* ThreatPtr = ThreatMap.Find(FObjectKey(Candidate));
-		const float Threat = ThreatPtr ? *ThreatPtr : 0.f;
-		// Weight threat primarily while preferring closer targets; small hysteresis prevents target ping-pong.
-		const float StickyBonus = (CurrentTarget.Get() == Candidate) ? 15.f : 0.f;
-		const float Score = Threat + StickyBonus - DistToHound * 0.03f;
-		if (Score > BestScore)
-		{
-			BestScore = Score;
-			BestTarget = Candidate;
-		}
+		return BestTarget;
 	}
 
-	return BestTarget;
+	TArray<FCalyxThreatTable::FCandidate, TInlineAllocator<20>> Candidates;
+	TArray<ACalyxCharacter*, TInlineAllocator<20>> CandidateActors;
+
+	for (const TWeakObjectPtr<ACalyxCharacter>& WeakCandidate : CachedPlayers)
+	{
+		ACalyxCharacter* Candidate = WeakCandidate.Get();
+		if (!IsValid(Candidate))
+		{
+			continue;
+		}
+		const FString GuestId = ResolveGuestId(Candidate);
+		const bool bHasThreat = ThreatTable.HasThreat(GuestId);
+		const bool bIsTaunter = (Now < TauntedUntil && !TauntedGuestId.IsEmpty() && GuestId == TauntedGuestId);
+		if (!IsValidTarget(Candidate, Rules.LeashRadiusCm, bHasThreat || bIsTaunter))
+		{
+			continue;
+		}
+		Candidates.Add(FCalyxThreatTable::FCandidate{ GuestId, Candidate->GetActorLocation() });
+		CandidateActors.Add(Candidate);
+	}
+
+	const int32 BestIdx = ThreatTable.SelectTargetIndex(
+		Candidates,
+		MyLoc,
+		TauntedGuestId,
+		TauntedUntil,
+		CurrentTargetGuestId,
+		Now,
+		15.f,
+		0.03f);
+
+	return CandidateActors.IsValidIndex(BestIdx) ? CandidateActors[BestIdx] : nullptr;
 }
 
 // ============================================================================
@@ -1350,7 +1661,7 @@ void AScrapHound::PerformSwipeHit(int32 SwipeIndex)
 		{
 			continue;
 		}
-		if (Player->Fitting && Player->Fitting->IsPreviewing() && !ThreatMap.Contains(FObjectKey(Player)))
+		if (Player->Fitting && Player->Fitting->IsPreviewing() && !ThreatTable.HasThreat(ResolveGuestId(Player)))
 		{
 			continue;
 		}
@@ -1399,7 +1710,15 @@ void AScrapHound::PerformSwipeHit(int32 SwipeIndex)
 			continue;
 		}
 
+		const bool bGuarding = Player->Combat && Player->Combat->IsGuarding();
 		HuntComp->ServerApplyDamage(Damage, AttackOrigin, this, SwipeIndex);
+		if (bGuarding && IsEngaged() && !HuntComp->IsDefeated())
+		{
+			const FCalGearStats GuardStats = CalyxCombatStats::StatsFor(Player, ECalyxWeapon::Spear);
+			const float GuardThreat = CalyxThreat::ComputeGuardBlockThreat(Damage, GuardStats.ThreatScale);
+			ThreatTable.RecordGuardBlock(ResolveGuestId(Player), GuardThreat, GetSyncedTimeSeconds());
+			SyncThreatCue();
+		}
 	}
 }
 
@@ -1434,6 +1753,19 @@ void AScrapHound::ServerTickAI(float Dt)
 	{
 		PerceptionCooldown = ScrapHoundTune::PerceptionIntervalSec;
 		RefreshCachedPlayers(Now);
+		ThreatTable.PruneExpiredThreat(Now, static_cast<double>(CalyxThreat::ThreatHoldGraceSec));
+		if (IsEngaged())
+		{
+			for (const TWeakObjectPtr<ACalyxCharacter>& WeakPlayer : CachedPlayers)
+			{
+				const ACalyxCharacter* Player = WeakPlayer.Get();
+				if (IsValidTarget(Player, Rules.LeashRadiusCm, true))
+				{
+					ThreatTable.MarkActive(ResolveGuestId(Player), Now);
+				}
+			}
+			SyncThreatCue();
+		}
 	}
 
 	// Periodic scaling check (pre-pull adjusts freely; in-combat scales up only).
@@ -1479,9 +1811,13 @@ void AScrapHound::ServerTickAI(float Dt)
 				Elements.Reset();
 				ExposedUntil = 0.0;
 				TauntedUntil = 0.0;
-				Taunter.Reset();
+				RootedUntil = 0.0;
+				TauntedGuestId.Reset();
+				CurrentTargetGuestId.Reset();
 				Participants.Reset();
-				ThreatMap.Reset();
+				ThreatTable.Reset();
+				ThreatCue.Reset();
+				CalyxThreat::ClearMarks(ActiveMarks, MarkCasters);
 				RefreshEncounterScaling(true);
 				DisengageElapsed = 0.f;
 				ForceNetUpdate();
@@ -1491,8 +1827,10 @@ void AScrapHound::ServerTickAI(float Dt)
 		if (ACalyxCharacter* Spotted = SelectTarget(true))
 		{
 			CurrentTarget = Spotted;
+			CurrentTargetGuestId = ResolveGuestId(Spotted);
 			DisengageElapsed = 0.f;
 			EnterPhase(EScrapHoundPhase::Chase, 0.f);
+			SyncThreatCue(Spotted);
 			return;
 		}
 
@@ -1561,6 +1899,8 @@ void AScrapHound::ServerTickAI(float Dt)
 		CurrentTarget = Target;
 		if (!Target)
 		{
+			CurrentTargetGuestId.Reset();
+			SyncThreatCue(nullptr);
 			DisengageElapsed += Dt;
 			if (DisengageElapsed >= Rules.DisengageSec)
 			{
@@ -1570,7 +1910,7 @@ void AScrapHound::ServerTickAI(float Dt)
 			}
 
 			// Drift back toward home via NavMesh while waiting for returning players.
-			if (FVector::Dist2D(GetActorLocation(), HomeLocation) > 70.f)
+			if (Now >= RootedUntil && FVector::Dist2D(GetActorLocation(), HomeLocation) > 70.f)
 			{
 				if (ReachNavigation::IsReady(GetWorld())
 					&& StepPathToward(HomeLocation, Rules.PatrolSpeedCmPerSec, Dt, 55.f))
@@ -1590,6 +1930,13 @@ void AScrapHound::ServerTickAI(float Dt)
 			return;
 		}
 
+		const FString NewTargetId = ResolveGuestId(Target);
+		if (NewTargetId != CurrentTargetGuestId)
+		{
+			CurrentTargetGuestId = NewTargetId;
+			SyncThreatCue(Target);
+		}
+
 		DisengageElapsed = 0.f;
 		const FVector MyLoc = GetActorLocation();
 		const FVector TargetLoc = Target->GetActorLocation();
@@ -1606,7 +1953,7 @@ void AScrapHound::ServerTickAI(float Dt)
 		const bool bVerticalOk = (DeltaZ <= ScrapHoundTune::MaxVerticalAttackDeltaUpCm && -DeltaZ <= ScrapHoundTune::MaxVerticalAttackDeltaDownCm);
 		const bool bHasLOS = HasClearAttackLOS(Target);
 
-		if (Dist <= EngageRange && FacingDot >= EngageCos && bHasLOS && bVerticalOk)
+		if (Dist <= EngageRange && FacingDot >= EngageCos && bHasLOS && bVerticalOk && Now >= RootedUntil)
 		{
 			EnterPhase(EScrapHoundPhase::Windup, Rules.Primary.WindupSec);
 			return;
@@ -1622,7 +1969,12 @@ void AScrapHound::ServerTickAI(float Dt)
 			ChaseGoal.Z = TargetLoc.Z;
 		}
 
-		if (Dist > Rules.MinStandoffCm || !bHasLOS)
+		if (Now < RootedUntil)
+		{
+			CurrentVelocity = FVector::ZeroVector;
+			TurnToward(TargetLoc, Rules.ChaseTurnDegPerSec, Dt);
+		}
+		else if (Dist > Rules.MinStandoffCm || !bHasLOS)
 		{
 			const float StopDist = bHasLOS ? Rules.MinStandoffCm : 80.f;
 			if (ReachNavigation::IsReady(GetWorld()))
@@ -1673,7 +2025,7 @@ void AScrapHound::ServerTickAI(float Dt)
 	case EScrapHoundPhase::Swipe1:
 	{
 		// Brief locked-line forward pounce during the opening of the strike; stops cleanly at walls, cliffs, or target standoff.
-		if (Elapsed < ScrapHoundTune::Swipe1LungeEndSec)
+		if (Elapsed < ScrapHoundTune::Swipe1LungeEndSec && Now >= RootedUntil)
 		{
 			const float LungeSpeed = IsJawBroken() ? Rules.Primary.BrokenLungeSpeedCmPerSec : Rules.Primary.LungeSpeedCmPerSec;
 			StepLockedLine(AttackLockedDir, LungeSpeed, Dt, ScrapHoundTune::LungeStandoffCm);
@@ -1726,7 +2078,7 @@ void AScrapHound::ServerTickAI(float Dt)
 			}
 		}
 
-		if (Elapsed >= ScrapHoundTune::Swipe2LungeStartSec && Elapsed < ScrapHoundTune::Swipe2LungeEndSec)
+		if (Elapsed >= ScrapHoundTune::Swipe2LungeStartSec && Elapsed < ScrapHoundTune::Swipe2LungeEndSec && Now >= RootedUntil)
 		{
 			StepLockedLine(AttackLockedDir, Rules.Secondary.LungeSpeedCmPerSec, Dt, ScrapHoundTune::LungeStandoffCm);
 		}

@@ -257,11 +257,18 @@ bool FCalyxWeaponDataLookupAndSafetyTest::RunTest(const FString& Parameters)
 
 	// Invalid input safety
 	const ECalAction BadAction = static_cast<ECalAction>(99);
+	const ECalyxWeapon BadWeapon = static_cast<ECalyxWeapon>(99);
 	TestFalse(TEXT("Invalid action fails IsValid"), CalyxWeapons::IsValid(BadAction));
 	TestEqual(TEXT("Get(invalid) falls back to None"), CalyxWeapons::Get(BadAction).Action, ECalAction::None);
 	TestFalse(TEXT("IsBow(invalid) returns false"), CalyxWeapons::IsBow(BadAction));
+	TestEqual(TEXT("WeaponFor(invalid) falls back to Spear"), CalyxWeapons::WeaponFor(BadAction), ECalyxWeapon::Spear);
 	TestEqual(TEXT("Skill(-1) returns None"), CalyxWeapons::Skill(false, -1), ECalAction::None);
 	TestEqual(TEXT("Skill(4) returns None"), CalyxWeapons::Skill(true, 4), ECalAction::None);
+	TestEqual(TEXT("Skill(BadWeapon, 0) returns None"), CalyxWeapons::Skill(BadWeapon, 0), ECalAction::None);
+	TestEqual(TEXT("Skill(Maul, 4) returns None"), CalyxWeapons::Skill(ECalyxWeapon::Maul, 4), ECalAction::None);
+	TestEqual(TEXT("Primary(BadWeapon) returns None"), CalyxWeapons::Primary(BadWeapon), ECalAction::None);
+	TestEqual(TEXT("Secondary(BadWeapon) returns None"), CalyxWeapons::Secondary(BadWeapon), ECalAction::None);
+	TestEqual(TEXT("WeaponInfo(BadWeapon) primary is None"), CalyxWeapons::WeaponInfo(BadWeapon).PrimaryAction, ECalAction::None);
 	TestEqual(TEXT("ComboStep(-1) returns None"), CalyxWeapons::ComboStep(-1), ECalAction::None);
 	TestEqual(TEXT("ComboStep(3) returns None"), CalyxWeapons::ComboStep(3), ECalAction::None);
 	TestEqual(TEXT("VolleyShot(-1) speed is 0"), CalyxWeapons::VolleyShot(-1).SpeedCmPerSec, 0.0f, 1e-5f);
@@ -270,6 +277,473 @@ bool FCalyxWeaponDataLookupAndSafetyTest::RunTest(const FString& Parameters)
 	const float NaN = std::numeric_limits<float>::quiet_NaN();
 	TestEqual(TEXT("EvalDrawDamage(NaN) clamps to min"), CalyxWeapons::EvalDrawDamage(NaN), 20);
 	TestEqual(TEXT("EvalDrawSpeed(NaN) clamps to min"), CalyxWeapons::EvalDrawSpeedCmPerSec(NaN), 3000.0f, 1e-3f);
+	TestEqual(TEXT("EvalMaulSmashDamage(NaN) clamps to min"), CalyxWeapons::EvalMaulSmashDamage(NaN), 34);
+	TestEqual(TEXT("EvalPulseLobDamage(NaN) clamps to min"), CalyxWeapons::EvalPulseLobDamage(NaN), 26);
+	TestEqual(TEXT("EvalPulseLobSpeed(NaN) clamps to min"), CalyxWeapons::EvalPulseLobSpeedCmPerSec(NaN), 1800.0f, 1e-3f);
+	TestEqual(TEXT("EvalPulseLobRadius(NaN) clamps to min"), CalyxWeapons::EvalPulseLobRadiusCm(NaN), 250.0f, 1e-3f);
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCalyxWeaponDataNewRolesMetadataTest,
+	"Calyx.Weapons.NewRolesMetadata",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxWeaponDataNewRolesMetadataTest::RunTest(const FString& Parameters)
+{
+	// Shock-Maul metadata & tuning
+	const FCalMaul& Maul = CalyxWeapons::Maul();
+	TestEqualSensitive(TEXT("Maul Name"), FString(Maul.Name), FString(TEXT("Shock-Maul")));
+	TestEqualSensitive(TEXT("Maul Role"), FString(Maul.Role), FString(TEXT("Bruiser")));
+	TestEqual(TEXT("Maul FullChargeSec"), Maul.Charge.FullChargeSec, 0.8f, 1e-5f);
+	TestEqual(TEXT("Maul MinTapCharge"), Maul.Charge.MinTapCharge, 0.15f, 1e-5f);
+	TestEqual(TEXT("Maul MinDamage"), Maul.Charge.MinDamage, 34);
+	TestEqual(TEXT("Maul MaxDamage"), Maul.Charge.MaxDamage, 82);
+	TestEqual(TEXT("Maul Whirlwind TickDamage"), Maul.Whirlwind.TickDamage, 22);
+	TestEqual(TEXT("Maul Whirlwind TickIntervalSec"), Maul.Whirlwind.TickIntervalSec, 0.25f, 1e-5f);
+	TestEqual(TEXT("Maul Whirlwind TickCount"), Maul.Whirlwind.TickCount, 4);
+	TestEqual(TEXT("Maul Whirlwind MoveSpeedMultiplier"), Maul.Whirlwind.MoveSpeedMultiplier, 0.75f, 1e-5f);
+	TestEqual(TEXT("Maul Leap SpeedCmPerSec"), Maul.Leap.SpeedCmPerSec, 1400.0f, 1e-3f);
+	TestEqual(TEXT("Maul Leap MaxDistanceCm"), Maul.Leap.MaxDistanceCm, 750.0f, 1e-3f);
+	TestEqual(TEXT("Maul Leap ImpactRadiusCm"), Maul.Leap.ImpactRadiusCm, 360.0f, 1e-3f);
+	TestEqual(TEXT("Maul Leap PartTearMultiplier"), Maul.Leap.PartTearMultiplier, 1.75f, 1e-5f);
+	TestEqual(TEXT("Maul Overdrive DurationSec"), Maul.Overdrive.DurationSec, 6.0f, 1e-5f);
+	TestEqual(TEXT("Maul Overdrive AttackSpeedMultiplier"), Maul.Overdrive.AttackSpeedMultiplier, 1.35f, 1e-5f);
+	TestEqual(TEXT("Maul Overdrive BonusShockDamage"), Maul.Overdrive.BonusShockDamage, 12);
+	TestEqual(TEXT("Maul Overdrive ShockBuildupPerHit"), Maul.Overdrive.ShockBuildupPerHit, 25.0f, 1e-5f);
+
+	// Pulse Staff metadata & tuning
+	const FCalPulse& Pulse = CalyxWeapons::Pulse();
+	TestEqualSensitive(TEXT("Pulse Name"), FString(Pulse.Name), FString(TEXT("Pulse Staff")));
+	TestEqualSensitive(TEXT("Pulse Role"), FString(Pulse.Role), FString(TEXT("Control")));
+	TestEqual(TEXT("Pulse FullChargeSec"), Pulse.Charge.FullChargeSec, 0.75f, 1e-5f);
+	TestEqual(TEXT("Pulse MinTapCharge"), Pulse.Charge.MinTapCharge, 0.15f, 1e-5f);
+	TestEqual(TEXT("Pulse MinDamage"), Pulse.Charge.MinDamage, 26);
+	TestEqual(TEXT("Pulse MaxDamage"), Pulse.Charge.MaxDamage, 62);
+	TestEqual(TEXT("Pulse MinSpeedCmPerSec"), Pulse.Charge.MinSpeedCmPerSec, 1800.0f, 1e-3f);
+	TestEqual(TEXT("Pulse MaxSpeedCmPerSec"), Pulse.Charge.MaxSpeedCmPerSec, 2800.0f, 1e-3f);
+	TestEqual(TEXT("Pulse MinRadiusCm"), Pulse.Charge.MinRadiusCm, 250.0f, 1e-3f);
+	TestEqual(TEXT("Pulse MaxRadiusCm"), Pulse.Charge.MaxRadiusCm, 400.0f, 1e-3f);
+	TestEqual(TEXT("Pulse Blaze PoolTickDamage"), Pulse.Blaze.PoolTickDamage, 14);
+	TestEqual(TEXT("Pulse Blaze PoolTickIntervalSec"), Pulse.Blaze.PoolTickIntervalSec, 0.8f, 1e-5f);
+	TestEqual(TEXT("Pulse Blaze PoolTicks"), Pulse.Blaze.PoolTicks, 5);
+	TestEqual(TEXT("Pulse Blaze FireBuildupPerTick"), Pulse.Blaze.FireBuildupPerTick, 20.0f, 1e-5f);
+	TestEqual(TEXT("Pulse Tether RootSec"), Pulse.Tether.RootSec, 2.0f, 1e-5f);
+	TestEqual(TEXT("Pulse Tether SlowSec"), Pulse.Tether.SlowSec, 3.5f, 1e-5f);
+	TestEqual(TEXT("Pulse Tether SlowMultiplier"), Pulse.Tether.SlowMultiplier, 0.45f, 1e-5f);
+	TestEqual(TEXT("Pulse Tether ShockBuildup"), Pulse.Tether.ShockBuildup, 55.0f, 1e-5f);
+	TestEqual(TEXT("Pulse Nova FrostBuildup"), Pulse.Nova.FrostBuildup, 65.0f, 1e-5f);
+	TestEqual(TEXT("Pulse Beam TickDamage"), Pulse.Beam.TickDamage, 14);
+	TestEqual(TEXT("Pulse Beam TickIntervalSec"), Pulse.Beam.TickIntervalSec, 0.2f, 1e-5f);
+	TestEqual(TEXT("Pulse Beam TickCount"), Pulse.Beam.TickCount, 8);
+	TestEqual(TEXT("Pulse Beam RangeCm"), Pulse.Beam.RangeCm, 2200.0f, 1e-3f);
+	TestEqual(TEXT("Pulse Beam WidthCm"), Pulse.Beam.WidthCm, 85.0f, 1e-3f);
+	TestEqual(TEXT("Pulse Beam ShockBuildupPerTick"), Pulse.Beam.ShockBuildupPerTick, 10.0f, 1e-5f);
+
+	// Mender's Staff metadata & tuning
+	const FCalMender& Mender = CalyxWeapons::Mender();
+	TestEqualSensitive(TEXT("Mender Name"), FString(Mender.Name), FString(TEXT("Mender's Staff")));
+	TestEqualSensitive(TEXT("Mender Role"), FString(Mender.Role), FString(TEXT("Support")));
+	TestEqual(TEXT("Mender HealBeam HealPerTick"), Mender.HealBeam.HealPerTick, 8);
+	TestEqual(TEXT("Mender HealBeam TickIntervalSec"), Mender.HealBeam.TickIntervalSec, 0.25f, 1e-5f);
+	TestEqual(TEXT("Mender HealBeam RangeCm"), Mender.HealBeam.RangeCm, 1800.0f, 1e-3f);
+	TestEqual(TEXT("Mender HealBeam HalfAngleDeg"), Mender.HealBeam.HalfAngleDeg, FMath::RadiansToDegrees(0.45f), 1e-3f);
+	TestEqual(TEXT("Mender HealBeam ThreatPerHeal"), Mender.HealBeam.ThreatPerHeal, 0.35f, 1e-5f);
+	TestEqual(TEXT("Mender Circle HealPerTick"), Mender.Circle.HealPerTick, 10);
+	TestEqual(TEXT("Mender Circle TickIntervalSec"), Mender.Circle.TickIntervalSec, 1.0f, 1e-5f);
+	TestEqual(TEXT("Mender Circle TickCount"), Mender.Circle.TickCount, 6);
+	TestEqual(TEXT("Mender Circle RangeCm"), Mender.Circle.RangeCm, 1400.0f, 1e-3f);
+	TestEqual(TEXT("Mender Circle RadiusCm"), Mender.Circle.RadiusCm, 500.0f, 1e-3f);
+	TestEqual(TEXT("Mender Circle DurationSec"), Mender.Circle.DurationSec, 6.0f, 1e-5f);
+	TestEqual(TEXT("Mender Circle ThreatPerHeal"), Mender.Circle.ThreatPerHeal, 0.35f, 1e-5f);
+	TestEqual(TEXT("Mender Purge BurstHeal"), Mender.Purge.BurstHeal, 28);
+	TestEqual(TEXT("Mender Purge RadiusCm"), Mender.Purge.RadiusCm, 650.0f, 1e-3f);
+	TestEqual(TEXT("Mender Purge ThreatPerHeal"), Mender.Purge.ThreatPerHeal, 0.35f, 1e-5f);
+	TestEqual(TEXT("Mender Mark RangeCm"), Mender.Mark.RangeCm, 2800.0f, 1e-3f);
+	TestEqual(TEXT("Mender Mark DurationSec"), Mender.Mark.DurationSec, 8.0f, 1e-5f);
+	TestEqual(TEXT("Mender Mark PartyDamageMultiplier"), Mender.Mark.PartyDamageMultiplier, 1.2f, 1e-5f);
+	TestEqual(TEXT("Mender Beacon RangeCm"), Mender.Beacon.RangeCm, 2000.0f, 1e-3f);
+	TestEqual(TEXT("Mender Beacon RadiusCm"), Mender.Beacon.RadiusCm, 400.0f, 1e-3f);
+	TestEqual(TEXT("Mender Beacon ShieldSec"), Mender.Beacon.ShieldSec, 3.5f, 1e-5f);
+	TestEqual(TEXT("Mender Beacon DurationSec"), Mender.Beacon.DurationSec, 6.0f, 1e-5f);
+	TestEqual(TEXT("Mender Beacon ReviveSpeedMultiplier"), Mender.Beacon.ReviveSpeedMultiplier, 2.0f, 1e-5f);
+	TestEqual(TEXT("Mender Beacon ReviveHealBonus"), Mender.Beacon.ReviveHealBonus, 15);
+
+	// Common WeaponInfo lookup across all 5 roster weapons
+	TestEqual(TEXT("WeaponInfo Spear Primary"), CalyxWeapons::WeaponInfo(ECalyxWeapon::Spear).PrimaryAction, ECalAction::Thrust1);
+	TestEqual(TEXT("WeaponInfo Spear Secondary"), CalyxWeapons::WeaponInfo(ECalyxWeapon::Spear).SecondaryAction, ECalAction::None);
+	TestEqual(TEXT("WeaponInfo Bow Primary"), CalyxWeapons::WeaponInfo(ECalyxWeapon::Bow).PrimaryAction, ECalAction::Arrow);
+	TestEqual(TEXT("WeaponInfo Bow Secondary"), CalyxWeapons::WeaponInfo(ECalyxWeapon::Bow).SecondaryAction, ECalAction::None);
+	TestEqual(TEXT("WeaponInfo Maul Primary"), CalyxWeapons::WeaponInfo(ECalyxWeapon::Maul).PrimaryAction, ECalAction::MaulSwing);
+	TestEqual(TEXT("WeaponInfo Maul Secondary"), CalyxWeapons::WeaponInfo(ECalyxWeapon::Maul).SecondaryAction, ECalAction::MaulSmash);
+	TestEqual(TEXT("WeaponInfo Pulse Primary"), CalyxWeapons::WeaponInfo(ECalyxWeapon::Pulse).PrimaryAction, ECalAction::PulseBolt);
+	TestEqual(TEXT("WeaponInfo Pulse Secondary"), CalyxWeapons::WeaponInfo(ECalyxWeapon::Pulse).SecondaryAction, ECalAction::PulseLob);
+	TestEqual(TEXT("WeaponInfo Mender Primary"), CalyxWeapons::WeaponInfo(ECalyxWeapon::Mender).PrimaryAction, ECalAction::MenderBolt);
+	TestEqual(TEXT("WeaponInfo Mender Secondary"), CalyxWeapons::WeaponInfo(ECalyxWeapon::Mender).SecondaryAction, ECalAction::HealBeam);
+
+	// Charge scaling helpers for MaulSmash and PulseLob
+	TestEqual(TEXT("MaulSmash tap (0.0)"), CalyxWeapons::EvalMaulSmashDamage(0.0f), 34);
+	TestEqual(TEXT("MaulSmash minTap (0.15)"), CalyxWeapons::EvalMaulSmashDamage(0.15f), 34);
+	TestEqual(TEXT("MaulSmash mid (0.575)"), CalyxWeapons::EvalMaulSmashDamage(0.575f), 58);
+	TestEqual(TEXT("MaulSmash full (1.0)"), CalyxWeapons::EvalMaulSmashDamage(1.0f), 82);
+	TestEqual(TEXT("MaulSmash clamp (2.0)"), CalyxWeapons::EvalMaulSmashDamage(2.0f), 82);
+
+	TestEqual(TEXT("PulseLob tap dmg (0.0)"), CalyxWeapons::EvalPulseLobDamage(0.0f), 26);
+	TestEqual(TEXT("PulseLob mid dmg (0.575)"), CalyxWeapons::EvalPulseLobDamage(0.575f), 44);
+	TestEqual(TEXT("PulseLob full dmg (1.0)"), CalyxWeapons::EvalPulseLobDamage(1.0f), 62);
+	TestEqual(TEXT("PulseLob tap speed (0.0)"), CalyxWeapons::EvalPulseLobSpeedCmPerSec(0.0f), 1800.0f, 1e-3f);
+	TestEqual(TEXT("PulseLob mid speed (0.575)"), CalyxWeapons::EvalPulseLobSpeedCmPerSec(0.575f), 2300.0f, 1e-3f);
+	TestEqual(TEXT("PulseLob full speed (1.0)"), CalyxWeapons::EvalPulseLobSpeedCmPerSec(1.0f), 2800.0f, 1e-3f);
+	TestEqual(TEXT("PulseLob tap radius (0.0)"), CalyxWeapons::EvalPulseLobRadiusCm(0.0f), 250.0f, 1e-3f);
+	TestEqual(TEXT("PulseLob mid radius (0.575)"), CalyxWeapons::EvalPulseLobRadiusCm(0.575f), 325.0f, 1e-3f);
+	TestEqual(TEXT("PulseLob full radius (1.0)"), CalyxWeapons::EvalPulseLobRadiusCm(1.0f), 400.0f, 1e-3f);
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCalyxWeaponDataNewMovesAndOrderTest,
+	"Calyx.Weapons.NewMovesAndOrder",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxWeaponDataNewMovesAndOrderTest::RunTest(const FString& Parameters)
+{
+	// Exact array lengths and enum ordering 0..30
+	TestEqual(TEXT("ActionCount"), CalyxWeapons::ActionCount, 31);
+	TestEqual(TEXT("WeaponCount"), CalyxRoster::WeaponCount, 5);
+	TestEqual(TEXT("SkillSlotCount"), CalyxWeapons::SkillSlotCount, 4);
+
+	const ECalAction ExpectedOrder[CalyxWeapons::ActionCount] = {
+		ECalAction::None,
+		ECalAction::Thrust1,
+		ECalAction::Thrust2,
+		ECalAction::Thrust3,
+		ECalAction::Lunge,
+		ECalAction::Taunt,
+		ECalAction::Slam,
+		ECalAction::Dome,
+		ECalAction::Arrow,
+		ECalAction::Fire,
+		ECalAction::Frost,
+		ECalAction::Tear,
+		ECalAction::Volley,
+		ECalAction::MaulSwing,
+		ECalAction::MaulSmash,
+		ECalAction::Cleave,
+		ECalAction::Whirlwind,
+		ECalAction::Leap,
+		ECalAction::Overdrive,
+		ECalAction::PulseBolt,
+		ECalAction::PulseLob,
+		ECalAction::Blaze,
+		ECalAction::Tether,
+		ECalAction::Nova,
+		ECalAction::Beam,
+		ECalAction::MenderBolt,
+		ECalAction::HealBeam,
+		ECalAction::Circle,
+		ECalAction::Purge,
+		ECalAction::Mark,
+		ECalAction::Beacon,
+	};
+
+	const ECalyxWeapon ExpectedWeapons[CalyxWeapons::ActionCount] = {
+		ECalyxWeapon::Spear,
+		ECalyxWeapon::Spear, ECalyxWeapon::Spear, ECalyxWeapon::Spear,
+		ECalyxWeapon::Spear, ECalyxWeapon::Spear, ECalyxWeapon::Spear, ECalyxWeapon::Spear,
+		ECalyxWeapon::Bow, ECalyxWeapon::Bow, ECalyxWeapon::Bow, ECalyxWeapon::Bow, ECalyxWeapon::Bow,
+		ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Maul, ECalyxWeapon::Maul,
+		ECalyxWeapon::Pulse, ECalyxWeapon::Pulse, ECalyxWeapon::Pulse, ECalyxWeapon::Pulse, ECalyxWeapon::Pulse, ECalyxWeapon::Pulse,
+		ECalyxWeapon::Mender, ECalyxWeapon::Mender, ECalyxWeapon::Mender, ECalyxWeapon::Mender, ECalyxWeapon::Mender, ECalyxWeapon::Mender,
+	};
+
+	for (int32 Index = 0; Index < CalyxWeapons::ActionCount; ++Index)
+	{
+		const ECalAction Act = ExpectedOrder[Index];
+		TestEqual(FString::Printf(TEXT("Enum numeric index %d"), Index), static_cast<int32>(Act), Index);
+		TestTrue(FString::Printf(TEXT("Action %d is valid"), Index), CalyxWeapons::IsValid(Act));
+		const FCalMove& Move = CalyxWeapons::Get(Act);
+		TestEqual(FString::Printf(TEXT("Move[%d].Action"), Index), Move.Action, Act);
+		TestEqual(FString::Printf(TEXT("WeaponFor(%d)"), Index), CalyxWeapons::WeaponFor(Act), ExpectedWeapons[Index]);
+		const bool bExpectedBow = (ExpectedWeapons[Index] == ECalyxWeapon::Bow);
+		TestEqual(FString::Printf(TEXT("IsBow(%d) exact"), Index), CalyxWeapons::IsBow(Act), bExpectedBow);
+		TestEqual(FString::Printf(TEXT("Move[%d].bBow exact"), Index), Move.bBow, bExpectedBow);
+	}
+	TestFalse(TEXT("ActionCount is out of range"), CalyxWeapons::IsValid(static_cast<ECalAction>(CalyxWeapons::ActionCount)));
+
+	// Primary / Secondary contract helpers
+	TestEqual(TEXT("Primary Spear"), CalyxWeapons::Primary(ECalyxWeapon::Spear), ECalAction::Thrust1);
+	TestEqual(TEXT("Primary Bow"), CalyxWeapons::Primary(ECalyxWeapon::Bow), ECalAction::Arrow);
+	TestEqual(TEXT("Primary Maul"), CalyxWeapons::Primary(ECalyxWeapon::Maul), ECalAction::MaulSwing);
+	TestEqual(TEXT("Primary Pulse"), CalyxWeapons::Primary(ECalyxWeapon::Pulse), ECalAction::PulseBolt);
+	TestEqual(TEXT("Primary Mender"), CalyxWeapons::Primary(ECalyxWeapon::Mender), ECalAction::MenderBolt);
+
+	TestEqual(TEXT("Secondary Spear"), CalyxWeapons::Secondary(ECalyxWeapon::Spear), ECalAction::None);
+	TestEqual(TEXT("Secondary Bow"), CalyxWeapons::Secondary(ECalyxWeapon::Bow), ECalAction::None);
+	TestEqual(TEXT("Secondary Maul"), CalyxWeapons::Secondary(ECalyxWeapon::Maul), ECalAction::MaulSmash);
+	TestEqual(TEXT("Secondary Pulse"), CalyxWeapons::Secondary(ECalyxWeapon::Pulse), ECalAction::PulseLob);
+	TestEqual(TEXT("Secondary Mender"), CalyxWeapons::Secondary(ECalyxWeapon::Mender), ECalAction::HealBeam);
+
+	// Exact skill slot mapping for all 5 weapons x 4 slots
+	const ECalAction ExpectedSkills[CalyxRoster::WeaponCount][CalyxWeapons::SkillSlotCount] = {
+		{ ECalAction::Lunge, ECalAction::Taunt, ECalAction::Slam, ECalAction::Dome },
+		{ ECalAction::Fire, ECalAction::Frost, ECalAction::Tear, ECalAction::Volley },
+		{ ECalAction::Cleave, ECalAction::Whirlwind, ECalAction::Leap, ECalAction::Overdrive },
+		{ ECalAction::Blaze, ECalAction::Tether, ECalAction::Nova, ECalAction::Beam },
+		{ ECalAction::Circle, ECalAction::Purge, ECalAction::Mark, ECalAction::Beacon },
+	};
+
+	for (int32 W = 0; W < CalyxRoster::WeaponCount; ++W)
+	{
+		const ECalyxWeapon Weapon = static_cast<ECalyxWeapon>(W);
+		for (int32 Slot = 0; Slot < CalyxWeapons::SkillSlotCount; ++Slot)
+		{
+			const ECalAction Act = CalyxWeapons::Skill(Weapon, Slot);
+			TestEqual(FString::Printf(TEXT("Skill(%d,%d)"), W, Slot), Act, ExpectedSkills[W][Slot]);
+			TestEqual(FString::Printf(TEXT("Move SkillSlot (%d,%d)"), W, Slot), CalyxWeapons::Get(Act).SkillSlot, Slot);
+			TestEqual(FString::Printf(TEXT("Skill WeaponFor (%d,%d)"), W, Slot), CalyxWeapons::WeaponFor(Act), Weapon);
+			TestTrue(FString::Printf(TEXT("Skill CooldownSec > 0 (%d,%d)"), W, Slot), CalyxWeapons::Get(Act).CooldownSec > 0.0f);
+		}
+	}
+	for (int32 Slot = 0; Slot < CalyxWeapons::SkillSlotCount; ++Slot)
+	{
+		TestEqual(FString::Printf(TEXT("Legacy Spear Skill(%d) parity"), Slot), CalyxWeapons::Skill(false, Slot), CalyxWeapons::Skill(ECalyxWeapon::Spear, Slot));
+		TestEqual(FString::Printf(TEXT("Legacy Bow Skill(%d) parity"), Slot), CalyxWeapons::Skill(true, Slot), CalyxWeapons::Skill(ECalyxWeapon::Bow, Slot));
+	}
+
+	// Spot-check native units on all 18 new moves
+	{
+		const FCalMove& Swing = CalyxWeapons::Get(ECalAction::MaulSwing);
+		TestEqualSensitive(TEXT("MaulSwing Name"), FString(Swing.Name), FString(TEXT("Maul Swing")));
+		TestEqual(TEXT("MaulSwing Damage"), Swing.Damage, 36);
+		TestEqual(TEXT("MaulSwing ReachCm"), Swing.ReachCm, 310.0f, 1e-3f);
+		TestEqual(TEXT("MaulSwing HalfAngleDeg"), Swing.HalfAngleDeg, FMath::RadiansToDegrees(0.95f), 1e-3f);
+		TestEqual(TEXT("MaulSwing DurationSec"), Swing.DurationSec, 0.5f, 1e-5f);
+
+		const FCalMove& Smash = CalyxWeapons::Get(ECalAction::MaulSmash);
+		TestEqualSensitive(TEXT("MaulSmash Name"), FString(Smash.Name), FString(TEXT("Maul Smash")));
+		TestEqual(TEXT("MaulSmash Damage"), Smash.Damage, 82);
+		TestEqual(TEXT("MaulSmash ReachCm"), Smash.ReachCm, 340.0f, 1e-3f);
+		TestEqual(TEXT("MaulSmash StaggerDelaySec"), Smash.StaggerDelaySec, 1.4f, 1e-5f);
+
+		const FCalMove& Cleave = CalyxWeapons::Get(ECalAction::Cleave);
+		TestEqualSensitive(TEXT("Cleave Name"), FString(Cleave.Name), FString(TEXT("Rending Cleave")));
+		TestEqual(TEXT("Cleave CooldownSec"), Cleave.CooldownSec, 6.0f, 1e-5f);
+		TestEqual(TEXT("Cleave Damage"), Cleave.Damage, 58);
+		TestEqual(TEXT("Cleave ReachCm"), Cleave.ReachCm, 380.0f, 1e-3f);
+		TestEqual(TEXT("Cleave ExposedSec"), Cleave.ExposedSec, 5.0f, 1e-5f);
+
+		const FCalMove& Whirlwind = CalyxWeapons::Get(ECalAction::Whirlwind);
+		TestEqualSensitive(TEXT("Whirlwind Name"), FString(Whirlwind.Name), FString(TEXT("Whirlwind Surge")));
+		TestEqual(TEXT("Whirlwind CooldownSec"), Whirlwind.CooldownSec, 8.0f, 1e-5f);
+		TestEqual(TEXT("Whirlwind Damage"), Whirlwind.Damage, 22);
+		TestEqual(TEXT("Whirlwind RadiusCm"), Whirlwind.RadiusCm, 420.0f, 1e-3f);
+		TestEqual(TEXT("Whirlwind ActiveSec"), Whirlwind.ActiveSec, 1.0f, 1e-5f);
+		TestEqual(TEXT("Whirlwind DurationSec"), Whirlwind.DurationSec, 1.4f, 1e-5f);
+
+		const FCalMove& Leap = CalyxWeapons::Get(ECalAction::Leap);
+		TestEqualSensitive(TEXT("Leap Name"), FString(Leap.Name), FString(TEXT("Breaker Leap")));
+		TestEqual(TEXT("Leap CooldownSec"), Leap.CooldownSec, 8.5f, 1e-5f);
+		TestEqual(TEXT("Leap Damage"), Leap.Damage, 64);
+		TestEqual(TEXT("Leap ReachCm"), Leap.ReachCm, 750.0f, 1e-3f);
+		TestEqual(TEXT("Leap RadiusCm"), Leap.RadiusCm, 360.0f, 1e-3f);
+		TestEqual(TEXT("Leap SpeedCmPerSec"), Leap.SpeedCmPerSec, 1400.0f, 1e-3f);
+		TestEqual(TEXT("Leap StaggerDelaySec"), Leap.StaggerDelaySec, 1.8f, 1e-5f);
+
+		const FCalMove& Overdrive = CalyxWeapons::Get(ECalAction::Overdrive);
+		TestEqualSensitive(TEXT("Overdrive Name"), FString(Overdrive.Name), FString(TEXT("Overdrive")));
+		TestEqual(TEXT("Overdrive CooldownSec"), Overdrive.CooldownSec, 14.0f, 1e-5f);
+		TestEqual(TEXT("Overdrive FieldDurationSec"), Overdrive.FieldDurationSec, 6.0f, 1e-5f);
+
+		const FCalMove& PulseBolt = CalyxWeapons::Get(ECalAction::PulseBolt);
+		TestEqual(TEXT("PulseBolt Damage"), PulseBolt.Damage, 28);
+		TestEqual(TEXT("PulseBolt SpeedCmPerSec"), PulseBolt.SpeedCmPerSec, 3400.0f, 1e-3f);
+		TestEqual(TEXT("PulseBolt ProjectileCount"), PulseBolt.ProjectileCount, 1);
+
+		const FCalMove& PulseLob = CalyxWeapons::Get(ECalAction::PulseLob);
+		TestEqual(TEXT("PulseLob Damage"), PulseLob.Damage, 62);
+		TestEqual(TEXT("PulseLob SpeedCmPerSec"), PulseLob.SpeedCmPerSec, 2800.0f, 1e-3f);
+		TestEqual(TEXT("PulseLob RadiusCm"), PulseLob.RadiusCm, 400.0f, 1e-3f);
+		TestEqual(TEXT("PulseLob ProjectileCount"), PulseLob.ProjectileCount, 1);
+
+		const FCalMove& Blaze = CalyxWeapons::Get(ECalAction::Blaze);
+		TestEqualSensitive(TEXT("Blaze Name"), FString(Blaze.Name), FString(TEXT("Blaze Bomb")));
+		TestEqual(TEXT("Blaze Damage"), Blaze.Damage, 24);
+		TestEqual(TEXT("Blaze RadiusCm"), Blaze.RadiusCm, 400.0f, 1e-3f);
+		TestEqual(TEXT("Blaze FieldDurationSec"), Blaze.FieldDurationSec, 4.0f, 1e-5f);
+		TestEqual(TEXT("Blaze BurnDamage"), Blaze.BurnDamage, 14);
+		TestEqual(TEXT("Blaze BurnIntervalSec"), Blaze.BurnIntervalSec, 0.8f, 1e-5f);
+		TestEqual(TEXT("Blaze BurnTicks"), Blaze.BurnTicks, 5);
+
+		const FCalMove& Tether = CalyxWeapons::Get(ECalAction::Tether);
+		TestEqualSensitive(TEXT("Tether Name"), FString(Tether.Name), FString(TEXT("Shock Tether")));
+		TestEqual(TEXT("Tether Damage"), Tether.Damage, 30);
+		TestEqual(TEXT("Tether SpeedCmPerSec"), Tether.SpeedCmPerSec, 3400.0f, 1e-3f);
+		TestEqual(TEXT("Tether FieldDurationSec"), Tether.FieldDurationSec, 3.5f, 1e-5f);
+		TestEqual(TEXT("Tether StaggerDelaySec"), Tether.StaggerDelaySec, 1.5f, 1e-5f);
+
+		const FCalMove& Nova = CalyxWeapons::Get(ECalAction::Nova);
+		TestEqualSensitive(TEXT("Nova Name"), FString(Nova.Name), FString(TEXT("Cryo Nova")));
+		TestEqual(TEXT("Nova Damage"), Nova.Damage, 44);
+		TestEqual(TEXT("Nova ReachCm"), Nova.ReachCm, 2000.0f, 1e-3f);
+		TestEqual(TEXT("Nova RadiusCm"), Nova.RadiusCm, 450.0f, 1e-3f);
+		TestEqual(TEXT("Nova ExposedSec"), Nova.ExposedSec, 6.0f, 1e-5f);
+		TestEqual(TEXT("Nova ChillDelaySec"), Nova.ChillDelaySec, 0.3f, 1e-5f);
+
+		const FCalMove& Beam = CalyxWeapons::Get(ECalAction::Beam);
+		TestEqualSensitive(TEXT("Beam Name"), FString(Beam.Name), FString(TEXT("Overload Beam")));
+		TestEqual(TEXT("Beam Damage"), Beam.Damage, 14);
+		TestEqual(TEXT("Beam ReachCm"), Beam.ReachCm, 2200.0f, 1e-3f);
+		TestEqual(TEXT("Beam RadiusCm"), Beam.RadiusCm, 85.0f, 1e-3f);
+		TestEqual(TEXT("Beam ActiveSec"), Beam.ActiveSec, 1.6f, 1e-5f);
+		TestEqual(TEXT("Beam DurationSec"), Beam.DurationSec, 2.1f, 1e-5f);
+
+		const FCalMove& MenderBolt = CalyxWeapons::Get(ECalAction::MenderBolt);
+		TestEqual(TEXT("MenderBolt Damage"), MenderBolt.Damage, 20);
+		TestEqual(TEXT("MenderBolt SpeedCmPerSec"), MenderBolt.SpeedCmPerSec, 3200.0f, 1e-3f);
+		TestEqual(TEXT("MenderBolt ProjectileCount"), MenderBolt.ProjectileCount, 1);
+
+		const FCalMove& HealBeam = CalyxWeapons::Get(ECalAction::HealBeam);
+		TestEqual(TEXT("HealBeam Damage"), HealBeam.Damage, 0);
+		TestEqual(TEXT("HealBeam ReachCm"), HealBeam.ReachCm, 1800.0f, 1e-3f);
+		TestEqual(TEXT("HealBeam ActiveSec"), HealBeam.ActiveSec, 0.25f, 1e-5f);
+
+		const FCalMove& Circle = CalyxWeapons::Get(ECalAction::Circle);
+		TestEqualSensitive(TEXT("Circle Name"), FString(Circle.Name), FString(TEXT("Verdant Circle")));
+		TestEqual(TEXT("Circle RadiusCm"), Circle.RadiusCm, 500.0f, 1e-3f);
+		TestEqual(TEXT("Circle FieldDurationSec"), Circle.FieldDurationSec, 6.0f, 1e-5f);
+
+		const FCalMove& Purge = CalyxWeapons::Get(ECalAction::Purge);
+		TestEqualSensitive(TEXT("Purge Name"), FString(Purge.Name), FString(TEXT("Purge Pulse")));
+		TestEqual(TEXT("Purge RadiusCm"), Purge.RadiusCm, 650.0f, 1e-3f);
+
+		const FCalMove& Mark = CalyxWeapons::Get(ECalAction::Mark);
+		TestEqualSensitive(TEXT("Mark Name"), FString(Mark.Name), FString(TEXT("Hunter's Mark")));
+		TestEqual(TEXT("Mark ReachCm"), Mark.ReachCm, 2800.0f, 1e-3f);
+		TestEqual(TEXT("Mark ExposedSec"), Mark.ExposedSec, 8.0f, 1e-5f);
+
+		const FCalMove& Beacon = CalyxWeapons::Get(ECalAction::Beacon);
+		TestEqualSensitive(TEXT("Beacon Name"), FString(Beacon.Name), FString(TEXT("Revive Beacon")));
+		TestEqual(TEXT("Beacon ReachCm"), Beacon.ReachCm, 2000.0f, 1e-3f);
+		TestEqual(TEXT("Beacon RadiusCm"), Beacon.RadiusCm, 400.0f, 1e-3f);
+		TestEqual(TEXT("Beacon ShieldSec"), Beacon.ShieldSec, 3.5f, 1e-5f);
+		TestEqual(TEXT("Beacon FieldDurationSec"), Beacon.FieldDurationSec, 6.0f, 1e-5f);
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCalyxWeaponDataTicksVsSingleHitsTest,
+	"Calyx.Weapons.TicksVsSingleHits",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxWeaponDataTicksVsSingleHitsTest::RunTest(const FString& Parameters)
+{
+	// 1. Single-hit new offensive moves deal full damage in one impact with zero burn/blast ticks.
+	const ECalAction SingleHitNewMoves[] = {
+		ECalAction::MaulSwing,
+		ECalAction::MaulSmash,
+		ECalAction::Cleave,
+		ECalAction::Leap,
+		ECalAction::PulseBolt,
+		ECalAction::PulseLob,
+		ECalAction::Tether,
+		ECalAction::Nova,
+		ECalAction::MenderBolt,
+	};
+	for (const ECalAction Act : SingleHitNewMoves)
+	{
+		const FCalMove& Move = CalyxWeapons::Get(Act);
+		TestTrue(FString::Printf(TEXT("Single-hit %s Damage > 0"), Move.Name), Move.Damage > 0);
+		TestEqual(FString::Printf(TEXT("Single-hit %s BurnDamage == 0"), Move.Name), Move.BurnDamage, 0);
+		TestEqual(FString::Printf(TEXT("Single-hit %s BurnTicks == 0"), Move.Name), Move.BurnTicks, 0);
+		TestEqual(FString::Printf(TEXT("Single-hit %s BlastDamage == 0"), Move.Name), Move.BlastDamage, 0);
+		TestEqual(FString::Printf(TEXT("Single-hit %s RecoveryStartSec == Windup+Active"), Move.Name),
+			Move.RecoveryStartSec, Move.WindupSec + Move.ActiveSec, 1e-5f);
+		TestEqual(FString::Printf(TEXT("Single-hit %s DurationSec == Windup+Active+Recovery"), Move.Name),
+			Move.DurationSec, Move.WindupSec + Move.ActiveSec + Move.RecoverySec, 1e-5f);
+	}
+
+	// 2. Repeated-tick damage moves store per-tick damage (strictly below comparable single-hit burst),
+	//    sum to a higher full-channel/full-pool total, and fit all ticks inside their active/field window.
+	{
+		const FCalMove& Whirlwind = CalyxWeapons::Get(ECalAction::Whirlwind);
+		const FCalMove& Cleave = CalyxWeapons::Get(ECalAction::Cleave);
+		const FCalMaulWhirlwind& Ww = CalyxWeapons::Maul().Whirlwind;
+		TestEqual(TEXT("Whirlwind Move.Damage == per-tick damage"), Whirlwind.Damage, Ww.TickDamage);
+		TestEqual(TEXT("Whirlwind BurnTicks == 0 (melee spin, not fire DoT)"), Whirlwind.BurnTicks, 0);
+		TestTrue(TEXT("Whirlwind has multiple ticks"), Ww.TickCount > 1);
+		TestTrue(TEXT("Whirlwind per-tick < single-hit Cleave"), Ww.TickDamage < Cleave.Damage);
+		TestEqual(TEXT("Whirlwind full spin total"), Ww.TickDamage * Ww.TickCount, 88);
+		TestTrue(TEXT("Whirlwind full spin > single-hit Cleave"), Ww.TickDamage * Ww.TickCount > Cleave.Damage);
+		TestTrue(TEXT("Whirlwind ticks fit inside ActiveSec"),
+			static_cast<float>(Ww.TickCount) * Ww.TickIntervalSec <= Whirlwind.ActiveSec + 1e-5f);
+	}
+
+	{
+		const FCalMove& Blaze = CalyxWeapons::Get(ECalAction::Blaze);
+		const FCalMove& Nova = CalyxWeapons::Get(ECalAction::Nova);
+		const FCalPulseBlaze& Bl = CalyxWeapons::Pulse().Blaze;
+		TestEqual(TEXT("Blaze Move.BurnDamage == PoolTickDamage"), Blaze.BurnDamage, Bl.PoolTickDamage);
+		TestEqual(TEXT("Blaze Move.BurnTicks == PoolTicks"), Blaze.BurnTicks, Bl.PoolTicks);
+		TestEqual(TEXT("Blaze Move.BurnIntervalSec == PoolTickIntervalSec"), Blaze.BurnIntervalSec, Bl.PoolTickIntervalSec, 1e-5f);
+		TestTrue(TEXT("Blaze has multiple pool ticks"), Bl.PoolTicks > 1);
+		TestTrue(TEXT("Blaze direct impact < single-hit Nova"), Blaze.Damage < Nova.Damage);
+		TestTrue(TEXT("Blaze per-tick burn < single-hit Nova"), Bl.PoolTickDamage < Nova.Damage);
+		const int32 BlazeTotal = Blaze.Damage + Bl.PoolTickDamage * Bl.PoolTicks;
+		TestEqual(TEXT("Blaze impact + full pool total"), BlazeTotal, 94);
+		TestTrue(TEXT("Blaze full total > single-hit Nova"), BlazeTotal > Nova.Damage);
+		TestTrue(TEXT("Blaze pool ticks fit inside FieldDurationSec"),
+			static_cast<float>(Bl.PoolTicks) * Bl.PoolTickIntervalSec <= Blaze.FieldDurationSec + 1e-5f);
+	}
+
+	{
+		const FCalMove& Beam = CalyxWeapons::Get(ECalAction::Beam);
+		const FCalMove& Bolt = CalyxWeapons::Get(ECalAction::PulseBolt);
+		const FCalMove& Lob = CalyxWeapons::Get(ECalAction::PulseLob);
+		const FCalPulseBeam& Bm = CalyxWeapons::Pulse().Beam;
+		TestEqual(TEXT("Beam Move.Damage == per-tick damage"), Beam.Damage, Bm.TickDamage);
+		TestEqual(TEXT("Beam BurnTicks == 0 (channeled energy, not fire DoT)"), Beam.BurnTicks, 0);
+		TestTrue(TEXT("Beam has multiple ticks"), Bm.TickCount > 1);
+		TestTrue(TEXT("Beam per-tick < single-hit PulseBolt"), Bm.TickDamage < Bolt.Damage);
+		TestEqual(TEXT("Beam full channel total"), Bm.TickDamage * Bm.TickCount, 112);
+		TestTrue(TEXT("Beam full channel > single-hit PulseLob"), Bm.TickDamage * Bm.TickCount > Lob.Damage);
+		TestTrue(TEXT("Beam ticks fit inside ActiveSec"),
+			static_cast<float>(Bm.TickCount) * Bm.TickIntervalSec <= Beam.ActiveSec + 1e-5f);
+	}
+
+	// 3. Repeated-tick healing vs single burst heal, plus zero-damage utility/support moves.
+	{
+		const FCalMender& Mender = CalyxWeapons::Mender();
+		const FCalMove& Circle = CalyxWeapons::Get(ECalAction::Circle);
+		TestTrue(TEXT("HealBeam per-tick < Purge single burst"), Mender.HealBeam.HealPerTick < Mender.Purge.BurstHeal);
+		TestTrue(TEXT("Circle per-tick < Purge single burst"), Mender.Circle.HealPerTick < Mender.Purge.BurstHeal);
+		TestTrue(TEXT("Circle has multiple ticks"), Mender.Circle.TickCount > 1);
+		TestEqual(TEXT("Circle total heal"), Mender.Circle.HealPerTick * Mender.Circle.TickCount, 60);
+		TestTrue(TEXT("Circle full HoT > Purge single burst"), Mender.Circle.HealPerTick * Mender.Circle.TickCount > Mender.Purge.BurstHeal);
+		TestTrue(TEXT("Circle heal ticks fit inside FieldDurationSec"),
+			static_cast<float>(Mender.Circle.TickCount) * Mender.Circle.TickIntervalSec <= Circle.FieldDurationSec + 1e-5f);
+
+		const ECalAction ZeroDamageMoves[] = {
+			ECalAction::Dome,
+			ECalAction::Overdrive,
+			ECalAction::HealBeam,
+			ECalAction::Circle,
+			ECalAction::Purge,
+			ECalAction::Mark,
+			ECalAction::Beacon,
+		};
+		for (const ECalAction Act : ZeroDamageMoves)
+		{
+			const FCalMove& Move = CalyxWeapons::Get(Act);
+			TestEqual(FString::Printf(TEXT("Zero-damage move %s Damage == 0"), Move.Name), Move.Damage, 0);
+			TestEqual(FString::Printf(TEXT("Zero-damage move %s BurnDamage == 0"), Move.Name), Move.BurnDamage, 0);
+			TestEqual(FString::Printf(TEXT("Zero-damage move %s BurnTicks == 0"), Move.Name), Move.BurnTicks, 0);
+			TestEqual(FString::Printf(TEXT("Zero-damage move %s BlastDamage == 0"), Move.Name), Move.BlastDamage, 0);
+		}
+	}
 
 	return true;
 }

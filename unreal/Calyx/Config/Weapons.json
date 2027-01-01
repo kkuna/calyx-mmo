@@ -183,6 +183,256 @@
           "recoveryStartMs": 150
         }
       ]
+    },
+    "maul": {
+      "name": "Shock-Maul",
+      "role": "Bruiser",
+      "primary": {
+        "name": "Maul Swing",
+        "action": "maulSwing",
+        "damage": 36,
+        "reach": 3.1,
+        "halfAngle": 0.95,
+        "windupMs": 180,
+        "activeMs": 60,
+        "recoveryMs": 260
+      },
+      "smash": {
+        "name": "Maul Smash",
+        "action": "maulSmash",
+        "fullChargeMs": 800,
+        "minTapCharge": 0.15,
+        "minDamage": 34,
+        "maxDamage": 82,
+        "reach": 3.4,
+        "halfAngle": 0.85,
+        "windupMs": 200,
+        "activeMs": 60,
+        "recoveryMs": 300,
+        "staggerDelayMs": 1400
+      },
+      "skills": [
+        {
+          "name": "Rending Cleave",
+          "action": "cleave",
+          "cooldownMs": 6000,
+          "damage": 58,
+          "reach": 3.8,
+          "halfAngle": 1.25,
+          "windupMs": 180,
+          "activeMs": 60,
+          "recoveryMs": 260,
+          "exposedMs": 5000
+        },
+        {
+          "name": "Whirlwind Surge",
+          "action": "whirlwind",
+          "cooldownMs": 8000,
+          "tickDamage": 22,
+          "tickIntervalMs": 250,
+          "tickCount": 4,
+          "radius": 4.2,
+          "moveSpeedMultiplier": 0.75,
+          "windupMs": 150,
+          "activeMs": 1000,
+          "recoveryMs": 250
+        },
+        {
+          "name": "Breaker Leap",
+          "action": "leap",
+          "cooldownMs": 8500,
+          "damage": 64,
+          "reach": 7.5,
+          "radius": 3.6,
+          "leapSpeed": 14,
+          "partTearMultiplier": 1.75,
+          "windupMs": 560,
+          "activeMs": 100,
+          "recoveryMs": 300,
+          "staggerDelayMs": 1800
+        },
+        {
+          "name": "Overdrive",
+          "action": "overdrive",
+          "cooldownMs": 14000,
+          "durationMs": 6000,
+          "attackSpeedMultiplier": 1.35,
+          "bonusShockDamage": 12,
+          "shockBuildupPerHit": 25,
+          "windupMs": 150,
+          "activeMs": 50,
+          "recoveryMs": 200
+        }
+      ]
+    },
+    "pulse": {
+      "name": "Pulse Staff",
+      "role": "Control",
+      "primary": {
+        "name": "Pulse Bolt",
+        "action": "pulseBolt",
+        "damage": 28,
+        "speed": 34,
+        "windupMs": 100,
+        "activeMs": 50,
+        "recoveryMs": 250
+      },
+      "lob": {
+        "name": "Pulse Lob",
+        "action": "pulseLob",
+        "fullChargeMs": 750,
+        "minTapCharge": 0.15,
+        "minDamage": 26,
+        "maxDamage": 62,
+        "minSpeed": 18,
+        "maxSpeed": 28,
+        "minRadius": 2.5,
+        "maxRadius": 4.0,
+        "windupMs": 100,
+        "activeMs": 50,
+        "recoveryMs": 250
+      },
+      "skills": [
+        {
+          "name": "Blaze Bomb",
+          "action": "blaze",
+          "cooldownMs": 7500,
+          "damage": 24,
+          "speed": 28,
+          "radius": 4.0,
+          "fieldDurationMs": 4000,
+          "burnDamage": 14,
+          "burnIntervalMs": 800,
+          "burnTicks": 5,
+          "fireBuildupPerTick": 20,
+          "windupMs": 100,
+          "activeMs": 50,
+          "recoveryMs": 200
+        },
+        {
+          "name": "Shock Tether",
+          "action": "tether",
+          "cooldownMs": 9000,
+          "damage": 30,
+          "speed": 34,
+          "radius": 3.5,
+          "fieldDurationMs": 3500,
+          "rootMs": 2000,
+          "slowMs": 3500,
+          "slowMultiplier": 0.45,
+          "shockBuildup": 55,
+          "staggerDelayMs": 1500,
+          "windupMs": 100,
+          "activeMs": 50,
+          "recoveryMs": 200
+        },
+        {
+          "name": "Cryo Nova",
+          "action": "nova",
+          "cooldownMs": 8500,
+          "damage": 44,
+          "reach": 20.0,
+          "radius": 4.5,
+          "exposedMs": 6000,
+          "chillDelayMs": 300,
+          "frostBuildup": 65,
+          "windupMs": 200,
+          "activeMs": 50,
+          "recoveryMs": 250
+        },
+        {
+          "name": "Overload Beam",
+          "action": "beam",
+          "cooldownMs": 12000,
+          "tickDamage": 14,
+          "tickIntervalMs": 200,
+          "tickCount": 8,
+          "reach": 22.0,
+          "radius": 0.85,
+          "shockBuildupPerTick": 10,
+          "windupMs": 200,
+          "activeMs": 1600,
+          "recoveryMs": 300
+        }
+      ]
+    },
+    "mender": {
+      "name": "Mender's Staff",
+      "role": "Support",
+      "primary": {
+        "name": "Mender Bolt",
+        "action": "menderBolt",
+        "damage": 20,
+        "speed": 32,
+        "windupMs": 100,
+        "activeMs": 50,
+        "recoveryMs": 250
+      },
+      "healBeam": {
+        "name": "Heal Beam",
+        "action": "healBeam",
+        "healPerTick": 8,
+        "tickIntervalMs": 250,
+        "reach": 18.0,
+        "halfAngle": 0.45,
+        "threatPerHeal": 0.35,
+        "windupMs": 100,
+        "activeMs": 250,
+        "recoveryMs": 150
+      },
+      "skills": [
+        {
+          "name": "Verdant Circle",
+          "action": "circle",
+          "cooldownMs": 10000,
+          "reach": 14.0,
+          "radius": 5.0,
+          "durationMs": 6000,
+          "healPerTick": 10,
+          "tickIntervalMs": 1000,
+          "tickCount": 6,
+          "threatPerHeal": 0.35,
+          "windupMs": 150,
+          "activeMs": 50,
+          "recoveryMs": 250
+        },
+        {
+          "name": "Purge Pulse",
+          "action": "purge",
+          "cooldownMs": 9000,
+          "radius": 6.5,
+          "burstHeal": 28,
+          "threatPerHeal": 0.35,
+          "windupMs": 100,
+          "activeMs": 50,
+          "recoveryMs": 250
+        },
+        {
+          "name": "Hunter's Mark",
+          "action": "mark",
+          "cooldownMs": 10000,
+          "reach": 28.0,
+          "exposedMs": 8000,
+          "partyDamageMultiplier": 1.2,
+          "windupMs": 100,
+          "activeMs": 50,
+          "recoveryMs": 200
+        },
+        {
+          "name": "Revive Beacon",
+          "action": "beacon",
+          "cooldownMs": 18000,
+          "reach": 20.0,
+          "radius": 4.0,
+          "shieldMs": 3500,
+          "durationMs": 6000,
+          "reviveSpeedMultiplier": 2.0,
+          "reviveHealBonus": 15,
+          "windupMs": 150,
+          "activeMs": 50,
+          "recoveryMs": 250
+        }
+      ]
     }
   }
 }

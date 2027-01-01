@@ -113,7 +113,7 @@ const FMoveKeys Moves[] = {
 };
 // <<< keys
 #undef CALYX_KEYS
-static_assert(UE_ARRAY_COUNT(Moves) == CalyxWeapons::ActionCount);
+static_assert(UE_ARRAY_COUNT(Moves) == (int32)ECalAction::Volley + 1); // the other three weapons are in CalyxRolePose.cpp
 
 /** Phase to seconds. */
 float When(const FCalMove& M, const FMoveKeys& K, float At)
@@ -159,8 +159,8 @@ void Ease(float& X, float& V, float Target, float W, float Dt)
 
 void FBattleLayer::Step(const FCalyxPoseInput& In, bool bBow, float Dt)
 {
-	const bool bHeld = (In.Held == ECalyxWeapon::Bow) == bBow;
-	const bool bMine = bHeld && In.Action != ECalAction::None && CalyxWeapons::IsValid(In.Action) && CalyxWeapons::IsBow(In.Action) == bBow;
+	const bool bHeld = In.Held == (bBow ? ECalyxWeapon::Bow : ECalyxWeapon::Spear);
+	const bool bMine = bHeld && In.Action != ECalAction::None && (int32)In.Action <= (int32)ECalAction::Volley && CalyxWeapons::IsBow(In.Action) == bBow;
 	const bool bBroken = !bHeld || In.DodgeTime >= 0 || In.SwapTime >= 0;
 	const bool bDrawing = bBow && bHeld && In.bDrawing && !bBroken;
 

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "CalyxWeaponKind.h"
 #include "CalyxCharacter.h"
 #include "HuntSoundComponent.generated.h"
 
@@ -12,6 +13,7 @@ class AReachMachine;
 class ABellowBull;
 class UHuntPlayerComponent;
 class UCalyxCombatComponent;
+class UCalyxSupportComponent;
 class UAudioComponent;
 class USoundAttenuation;
 class USoundConcurrency;
@@ -22,8 +24,9 @@ class USoundWave;
  *
  * Added to ACalyxCharacter via CreateDefaultSubobject. Skips dedicated servers and
  * plays only on the single locally controlled character (including guests who gain
- * or regain possession after BeginPlay), observing local locomotion/combat state
- * and replicated world/machine/boss/training/player events without 20-player layering.
+ * or regain possession after BeginPlay), observing local locomotion/combat/support
+ * state and replicated world/machine/boss/training/player events without 20-player
+ * layering or per-frame channel spam.
  */
 UCLASS(ClassGroup = (Calyx), meta = (BlueprintSpawnableComponent))
 class UHuntSoundComponent : public UActorComponent
@@ -110,6 +113,9 @@ private:
 	struct FRemoteAudioState
 	{
 		uint8 AttackSerial = 0;
+		uint8 CircleSerial = 0;
+		uint8 PurgeSerial = 0;
+		uint8 BeaconSerial = 0;
 	};
 
 	struct FShuffleBag
@@ -133,6 +139,8 @@ private:
 
 	void StartBowDrawAudio(UWorld* World);
 	void StopBowDrawAudio(float FadeSec = 0.05f);
+	void StartSecondaryChargeAudio(UWorld* World, ECalyxWeapon Weapon);
+	void StopSecondaryChargeAudio(float FadeSec = 0.05f);
 	void UpdateActiveEffects();
 	void ResetSessionState();
 	void OnWorldActorSpawned(AActor* SpawnedActor);
@@ -142,6 +150,7 @@ private:
 	void TickLocalWeapons(UWorld* World, ACalyxCharacter* OwnerChar, float Now);
 	void TickLegacyPilotWeapons(UWorld* World, ACalyxCharacter* OwnerChar, float Now);
 	void TickPlayerComponent(UWorld* World, ACalyxCharacter* OwnerChar, float Now);
+	void TickSupportComponent(UWorld* World, ACalyxCharacter* OwnerChar, float Now);
 	void TickScrapHounds(UWorld* World, const ACalyxCharacter* OwnerChar, const FVector& ListenerLoc, float Now);
 	void TickReachMachines(UWorld* World, const ACalyxCharacter* OwnerChar, const FVector& ListenerLoc, float Now);
 	void TickBellowBulls(UWorld* World, const ACalyxCharacter* OwnerChar, const FVector& ListenerLoc, float Now);
@@ -188,7 +197,9 @@ private:
 	// Keep weak pointers on complete base types so UHT-generated code never instantiates
 	// TWeakObjectPtr<T> on incomplete forward declarations.
 	TWeakObjectPtr<UActorComponent> CachedPlayerComp;
+	TWeakObjectPtr<UActorComponent> CachedSupportComp;
 	TWeakObjectPtr<UActorComponent> ActiveBowDrawAudio;
+	TWeakObjectPtr<UActorComponent> ActiveSecondaryChargeAudio;
 	TWeakObjectPtr<ACalyxCharacter> PrevRescueTarget;
 	TMap<TWeakObjectPtr<AActor>, FHoundAudioState> TrackedHounds;
 	TMap<TWeakObjectPtr<AActor>, FReachMachineAudioState> TrackedMachines;
@@ -209,6 +220,7 @@ private:
 	bool bWasLocallyControlled = false;
 	bool bInitialized = false;
 	bool bPlayerCompSeeded = false;
+	bool bSupportCompSeeded = false;
 	int32 AmbienceAttempts = 0;
 	float NextAmbienceRetryTime = -10.f;
 	float LocalControlGraceUntil = -10.f;
@@ -219,6 +231,8 @@ private:
 	float CachedAmbienceGain = 1.f;
 	float LastAppliedAmbienceVol = -1.f;
 	float LastAppliedBowDrawVol = -1.f;
+	float ActiveSecondaryChargeBaseVol = 0.17f;
+	float LastAppliedSecondaryChargeVol = -1.f;
 	bool bAmbiencePaused = false;
 	bool bWasSuspended = false;
 	bool bAudioDeviceMutedBySuspend = false;
@@ -237,22 +251,32 @@ private:
 	float LastLandTime = -10.f;
 	float LastDodgeTime = -10.f;
 
-	// Local weapon & combat tracking
+	// Local weapon, charge, and bounded channel tracking
 	ECalyxWeapon PrevWeapon = ECalyxWeapon::Spear;
 	uint8 PrevLocalAttackSerial = 0;
 	float PrevAttackTime = -1.f;
 	bool bPrevBowDraw = false;
 	bool bFullDrawCued = false;
 	float PeakDrawAlpha = 0.f;
+	bool bPrevSecondaryCharge = false;
+	float PeakSecondaryCharge = 0.f;
+	ECalyxWeapon SecondaryChargeWeapon = ECalyxWeapon::Maul;
+	ECalAction ActiveChannelAction = ECalAction::None;
+	float ActiveChannelStartTime = -10.f;
+	bool bChannelMidCuePlayed = false;
 	bool bPrevGuarding = false;
 	int32 PrevCombatCharge = 0;
 	bool bPendingPilotBowRelease = false;
 	float LastSwapTime = -10.f;
 	float LastBowDrawTime = -10.f;
 	float LastBowCancelTime = -10.f;
+	float LastSecondaryChargeTime = -10.f;
+	float LastSecondaryCancelTime = -10.f;
 	float LastGuardCueTime = -10.f;
 	float LastBlockCueTime = -10.f;
 	float LastLocalAttackCueTime = -10.f;
+	float LastLocalPurgeTime = -10.f;
+	float LastLocalBeaconTime = -10.f;
 
 	// Local HuntPlayerComponent tracking (HP, salvage, mantle, Foundry rescue & passage)
 	int32 PrevPlayerHp = 0;
@@ -264,17 +288,30 @@ private:
 	bool bPrevInRescueChannel = false;
 	double PrevPassageTime = -1000.0;
 	float LastHurtTime = -10.f;
+	float LastAilmentTickCueTime = -10.f;
 	float LastSalvageCueTime = -10.f;
 	float LastMantleDropTime = -10.f;
 	float LastMantleEquipTime = -10.f;
 	float LastRescueCueTime = -10.f;
 	float LastPassageCueTime = -10.f;
 
+	// Local UCalyxSupportComponent tracking (shield absorb, cleanse, beacon, incoming ally heal)
+	int32 PrevSupportShield = 0;
+	bool bPrevSupportBeacon = false;
+	uint8 PrevCleanseSerial = 0;
+	uint8 PrevShieldAbsorbSerial = 0;
+	uint32 PrevSupportReceiptSerial = 0;
+	float LastSupportAbsorbCueTime = -10.f;
+	float LastSupportCueTime = -10.f;
+	float LastIncomingHealCueTime = -10.f;
+
 	// Remote, world overlap & pruning timers
 	float LastWorldCombatCueTime = -10.f;
 	float LastWorldHitCueTime = -10.f;
+	float LastWorldBurnCueTime = -10.f;
 	float LastFuelBlastCueTime = -10.f;
 	float LastBullWarningTime = -10.f;
 	float LastRemoteAttackTime = -10.f;
+	float LastRemoteSupportTime = -10.f;
 	float NextPruneTime = 0.f;
 };

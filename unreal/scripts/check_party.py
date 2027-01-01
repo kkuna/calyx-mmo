@@ -6,7 +6,7 @@ import time
 from local_runtime import PORT, ROOT, LocalRuntime
 
 
-def run(lag=50):
+def run(lag=50, grouped=False):
     out = ROOT / "results" / time.strftime("party-%Y%m%d-%H%M%S")
     out.mkdir(parents=True, exist_ok=False)
     print("Report:", out, flush=True)
@@ -34,10 +34,13 @@ def run(lag=50):
         if server.poll() is not None:
             raise RuntimeError(f"Server stopped early. Check {out / 'server.log'}")
 
-        players = [
-            (role, rt.start(f"party{role}", [f"127.0.0.1:{PORT}", "-game", f"-CalyxPartyCheck={role}", *base]))
-            for role in (1, 2, 3)
-        ]
+        # Optionally put the leader and the observer in separate client worlds on one process.
+        # The member who disconnects still has an independent process and connection.
+        players = []
+        for role in ((1, 2) if grouped else (1, 2, 3)):
+            flags = ["-CalyxPartyObserver", f"-HuntPort={PORT}"] if grouped and role == 1 else []
+            args = [f"127.0.0.1:{PORT}", "-game", f"-CalyxPartyCheck={role}", *flags, *base]
+            players.append((role, rt.start(f"party{role}", args)))
 
         def done():
             if server.poll() is not None:
@@ -75,13 +78,19 @@ def run(lag=50):
                 print(path.stem, line.split("LogCalyx: ")[-1], flush=True)
         if path.stem == "server":
             passed = ("Guest away" in text) and ("Guest resumed" in text) and ("Guest reservation expired" not in text)
+        elif path.stem in {"party1", "party2", "party3"}:
+            roles = (1, 3) if grouped and path.stem == "party1" else (int(path.stem.removeprefix("party")),)
+            passed = all(f"PARTYCHECK PASS role={role} " in text for role in roles)
         else:
-            passed = "PARTYCHECK PASS" in text
+            passed = False
         if any(bad in text for bad in ("Ensure condition failed", "LogCalyx: Error", "PARTYCHECK FAIL", "Fatal error:")):
             passed = False
         checks[path.stem] = passed
 
-    if not complete or len(checks) != 4 or not all(checks.values()):
+    expected = {"server", "party1", "party2"}
+    if not grouped:
+        expected.add("party3")
+    if not complete or set(checks) != expected or not all(checks.values()):
         raise SystemExit(f"Party check failed. Complete={complete} Results={checks}. See {out}")
     print("Shared private party check passed:", out, flush=True)
 
@@ -89,4 +98,6 @@ def run(lag=50):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lag", type=int, default=50, help="Milliseconds of simulated delay each way")
-    run(lag=parser.parse_args().lag)
+    parser.add_argument("--grouped", action="store_true", help="Share a process for leader and observer, keeping the reconnecting client separate")
+    args = parser.parse_args()
+    run(lag=args.lag, grouped=args.grouped)

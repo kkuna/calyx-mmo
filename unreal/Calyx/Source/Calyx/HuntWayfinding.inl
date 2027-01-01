@@ -610,6 +610,11 @@
 			bool bProtected = false;
 			int32 Hp = 100;
 			int32 MaxHp = 100;
+			int32 ShieldHp = 0;
+			bool bBurning = false;
+			bool bShocked = false;
+			bool bCorrupted = false;
+			float BeaconSec = 0.f;
 			float DownSecLeft = 0.f;
 			float DownProg01 = 0.f;
 			float Revive01 = 0.f;
@@ -682,6 +687,7 @@
 			if (Pawn)
 			{
 				const UHuntPlayerComponent* H = Pawn->Hunt.Get();
+				const UCalyxSupportComponent* Sup = Pawn->Support.Get();
 				R.bInFoundry = H ? H->IsInFoundry() : BellowBullRules::IsInFoundryYard(Pawn->GetActorLocation());
 				const int32 SafeMax = bIsSelf
 					? FMath::Max(UHuntPlayerComponent::MaxHp, LocalMaxHp)
@@ -693,6 +699,14 @@
 				R.bBeingRevived = H && H->IsBeingRevived();
 				R.bRescuing = H && H->IsRescuing();
 				R.bProtected = H && H->IsInvulnerable();
+				if (Sup)
+				{
+					R.ShieldHp = FMath::Max(0, Sup->Shield());
+					R.bBurning = Sup->Burning();
+					R.bShocked = Sup->Shocked();
+					R.bCorrupted = Sup->Corrupted();
+					R.BeaconSec = FMath::Max(0.f, Sup->BeaconRemaining());
+				}
 				if (R.bDowned)
 				{
 					R.DownSecLeft = H->DownSecondsLeft();
@@ -882,9 +896,12 @@
 			}
 			else if (R.bDowned)
 			{
-				FillL = SRGB(52, 18, 14, 0.90f);
-				Border = WithAlpha(P.EmberBright, 0.70f + 0.28f * Pulse);
-				StripCol = P.EmberBright;
+				const bool bHasBeacon = (R.BeaconSec > 0.05f);
+				FillL = bHasBeacon ? WithAlpha(P.TealTint, 0.72f) : SRGB(52, 18, 14, 0.90f);
+				Border = bHasBeacon
+					? WithAlpha(P.TealBright, 0.76f + 0.22f * Pulse)
+					: WithAlpha(P.EmberBright, 0.70f + 0.28f * Pulse);
+				StripCol = bHasBeacon ? P.TealBright : P.EmberBright;
 			}
 			else if (R.bDefeated)
 			{
@@ -901,6 +918,10 @@
 				Border = WithAlpha(P.Ember, 0.62f + 0.22f * Pulse);
 				StripCol = P.EmberBright;
 			}
+			else if (R.ShieldHp > 0)
+			{
+				Border = WithAlpha(P.TealBright, 0.66f);
+			}
 			else if (R.bIsSelf)
 			{
 				Border = WithAlpha(P.Amber, 0.55f);
@@ -910,7 +931,7 @@
 				FillL, FillR, Border, FMath::Max(1.f, (R.bDowned || R.bBeingRevived ? 1.2f : 0.95f) * S));
 			B.AddRect(TX, TY + 2.f * S, 2.2f * S, TileH - 4.f * S, WithAlpha(StripCol, R.bAway ? 0.55f : 0.96f));
 
-			// Left shape-coded state glyph (unmistakable health vs downed distinction even without color)
+			// Left shape-coded state glyph (unmistakable health vs downed/beacon distinction even without color)
 			const float BarH = FMath::Max(2.2f, (TotalCount > 10 ? 2.6f : 3.4f) * S);
 			const float LabelY = TY + (TileH - BarH - 2.4f * S) * 0.50f;
 			const FVector2D IconC(TX + 8.5f * S, LabelY);
@@ -920,7 +941,12 @@
 			}
 			else if (R.bDowned)
 			{
-				DrawReviveCrossGlyph(B, IconC, 3.2f * S, WithAlpha(P.EmberBright, 0.72f + 0.28f * Pulse));
+				const bool bHasBeacon = (R.BeaconSec > 0.05f);
+				if (bHasBeacon)
+				{
+					B.AddArc(IconC, 4.3f * S, 0.f, 360.f, 14, FMath::Max(1.0f, 1.15f * S), P.TealBright);
+				}
+				DrawReviveCrossGlyph(B, IconC, 3.2f * S, bHasBeacon ? P.TealBright : WithAlpha(P.EmberBright, 0.72f + 0.28f * Pulse));
 			}
 			else if (R.bDefeated)
 			{
@@ -932,18 +958,43 @@
 			}
 			else if (bLowHp)
 			{
+				if (R.ShieldHp > 0)
+				{
+					B.AddDiamondOutline(IconC, 3.6f * S, FMath::Max(0.9f, 1.0f * S), WithAlpha(P.TealBright, 0.90f));
+				}
 				B.AddDiamond(IconC, 2.7f * S, WithAlpha(P.EmberBright, 0.70f + 0.30f * Pulse));
 			}
 			else
 			{
-				if (R.bProtected)
+				if (R.bProtected || R.ShieldHp > 0)
 				{
 					B.AddDiamondOutline(IconC, 3.4f * S, FMath::Max(0.9f, 1.0f * S), WithAlpha(P.TealBright, 0.85f));
 				}
 				B.AddDiamond(IconC, 2.3f * S, StripCol);
 			}
 
-			// Bottom bar: HP (standing), Revive progress (being revived), or Bleedout drain (downed)
+			// Compact ailment pips (Burn=Ember, Shock=Amber, Corrupt=Violet) tucked next to status glyph
+			if (!R.bAway && !R.bDefeated)
+			{
+				float PipX = TX + 15.2f * S;
+				const float PipStep = 5.0f * S;
+				if (R.bBurning)
+				{
+					B.AddDiamond(FVector2D(PipX, LabelY), 2.0f * S, P.EmberBright);
+					PipX += PipStep;
+				}
+				if (R.bShocked)
+				{
+					B.AddDiamond(FVector2D(PipX, LabelY), 2.0f * S, P.AmberBright);
+					PipX += PipStep;
+				}
+				if (R.bCorrupted)
+				{
+					B.AddDiamond(FVector2D(PipX, LabelY), 2.0f * S, SRGB(210, 118, 240));
+				}
+			}
+
+			// Bottom bar: HP + timed absorb Shield overlay (standing), Revive progress, or Bleedout drain
 			const float BarX = TX + 5.f * S;
 			const float BarW = TileW - 9.f * S;
 			const float BarY = TY + TileH - BarH - 2.4f * S;
@@ -975,6 +1026,11 @@
 					const FLinearColor BarL = bLowHp ? P.EmberDeep : (R.bProtected ? P.Teal : P.TealDeep);
 					const FLinearColor BarR = bLowHp ? P.EmberBright : (R.bProtected ? P.TealBright : P.Teal);
 					B.AddRectGradH(BarX, BarY, BarW * HpFrac, BarH, BarL, BarR);
+				}
+				if (R.ShieldHp > 0)
+				{
+					const float ShieldFrac = FMath::Clamp(static_cast<float>(R.ShieldHp) / static_cast<float>(FMath::Max(1, R.MaxHp)), 0.08f, 1.f);
+					B.AddRect(BarX, BarY, BarW * ShieldFrac, FMath::Max(1.3f, BarH * 0.45f), WithAlpha(P.TealBright, 0.94f));
 				}
 			}
 		}
@@ -1043,8 +1099,16 @@
 			}
 			else if (R.bDowned)
 			{
-				FCString::Snprintf(TagBuf, UE_ARRAY_COUNT(TagBuf), TEXT("DOWN %.0fs"), FMath::CeilToFloat(R.DownSecLeft));
-				RightCol = P.EmberBright;
+				if (R.BeaconSec > 0.05f)
+				{
+					FCString::Snprintf(TagBuf, UE_ARRAY_COUNT(TagBuf), TEXT("BCN %.0fs"), FMath::CeilToFloat(R.DownSecLeft));
+					RightCol = P.TealBright;
+				}
+				else
+				{
+					FCString::Snprintf(TagBuf, UE_ARRAY_COUNT(TagBuf), TEXT("DOWN %.0fs"), FMath::CeilToFloat(R.DownSecLeft));
+					RightCol = P.EmberBright;
+				}
 			}
 			else if (R.bDefeated)
 			{
@@ -1064,13 +1128,16 @@
 			else
 			{
 				FCString::Snprintf(TagBuf, UE_ARRAY_COUNT(TagBuf), TEXT("%d"), R.Hp);
-				RightCol = (R.Hp * 100 <= FMath::Max(1, R.MaxHp) * 30) ? P.EmberBright : P.IvorySoft;
+				RightCol = (R.Hp * 100 <= FMath::Max(1, R.MaxHp) * 30) ? P.EmberBright : (R.ShieldHp > 0 ? P.TealBright : P.IvorySoft);
 			}
 
+			const int32 AilmentCount = (!R.bAway && !R.bDefeated)
+				? (static_cast<int32>(R.bBurning) + static_cast<int32>(R.bShocked) + static_cast<int32>(R.bCorrupted))
+				: 0;
 			const FStringView TagView(TagBuf);
 			const float TagW = static_cast<float>(Text.Measure(TagView, TagPt, EWeight::Bold, 0.25f * S).X);
-			const float NameStartX = TX + 14.5f * S;
-			const float MaxNameW = FMath::Max(24.f * S, (TX + TileW - 4.5f * S - TagW - 5.f * S) - NameStartX);
+			const float NameStartX = TX + 14.5f * S + (AilmentCount > 0 ? (AilmentCount * 5.0f + 2.5f) * S : 0.f);
+			const float MaxNameW = FMath::Max(20.f * S, (TX + TileW - 4.5f * S - TagW - 5.f * S) - NameStartX);
 
 			TCHAR NameBuf[48];
 			const FStringView FittedName = FitViewToBuffer(Text, R.DisplayName, NamePt,
@@ -1108,7 +1175,8 @@
 		const ABellowBull* Bull, const FBullTrack& Track, const FHudKeyLabels& Keys,
 		float ViewW, float TopY, float S, float Now,
 		int32 GoldSoakers, bool bMeInGoldRing, const FVector& ViewForward,
-		bool bSalvageWaiting = false, bool bCanSalvageNow = false)
+		bool bSalvageWaiting = false, bool bCanSalvageNow = false,
+		const ACalyxCharacter* Me = nullptr)
 	{
 		if (!Bull)
 		{
@@ -1118,6 +1186,9 @@
 		const FPalette& P = Colors();
 		const double ServerNow = Bull->SyncedServerTime();
 		const bool bDead = Bull->IsDead();
+		const bool bHasAggro = !bDead && Me && Bull->HasAggroOn(Me);
+		const float Threat01 = (!bDead && Me) ? FMath::Clamp(Bull->ThreatRatio(Me), 0.f, 1.f) : 0.f;
+		const bool bMarked = !bDead && Me && Bull->MarkedFor(Me);
 		const int32 CurHp = FMath::Max(0, Bull->Hp());
 		const int32 MaxHp = FMath::Max(1, Bull->MaxHp());
 		const float HpFrac = bDead ? 0.f : FMath::Clamp(Track.ShownHp / static_cast<float>(MaxHp), 0.f, 1.f);
@@ -1182,6 +1253,17 @@
 			bDead ? WithAlpha(P.Amber, 0.65f)
 			: (Telegraph == EBellowBullTelegraph::GoldRing ? (bGoldContained ? P.TealBright : P.AmberBright)
 				: (bHasTelegraph ? P.EmberBright : P.Amber)));
+		// Restrained peripheral threat rails on boss card flanks (Ember on aggro, Amber when >= 65% threat)
+		if (bHasAggro)
+		{
+			B.AddRect(LeftX, TopY + 6.f * S, 2.5f * S, CardH - 12.f * S, P.EmberBright);
+			B.AddRect(LeftX + CardW - 2.5f * S, TopY + 6.f * S, 2.5f * S, CardH - 12.f * S, P.EmberBright);
+		}
+		else if (Threat01 >= 0.65f)
+		{
+			const float RailH = (CardH - 12.f * S) * Threat01;
+			B.AddRect(LeftX, TopY + CardH - 6.f * S - RailH, 2.2f * S, RailH, WithAlpha(P.AmberBright, 0.88f));
+		}
 
 		// Main HP bar
 		const float BarY = TopY + 8.f * S + HeaderH + 4.f * S;
@@ -1531,18 +1613,20 @@
 			BelowY = CastStripY + CastStripH + 4.f * S;
 		}
 
-		// Elemental status & buildup chips tucked below boss bar
+		// Elemental, Mark, and Threat status chips tucked below boss bar
 		if (!bDead)
 		{
 			const FCalElements& Elem = Bull->Status();
-			const bool bAnyElem = bExposed || bShocked || bBrittle || Bull->IsBurning()
+			const bool bAnyElem = bMarked || bHasAggro || Threat01 >= 0.75f
+				|| bExposed || bShocked || bBrittle || Bull->IsBurning()
 				|| Elem.ShockBuildup01(ServerNow) > 0.04f
 				|| Elem.FrostBuildup01(ServerNow) > 0.04f
 				|| Elem.FireBuildup01(ServerNow) > 0.04f;
 			if (bAnyElem)
 			{
 				DrawElementalStatusChips(B, Text, Elem, ServerNow, bExposed, Bull->RemainingExposedSec(),
-					CenterX, BelowY + 17.5f * S, CardW, S, 0.96f, Now);
+					CenterX, BelowY + 17.5f * S, CardW, S, 0.96f, Now,
+					bMarked, bHasAggro, Threat01);
 			}
 		}
 	}

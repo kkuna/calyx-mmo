@@ -9,14 +9,16 @@ Open `.\Play-Standalone.cmd` for one Seeker or `.\Play-Together.cmd` for two. Pi
 1. Pick one of 20 slots with the mouse or the arrow keys and press **Enter**. An empty slot opens the creator. Give your Seeker a unique name with 3–20 characters. Choose a build, face, complexion, hairstyle, hair and eye color, freckles, markings and cloth dye. Turn the model with **A/D** or drag it. **V** changes the zoom.
 2. You start with an Arc-Spear, Hunter Bow, Weaver Coat, Reed Gaiters and three Healing Salves. Press **I** and try the Reed Crown, Copper Guards or Reed Charm. Preview a piece, inspect the stat changes and confirm, or press **R** to go back. An unconfirmed outfit is yours alone to see.
 3. Kill a Scrap-Hound. Approach the wreck and press **F**. Open your bag and put the Hound Mantle on your back. For different gear, hunt a Fanear for its visor, a Sower for greaves or a Bellow-Bull for gauntlets and a Focus Coil. Weapons and chest armor can accept compatible coils. Select a compatible item and press **U** to review the sockets. Confirm the host and coil. Recover a coil here when there is space in the bag.
-4. Near the loom at Sunreach Camp, open **C** and select **Appearance** to restyle your Seeker. In the sheet, **H** hides the headpiece while keeping its stats. **Tab** switches between your gear and appearance. Use **Sign out** or press **F8** twice to return to slot selection.
+4. Walk to the loom at Sunreach Camp. While out of combat, open **C** or **I**, then press **Tab** for **Armory**. Pick slot **1** or **2**, browse with the up and down arrows and press **Enter** to equip. **R** cancels a preview. The armory supplies a bound copy the first time you pick a weapon. Leave one bag slot free when taking a new weapon. A displaced weapon keeps its coils in your pack. Selecting the other slot's weapon exchanges the two. Press **Q** in the world to draw the other weapon.
+5. **Tab** cycles between **Gear & Pack**, **Armory** and **Appearance**. Press **V** during creation to switch between the full outfit, torso and face. At the loom you can also restyle your Seeker. **H** in the sheet hides the headpiece while keeping its stats. Select **Sign out** or press **F8** twice to return to slot selection.
 
-These slots belong to the Windows user. Anyone playing on that PC can select a free slot. The regular save is `%LOCALAPPDATA%\Calyx\Local\Reach.sqlite`. Keep the database private. A sale, trade or shared town inventory is outside this build. The forge and stash at camp mark future interaction points.
+These slots belong to the Windows user. Anyone playing on that PC can select a free slot. The regular save is `%LOCALAPPDATA%\Calyx\Local\Reach.sqlite`. The first time this version opens a two-weapon save it makes `Reach.sqlite.pre-v2.bak.sqlite` beside it before upgrading to five mastery tracks. If that backup already exists, the next copy gets a number. If the backup fails, the upgrade stops. The backup preserves the old state. Make fresh backups separately while the game and local server are closed. Keep the database private. A sale, trade or shared town inventory is outside this build. The forge and stash at camp mark future interaction points.
 
 ## A first trip through the Reach
 
 - **Explore the creek.** Follow the gold direction marker to the nearest sleeping relay and step close. Wake all three to light the broken ring. Look for the Reedbinder near the reeds. It weaves a mat and looks up when a Seeker approaches.
 - **Visit the loom.** Turn left from the starting view, go through the broken arch and climb to the weaver’s terrace. Press **C**. A saved Seeker can edit their appearance here. A guest can use **1** and **2** to try the crown and guards. **Enter** wears the pieces. **Esc** cancels the preview.
+- **Try the new weapons.** At the loom, put the Shock-Maul in slot 1 and the Pulse Staff in slot 2. Use **2** with the maul to spin through a group, then press **Q**, aim at a machine and press **3** to hit the group around it with Cryo Nova. To play support, take the Mender’s Staff. Hold the right mouse button over an injured ally to heal. Press **3** on a machine to give allies 20% extra weakpoint damage for eight seconds. In an invited group, healing and Mark benefit party members in the same zone.
 - **Practice as a pair.** The Training Automaton is to the right of the starting position. Attack it to wake it. Block its pulse, then spend the stored charge on Arc Slam. Try the bow against its raised crown. The automaton resets after a knockout.
 - **Hunt the Scrap-Hound.** Break its jaw to shorten its reach and stop its second swipe. Help defeat it, approach the wreck and press **F** to claim your own mantle. With a saved Seeker, use **I** to equip it. Guests can press **F** again away from the wreck to toggle it.
 - **Listen for the Fanear.** Head right from spawn past the training court. Tear off a fan to silence its focused pulse. Keep room for its lunge.
@@ -28,8 +30,8 @@ These slots belong to the Windows user. Anyone playing on that PC can select a f
 1. **Take the stairs to the broken ring.** Step onto the upper terrace and press **F** when “Enter Redrock Foundry” appears. Anyone on the same server can join the fight. Wait in the sheltered arrival area for friends to arrive.
 2. **Watch the Bull's shoulders.** Aim the bow at a pressure valve and use **3** for Tearblast. Step out of a red cone, dodge across the path of a charge and move clear of the circular smash. A broken valve leaves one side safe from the vapor sweep. Breaking both puts an end to sweeps and makes the Bull charge more often.
 3. **Share the gold ring.** Check the number on the cast bar. Get that many Seekers inside the ring before the timer reaches zero to spread the impact.
-4. **Help someone up.** Get close to a downed player with a clear line of sight and press **F** once. Stay there for three seconds. Press **F** again or dodge to break away. A downed Seeker normally has 20 seconds. If everyone falls, the team returns to the shelter sooner.
-5. **Salvage the wreck.** Move close and press **F** before the next Bull appears. Damage the Bull or revive a teammate who damaged it to earn a share. Each player gets one salvage plus one per broken valve.
+4. **Help someone up.** Get close to a downed player with a clear line of sight and press **F** once. Stay there for three seconds. If a Revive Beacon is active on the fallen player when you start, the rescue takes 1.5 seconds. If it’s still active at the finish, they recover 15 extra HP. Press **F** again or dodge to break away. A downed Seeker normally has 20 seconds. If everyone falls, the team returns to the shelter sooner.
+5. **Salvage the wreck.** Move close and press **F** before the next Bull appears. To earn a share, damage the Bull, finish reviving a player who damaged it or restore 20 HP in total to allies who hit it in the 15 seconds before each heal. Only missing health counts. Healing yourself, shielding alone or joining the party gives no credit. Each player gets one salvage plus one per broken valve.
 6. **Go home.** Walk back to the round floor marker behind the arrival point. Use **F** after combat ends to return to the terrace. The trip keeps your outfit and the lights you woke along the trail.
 
 ## Controls
@@ -39,24 +41,27 @@ These slots belong to the Windows user. Anyone playing on that PC can select a f
 | WASD and mouse | Move and look |
 | Shift, X | Hold to sprint or walk slowly |
 | E, Space | Jump or dodge in your movement direction |
-| Q | Swap the Arc-Spear and Hunter Bow |
-| Left mouse | Chain spear strikes or hold to draw the bow and release to fire |
-| Right mouse | Raise the kinetic shield or zoom the bow |
+| Q | Swap the two carried weapons |
+| Left mouse | Chain spear strikes, swing the maul or fire a staff bolt. With a bow, hold to draw and release to fire. |
+| Right mouse | Hold to guard, zoom a bow or channel a healing beam. Charge a maul smash or a Pulse lob, then release. |
 | 1 · 2 · 3 · 4 with spear | Shock Lunge · Pulse Taunt · Arc Slam · Aegis Dome |
 | 1 · 2 · 3 · 4 with bow | Fire Arrow · Frost Arrow · Tearblast Shot · Volley Rain |
+| 1 · 2 · 3 · 4 with maul | Rending Cleave · Whirlwind Surge · Breaker Leap · Overdrive |
+| 1 · 2 · 3 · 4 with Pulse | Blaze Bomb · Shock Tether · Cryo Nova · Overload Beam |
+| 1 · 2 · 3 · 4 with Mender | Verdant Circle · Purge Pulse · Hunter's Mark · Revive Beacon |
 | F | Revive, cancel a rescue, travel, salvage or toggle a guest mantle |
 | C, I | Character and inventory for a saved Seeker. Guests can use C near the loom. |
 | 5 | Use a Healing Salve from a saved inventory |
 | R, V, H in the sheet | Cancel the draft, change the view, hide or reveal headgear |
 | P, Enter, H | Players, chat, toggle teammate names |
-| F1, Tab | Hold for help, free or recapture the pointer |
+| F1, Tab | Hold for help, free or recapture the pointer during play. Inside the sheet, Tab changes pages. |
 | Home | Return to your starting spot, reset the relay trail and remove loom pieces |
 | F5 | Retry a dropped connection when the prompt appears |
 | Esc | Close the top panel or open the game menu. The shared world keeps running. |
 | F10 | Open settings at character selection |
 | F11, Alt+Enter | Switch fullscreen during play. Confirm a display change within 15 seconds to keep it. |
 
-Saved Seekers unlock the fourth ability on each weapon at **mastery 2** (120 XP with that weapon). Guests can try all four right away.
+Saved Seekers unlock the fourth ability on each weapon at **mastery 2** (120 XP with that weapon). Temporary guests have the spear and bow with all four skills unlocked.
 
 Click the game after switching back to resume controls and audio. Use **Esc** to change keybindings, sensitivity, sound, HUD, camera shake and graphics. A display change that times out reverts to the previous mode.
 
@@ -96,10 +101,13 @@ Run these from `game/unreal` in the Python environment used during setup. The la
 | `python.exe scripts/check_profiles.py --grouped` | Exercise slot locks, duplicate names, two characters, a test award, sockets, sign-out, restart and a late observer. Omit `--grouped` for separate client processes on a PC with more memory. |
 | `python.exe scripts/check_wardrobe.py` | Use a fresh local slot to drive creation and gear controls and capture five offscreen views. |
 | `python.exe scripts/check_desktop.py` | Test key remapping and simulated display rollback, focus loss and resume. Save screenshots of the menu and HUD. |
+| `python.exe scripts/check_armory.py` | Start from a two-weapon test save, check the upgrade, try all ten pairs, then restore and check the equipped slot, mastery and coils. |
+| `python.exe scripts/check_wardrobe.py --kits` | Use the character sheet to preview, undo and commit weapon changes, then capture the three new kits in action. Add `--portraits` to inspect face lighting and camera framing during creation. Add `--paired-size` for the 960×540 two-window layout. |
+| `python.exe scripts/check_roles.py` | Stage five local saved characters at the Bull with 120 XP granted for testing. Check threat, attacks, healing and personal claims. Use `--players 4` for the group without Pulse or `--lag 50` to request 50 ms each way. |
 | `python.exe scripts/check_loop_play.py` | Create a local test character, fight, use menus and chat, sign out and rejoin. Add `--seconds 900` for a 15-minute offscreen run. The display and focus changes are simulated and sound is disabled. |
 | `python.exe scripts/staged_pair.py --two-windows --profiles` | Connect two packaged clients to one local editor server. Check that both reach character selection at the same time using a disposable test world. Add `--players 1` for a smaller diagnostic. |
 | `python.exe scripts/check_guests.py` | Three guests, party chat, mute and a short absence with a return to the same world |
-| `python.exe scripts/check_party.py` | Private invitations, acceptance, decline, channel isolation, reconnect and a founder leaving |
+| `python.exe scripts/check_party.py --grouped` | Three party members test invitations, privacy, a reconnect and the founder leaving. The leader and observer share a process with separate worlds. Omit `--grouped` for one process per player. |
 | `python.exe scripts/check_combat.py --render` | Two players against the shared automaton. Omit `--render` for a headless check |
 | `python.exe scripts/check_stride.py` | Rapid lateral reversals, foot movement and frame times |
 | `python.exe scripts/check_return.py` | A guest reconnects mid-hunt, keeps their outfit and gets one reward |
@@ -108,7 +116,7 @@ Run these from `game/unreal` in the Python environment used during setup. The la
 | `python.exe scripts/check_bull.py` | Run the solo, group and wipe scenarios in sequence. Use `--scenario group` for just the late join, soak, rescue and personal claims. |
 | `python.exe scripts/check_bull.py --capture-solo` | Render a solo fight without a second engine process. Use the connected runs above to check replication. |
 | `python.exe scripts/check_navigation.py` | Traversable navigation paths across the valley |
-| `python.exe scripts/check_machines.py --render` | Fanear break and late join, Sower retreat and fuel reaction |
+| `python.exe scripts/check_machines.py --render` | Break a Fanear’s parts, join late and ignite a fleeing Sower. Check the shot direction at release against the server trace under simulated lag. |
 | `python.exe scripts/hunt.py test --players 20 --worlds-per-process 20 --render 0 --seconds 48 --lag 60 --loss 1` | Twenty local clients hunt the Scrap-Hound and claim together under simulated lag and loss |
 | `python.exe scripts/hunt.py test --target bull --players 20 --worlds-per-process 20 --render 0 --seconds 75 --lag 60 --loss 1` | Twenty clients fight the same scaled Bull. See [what this checks](#local-twenty-player-check). |
 | `python.exe scripts/hunt.py test --target bull --saved-hunt --players 20 --worlds-per-process 20 --render 0 --seconds 75 --lag 60 --loss 1` | Create 20 saved characters in an isolated test, start them together in the Foundry, collect individual loot and verify the database after shutdown. |

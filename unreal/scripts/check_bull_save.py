@@ -4,14 +4,17 @@ Executes all 14 live combat/network/salvage/replication checks from check_twenty
 relaxation, then verifies:
 1. Per-seat persistent profile onboarding (ServerOpen -> ServerCreate/ServerEnter -> Playing) and
    FoundryRingSpawnTransform staging before GoTime.
-2. Owner-replicated FCalProgress (XP, level, BowXP/mastery, SpearXP, Shards, Salvage, Revision,
-   BullGauntlets, FocusCoil) and wire-level COND_OwnerOnly privacy (zero private leak to other 19).
+2. Owner-replicated FCalProgress (XP, level, BowXP/mastery, SpearXP, optional Maul/Pulse/Mender XP,
+   Shards, Salvage, Revision, BullGauntlets, FocusCoil) and wire-level COND_OwnerOnly privacy
+   (zero private leak to other 19).
 3. Async award acceptance -> post-commit game-thread callback ordering, sequence, and monotonic
    server wall-clock latency (includes worker queue, SQLite commit, and game-thread scheduling;
    explicitly distinguishes post-completion claim from pre-commit acceptance).
 4. Offline SQLite database validation using SQLite's Backup API from a read-only URI into an
    in-memory query_only connection with bounded queries, strictly confined to the isolated
-   Calyx/Saved/ProfileTests/<uniqueAlnum>/Reach.sqlite path (never production saves).
+   Calyx/Saved/ProfileTests/<uniqueAlnum>/Reach.sqlite path (never production saves), enforcing
+   Part 8 schema v2 (user_version=2, five weapon_mastery tracks, required indexes, canonical
+   primary/secondary weapon UID parity, and zero unselected Part 8 weapon items on fresh Seekers).
 
 Zero external dependencies (Python stdlib only).
 """
@@ -52,18 +55,34 @@ ITEM_REED_GAITERS = 9
 ITEM_REED_CHARM = 11
 ITEM_FOCUS_COIL = 13
 ITEM_HEALING_SALVE = 17
+ITEM_SHOCK_MAUL = 18
+ITEM_PULSE_STAFF = 19
+ITEM_MENDER_STAFF = 20
+UNSELECTED_PART8_WEAPONS = frozenset({ITEM_SHOCK_MAUL, ITEM_PULSE_STAFF, ITEM_MENDER_STAFF})
 
-# ECalSlot stable IDs (CalyxProfileTypes.h)
+# ECalSlot stable IDs (CalyxProfileTypes.h: Primary=1, Secondary=2, numeric disk values unchanged)
 SLOT_NONE = 0
-SLOT_SPEAR = 1
-SLOT_BOW = 2
+SLOT_PRIMARY = 1
+SLOT_SECONDARY = 2
+SLOT_SPEAR = SLOT_PRIMARY
+SLOT_BOW = SLOT_SECONDARY
 SLOT_CHEST = 4
 SLOT_LEGS = 6
 
+# Schema v2 / five-track mastery constants (CalyxProfileStore.cpp)
+SCHEMA_VERSION_V2 = 2
+V1_WEAPON_TRACKS = ("spear", "bow")
+V2_WEAPON_TRACKS = ("spear", "bow", "maul", "pulse", "mender")
+REQUIRED_INDEXES = (
+    "idx_sessions_active_account",
+    "idx_items_owner",
+    "idx_items_equipped_slot",
+)
+
 # Starter + first-kill Alpha Bellow-Bull expected inventory per fresh Lv 1 Seeker
 EXPECTED_EQUIPPED_ITEMS = {
-    (ITEM_ARC_SPEAR, SLOT_SPEAR, 1),
-    (ITEM_HUNTER_BOW, SLOT_BOW, 1),
+    (ITEM_ARC_SPEAR, SLOT_PRIMARY, 1),
+    (ITEM_HUNTER_BOW, SLOT_SECONDARY, 1),
     (ITEM_WEAVER_COAT, SLOT_CHEST, 1),
     (ITEM_REED_GAITERS, SLOT_LEGS, 1),
 }
@@ -126,12 +145,22 @@ def expected_bull_rewards(broken_mask: int) -> dict[str, int]:
         "bow_mastery": gear_mastery(bow_xp),
         "spear_xp": 0,
         "spear_mastery": 1,
+        "maul_xp": 0,
+        "maul_mastery": 1,
+        "pulse_xp": 0,
+        "pulse_mastery": 1,
+        "mender_xp": 0,
+        "mender_mastery": 1,
         "shards": shards,
         "revision": 2,
         "starter_items": 8,
         "final_items": 10,
         "final_bag_count": 6,
     }
+
+
+def _has_five_track_mastery_ddl(table_sql: str) -> bool:
+    return all(f"'{w}'" in table_sql for w in V2_WEAPON_TRACKS)
 
 
 def default_profile_tests_root() -> Path:
@@ -244,6 +273,7 @@ def verify_saved_bull_run(
     profile_tests_root: Path | None = None,
     strict_sockets: bool = True,
     strict_logs: bool = False,
+    allow_legacy_v1: bool = False,
 ) -> dict:
     # 1. Run all 14 existing combat/network/salvage/replication checks with zero relaxation.
     base = bull_checker.verify_run(
@@ -299,6 +329,9 @@ def verify_saved_bull_run(
             or ev.get("xp") != 0
             or ev.get("bowXp") != 0
             or ev.get("spearXp") != 0
+            or ev.get("maulXp") != 0
+            or ev.get("pulseXp") != 0
+            or ev.get("menderXp") != 0
             or ev.get("shards") != 0
             or ev.get("salvage") != 0
             or ev.get("items") != rewards["starter_items"]
@@ -381,6 +414,12 @@ def verify_saved_bull_run(
             and ev.get("bowMastery") == rewards["bow_mastery"]
             and ev.get("spearXp") == rewards["spear_xp"]
             and ev.get("spearMastery") == rewards["spear_mastery"]
+            and ev.get("maulXp") == rewards["maul_xp"]
+            and ev.get("maulMastery") == rewards["maul_mastery"]
+            and ev.get("pulseXp") == rewards["pulse_xp"]
+            and ev.get("pulseMastery") == rewards["pulse_mastery"]
+            and ev.get("menderXp") == rewards["mender_xp"]
+            and ev.get("menderMastery") == rewards["mender_mastery"]
             and ev.get("shards") == rewards["shards"]
             and ev.get("salvage") == rewards["salvage"]
             and ev.get("itemCount") == rewards["final_items"]
@@ -693,9 +732,21 @@ def verify_saved_bull_run(
     try:
         cur = mem_conn.cursor()
 
-        # 5a. SQLite integrity, foreign keys, WAL clean flush, and revoked sessions
+        # 5a. SQLite integrity, foreign keys, schema version/DDL/indexes, WAL clean flush, and revoked sessions
         integrity_rows = cur.execute("PRAGMA integrity_check(10);").fetchall()
         fk_rows = cur.execute("PRAGMA foreign_key_check;").fetchmany(20)
+        uv_row = cur.execute("PRAGMA user_version;").fetchone()
+        user_version = int(uv_row[0]) if uv_row and uv_row[0] is not None else 0
+        mastery_ddl_row = cur.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'weapon_mastery';"
+        ).fetchone()
+        mastery_ddl = str(mastery_ddl_row[0]) if mastery_ddl_row and mastery_ddl_row[0] is not None else ""
+        has_five_track_ddl = _has_five_track_mastery_ddl(mastery_ddl)
+        existing_indexes = {
+            row[0] for row in cur.execute("SELECT name FROM sqlite_master WHERE type = 'index';").fetchall()
+        }
+        missing_indexes = [idx for idx in REQUIRED_INDEXES if idx not in existing_indexes]
+
         session_total = cur.execute("SELECT COUNT(*) FROM sessions;").fetchone()[0]
         session_active = cur.execute("SELECT COUNT(*) FROM sessions WHERE revoked_at IS NULL;").fetchone()[0]
         integ_errors = []
@@ -703,6 +754,16 @@ def verify_saved_bull_run(
             integ_errors.append(f"integrity_check={integrity_rows[:3]}")
         if fk_rows:
             integ_errors.append(f"fk_violations={len(fk_rows)}")
+        if user_version < 0 or user_version > SCHEMA_VERSION_V2:
+            integ_errors.append(f"unsupported_user_version={user_version}")
+        elif user_version == SCHEMA_VERSION_V2 and not has_five_track_ddl:
+            integ_errors.append("schema_v2_ddl_mismatch")
+        elif user_version < SCHEMA_VERSION_V2 and has_five_track_ddl:
+            integ_errors.append(f"incomplete_v2_migration:user_version={user_version}")
+        elif not allow_legacy_v1 and (user_version != SCHEMA_VERSION_V2 or not has_five_track_ddl):
+            integ_errors.append(f"unmigrated_v1_schema:user_version={user_version}")
+        if missing_indexes:
+            integ_errors.append(f"missing_indexes={','.join(missing_indexes)}")
         if db_meta["walBytes"] != 0:
             integ_errors.append(f"unflushed_wal={db_meta['walBytes']}B")
         if session_total < players:
@@ -710,15 +771,20 @@ def verify_saved_bull_run(
         if session_active != 0:
             integ_errors.append(f"unrevoked_sessions={session_active}")
 
+        is_valid_legacy_v1 = allow_legacy_v1 and user_version == 0 and not has_five_track_ddl
+        expected_tracks = V1_WEAPON_TRACKS if is_valid_legacy_v1 else V2_WEAPON_TRACKS
+        expected_track_set = set(expected_tracks)
+
         record(
             "sqlite_backup_and_integrity",
             not integ_errors,
             "; ".join(integ_errors)
             if integ_errors
             else (
-                f"isolated={resolved_tid}/Reach.sqlite ({db_meta['dbBytes']}B, wal=0B), "
+                f"isolated={resolved_tid}/Reach.sqlite ({db_meta['dbBytes']}B, wal=0B, v{user_version}), "
                 f"backup={db_meta['backupPagesCopied']}/{db_meta['backupTotalPages']}p, "
-                f"integrity=ok, fk=0, sessions={session_total} (0 active)"
+                f"integrity=ok, fk=0, indexes={len(REQUIRED_INDEXES)}/{len(REQUIRED_INDEXES)}, "
+                f"sessions={session_total} (0 active)"
             ),
         )
 
@@ -727,8 +793,9 @@ def verify_saved_bull_run(
             f"SELECT id, local_slot FROM accounts ORDER BY local_slot ASC LIMIT {MAX_QUERY_ROWS};"
         ).fetchall()
         char_rows = cur.execute(
-            f"SELECT id, account_id, name, level, xp, shards, salvage, revision, hp, "
-            f"zone_id, safe_zone, safe_pos_x, safe_pos_y, checkpoint_revision "
+            f"SELECT id, account_id, name, level, xp, shards, salvage, revision, hp, active_weapon, "
+            f"zone_id, safe_zone, safe_pos_x, safe_pos_y, checkpoint_revision, "
+            f"primary_weapon_uid, secondary_weapon_uid "
             f"FROM characters ORDER BY id ASC LIMIT {MAX_QUERY_ROWS};"
         ).fetchall()
         mastery_rows = cur.execute(
@@ -740,21 +807,31 @@ def verify_saved_bull_run(
         if acct_rows != expected_accounts:
             prof_errors.append(f"accounts={len(acct_rows)}/{players}")
 
-        mastery_map: dict[tuple[str, str], tuple[int, int]] = {
-            (cid, wtype): (lvl, wxp) for cid, wtype, lvl, wxp in mastery_rows
-        }
+        mastery_map: dict[tuple[str, str], tuple[int, int]] = {}
+        unknown_mastery_types: set[str] = set()
+        for cid, wtype, lvl, wxp in mastery_rows:
+            if wtype not in expected_track_set:
+                unknown_mastery_types.add(str(wtype))
+            mastery_map[(cid, wtype)] = (lvl, wxp)
+        if unknown_mastery_types:
+            prof_errors.append(f"unknown_weapon_types={sorted(unknown_mastery_types)}")
+
         char_by_slot: dict[int, dict] = {}
+        char_weapon_uids: dict[str, tuple[str, str]] = {}
         if len(char_rows) != players:
             prof_errors.append(f"characters={len(char_rows)}/{players}")
-        if len(mastery_rows) != players * 2:
-            prof_errors.append(f"weapon_mastery={len(mastery_rows)}/{players * 2}")
+        if len(mastery_rows) != players * len(expected_tracks):
+            prof_errors.append(f"weapon_mastery={len(mastery_rows)}/{players * len(expected_tracks)}")
 
         db_total_xp = 0
         db_total_bow_xp = 0
         db_total_shards = 0
         db_total_salvage = 0
         for row in char_rows:
-            cid, aid, name, lvl, xp, shards, salvage, rev, hp, zone_id, safe_zone, safe_x, safe_y, cp_rev = row
+            (
+                cid, aid, name, lvl, xp, shards, salvage, rev, hp, active_weapon,
+                zone_id, safe_zone, safe_x, safe_y, cp_rev, primary_uid, secondary_uid,
+            ) = row
             db_total_xp += xp
             db_total_shards += shards
             db_total_salvage += salvage
@@ -767,15 +844,29 @@ def verify_saved_bull_run(
             want_name = want_names_by_seat.get(seat)
             bow_m = mastery_map.get((cid, "bow"))
             spear_m = mastery_map.get((cid, "spear"))
+            maul_m = mastery_map.get((cid, "maul"))
+            pulse_m = mastery_map.get((cid, "pulse"))
+            mender_m = mastery_map.get((cid, "mender"))
             if bow_m:
                 db_total_bow_xp += bow_m[1]
+            char_weapon_uids[cid] = (primary_uid or "", secondary_uid or "")
             char_by_slot[slot] = {
                 "id": cid, "name": name, "level": lvl, "xp": xp,
                 "bowMastery": bow_m[0] if bow_m else None,
                 "bowXp": bow_m[1] if bow_m else None,
                 "spearXp": spear_m[1] if spear_m else None,
+                "maulXp": maul_m[1] if maul_m else None,
+                "pulseXp": pulse_m[1] if pulse_m else None,
+                "menderXp": mender_m[1] if mender_m else None,
                 "shards": shards, "salvage": salvage, "revision": rev,
             }
+            new_tracks_ok = True
+            if expected_tracks == V2_WEAPON_TRACKS:
+                new_tracks_ok = (
+                    maul_m == (rewards["maul_mastery"], rewards["maul_xp"])
+                    and pulse_m == (rewards["pulse_mastery"], rewards["pulse_xp"])
+                    and mender_m == (rewards["mender_mastery"], rewards["mender_xp"])
+                )
             if (
                 aid != f"local_slot_{slot:02d}"
                 or name != want_name
@@ -785,16 +876,22 @@ def verify_saved_bull_run(
                 or salvage != rewards["salvage"]
                 or rev != rewards["revision"]
                 or hp <= 0
+                or active_weapon not in (0, 1)
+                or not primary_uid
+                or not secondary_uid
+                or primary_uid == secondary_uid
                 or zone_id != "emerald_reach"
                 or safe_zone != "emerald_reach"
                 or abs(safe_x) > 10000.0
                 or abs(safe_y) > 10000.0
                 or bow_m != (rewards["bow_mastery"], rewards["bow_xp"])
                 or spear_m != (rewards["spear_mastery"], rewards["spear_xp"])
+                or not new_tracks_ok
             ):
                 prof_errors.append(
                     f"slot{slot}({name!r},lv={lvl},xp={xp},bow={bow_m},spear={spear_m},"
-                    f"shards={shards},salv={salvage},rev={rev},zone={zone_id}/{safe_zone},safeX={safe_x})"
+                    f"maul={maul_m},pulse={pulse_m},mender={mender_m},"
+                    f"shards={shards},salv={salvage},rev={rev},wslot={active_weapon},zone={zone_id}/{safe_zone},safeX={safe_x})"
                 )
 
         record(
@@ -803,14 +900,14 @@ def verify_saved_bull_run(
             "; ".join(prof_errors[:4])
             if prof_errors
             else (
-                f"{players}/{players} characters verified on disk: "
+                f"{players}/{players} characters verified on disk ({len(expected_tracks)} mastery tracks each): "
                 f"xp={db_total_xp} ({rewards['xp']} each), bowXp={db_total_bow_xp} "
-                f"({rewards['bow_xp']} each, M{rewards['bow_mastery']}), spearXp=0, "
+                f"({rewards['bow_xp']} each, M{rewards['bow_mastery']}), otherTracks=0, "
                 f"shards={db_total_shards}, salvage={db_total_salvage}, all safe Reach checkpoints intact"
             ),
         )
 
-        # 5c. Items & Alpha Bellow-Bull reward gear (BullGauntlets + FocusCoil + starter kit)
+        # 5c. Items & Alpha Bellow-Bull reward gear (BullGauntlets + FocusCoil + starter 2-weapon kit, no unselected Part 8 weapons)
         item_rows = cur.execute(
             f"SELECT uid, owner_type, owner_id, template_id, rarity, quantity, equipped_slot "
             f"FROM items LIMIT {MAX_QUERY_ROWS};"
@@ -829,15 +926,21 @@ def verify_saved_bull_run(
             if owner_id not in items_by_char:
                 item_errors.append(f"unknown_item_owner={owner_id}")
                 continue
-            items_by_char[owner_id].append((owner_type, tmpl, rarity, qty, eq_slot))
+            if tmpl in UNSELECTED_PART8_WEAPONS:
+                item_errors.append(f"{owner_id}:unexpected_unselected_weapon_tmpl={tmpl}")
+            items_by_char[owner_id].append((uid, owner_type, tmpl, rarity, qty, eq_slot))
 
         gauntlets_count = 0
         focus_coil_count = 0
         for cid, rows in items_by_char.items():
-            eq_set = {(tmpl, eq_slot, qty) for otype, tmpl, _r, qty, eq_slot in rows if otype == "equipped"}
-            bag_set = {(tmpl, rarity, qty) for otype, tmpl, rarity, qty, eq_slot in rows if otype == "inventory" and eq_slot == 0}
+            eq_set = {(tmpl, eq_slot, qty) for _uid, otype, tmpl, _r, qty, eq_slot in rows if otype == "equipped"}
+            bag_set = {(tmpl, rarity, qty) for _uid, otype, tmpl, rarity, qty, eq_slot in rows if otype == "inventory" and eq_slot == 0}
+            eq_uid_by_slot = {eq_slot: uid for uid, otype, _tmpl, _r, _qty, eq_slot in rows if otype == "equipped"}
+            want_primary_uid, want_secondary_uid = char_weapon_uids.get(cid, ("", ""))
             if len(rows) != rewards["final_items"] or eq_set != EXPECTED_EQUIPPED_ITEMS or bag_set != EXPECTED_BAG_ITEMS:
                 item_errors.append(f"{cid}(rows={len(rows)},eq={len(eq_set)},bag={len(bag_set)})")
+            if eq_uid_by_slot.get(SLOT_PRIMARY) != want_primary_uid or eq_uid_by_slot.get(SLOT_SECONDARY) != want_secondary_uid:
+                item_errors.append(f"{cid}:weapon_uid_snapshot_mismatch")
             if (ITEM_BULL_GAUNTLETS, 1, 1) in bag_set:
                 gauntlets_count += 1
             if (ITEM_FOCUS_COIL, 1, 1) in bag_set:
@@ -851,7 +954,7 @@ def verify_saved_bull_run(
             else (
                 f"{len(item_rows)} items ({len(seen_uids)} unique UIDs), "
                 f"BullGauntlets={gauntlets_count}/{players}, FocusCoil={focus_coil_count}/{players}, "
-                f"starter kits intact"
+                f"starter 2-weapon kits intact (0 unselected Part 8 weapons)"
             ),
         )
 
@@ -916,6 +1019,9 @@ def verify_saved_bull_run(
         metrics["sqlite"] = {
             **db_meta,
             "profileTestId": resolved_tid,
+            "schemaVersion": user_version,
+            "weaponMasteryRows": len(mastery_rows),
+            "expectedMasteryTracks": len(expected_tracks),
             "accounts": len(acct_rows),
             "characters": len(char_rows),
             "sessionsTotal": session_total,
@@ -968,6 +1074,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", type=Path, default=None, help="Summary JSON output path")
     p.add_argument("--strict-sockets", action="store_true")
     p.add_argument("--strict-logs", action="store_true")
+    p.add_argument("--allow-legacy-v1", action="store_true", help="Allow a v1 spear/bow database. Missing client observations are still reported.")
     p.add_argument("--json", action="store_true")
     args = p.parse_args(argv)
 
@@ -980,6 +1087,7 @@ def main(argv: list[str] | None = None) -> int:
         db_path=args.db,
         strict_sockets=args.strict_sockets,
         strict_logs=args.strict_logs,
+        allow_legacy_v1=args.allow_legacy_v1,
     )
     out_file = args.out if args.out else (args.run_dir / "summary.json")
     out_file.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")

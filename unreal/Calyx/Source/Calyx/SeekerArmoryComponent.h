@@ -19,6 +19,7 @@ class USeekerArmoryComponent : public UActorComponent
 	GENERATED_BODY()
 public:
 	USeekerArmoryComponent();
+	void SetCarried(bool bSpear, bool bBow);
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 	/**
@@ -29,6 +30,7 @@ public:
 	void Present(float DeltaSeconds, bool bBow, bool bGuarding, float Charge01, float Shield01, float SwapTime);
 
 private:
+	bool bShieldCarried = true, bQuiverCarried = true;
 	/** A value on a damped spring that stays stable through long frames. */
 	struct FSway
 	{

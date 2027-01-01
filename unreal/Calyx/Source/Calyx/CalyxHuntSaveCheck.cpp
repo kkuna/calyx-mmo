@@ -917,11 +917,14 @@ namespace
 					{
 						return;
 					}
-					if (Self.Weapon != ECalyxWeapon::Bow)
+					// Claim holding the other weapon. XP belongs to the contributor's shot.
+					if (Self.Combat->IsSwapping() || Self.Combat->Action() != ECalAction::None) return;
+					if (Self.Weapon != ECalyxWeapon::Spear)
 					{
-						Finish(false, TEXT("Active weapon drifted away from Bow before claiming Hound loot"));
+						Self.SwapWeapon();
 						return;
 					}
+					UE_LOG(LogCalyx, Display, TEXT("HUNTSAVECHECK MILESTONE phase=1 bow_kill_claim_held_spear"));
 					bSent = true;
 					Self.Hunt->ServerInteract(); // Real F press
 					return;
@@ -1034,6 +1037,12 @@ namespace
 				if (!bSent)
 				{
 					if (Profile.Busy()) return;
+					if (Self.Combat->IsSwapping()) return;
+					if (Self.Weapon != ECalyxWeapon::Bow)
+					{
+						Self.SwapWeapon();
+						return;
+					}
 					if (Self.Combat->Action() != ECalAction::None
 						|| Self.Combat->IsSwapping()
 						|| Self.Combat->IsDrawing()

@@ -864,10 +864,13 @@ void FCalyxCombatCheck::Step(UCalyxGuestSession& Session)
 				// Ensure we launch Shock Lunge from ~4.1 m (strictly outside stationary 392 cm reach).
 				if (FVector::Dist2D(Self->GetActorLocation(), DummyLoc) < 405.f)
 				{
-					MoveToward(*PC, *Self, R1BowSpot, 15.f);
+					// R1BowSpot is 415 cm from the dummy. A 15 cm stop tolerance
+					// can park inside 405 forever, without proving the gap closer.
+					MoveToward(*PC, *Self, R1BowSpot, 5.f);
 					if (StageElapsed > 6.0)
 					{
-						return Finish(false, TEXT("Role 1 failed to step back to 4.1m line for Shock Lunge"));
+						return Finish(false, FString::Printf(TEXT("Role 1 could not reach the Shock Lunge line (dummy=%.1f cm, goal=%.1f cm)"),
+							FVector::Dist2D(Self->GetActorLocation(), DummyLoc), FVector::Dist2D(Self->GetActorLocation(), R1BowSpot)));
 					}
 					return;
 				}

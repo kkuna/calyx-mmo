@@ -3,11 +3,12 @@
 Runs an unmodified loopback dedicated server (-CalyxProfiles -CalyxLocalGuests -CalyxProfileTest=<id>)
 with zero server-side fixtures or cheats via scripts/local_runtime.py:
 - Verifies real hunt/mantle/Seeker asset declarations in required_assets.txt and Content/.
-- Phase 1: Single connected Seeker creates Slot 1, swaps to Bow, fights and kills the real Reach
-  Scrap-Hound using real player inputs only, loots via F, verifies salvage/XP/BowXP/Shards/HoundMantle,
-  verifies duplicate F leaves totals unchanged, equips HoundMantle out of combat, verifies live
-  relogin persistence, and signs out cleanly. Captures a read-only SQLite baseline snapshot (checkpoint
-  revision, safe position, gear, zero active sessions).
+- Phase 1: Single connected Seeker creates Slot 1, swaps to Secondary slot (Bow), fights and kills
+  the real Reach Scrap-Hound using real player inputs only, loots via F, verifies
+  salvage/XP/BowXP/Shards/HoundMantle, verifies duplicate F leaves totals unchanged, equips
+  HoundMantle out of combat, verifies live relogin persistence, and signs out cleanly. Captures a
+  read-only SQLite v2 baseline snapshot (user_version=2, all 5 weapon_mastery tracks, checkpoint
+  revision, safe position, 2 starter weapons + mantle, zero active sessions).
 - Phase 2: Restarts a fresh dedicated server on the same isolated -CalyxProfileTest=<id> (or on a
   verified backup restore when --recover is passed), re-opens Slot 1 into Ready -> Playing, verifies
   identical persisted progression/equipment/weapon/appearance, optionally captures a 1280x720 offscreen
@@ -49,8 +50,15 @@ REQUIRED_HUNT_ASSETS = (
     "/Game/Hunt/Sound/SW_MantleEquip",
 )
 HERO_NAME = "Sora Briar"
+ITEM_ARC_SPEAR = 1             # ECalItem::ArcSpear
+ITEM_HUNTER_BOW = 2            # ECalItem::HunterBow
 HOUND_MANTLE_TEMPLATE_ID = 12  # ECalItem::HoundMantle
+UNSELECTED_PART8_WEAPONS = frozenset({18, 19, 20})  # ShockMaul, PulseStaff, MenderStaff
+PRIMARY_SLOT_ID = 1            # ECalSlot::Primary
+SECONDARY_SLOT_ID = 2          # ECalSlot::Secondary
 BACK_SLOT_ID = 7               # ECalSlot::Back
+EXPECTED_SCHEMA_VERSION = 2
+V2_WEAPON_TRACKS = ("spear", "bow", "maul", "pulse", "mender")
 MANTLE_SHOT = "hunt_save_mantle.png"
 
 MIN_QUIT_MOVE_CM = 100.0
@@ -309,7 +317,7 @@ def _run_phase(out, phase, test_id, lag, render=False):
 
 
 def _verify_sqlite_snapshot(db_file, snapshot_dir, expected, label="snapshot"):
-    """Read from a verified, consistent SQLite snapshot including committed WAL records."""
+    """Read from a verified, consistent SQLite v2 snapshot including committed WAL records."""
     from profile_backup import backup_database
     snapshot_dir.mkdir(parents=True, exist_ok=True)
     snap_db = snapshot_dir / "Reach.sqlite"
@@ -317,6 +325,18 @@ def _verify_sqlite_snapshot(db_file, snapshot_dir, expected, label="snapshot"):
     conn = sqlite3.connect(snap_db.resolve().as_uri() + "?mode=ro", uri=True)
     try:
         cur = conn.cursor()
+        uv_row = cur.execute("PRAGMA user_version;").fetchone()
+        user_version = int(uv_row[0]) if uv_row and uv_row[0] is not None else 0
+        ddl_row = cur.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'weapon_mastery';"
+        ).fetchone()
+        mastery_ddl = str(ddl_row[0]) if ddl_row and ddl_row[0] is not None else ""
+        if user_version != EXPECTED_SCHEMA_VERSION or not all(f"'{w}'" in mastery_ddl for w in V2_WEAPON_TRACKS):
+            raise SystemExit(
+                f"SQLite check failed ({label}): expected schema v{EXPECTED_SCHEMA_VERSION} five-track DDL, "
+                f"got user_version={user_version}"
+            )
+
         if cur.execute("SELECT COUNT(*) FROM sessions WHERE revoked_at IS NULL").fetchone()[0] != 0:
             raise AssertionError(f"Active slot left behind after local shutdown ({label})")
         acct = cur.execute("SELECT id, local_slot FROM accounts WHERE local_slot = 1;").fetchone()
@@ -349,16 +369,27 @@ def _verify_sqlite_snapshot(db_file, snapshot_dir, expected, label="snapshot"):
         ):
             raise SystemExit(
                 f"SQLite character row mismatch ({label}): got=({name!r}, xp={xp}, shards={shards}, "
-                f"salvage={salvage}, rev={rev}, weapon={active_weapon}, hp={hp}, stam={stamina}, cpRev={cp_rev}) "
+                f"salvage={salvage}, rev={rev}, weaponSlot={active_weapon}, hp={hp}, stam={stamina}, cpRev={cp_rev}) "
                 f"expected={expected}"
             )
 
-        mastery = dict(
-            cur.execute("SELECT weapon_type, xp FROM weapon_mastery WHERE character_id = ?;", (char_id,)).fetchall()
-        )
-        if mastery.get("bow") != expected["bowXp"] or mastery.get("spear", 0) != 0:
+        mastery_rows = cur.execute(
+            "SELECT weapon_type, level, xp FROM weapon_mastery WHERE character_id = ?;",
+            (char_id,),
+        ).fetchall()
+        mastery = {wtype: (int(mlvl), int(mxp)) for wtype, mlvl, mxp in mastery_rows}
+        if (
+            set(mastery.keys()) != set(V2_WEAPON_TRACKS)
+            or mastery["bow"][1] != expected["bowXp"]
+            or not (1 <= mastery["bow"][0] <= 20)
+            or mastery["spear"] != (1, 0)
+            or mastery["maul"] != (1, 0)
+            or mastery["pulse"] != (1, 0)
+            or mastery["mender"] != (1, 0)
+        ):
             raise SystemExit(
-                f"SQLite weapon_mastery mismatch ({label}): got={mastery} expected bowXp={expected['bowXp']}, spear=0"
+                f"SQLite weapon_mastery mismatch ({label}): got={mastery} "
+                f"expected bowXp={expected['bowXp']} and spear/maul/pulse/mender=(1, 0)"
             )
 
         items = {}
@@ -372,11 +403,21 @@ def _verify_sqlite_snapshot(db_file, snapshot_dir, expected, label="snapshot"):
                 raise SystemExit(
                     f"SQLite item owner_type mismatch ({label}) uid={uid}: {owner_type} vs slot={equipped_slot}"
                 )
+            if int(template_id) in UNSELECTED_PART8_WEAPONS:
+                raise SystemExit(
+                    f"SQLite unexpected unselected Part 8 weapon ({label}): template_id={template_id}"
+                )
             items[uid.lower()] = (
                 int(template_id),
                 int(equipped_slot),
                 int(qty),
                 tuple(int(c) for c in json.loads(coils_json)),
+            )
+
+        equipped_by_slot = {row[1]: row[0] for row in items.values() if row[1] > 0}
+        if equipped_by_slot.get(PRIMARY_SLOT_ID) != ITEM_ARC_SPEAR or equipped_by_slot.get(SECONDARY_SLOT_ID) != ITEM_HUNTER_BOW:
+            raise SystemExit(
+                f"SQLite starter weapon pairing mismatch ({label}): equipped={equipped_by_slot}"
             )
 
         mantles = [row for row in items.values() if row[0] == HOUND_MANTLE_TEMPLATE_ID]
@@ -401,9 +442,14 @@ def _verify_sqlite_snapshot(db_file, snapshot_dir, expected, label="snapshot"):
             raise SystemExit(f"SQLite audit_log mismatch ({label}, expected 1 award + equip): {actions}")
 
         snap = {
+            "schemaVersion": user_version,
             "name": name,
             "xp": int(xp),
-            "bowXp": int(mastery.get("bow", 0)),
+            "spearXp": mastery["spear"][1],
+            "bowXp": mastery["bow"][1],
+            "maulXp": mastery["maul"][1],
+            "pulseXp": mastery["pulse"][1],
+            "menderXp": mastery["mender"][1],
             "shards": int(shards),
             "salvage": int(salvage),
             "rev": int(rev),
@@ -416,8 +462,8 @@ def _verify_sqlite_snapshot(db_file, snapshot_dir, expected, label="snapshot"):
             "actions": actions,
         }
         print(
-            f"SQLite snapshot verified ({label}): char='{name}' xp={xp} bowXp={snap['bowXp']} "
-            f"salvage={salvage} shards={shards} rev={rev} cpRev={cp_rev} "
+            f"SQLite v2 snapshot verified ({label}): char='{name}' xp={xp} bowXp={snap['bowXp']} "
+            f"(5 mastery tracks, other=0) salvage={salvage} shards={shards} rev={rev} cpRev={cp_rev} "
             f"pos=[{sx:.1f},{sy:.1f},{sz:.1f}] mantle=equipped(Back) grants=1",
             flush=True,
         )
@@ -445,7 +491,13 @@ def _verify_quit_checkpoint_change(sql1, sql2, quit_pose):
             f"Phase 2 SQLite safe_pos {sql2['pos']} does not match grounded quit pose {quit_pose['to']} "
             f"(err2d={err_2d:.1f} cm, errZ={err_z:.1f} cm)"
         )
-    if sql2["items"] != sql1["items"] or sql2["rev"] != sql1["rev"] or sql2["shards"] != sql1["shards"]:
+    mastery_fields = ("spearXp", "bowXp", "maulXp", "pulseXp", "menderXp")
+    if (
+        sql2["items"] != sql1["items"]
+        or sql2["rev"] != sql1["rev"]
+        or sql2["shards"] != sql1["shards"]
+        or any(sql2[k] != sql1[k] for k in mastery_fields)
+    ):
         raise SystemExit(
             f"Phase 2 shutdown checkpoint mutated Lane B gear/progress: "
             f"rev {sql1['rev']}->{sql2['rev']} shards {sql1['shards']}->{sql2['shards']}"
@@ -479,14 +531,20 @@ def _verify_fresh_world_restore(sql1, sql2, sql3, quit_pose, restored_pose):
             f"Phase 3 fresh world restored pos {p3_pos} diverged from Phase 2 quit pose {quit_pose['to']} "
             f"(err2d={err_quit_2d:.1f} cm)"
         )
-    if sql3["items"] != sql1["items"] or sql3["rev"] != sql1["rev"] or sql3["shards"] != sql1["shards"]:
+    mastery_fields = ("spearXp", "bowXp", "maulXp", "pulseXp", "menderXp")
+    if (
+        sql3["items"] != sql1["items"]
+        or sql3["rev"] != sql1["rev"]
+        or sql3["shards"] != sql1["shards"]
+        or any(sql3[k] != sql1[k] for k in mastery_fields)
+    ):
         raise SystemExit(
             f"Phase 3 fresh read altered persisted gear/progress: rev {sql1['rev']}->{sql3['rev']}"
         )
     print(
         f"Verified Phase 3 fresh process/world restore at changed checkpoint: "
         f"restoredPos={p3_pos} (distFromPhase1={dist_from_p1:.1f}cm, errFromSql2={err_sql2_2d:.1f}cm), "
-        f"same gear & zero active sessions",
+        f"same gear, 5 mastery tracks & zero active sessions",
         flush=True,
     )
 

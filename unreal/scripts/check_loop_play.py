@@ -247,6 +247,29 @@ def parse_loop_log(text):
     return startup_sec, stats, pass_info
 
 
+def slow_frames(text):
+    """Keep individual outliers visible alongside averages and percentiles."""
+    frames = []
+    for line in text.splitlines():
+        if "LOOPPLAY SLOW " not in line:
+            continue
+        data = dict(re.findall(r"(\w+)=([a-z]+|[\d.]+)", line.split("LOOPPLAY SLOW ", 1)[1]))
+        try:
+            row = {"loop": int(data["loop"]), "stage": int(data["stage"]), "panel": data["panel"]}
+            for key in ("wallMs", "gameMs", "gameWaitMs", "renderMs", "renderWaitMs", "gpuMs"):
+                row[key] = float(data[key])
+        except (KeyError, ValueError):
+            continue
+        frames.append(row)
+    if frames:
+        source = (ROOT / "Calyx/Source/Calyx/CalyxLoopPlayCheck.cpp").read_text(encoding="utf-8")
+        body = source.split("enum class EStage : uint8", 1)[-1].split("};", 1)[0]
+        labels = re.findall(r"^\s*(\w+)(?:\s*=\s*0)?,", body, flags=re.MULTILINE)
+        for row in frames:
+            row["stageName"] = labels[row["stage"]] if 0 <= row["stage"] < len(labels) else "unknown"
+    return sorted(frames, key=lambda row: row["wallMs"], reverse=True)
+
+
 def verify_endpoints_audit(out):
     ep_path = Path(out) / "endpoints.json"
     if not ep_path.is_file():
@@ -487,6 +510,7 @@ def run(seconds=0.0, profile_id=None, desktop_id=None, max_fps=60, shots=True, c
         "startupSec": startup_sec,
         "run": pass_info,
         "warmFrameRate": fps_stats,
+        "framesOver50Ms": slow_frames(text),
         "sqlite": sqlite_info,
         "memory": memory_info,
         "endpoints": endpoints_info,

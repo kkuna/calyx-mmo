@@ -5,6 +5,14 @@
 #include "Calyx.h"
 #include "CalyxCharacter.h"
 #include "CalyxGear.h"
+#include "CalyxCombatComponent.h"
+#include "CalyxSupportComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/SpotLightComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "SeekerImplementsComponent.h"
+#include "WeaverWorkshop.h"
 #include "CalyxProfileComponent.h"
 #include "CalyxProfileTypes.h"
 #include "CalyxWorld.h"
@@ -149,6 +157,7 @@ namespace
 		WaitCreateFocused,
 		BlurCreateName,
 		WaitCreateBlurred,
+		PortraitTorso, PortraitToFace, PortraitFace, PortraitToFull, PortraitFull,
 		CreateStepLook,
 		CreateTurnHold,
 		CreateZoomTorso,
@@ -191,6 +200,8 @@ namespace
 		VerifyGameplayMove,
 		WaitGameplayQuiet,
 		CapturePlayView,
+		KitTravel, KitOpen, KitTab, KitSlot, KitSelect, KitPreview, KitRevert, KitCommit, KitSaved,
+		KitExit, KitCarry, KitSwap, KitCast, KitAction, KitEffect, Complete,
 		Done,
 	};
 
@@ -214,12 +225,20 @@ namespace
 
 		// Create look keyboard script
 		int32 LookStepIndex = 0;
-		float PreTurnCameraYaw = 0.0f;
+		double PreTurnRelativeYaw = 0.0;
+		FRotator BeforeArmoryRotation = FRotator::ZeroRotator;
 
 		// Screenshot sub-state
 		bool bShotRequested = false;
 		FString ActiveShotPath;
 		int32 ShotsCaptured = 0;
+
+		int32 Kit = 0, KitDown = 0, DraftRevision = 0, CastIndex = 0;
+		bool bKitReverted = false;
+		FVector FieldPlace = FVector::ZeroVector;
+		double FieldYaw = 0.;
+		ECalyxWeapon KitWeapon() const { return Kit == 0 ? ECalyxWeapon::Maul : (Kit == 1 ? ECalyxWeapon::Pulse : ECalyxWeapon::Mender); }
+		ECalyxWeapon CastWeapon() const { return CastIndex == 0 ? ECalyxWeapon::Maul : (CastIndex == 1 ? ECalyxWeapon::Pulse : ECalyxWeapon::Mender); }
 
 		// Verified baseline & movement state
 		int32 BaseRev = 0;
@@ -553,32 +572,67 @@ namespace
 					EKeys::Up, EKeys::Up,
 					EKeys::Right,
 				};
+				if (LookStepIndex == 2 && FParse::Param(FCommandLine::Get(), TEXT("CalyxWardrobePortraits")))
+				{
+					// Reedwalker and Foundry exercise opposite ends of the skin-tone range.
+					TapKey(PC, EKeys::V);
+					EnterStage(EStage::PortraitTorso, Now);
+					return;
+				}
 				if (LookStepIndex < UE_ARRAY_COUNT(Sequence))
 				{
 					TapKey(PC, Sequence[LookStepIndex++]);
 					return;
 				}
-				PreTurnCameraYaw = PC.PlayerCameraManager ? PC.PlayerCameraManager->GetCameraRotation().Yaw : 0.0f;
+				// At a wall the preview turns the local mesh to finish the requested orbit.
+				if (!PC.PlayerCameraManager || !Player->GetMesh()) return;
+				PreTurnRelativeYaw = PC.PlayerCameraManager->GetCameraRotation().Yaw - Player->GetMesh()->GetComponentRotation().Yaw;
 				EnterStage(EStage::CreateTurnHold, Now);
 				return;
 			}
 
+			case EStage::PortraitTorso:
+				if (!LensSettled(PC, Now)) return;
+				StepCapture(PC, TEXT("portrait_torso.png"), TEXT("portrait_torso"), EStage::PortraitToFace, Now);
+				return;
+			case EStage::PortraitToFace:
+				TapKey(PC, EKeys::V);
+				EnterStage(EStage::PortraitFace, Now);
+				return;
+			case EStage::PortraitFace:
+				if (!LensSettled(PC, Now)) return;
+				if (!Player->FindComponentByTag<USpotLightComponent>(TEXT("Calyx.Portrait")))
+					return Finish(&PC, false, TEXT("missing portrait light in Face"));
+				StepCapture(PC, TEXT("portrait_face.png"), TEXT("portrait_face"), EStage::PortraitToFull, Now);
+				return;
+			case EStage::PortraitToFull:
+				TapKey(PC, EKeys::V);
+				EnterStage(EStage::PortraitFull, Now);
+				return;
+			case EStage::PortraitFull:
+				if (!LensSettled(PC, Now) || Player->FindComponentByTag<USpotLightComponent>(TEXT("Calyx.Portrait"))) return;
+				// Third preset step in the ordinary sequence. The next frame will take us to Foundry.
+				TapKey(PC, EKeys::Right);
+				++LookStepIndex;
+				EnterStage(EStage::CreateStepLook, Now);
+				return;
+
 			case EStage::CreateTurnHold:
 				if (HoldElapsed == 0.0f)
 				{
-					SetKeyHeld(PC, EKeys::A, true);
+					SetKeyHeld(PC, EKeys::D, true);
 				}
 				HoldElapsed += FMath::Clamp(Dt, 0.0f, 0.1f);
 				if (HoldElapsed >= CreateTurnHoldSec)
 				{
-					SetKeyHeld(PC, EKeys::A, false);
+					SetKeyHeld(PC, EKeys::D, false);
 					if (PC.PlayerCameraManager)
 					{
-						const float NewYaw = PC.PlayerCameraManager->GetCameraRotation().Yaw;
-						const float TurnDelta = FMath::Abs(FRotator::NormalizeAxis(NewYaw - PreTurnCameraYaw));
+						const double NewYaw = PC.PlayerCameraManager->GetCameraRotation().Yaw - Player->GetMesh()->GetComponentRotation().Yaw;
+						const double TurnDelta = FMath::Abs(FRotator::NormalizeAxis(NewYaw - PreTurnRelativeYaw));
 						if (TurnDelta < 8.0f)
 						{
-							Finish(&PC, false, FString::Printf(TEXT("Create stage A-turn did not rotate preview camera (delta=%.2f deg)"), TurnDelta));
+							Finish(&PC, false, FString::Printf(TEXT("Create stage D-turn did not rotate the preview (delta=%.2f deg)"), TurnDelta));
 							return;
 						}
 						UE_LOG(LogCalyx, Display, TEXT("WARDROBECHECK MILESTONE create_turned yawDelta=%.1f"), TurnDelta);
@@ -653,6 +707,8 @@ namespace
 					return;
 				}
 				const FCalProgress& Prog = Profile->Progress();
+				if (Player->FindComponentByTag<USpotLightComponent>(TEXT("Calyx.Portrait")))
+					return Finish(&PC, false, TEXT("portrait light leaked into the world"));
 				const FCalLook ExpectedLook = MakeExpectedLook();
 				if (Prog.Name != TargetSeekerName)
 				{
@@ -943,7 +999,156 @@ namespace
 				return;
 
 			case EStage::CapturePlayView:
-				if (StepCapture(PC, TEXT("05_play.png"), TEXT("play_captured"), EStage::Done, Now))
+				StepCapture(PC, TEXT("05_play.png"), TEXT("play_captured"),
+					FParse::Param(FCommandLine::Get(), TEXT("CalyxWardrobeKits")) ? EStage::KitTravel : EStage::Complete, Now);
+				return;
+
+			// Only available in the isolated, standalone editor test. Move the fixture between the loom
+			// and the clearing. The panel, commits, Q swaps and casts use normal player input.
+			case EStage::KitTravel:
+			{
+				if (!Player->Combat || Player->Combat->IsSwapping() || Player->Combat->Action() != ECalAction::None || Profile->Busy()) return;
+				if (Kit == 0)
+				{
+					FieldPlace = Player->GetActorLocation();
+					FieldYaw = PC.GetControlRotation().Yaw;
+				}
+				const double Half = Player->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+				if (!Player->TeleportTo(WeaverLoomPosition() + FVector(0, 0, Half + 2.), FRotator(0,-90,0), false, true))
+				{
+					Finish(&PC, false, TEXT("camp fixture could not move to the loom"));
+					return;
+				}
+				Player->GetCharacterMovement()->StopMovementImmediately();
+				PC.SetControlRotation(FRotator(-12,-90,0));
+				EnterStage(EStage::KitOpen, Now);
+				return;
+			}
+			case EStage::KitOpen:
+				if (!Profile->AtCamp() || Profile->Busy() || Now - StageEnteredAt < .3) return;
+				BeforeArmoryRotation = Player->GetMesh()->GetRelativeRotation();
+				DraftRevision = Profile->Progress().Revision;
+				TapKey(PC, EKeys::C);
+				EnterStage(EStage::KitTab, Now);
+				return;
+			case EStage::KitTab:
+				if (!PC.IsProfileOpen() || !PC.IsCursorFree()) return;
+				TapKey(PC, EKeys::Tab);
+				EnterStage(EStage::KitSlot, Now);
+				return;
+			case EStage::KitSlot:
+				TapKey(PC, Kit == 0 ? EKeys::One : EKeys::Two);
+				KitDown = Kit == 0 ? 2 : 1;
+				EnterStage(EStage::KitSelect, Now);
+				return;
+			case EStage::KitSelect:
+				TapKey(PC, EKeys::Down);
+				if (--KitDown == 0) EnterStage(EStage::KitPreview, Now);
+				return;
+			case EStage::KitPreview:
+			{
+				const FCalOutfit* Draft = Profile->PreviewForDisplay();
+				const ECalyxWeapon Target = KitWeapon();
+				if (Profile->Progress().Revision != DraftRevision || CalyxGear::WeaponAt(Profile->Progress(), Kit != 0) == Target || Player->Weapon == Target)
+				{
+					Finish(&PC, false, TEXT("armory preview changed a saved slot or combat weapon"));
+					return;
+				}
+				if (!Draft || (Kit == 0 ? Draft->Primary : Draft->Secondary) != Target) return;
+				if (Player->PoseInput.Held != (Kit == 1 ? ECalyxWeapon::Maul : Target)) return;
+				if (Kit == 0 && !bKitReverted)
+				{
+					TapKey(PC, EKeys::R);
+					EnterStage(EStage::KitRevert, Now);
+					return;
+				}
+				if (!LensSettled(PC, Now)) return;
+				const TCHAR* File = Kit == 0 ? TEXT("06_maul_draft.png") : (Kit == 1 ? TEXT("07_pulse_draft.png") : TEXT("11_mender_draft.png"));
+				StepCapture(PC, File, TEXT("kit_draft"), EStage::KitCommit, Now);
+				return;
+			}
+			case EStage::KitRevert:
+				if (Profile->PreviewForDisplay() || Player->PoseInput.Held != ECalyxWeapon::Spear) return;
+				bKitReverted = true;
+				UE_LOG(LogCalyx, Display, TEXT("WARDROBECHECK MILESTONE armory_reverted"));
+				EnterStage(EStage::KitSlot, Now);
+				return;
+			case EStage::KitCommit:
+				TapKey(PC, EKeys::Enter);
+				EnterStage(EStage::KitSaved, Now);
+				return;
+			case EStage::KitSaved:
+				if (Profile->Busy() || Profile->PreviewForDisplay() || Profile->Progress().Revision <= DraftRevision) return;
+				if (CalyxGear::WeaponAt(Profile->Progress(), Kit != 0) != KitWeapon()
+					|| Player->Weapon != (Kit == 1 ? ECalyxWeapon::Maul : KitWeapon())) return;
+				UE_LOG(LogCalyx, Display, TEXT("WARDROBECHECK MILESTONE armory_commit kit=%d rev=%d"), Kit, Profile->Progress().Revision);
+				TapKey(PC, EKeys::Escape);
+				EnterStage(EStage::KitExit, Now);
+				return;
+			case EStage::KitExit:
+				if (PC.IsProfileOpen() || PC.IsCursorFree()) return;
+				if (!Player->GetMesh()->GetRelativeRotation().Equals(BeforeArmoryRotation, 0.01))
+				{
+					Finish(&PC, false, TEXT("preview rotation still applied after closing the armory"));
+					return;
+				}
+				if (Kit == 0)
+				{
+					++Kit;
+					EnterStage(EStage::KitOpen, Now);
+					return;
+				}
+				if (!Player->TeleportTo(FieldPlace, FRotator(0,FieldYaw,0), false, true))
+				{
+					Finish(&PC, false, TEXT("could not return to clearing"));
+					return;
+				}
+				PC.SetControlRotation(FRotator(Kit == 1 ? -13 : -25,FieldYaw,0));
+				EnterStage(Kit == 1 ? EStage::KitCarry : EStage::KitCast, Now);
+				return;
+			case EStage::KitCarry:
+				if (Now - StageEnteredAt < .8 || Player->Combat->StowedWeapon() != ECalyxWeapon::Pulse) return;
+				StepCapture(PC, TEXT("08_carry.png"), TEXT("kit_carry"), EStage::KitCast, Now);
+				return;
+			case EStage::KitSwap:
+				if (Player->Combat->Action() != ECalAction::None) return;
+				TapKey(PC, EKeys::Q);
+				PC.SetControlRotation(FRotator(-24,FieldYaw,0));
+				EnterStage(EStage::KitCast, Now);
+				return;
+			case EStage::KitCast:
+			{
+				if (Now - StageEnteredAt < .8 || Player->Combat->IsSwapping() || Player->Weapon != CastWeapon() || Player->PoseInput.Held != CastWeapon()) return;
+				FVector Light;
+				if (!Player->Implements || !Player->Implements->GlowPoint(Light) || Light.ContainsNaN() || FVector::Dist(Light, Player->GetActorLocation()) > 330.) return;
+				TapKey(PC, CastIndex == 0 ? EKeys::Two : EKeys::One);
+				EnterStage(EStage::KitAction, Now);
+				return;
+			}
+			case EStage::KitAction:
+			{
+				if (CastIndex == 0 && Player->Combat->Action() == ECalAction::Whirlwind && Player->Combat->ActionAge() > .46f)
+					EnterStage(EStage::KitEffect, Now);
+				if (CastIndex == 1 && Player->FireField.IsLit(Player->Combat->GetClockTime()))
+					EnterStage(EStage::KitEffect, Now);
+				if (CastIndex == 2 && Player->Support && Player->Support->CircleRemaining() > 0.f)
+					EnterStage(EStage::KitEffect, Now);
+				return;
+			}
+			case EStage::KitEffect:
+			{
+				if (CastIndex != 0 && Now - StageEnteredAt < .35) return;
+				const TCHAR* File = CastIndex == 0 ? TEXT("09_whirlwind.png") : (CastIndex == 1 ? TEXT("10_blaze.png") : TEXT("12_circle.png"));
+				const EStage Next = CastIndex == 0 ? EStage::KitSwap : (CastIndex == 1 ? EStage::KitTravel : EStage::Complete);
+				if (StepCapture(PC, File, TEXT("kit_effect"), Next, Now))
+				{
+					if (CastIndex == 1) ++Kit;
+					++CastIndex;
+				}
+				return;
+			}
+
+			case EStage::Complete:
 				{
 					const FCalGearStats FinalStats = Profile->Stats(false);
 					Finish(&PC, true, FString::Printf(

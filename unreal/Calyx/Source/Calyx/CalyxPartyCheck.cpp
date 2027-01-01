@@ -5,6 +5,7 @@
 #include "Calyx.h"
 #include "CalyxCharacter.h"
 #include "CalyxGuestSession.h"
+#include "HuntClientGroup.h"
 #include "CalyxSocial.h"
 #include "CalyxWorld.h"
 #include "Engine/NetConnection.h"
@@ -129,7 +130,13 @@ namespace
 			UE_LOG(LogCalyx, Display, TEXT("PARTYCHECK %s role=%d stage=%d %s"),
 				bPassed ? TEXT("PASS") : TEXT("FAIL"), Role, static_cast<int32>(Stage), *Detail);
 			Stage = EStage::Done;
-			FPlatformMisc::RequestExit(false);
+			bPassedCheck = bPassed;
+		}
+
+		bool bPassedCheck = false;
+		bool IsCheckComplete() const
+		{
+			return Stage == EStage::Done;
 		}
 
 		bool CanPaceChat(double Now)
@@ -1097,14 +1104,17 @@ namespace
 		return CachedRole;
 	}
 
-	FPartyCheckRunner& GetRunner()
+	bool ShareObserverProcess()
 	{
-		static FPartyCheckRunner Runner;
-		if (Runner.Role == 0)
-		{
-			Runner.Role = ResolvePartyCheckRole();
-		}
-		return Runner;
+#if WITH_EDITOR
+		static const bool bGroup = ResolvePartyCheckRole() == 1
+			&& FParse::Param(FCommandLine::Get(), TEXT("CalyxPartyObserver"))
+			&& FParse::Param(FCommandLine::Get(), TEXT("nullrhi"))
+			&& FParse::Param(FCommandLine::Get(), TEXT("CalyxLocalGuests"));
+		return bGroup;
+#else
+		return false;
+#endif
 	}
 } // namespace
 
@@ -1113,13 +1123,26 @@ bool IsClientEnabled()
 	return ResolvePartyCheckRole() != 0;
 }
 
-void TickClient(ACalyxController& PC, float /*Dt*/)
+void TickClient(ACalyxController& PC, float Dt)
 {
 	if (!IsClientEnabled())
 	{
 		return;
 	}
-	GetRunner().Tick(PC);
+	// Keep role 2 in its own process so its travel and reconnect always exercise the normal path.
+	static FPartyCheckRunner Main, Observer;
+	const bool bGroup = ShareObserverProcess();
+	if (bGroup) TickHuntClientGroup(&PC, Dt);
+	Main.Role = ResolvePartyCheckRole();
+	Observer.Role = 3;
+	const bool bObserver = bGroup && IsHuntGuestWorld(PC.GetWorld());
+	FPartyCheckRunner& Runner = bObserver ? Observer : Main;
+	Runner.Tick(PC);
+	if ((Runner.IsCheckComplete() && !Runner.bPassedCheck) ||
+		(Main.IsCheckComplete() && (!bGroup || Observer.IsCheckComplete())))
+	{
+		FPlatformMisc::RequestExit(false);
+	}
 }
 } // namespace CalyxPartyCheck
 

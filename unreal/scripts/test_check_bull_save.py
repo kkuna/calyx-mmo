@@ -1,7 +1,8 @@
 """Unit tests for check_bull_save.py (offline SQLite Backup API + async award timing/ordering verifier).
 
 No UE editor, server, or running gameplay required. Uses real SQLite WAL databases in temporary
-isolated ProfileTests/<id>/Reach.sqlite directories.
+isolated ProfileTests/<id>/Reach.sqlite directories, covering Part 8 schema v2 (five weapon
+mastery tracks) and fail-closed v1 migration checks.
 """
 from __future__ import annotations
 
@@ -18,7 +19,13 @@ import check_twenty_bull as bull_checker
 import test_check_twenty_bull as bull_fixtures
 
 
-SCHEMA_SQL = """
+def _build_schema_sql(five_tracks: bool = True) -> str:
+    weapon_check = (
+        "weapon_type TEXT NOT NULL CHECK (weapon_type IN ('spear', 'bow', 'maul', 'pulse', 'mender')),"
+        if five_tracks
+        else "weapon_type TEXT NOT NULL CHECK (weapon_type IN ('spear', 'bow')),"
+    )
+    return f"""
 PRAGMA foreign_keys = ON;
 CREATE TABLE accounts (
     id TEXT PRIMARY KEY,
@@ -28,7 +35,7 @@ CREATE TABLE accounts (
     avatar_url TEXT NOT NULL DEFAULT '',
     role TEXT NOT NULL DEFAULT 'player',
     allowlisted INTEGER NOT NULL DEFAULT 1,
-    preferences_json TEXT NOT NULL DEFAULT '{}',
+    preferences_json TEXT NOT NULL DEFAULT '{{}}',
     created_utc TEXT NOT NULL,
     updated_utc TEXT NOT NULL
 );
@@ -39,6 +46,8 @@ CREATE TABLE sessions (
     expires_at TEXT NOT NULL,
     revoked_at TEXT
 );
+CREATE UNIQUE INDEX idx_sessions_active_account
+    ON sessions(account_id) WHERE revoked_at IS NULL;
 CREATE TABLE characters (
     id TEXT PRIMARY KEY,
     account_id TEXT NOT NULL UNIQUE REFERENCES accounts(id) ON DELETE CASCADE,
@@ -65,13 +74,13 @@ CREATE TABLE characters (
     checkpoint_revision INTEGER NOT NULL DEFAULT 0,
     primary_weapon_uid TEXT NOT NULL DEFAULT '',
     secondary_weapon_uid TEXT NOT NULL DEFAULT '',
-    armor_slots_json TEXT NOT NULL DEFAULT '{}',
+    armor_slots_json TEXT NOT NULL DEFAULT '{{}}',
     created_utc TEXT NOT NULL,
     updated_utc TEXT NOT NULL
 );
 CREATE TABLE weapon_mastery (
     character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
-    weapon_type TEXT NOT NULL,
+    {weapon_check}
     level INTEGER NOT NULL DEFAULT 1,
     xp INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (character_id, weapon_type)
@@ -94,6 +103,9 @@ CREATE TABLE items (
     equipped_slot INTEGER NOT NULL DEFAULT 0,
     slot_index INTEGER NOT NULL DEFAULT 0
 );
+CREATE INDEX idx_items_owner ON items(owner_id, slot_index);
+CREATE UNIQUE INDEX idx_items_equipped_slot
+    ON items(owner_id, equipped_slot) WHERE owner_type = 'equipped' AND equipped_slot > 0;
 CREATE TABLE grant_receipts (
     character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
     grant_key TEXT NOT NULL,
@@ -119,6 +131,10 @@ CREATE TABLE audit_log (
 """
 
 
+SCHEMA_SQL = _build_schema_sql(five_tracks=True)
+V1_SCHEMA_SQL = _build_schema_sql(five_tracks=False)
+
+
 def find_repo_saved_run() -> Path | None:
     for parent in Path(__file__).resolve().parents:
         cand = parent / "results" / "redrock-saved20-a"
@@ -133,6 +149,12 @@ def write_saved_bull_fixture(
     players: int = 20,
     broken_mask: int = 3,
     test_id: str = "bullsave20270101test",
+    schema_mode: str = "v2",
+    omit_mastery_track: tuple[int, str] | None = None,
+    nonzero_new_mastery_slot: tuple[int, str, int] | None = None,
+    add_unselected_weapon_slot: int | None = None,
+    drop_index_name: str | None = None,
+    mismatch_primary_uid_slot: int | None = None,
     late_payment_after_reset_seat: int | None = None,
     accepted_after_reset_seat: int | None = None,
     omit_award_accepted_seat: int | None = None,
@@ -298,7 +320,8 @@ def write_saved_bull_fixture(
             extra_pre.append({
                 "ev": "profile_ready", "t": -1.7, "wall": base_wall - 1.7,
                 "me": s, "seat": i, "slot": i + 1, "name": save_checker.SEAT_HERO_NAMES[i],
-                "rev": 1, "xp": 0, "bowXp": 0, "spearXp": 0, "shards": 0, "salvage": 0,
+                "rev": 1, "xp": 0, "bowXp": 0, "spearXp": 0, "maulXp": 0, "pulseXp": 0,
+                "menderXp": 0, "shards": 0, "salvage": 0,
                 "items": rewards["starter_items"],
             })
 
@@ -335,6 +358,9 @@ def write_saved_bull_fixture(
             "rev": rewards["revision"], "xp": rewards["xp"], "level": rewards["level"],
             "bowXp": rewards["bow_xp"], "bowMastery": rewards["bow_mastery"],
             "spearXp": rewards["spear_xp"], "spearMastery": rewards["spear_mastery"],
+            "maulXp": rewards["maul_xp"], "maulMastery": rewards["maul_mastery"],
+            "pulseXp": rewards["pulse_xp"], "pulseMastery": rewards["pulse_mastery"],
+            "menderXp": rewards["mender_xp"], "menderMastery": rewards["mender_mastery"],
             "shards": rewards["shards"], "salvage": rewards["salvage"],
             "itemCount": rewards["final_items"], "bagCount": rewards["final_bag_count"],
             "hasBullGauntlets": 1, "hasFocusCoil": 1, "activeOutfit": 1,
@@ -348,10 +374,26 @@ def write_saved_bull_fixture(
         "players": players, "profileTestId": test_id, "profileDbPath": str(db_path),
     }, indent=2), encoding="utf-8")
 
+    use_five_track_ddl = schema_mode in ("v2", "v1_with_v2_ddl", "future_v99")
+    seed_five_tracks = schema_mode in ("v2", "v1_with_v2_ddl", "future_v99")
+    if schema_mode == "v2":
+        target_user_version = 2
+    elif schema_mode == "v1":
+        target_user_version = 0
+    elif schema_mode == "v2_with_v1_ddl":
+        target_user_version = 2
+    elif schema_mode == "v1_with_v2_ddl":
+        target_user_version = 0
+    elif schema_mode == "future_v99":
+        target_user_version = 99
+    else:
+        raise ValueError(f"Unknown schema_mode: {schema_mode}")
+
     conn = sqlite3.connect(str(db_path))
     try:
         conn.execute("PRAGMA journal_mode = WAL;")
-        conn.executescript(SCHEMA_SQL)
+        conn.executescript(SCHEMA_SQL if use_five_track_ddl else V1_SCHEMA_SQL)
+        conn.execute(f"PRAGMA user_version = {target_user_version};")
         for slot in range(1, players + 1):
             aid = f"local_slot_{slot:02d}"
             cid = f"local_char_{slot:02d}"
@@ -360,6 +402,24 @@ def write_saved_bull_fixture(
             bow_xp_val = rewards["bow_xp"] - 10 if wrong_mastery_slot == slot else rewards["bow_xp"]
             safe_x = 180500.0 if foundry_checkpoint_slot == slot else -950.0
             zone = "foundry" if foundry_checkpoint_slot == slot else "emerald_reach"
+
+            eq_rows = []
+            primary_uid = ""
+            secondary_uid = ""
+            armor_map = {"head": "", "chest": "", "gloves": "", "legs": "", "back": ""}
+            for idx_eq, (tmpl, eq_slot, qty) in enumerate(sorted(save_checker.EXPECTED_EQUIPPED_ITEMS)):
+                uid = str(uuid.uuid4())
+                eq_rows.append((uid, tmpl, qty, eq_slot, idx_eq))
+                if eq_slot == save_checker.SLOT_PRIMARY:
+                    primary_uid = uid
+                elif eq_slot == save_checker.SLOT_SECONDARY:
+                    secondary_uid = uid
+                elif eq_slot == save_checker.SLOT_CHEST:
+                    armor_map["chest"] = uid
+                elif eq_slot == save_checker.SLOT_LEGS:
+                    armor_map["legs"] = uid
+
+            stored_primary_uid = str(uuid.uuid4()) if mismatch_primary_uid_slot == slot else primary_uid
 
             conn.execute(
                 "INSERT INTO accounts (id, local_slot, display_name, created_utc, updated_utc) VALUES (?, ?, ?, ?, ?);",
@@ -372,30 +432,43 @@ def write_saved_bull_fixture(
             )
             conn.execute(
                 "INSERT INTO characters (id, account_id, name, name_key, appearance_json, level, xp, shards, salvage, "
-                "revision, hp, zone_id, safe_zone, safe_pos_x, safe_pos_y, checkpoint_revision, created_utc, updated_utc) "
-                "VALUES (?, ?, ?, ?, '{}', ?, ?, ?, ?, ?, 100, ?, ?, ?, 0.0, 1, ?, ?);",
+                "revision, hp, active_weapon, zone_id, safe_zone, safe_pos_x, safe_pos_y, checkpoint_revision, "
+                "primary_weapon_uid, secondary_weapon_uid, armor_slots_json, created_utc, updated_utc) "
+                "VALUES (?, ?, ?, ?, '{}', ?, ?, ?, ?, ?, 100, 1, ?, ?, ?, 0.0, 1, ?, ?, ?, ?, ?);",
                 (
                     cid, aid, name, name.lower(), rewards["level"], xp_val,
                     rewards["shards"], rewards["salvage"], rewards["revision"],
-                    zone, zone, safe_x, now_utc, now_utc,
+                    zone, zone, safe_x, stored_primary_uid, secondary_uid,
+                    json.dumps(armor_map, separators=(",", ":")), now_utc, now_utc,
                 ),
             )
-            conn.execute(
-                "INSERT INTO weapon_mastery (character_id, weapon_type, level, xp) VALUES (?, 'spear', 1, 0);",
-                (cid,),
-            )
-            conn.execute(
-                "INSERT INTO weapon_mastery (character_id, weapon_type, level, xp) VALUES (?, 'bow', ?, ?);",
-                (cid, rewards["bow_mastery"], bow_xp_val),
-            )
 
-            for idx_eq, (tmpl, eq_slot, qty) in enumerate(sorted(save_checker.EXPECTED_EQUIPPED_ITEMS)):
+            tracks_to_seed = save_checker.V2_WEAPON_TRACKS if seed_five_tracks else save_checker.V1_WEAPON_TRACKS
+            for wtype in tracks_to_seed:
+                if omit_mastery_track == (slot, wtype):
+                    continue
+                if wtype == "bow":
+                    m_lvl, m_xp = rewards["bow_mastery"], bow_xp_val
+                elif wtype == "spear":
+                    m_lvl, m_xp = 1, 0
+                elif nonzero_new_mastery_slot is not None and nonzero_new_mastery_slot[0] == slot and nonzero_new_mastery_slot[1] == wtype:
+                    m_xp = nonzero_new_mastery_slot[2]
+                    m_lvl = save_checker.gear_mastery(m_xp)
+                else:
+                    m_lvl, m_xp = 1, 0
+                conn.execute(
+                    "INSERT INTO weapon_mastery (character_id, weapon_type, level, xp) VALUES (?, ?, ?, ?);",
+                    (cid, wtype, m_lvl, m_xp),
+                )
+
+            for uid, tmpl, qty, eq_slot, idx_eq in eq_rows:
                 conn.execute(
                     "INSERT INTO items (uid, owner_type, owner_id, template_id, rarity, quantity, equipped_slot, slot_index) "
                     "VALUES (?, 'equipped', ?, ?, 0, ?, ?, ?);",
-                    (uuid.uuid4().hex, cid, tmpl, qty, eq_slot, idx_eq),
+                    (uid, cid, tmpl, qty, eq_slot, idx_eq),
                 )
-            for idx_bag, (tmpl, rarity, qty) in enumerate(sorted(save_checker.EXPECTED_BAG_ITEMS)):
+            next_slot_index = len(eq_rows)
+            for tmpl, rarity, qty in sorted(save_checker.EXPECTED_BAG_ITEMS):
                 if omit_gauntlets_slot == slot and tmpl == save_checker.ITEM_BULL_GAUNTLETS:
                     continue
                 if omit_coil_slot == slot and tmpl == save_checker.ITEM_FOCUS_COIL:
@@ -403,7 +476,14 @@ def write_saved_bull_fixture(
                 conn.execute(
                     "INSERT INTO items (uid, owner_type, owner_id, template_id, rarity, quantity, equipped_slot, slot_index) "
                     "VALUES (?, 'inventory', ?, ?, ?, ?, 0, ?);",
-                    (uuid.uuid4().hex, cid, tmpl, rarity, qty, idx_bag),
+                    (str(uuid.uuid4()), cid, tmpl, rarity, qty, next_slot_index),
+                )
+                next_slot_index += 1
+            if add_unselected_weapon_slot == slot:
+                conn.execute(
+                    "INSERT INTO items (uid, owner_type, owner_id, template_id, rarity, quantity, equipped_slot, slot_index) "
+                    "VALUES (?, 'inventory', ?, ?, 0, 1, 0, ?);",
+                    (str(uuid.uuid4()), cid, save_checker.ITEM_SHOCK_MAUL, next_slot_index),
                 )
 
             gkey = "ffffffffffffffffffffffffffffffff" if mismatched_grant_key_slot == slot else shared_grant_key
@@ -430,6 +510,9 @@ def write_saved_bull_fixture(
                     "VALUES (?, ?, ?, 'award', ?, 3, ?, ?, ?, ?);",
                     (now_utc, aid, cid, gkey, rewards["xp"] * 2, rewards["shards"] * 2, rewards["salvage"] * 2, rewards["final_items"]),
                 )
+
+        if drop_index_name:
+            conn.execute(f"DROP INDEX {drop_index_name};")
         conn.commit()
         if not leave_unflushed_wal:
             conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
@@ -463,6 +546,9 @@ class TestCheckBullSave(unittest.TestCase):
             self.assertEqual(alp["late_after_reset_seats"], [])
 
             sq = res["metrics"]["sqlite"]
+            self.assertEqual(sq["schemaVersion"], 2)
+            self.assertEqual(sq["expectedMasteryTracks"], 5)
+            self.assertEqual(sq["weaponMasteryRows"], 100)
             self.assertEqual(sq["accounts"], 20)
             self.assertEqual(sq["characters"], 20)
             self.assertEqual(sq["sessionsActive"], 0)
@@ -492,10 +578,71 @@ class TestCheckBullSave(unittest.TestCase):
                     )
                     self.assertTrue(res["ok"], [c for c in res["checks"] if not c["ok"]])
                     sq = res["metrics"]["sqlite"]
+                    self.assertEqual(sq["schemaVersion"], 2)
+                    self.assertEqual(sq["weaponMasteryRows"], players * 5)
                     self.assertEqual(sq["totalXp"], players * want_xp)
                     self.assertEqual(sq["totalBowXp"], players * want_bow)
                     self.assertEqual(sq["totalShards"], players * want_shards)
                     self.assertEqual(sq["totalSalvage"], players * want_salv)
+
+    def test_v2_five_track_and_fail_closed_v1_migration_checks(self):
+        # 1. Unmigrated v1 DB (user_version=0, spear+bow only) MUST fail closed under default strict v2 mode.
+        with tempfile.TemporaryDirectory() as td:
+            run_dir, tests_root, _db = write_saved_bull_fixture(Path(td), players=4, schema_mode="v1")
+            res = save_checker.verify_saved_bull_run(
+                run_dir, players=4, expected_lag=60, expected_loss=1,
+                profile_tests_root=tests_root, strict_sockets=True, strict_logs=True,
+            )
+            self.assertFalse(res["ok"])
+            failed = {c["name"] for c in res["checks"] if not c["ok"]}
+            self.assertIn("sqlite_backup_and_integrity", failed)
+            self.assertIn("sqlite_profiles_and_mastery", failed)
+
+            # With explicit allow_legacy_v1=True, a clean archived v1 fixture is accepted.
+            legacy_res = save_checker.verify_saved_bull_run(
+                run_dir, players=4, expected_lag=60, expected_loss=1,
+                profile_tests_root=tests_root, strict_sockets=True, strict_logs=True,
+                allow_legacy_v1=True,
+            )
+            self.assertTrue(legacy_res["ok"], [c for c in legacy_res["checks"] if not c["ok"]])
+            self.assertEqual(legacy_res["metrics"]["sqlite"]["weaponMasteryRows"], 8)
+
+        # 2. Half-migrated / inconsistent schema versions MUST fail closed even if allow_legacy_v1=True.
+        for bad_mode in ("v2_with_v1_ddl", "v1_with_v2_ddl", "future_v99"):
+            with self.subTest(bad_mode=bad_mode):
+                with tempfile.TemporaryDirectory() as td:
+                    run_dir, tests_root, _db = write_saved_bull_fixture(Path(td), players=4, schema_mode=bad_mode)
+                    for legacy_flag in (False, True):
+                        res = save_checker.verify_saved_bull_run(
+                            run_dir, players=4, expected_lag=60, expected_loss=1,
+                            profile_tests_root=tests_root, strict_sockets=True, strict_logs=True,
+                            allow_legacy_v1=legacy_flag,
+                        )
+                        self.assertFalse(res["ok"])
+                        failed = {c["name"] for c in res["checks"] if not c["ok"]}
+                        self.assertIn("sqlite_backup_and_integrity", failed)
+
+        # 3. Missing new tracks, unexpected XP on untouched tracks, unselected Part 8 weapon, missing index, UID mismatch.
+        v2_fault_cases = [
+            ({"omit_mastery_track": (2, "maul")}, "sqlite_profiles_and_mastery"),
+            ({"omit_mastery_track": (3, "pulse")}, "sqlite_profiles_and_mastery"),
+            ({"omit_mastery_track": (4, "mender")}, "sqlite_profiles_and_mastery"),
+            ({"nonzero_new_mastery_slot": (2, "mender", 40)}, "sqlite_profiles_and_mastery"),
+            ({"add_unselected_weapon_slot": 1}, "sqlite_items_and_reward_gear"),
+            ({"drop_index_name": "idx_items_equipped_slot"}, "sqlite_backup_and_integrity"),
+            ({"mismatch_primary_uid_slot": 3}, "sqlite_items_and_reward_gear"),
+        ]
+        for kw, expect_fail in v2_fault_cases:
+            with self.subTest(kw=kw):
+                with tempfile.TemporaryDirectory() as td:
+                    run_dir, tests_root, _db = write_saved_bull_fixture(Path(td), players=4, **kw)
+                    res = save_checker.verify_saved_bull_run(
+                        run_dir, players=4, expected_lag=60, expected_loss=1,
+                        profile_tests_root=tests_root, strict_sockets=True, strict_logs=True,
+                    )
+                    self.assertFalse(res["ok"])
+                    failed = {c["name"] for c in res["checks"] if not c["ok"]}
+                    self.assertIn(expect_fail, failed)
 
     def test_true_late_payment_after_reset_passes_while_post_reset_accept_fails(self):
         # Legitimate late payment: accepted before reset, committed+published after reset with sameLife=0.
@@ -548,6 +695,23 @@ class TestCheckBullSave(unittest.TestCase):
                     self.assertFalse(res["ok"])
                     failed = {c["name"] for c in res["checks"] if not c["ok"]}
                     self.assertIn("async_late_payment_correctness", failed)
+
+    def test_no_default_for_unreported_owner_tracks(self):
+        with tempfile.TemporaryDirectory() as td:
+            run_dir, tests_root, _db = write_saved_bull_fixture(Path(td))
+            client = run_dir / "client3.jsonl"
+            rows = [json.loads(line) for line in client.read_text(encoding="utf-8").splitlines()]
+            post = next(e for e in rows if e.get("ev") == "profile_progress" and e.get("stage") == "post_claim")
+            for field in ("maulXp", "maulMastery", "pulseXp", "pulseMastery", "menderXp", "menderMastery"):
+                with self.subTest(field=field):
+                    saved = post.pop(field)
+                    client.write_text("\n".join(json.dumps(e) for e in rows) + "\n", encoding="utf-8")
+                    result = save_checker.verify_saved_bull_run(
+                        run_dir, players=20, expected_lag=60, expected_loss=1, profile_tests_root=tests_root,
+                        strict_sockets=True, strict_logs=True,
+                    )
+                    self.assertEqual({e["name"] for e in result["checks"] if not e["ok"]}, {"owner_progress_and_privacy"})
+                    post[field] = saved
 
     def test_fails_on_owner_only_privacy_leak_or_missing_onboarding(self):
         with tempfile.TemporaryDirectory() as td:
@@ -621,19 +785,34 @@ class TestCheckBullSave(unittest.TestCase):
             failed2 = {c["name"] for c in res2["checks"] if not c["ok"]}
             self.assertIn("sqlite_backup_and_integrity", failed2)
 
-    def test_pre_fix_redrock_saved20_a_fails_only_missing_async_accept_commit_telemetry(self):
+    def test_pre_fix_redrock_saved20_a_exposes_missing_async_and_track_telemetry(self):
         run_dir = find_repo_saved_run()
         if run_dir is None:
             self.skipTest("results/redrock-saved20-a not present")
-        res = save_checker.verify_saved_bull_run(
+
+        # This old capture predates both per-write timing and explicit owner fields for the new tracks.
+        missing_events = {"async_late_payment_correctness", "profile_onboarding_and_staging", "owner_progress_and_privacy"}
+        strict_res = save_checker.verify_saved_bull_run(
             run_dir, players=20, expected_lag=60, expected_loss=1,
             strict_sockets=True, strict_logs=True,
         )
-        self.assertFalse(res["ok"])
-        self.assertEqual(res["passed"], 20)
-        self.assertEqual(res["total"], 21)
-        failed = {c["name"] for c in res["checks"] if not c["ok"]}
-        self.assertEqual(failed, {"async_late_payment_correctness"})
+        self.assertFalse(strict_res["ok"])
+        strict_failed = {c["name"] for c in strict_res["checks"] if not c["ok"]}
+        self.assertEqual(
+            strict_failed,
+            missing_events | {"sqlite_backup_and_integrity", "sqlite_profiles_and_mastery"},
+        )
+
+        # Legacy mode relaxes the database format only. It cannot supply missing client observations.
+        legacy_res = save_checker.verify_saved_bull_run(
+            run_dir, players=20, expected_lag=60, expected_loss=1,
+            strict_sockets=True, strict_logs=True, allow_legacy_v1=True,
+        )
+        self.assertFalse(legacy_res["ok"])
+        self.assertEqual(legacy_res["passed"], 21 - len(missing_events))
+        self.assertEqual(legacy_res["total"], 21)
+        legacy_failed = {c["name"] for c in legacy_res["checks"] if not c["ok"]}
+        self.assertEqual(legacy_failed, missing_events)
 
 
 if __name__ == "__main__":

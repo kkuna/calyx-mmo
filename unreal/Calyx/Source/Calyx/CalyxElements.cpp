@@ -36,6 +36,29 @@ bool AddMeter(float& InOutStored, double& InOutLastHitAt, double& InOutActiveUnt
 	InOutStored = Next;
 	return false;
 }
+
+float ShockBuildupForSkill(ECalAction Skill, bool bEmpowered, const FCalStatusTuning& Rules)
+{
+	switch (Skill)
+	{
+	case ECalAction::Lunge:
+		return Rules.ShockPerLunge;
+	case ECalAction::Slam:
+		return bEmpowered ? Rules.ShockPerEmpoweredSlam : 0.0f;
+	case ECalAction::Tether:
+		return CalyxWeapons::Pulse().Tether.ShockBuildup;
+	case ECalAction::Beam:
+		return CalyxWeapons::Pulse().Beam.ShockBuildupPerTick;
+	case ECalAction::MaulSwing:
+	case ECalAction::Cleave:
+	case ECalAction::MaulSmash:
+	case ECalAction::Leap:
+	case ECalAction::Whirlwind:
+		return bEmpowered ? CalyxWeapons::Maul().Overdrive.ShockBuildupPerHit : 0.0f;
+	default:
+		return 0.0f;
+	}
+}
 }
 
 FCalElementResult FCalElements::Apply(ECalAction Skill, double Now, bool bShockCell, bool bFuel, bool bEmpowered, float FrostScale)
@@ -54,24 +77,23 @@ FCalElementResult FCalElements::Apply(ECalAction Skill, double Now, bool bShockC
 
 	const FCalStatusTuning& Rules = CalyxMachines::Status();
 
-	if (Skill == ECalAction::Frost)
+	if (Skill == ECalAction::Frost || Skill == ECalAction::Nova)
 	{
 		if (!IsBrittle(Now))
 		{
 			const float SafeFrost = (FMath::IsFinite(FrostScale) && FrostScale > 0.0f)
 				? FMath::Clamp(FrostScale, 0.25f, 4.0f)
 				: 1.0f;
-			const float FrostAmount = FMath::IsNearlyEqual(SafeFrost, 1.0f, 1e-6f)
-				? Rules.FrostPerArrow
-				: Rules.FrostPerArrow * SafeFrost;
+			const float Base = (Skill == ECalAction::Nova) ? CalyxWeapons::Pulse().Nova.FrostBuildup : Rules.FrostPerArrow;
+			const float FrostAmount = Base * SafeFrost;
 			Result.bAppliedBuildup = true;
 			Result.bFrostTriggered = AddMeter(Frost, FrostLastHitAt, FrostUntil, FrostAmount, Rules.FrostDurationSec, Now);
 		}
 		return Result;
 	}
 
-	const bool bIsShockSkill = (Skill == ECalAction::Lunge) || (Skill == ECalAction::Slam && bEmpowered);
-	if (bIsShockSkill)
+	const float ShockAmount = ShockBuildupForSkill(Skill, bEmpowered, Rules);
+	if (ShockAmount > 0.0f)
 	{
 		if (!IsShocked(Now))
 		{
@@ -85,22 +107,18 @@ FCalElementResult FCalElements::Apply(ECalAction Skill, double Now, bool bShockC
 				Result.bShockCellInstant = true;
 				Result.StunDurationSec = Rules.ShockStunSec;
 			}
-			else
+			else if (AddMeter(Shock, ShockLastHitAt, ShockUntil, ShockAmount, Rules.ShockStunSec, Now))
 			{
-				const float Amount = (Skill == ECalAction::Lunge) ? Rules.ShockPerLunge : Rules.ShockPerEmpoweredSlam;
-				if (AddMeter(Shock, ShockLastHitAt, ShockUntil, Amount, Rules.ShockStunSec, Now))
-				{
-					Result.bShockTriggered = true;
-					Result.StunDurationSec = Rules.ShockStunSec;
-				}
+				Result.bShockTriggered = true;
+				Result.StunDurationSec = Rules.ShockStunSec;
 			}
 		}
 		return Result;
 	}
 
-	if (Skill == ECalAction::Fire)
+	if (Skill == ECalAction::Fire || Skill == ECalAction::Blaze)
 	{
-		// Exposed fuel + Fire lights a one-shot 2s fuse even if Fire status is already active.
+		// Exposed fuel + Fire/Blaze lights a one-shot 2s fuse even if Fire status is already active.
 		if (bFuel && !bFuelConsumed && !bFuelFuseActive)
 		{
 			bFuelFuseActive = true;
@@ -109,8 +127,9 @@ FCalElementResult FCalElements::Apply(ECalAction Skill, double Now, bool bShockC
 		}
 		if (!IsBurning(Now))
 		{
+			const float FireAmount = (Skill == ECalAction::Fire) ? Rules.FirePerArrow : CalyxWeapons::Pulse().Blaze.FireBuildupPerTick;
 			Result.bAppliedBuildup = true;
-			Result.bFireTriggered = AddMeter(Fire, FireLastHitAt, FireUntil, Rules.FirePerArrow, Rules.FireDurationSec, Now);
+			Result.bFireTriggered = AddMeter(Fire, FireLastHitAt, FireUntil, FireAmount, Rules.FireDurationSec, Now);
 		}
 		return Result;
 	}

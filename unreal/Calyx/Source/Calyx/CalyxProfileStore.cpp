@@ -5,14 +5,15 @@
 #include "Async/Async.h"
 #include "HAL/CriticalSection.h"
 #include "HAL/Event.h"
+#include "HAL/FileManager.h"
 #include "HAL/PlatformProcess.h"
 #include "HAL/Runnable.h"
 #include "HAL/RunnableThread.h"
 #include "Hash/Blake3.h"
 #include "Math/NumericLimits.h"
 #include "Misc/Char.h"
-#include "Misc/DateTime.h"
 #include "Misc/Crc.h"
+#include "Misc/DateTime.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeLock.h"
 #include "CalyxSql.h"
@@ -29,9 +30,48 @@ constexpr int32 MaxCheckpointHp = 1000000;
 constexpr float MaxCheckpointStamina = 1000.0f;
 constexpr double MaxCheckpointCoord = 1.0e7;
 constexpr int32 AppearanceSchemaVersion = 1;
+constexpr int32 ProfileSchemaVersion = 2;
 constexpr int32 SessionTtlDays = 7;
 constexpr const TCHAR* MemoryDbPath = TEXT(":memory:");
 constexpr const TCHAR* DefaultZoneId = TEXT("emerald_reach");
+
+struct FWeaponMasteryBinding
+{
+	ECalyxWeapon Weapon;
+	const TCHAR* DbKey;
+	int32 FCalProgress::* XpMember;
+};
+
+constexpr FWeaponMasteryBinding WeaponMasteryBindings[CalyxRoster::WeaponCount] = {
+	{ ECalyxWeapon::Spear,  TEXT("spear"),  &FCalProgress::SpearXP  },
+	{ ECalyxWeapon::Bow,    TEXT("bow"),    &FCalProgress::BowXP    },
+	{ ECalyxWeapon::Maul,   TEXT("maul"),   &FCalProgress::MaulXP   },
+	{ ECalyxWeapon::Pulse,  TEXT("pulse"),  &FCalProgress::PulseXP  },
+	{ ECalyxWeapon::Mender, TEXT("mender"), &FCalProgress::MenderXP },
+};
+
+static_assert(UE_ARRAY_COUNT(WeaponMasteryBindings) == CalyxRoster::WeaponCount, "WeaponMasteryBindings must match CalyxRoster::WeaponCount");
+
+int32 FindMasteryBindingByKey(const FString& WeaponType)
+{
+	for (int32 Index = 0; Index < CalyxRoster::WeaponCount; ++Index)
+	{
+		if (WeaponType.Equals(WeaponMasteryBindings[Index].DbKey, ESearchCase::CaseSensitive))
+		{
+			return Index;
+		}
+	}
+	return INDEX_NONE;
+}
+
+bool ParseCanonicalLowerGuid(const FString& Text, FGuid& OutGuid)
+{
+	if (!FGuid::ParseExact(Text, EGuidFormats::DigitsWithHyphensLower, OutGuid) || !OutGuid.IsValid())
+	{
+		return false;
+	}
+	return OutGuid.ToString(EGuidFormats::DigitsWithHyphensLower).Equals(Text, ESearchCase::CaseSensitive);
+}
 
 bool IsMemoryPath(const FString& Path)
 {
@@ -255,6 +295,211 @@ bool QueryPragmaInt(FCalSqlDatabase& Db, const TCHAR* Sql, int64& OutValue, FDbE
 	{
 		OutErr.Message = TEXT("Failed to read PRAGMA integer");
 		return false;
+	}
+	return true;
+}
+
+bool QueryOptionalString(FCalSqlDatabase& Db, const TCHAR* Sql, bool& OutFound, FString& OutValue, FDbError& OutErr)
+{
+	OutFound = false;
+	OutValue.Reset();
+	FCalSqlStatement Stmt = Db.PrepareStatement(Sql);
+	const EStepStatus Status = StepStatement(Db, Stmt, OutErr);
+	if (Status == EStepStatus::Done)
+	{
+		Stmt.Reset();
+		return true;
+	}
+	if (Status != EStepStatus::Row)
+	{
+		Stmt.Reset();
+		return false;
+	}
+
+	OutFound = true;
+	const bool bRead = Stmt.GetColumnValueByIndex(0, OutValue);
+	while (StepStatement(Db, Stmt, OutErr) == EStepStatus::Row)
+	{
+	}
+	Stmt.Reset();
+	if (!bRead)
+	{
+		OutErr.Message = TEXT("Failed to read SQL string result");
+		return false;
+	}
+	return true;
+}
+
+bool CheckForeignKeysClean(FCalSqlDatabase& Db, FDbError& OutErr)
+{
+	FCalSqlStatement Stmt = Db.PrepareStatement(TEXT("PRAGMA foreign_key_check;"));
+	const EStepStatus Status = StepStatement(Db, Stmt, OutErr);
+	if (Status == EStepStatus::Done)
+	{
+		Stmt.Reset();
+		return true;
+	}
+	if (Status == EStepStatus::Row)
+	{
+		while (StepStatement(Db, Stmt, OutErr) == EStepStatus::Row)
+		{
+		}
+		Stmt.Reset();
+		OutErr.Message = TEXT("SQLite foreign_key_check reported constraint violations");
+		return false;
+	}
+	Stmt.Reset();
+	return false;
+}
+
+bool HasFiveTrackMasteryConstraint(const FString& TableSql)
+{
+	for (const FWeaponMasteryBinding& Binding : WeaponMasteryBindings)
+	{
+		const FString Quoted = FString::Printf(TEXT("'%s'"), Binding.DbKey);
+		if (!TableSql.Contains(Quoted, ESearchCase::CaseSensitive))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+bool PathOrSidecarExists(const FString& BasePath)
+{
+	IFileManager& Fm = IFileManager::Get();
+	return Fm.FileExists(*BasePath)
+		|| Fm.DirectoryExists(*BasePath)
+		|| Fm.FileExists(*(BasePath + TEXT("-wal")))
+		|| Fm.FileExists(*(BasePath + TEXT("-shm")))
+		|| Fm.FileExists(*(BasePath + TEXT("-journal")));
+}
+
+bool PickPreMigrationBackupPath(const FString& DbFileName, FString& OutBackupPath)
+{
+	const FString Base = DbFileName + TEXT(".pre-v2.bak");
+	const FString First = Base + TEXT(".sqlite");
+	if (!PathOrSidecarExists(First))
+	{
+		OutBackupPath = First;
+		return true;
+	}
+	for (int32 Suffix = 2; Suffix <= 1000; ++Suffix)
+	{
+		const FString Candidate = FString::Printf(TEXT("%s.%d.sqlite"), *Base, Suffix);
+		if (!PathOrSidecarExists(Candidate))
+		{
+			OutBackupPath = Candidate;
+			return true;
+		}
+	}
+	return false;
+}
+
+bool CreatePreMigrationBackup(FCalSqlDatabase& Db, const FString& DbFileName, FString& OutBackupPath, FDbError& OutErr)
+{
+	if (!PickPreMigrationBackupPath(DbFileName, OutBackupPath))
+	{
+		OutErr.Message = TEXT("Unable to allocate unique pre-migration backup path");
+		return false;
+	}
+
+	// VACUUM INTO creates a complete standalone SQLite copy (including any committed WAL frames)
+	// before any schema DDL runs, and refuses to overwrite an existing file.
+	FCalSqlStatement Stmt = Db.PrepareStatement(TEXT("VACUUM INTO ?1;"));
+	if (!Stmt.IsValid() || !Stmt.SetBindingValueByIndex(1, OutBackupPath) || !StepDone(Db, Stmt, OutErr))
+	{
+		IFileManager& Fm = IFileManager::Get();
+		Fm.Delete(*OutBackupPath, false, true, true);
+		Fm.Delete(*(OutBackupPath + TEXT("-wal")), false, true, true);
+		Fm.Delete(*(OutBackupPath + TEXT("-shm")), false, true, true);
+		Fm.Delete(*(OutBackupPath + TEXT("-journal")), false, true, true);
+		if (OutErr.Message.IsEmpty())
+		{
+			OutErr.Message = TEXT("Failed to create recoverable pre-migration backup");
+		}
+		return false;
+	}
+	return true;
+}
+
+bool VerifyRequiredTablesExist(FCalSqlDatabase& Db, FDbError& OutErr)
+{
+	static const TCHAR* RequiredTables[] = {
+		TEXT("accounts"),
+		TEXT("sessions"),
+		TEXT("characters"),
+		TEXT("weapon_mastery"),
+		TEXT("professions"),
+		TEXT("items"),
+		TEXT("grant_receipts"),
+		TEXT("audit_log"),
+	};
+
+	for (const TCHAR* TableName : RequiredTables)
+	{
+		FCalSqlStatement Stmt = Db.PrepareStatement(
+			TEXT("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1;"));
+		int64 Found = 0;
+		if (!Stmt.IsValid() || !Stmt.SetBindingValueByIndex(1, TableName))
+		{
+			OutErr.Message = TEXT("Failed to prepare table existence check");
+			return false;
+		}
+		const EStepStatus Status = StepStatement(Db, Stmt, OutErr);
+		const bool bRead = (Status == EStepStatus::Row) && Stmt.GetColumnValueByIndex(0, Found);
+		Stmt.Reset();
+		if (!bRead)
+		{
+			if (OutErr.Message.IsEmpty())
+			{
+				OutErr.Message = TEXT("Failed to verify required profile tables");
+			}
+			return false;
+		}
+		if (Found != 1)
+		{
+			OutErr.Message = FString::Printf(TEXT("Missing required profile table '%s'"), TableName);
+			return false;
+		}
+	}
+	return true;
+}
+
+bool VerifyRequiredIndexesExist(FCalSqlDatabase& Db, FDbError& OutErr)
+{
+	static const TCHAR* RequiredIndexes[] = {
+		TEXT("idx_sessions_active_account"),
+		TEXT("idx_items_owner"),
+		TEXT("idx_items_equipped_slot"),
+	};
+
+	for (const TCHAR* IndexName : RequiredIndexes)
+	{
+		FCalSqlStatement Stmt = Db.PrepareStatement(
+			TEXT("SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?1;"));
+		int64 Found = 0;
+		if (!Stmt.IsValid() || !Stmt.SetBindingValueByIndex(1, IndexName))
+		{
+			OutErr.Message = TEXT("Failed to prepare index existence check");
+			return false;
+		}
+		const EStepStatus Status = StepStatement(Db, Stmt, OutErr);
+		const bool bRead = (Status == EStepStatus::Row) && Stmt.GetColumnValueByIndex(0, Found);
+		Stmt.Reset();
+		if (!bRead)
+		{
+			if (OutErr.Message.IsEmpty())
+			{
+				OutErr.Message = TEXT("Failed to verify required profile indexes");
+			}
+			return false;
+		}
+		if (Found != 1)
+		{
+			OutErr.Message = FString::Printf(TEXT("Missing required profile index '%s'"), IndexName);
+			return false;
+		}
 	}
 	return true;
 }
@@ -600,13 +845,13 @@ FEquipmentSnapshot BuildEquipmentSnapshot(const TArray<FCalItemRow>& Items)
 		const FString Uid = Row.Id.ToString(EGuidFormats::DigitsWithHyphensLower);
 		switch (Row.Equipped)
 		{
-		case ECalSlot::Spear:  Snap.PrimaryWeaponUid = Uid; break;
-		case ECalSlot::Bow:    Snap.SecondaryWeaponUid = Uid; break;
-		case ECalSlot::Head:   Snap.HeadUid = Uid; break;
-		case ECalSlot::Chest:  Snap.ChestUid = Uid; break;
-		case ECalSlot::Gloves: Snap.GlovesUid = Uid; break;
-		case ECalSlot::Legs:   Snap.LegsUid = Uid; break;
-		case ECalSlot::Back:   Snap.BackUid = Uid; break;
+		case ECalSlot::Primary:   Snap.PrimaryWeaponUid = Uid; break;
+		case ECalSlot::Secondary: Snap.SecondaryWeaponUid = Uid; break;
+		case ECalSlot::Head:      Snap.HeadUid = Uid; break;
+		case ECalSlot::Chest:     Snap.ChestUid = Uid; break;
+		case ECalSlot::Gloves:    Snap.GlovesUid = Uid; break;
+		case ECalSlot::Legs:      Snap.LegsUid = Uid; break;
+		case ECalSlot::Back:      Snap.BackUid = Uid; break;
 		default: break;
 		}
 	}
@@ -690,18 +935,27 @@ bool ValidateProgressState(
 		return false;
 	}
 
-	if (OutCleanState.XP < 0 || OutCleanState.SpearXP < 0 || OutCleanState.BowXP < 0 ||
-		OutCleanState.Shards < 0 || OutCleanState.Salvage < 0)
+	if (OutCleanState.XP < 0 || OutCleanState.Shards < 0 || OutCleanState.Salvage < 0)
 	{
 		OutError = TEXT("Negative progression or currency value");
 		return false;
 	}
+	for (const FWeaponMasteryBinding& Binding : WeaponMasteryBindings)
+	{
+		if (OutCleanState.*(Binding.XpMember) < 0)
+		{
+			OutError = TEXT("Negative weapon mastery XP");
+			return false;
+		}
+	}
 
-	// Defense-in-depth item, slot, coil, UUID and bag checks before authoritative gear validation.
+	// Defense-in-depth item, slot, weapon pairing, coil, UUID and bag checks before authoritative gear validation.
 	TSet<FGuid> SeenIds;
 	SeenIds.Reserve(OutCleanState.Items.Num());
 	uint32 EquippedSlotMask = 0;
 	int32 BagCount = 0;
+	ECalItem PrimaryWeaponKind = ECalItem::None;
+	ECalItem SecondaryWeaponKind = ECalItem::None;
 
 	for (const FCalItemRow& Row : OutCleanState.Items)
 	{
@@ -730,18 +984,39 @@ bool ValidateProgressState(
 		}
 
 		const FCalItemInfo& Info = CalyxGear::Info(Row.Kind);
+		const bool bIsWeaponItem = CalyxGear::IsWeapon(Row.Kind);
 		if (Row.Equipped != ECalSlot::None)
 		{
 			const uint8 SlotVal = static_cast<uint8>(Row.Equipped);
-			if (SlotVal < static_cast<uint8>(ECalSlot::Spear) || SlotVal > static_cast<uint8>(ECalSlot::Back))
+			if (SlotVal < static_cast<uint8>(ECalSlot::Primary) || SlotVal > static_cast<uint8>(ECalSlot::Back))
 			{
 				OutError = TEXT("Invalid equipped slot");
 				return false;
 			}
-			if (Info.Slot != Row.Equipped)
+			const bool bIsWeaponSlot = (Row.Equipped == ECalSlot::Primary || Row.Equipped == ECalSlot::Secondary);
+			if (bIsWeaponSlot)
 			{
-				OutError = TEXT("Item does not match equipped slot");
-				return false;
+				if (!bIsWeaponItem)
+				{
+					OutError = TEXT("Non-weapon item cannot be equipped in a weapon slot");
+					return false;
+				}
+				if (Row.Equipped == ECalSlot::Primary)
+				{
+					PrimaryWeaponKind = Row.Kind;
+				}
+				else
+				{
+					SecondaryWeaponKind = Row.Kind;
+				}
+			}
+			else
+			{
+				if (bIsWeaponItem || Info.Slot != Row.Equipped)
+				{
+					OutError = TEXT("Item does not match equipped slot");
+					return false;
+				}
 			}
 			if (Row.Quantity != 1)
 			{
@@ -776,6 +1051,17 @@ bool ValidateProgressState(
 		}
 	}
 
+	if (PrimaryWeaponKind == ECalItem::None || SecondaryWeaponKind == ECalItem::None)
+	{
+		OutError = TEXT("Character must have both primary and secondary weapons equipped");
+		return false;
+	}
+	if (PrimaryWeaponKind == SecondaryWeaponKind)
+	{
+		OutError = TEXT("Primary and secondary weapons must be distinct");
+		return false;
+	}
+
 	if (BagCount > CalyxGear::BagSize)
 	{
 		OutError = TEXT("Inventory bag capacity exceeded");
@@ -791,7 +1077,7 @@ bool ValidateProgressState(
 	return true;
 }
 
-bool InitializeSchema(FCalSqlDatabase& Db, bool bIsMemory, FDbError& OutErr)
+bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemory, FDbError& OutErr)
 {
 	if (!ExecDrainRows(Db, TEXT("PRAGMA foreign_keys = ON;"), OutErr))
 	{
@@ -829,6 +1115,77 @@ bool InitializeSchema(FCalSqlDatabase& Db, bool bIsMemory, FDbError& OutErr)
 		{
 			return false;
 		}
+	}
+
+	int64 UserVersion = 0;
+	if (!QueryPragmaInt(Db, TEXT("PRAGMA user_version;"), UserVersion, OutErr))
+	{
+		return false;
+	}
+	if (UserVersion < 0 || UserVersion > ProfileSchemaVersion)
+	{
+		OutErr.Message = FString::Printf(
+			TEXT("Unsupported profile database schema version %lld (max supported %d)"),
+			static_cast<long long>(UserVersion),
+			ProfileSchemaVersion);
+		return false;
+	}
+
+	int64 ExistingTableCount = 0;
+	if (!QueryPragmaInt(
+		Db,
+		TEXT("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%';"),
+		ExistingTableCount,
+		OutErr))
+	{
+		return false;
+	}
+
+	bool bHasWeaponMastery = false;
+	FString WeaponMasterySql;
+	if (!QueryOptionalString(
+		Db,
+		TEXT("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'weapon_mastery';"),
+		bHasWeaponMastery,
+		WeaponMasterySql,
+		OutErr))
+	{
+		return false;
+	}
+
+	const bool bBrandNewDb = (ExistingTableCount == 0 && UserVersion == 0);
+	bool bNeedsMigration = false;
+	bool bNeedsMasteryRebuild = false;
+
+	if (!bBrandNewDb)
+	{
+		if (!bHasWeaponMastery)
+		{
+			OutErr.Message = TEXT("Database is not a valid Calyx profile store (missing weapon_mastery table)");
+			return false;
+		}
+		const bool bHasFiveTracks = HasFiveTrackMasteryConstraint(WeaponMasterySql);
+		if (UserVersion == ProfileSchemaVersion && !bHasFiveTracks)
+		{
+			OutErr.Message = TEXT("Profile schema version 2 is inconsistent with weapon_mastery constraint");
+			return false;
+		}
+		bNeedsMasteryRebuild = !bHasFiveTracks;
+		bNeedsMigration = (UserVersion < ProfileSchemaVersion) || bNeedsMasteryRebuild;
+	}
+
+	if (bNeedsMigration && !bIsMemory)
+	{
+		if (!VerifyRequiredTablesExist(Db, OutErr))
+		{
+			return false;
+		}
+		FString BackupPath;
+		if (!CreatePreMigrationBackup(Db, FileName, BackupPath, OutErr))
+		{
+			return false;
+		}
+		UE_LOG(LogCalyx, Display, TEXT("FCalyxProfileStore created pre-migration backup at '%s'."), *BackupPath);
 	}
 
 	static const TCHAR* SchemaStatements[] = {
@@ -889,7 +1246,7 @@ bool InitializeSchema(FCalSqlDatabase& Db, bool bIsMemory, FDbError& OutErr)
 
 		TEXT("CREATE TABLE IF NOT EXISTS weapon_mastery (")
 		TEXT("character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE, ")
-		TEXT("weapon_type TEXT NOT NULL CHECK (weapon_type IN ('spear', 'bow')), ")
+		TEXT("weapon_type TEXT NOT NULL CHECK (weapon_type IN ('spear', 'bow', 'maul', 'pulse', 'mender')), ")
 		TEXT("level INTEGER NOT NULL DEFAULT 1 CHECK (level >= 1 AND level <= 20), ")
 		TEXT("xp INTEGER NOT NULL DEFAULT 0 CHECK (xp >= 0), ")
 		TEXT("PRIMARY KEY (character_id, weapon_type)")
@@ -946,15 +1303,173 @@ bool InitializeSchema(FCalSqlDatabase& Db, bool bIsMemory, FDbError& OutErr)
 		TEXT(");"),
 	};
 
+	static const TCHAR* IndexStatements[] = {
+		TEXT("CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_active_account ")
+		TEXT("ON sessions(account_id) WHERE revoked_at IS NULL;"),
+
+		TEXT("CREATE INDEX IF NOT EXISTS idx_items_owner ON items(owner_id, slot_index);"),
+
+		TEXT("CREATE UNIQUE INDEX IF NOT EXISTS idx_items_equipped_slot ")
+		TEXT("ON items(owner_id, equipped_slot) WHERE owner_type = 'equipped' AND equipped_slot > 0;"),
+	};
+
 	FScopedImmediateTx Tx(Db);
 	if (!Tx.Begin(OutErr))
 	{
 		return false;
 	}
 
-	for (const TCHAR* Sql : SchemaStatements)
+	if (bBrandNewDb)
 	{
-		if (!ExecNoRows(Db, Sql, OutErr))
+		for (const TCHAR* Sql : SchemaStatements)
+		{
+			if (!ExecNoRows(Db, Sql, OutErr))
+			{
+				return false;
+			}
+		}
+		if (!ExecNoRows(Db, TEXT("PRAGMA user_version = 2;"), OutErr))
+		{
+			return false;
+		}
+	}
+	else if (bNeedsMigration)
+	{
+		if (!VerifyRequiredTablesExist(Db, OutErr) || !CheckForeignKeysClean(Db, OutErr))
+		{
+			return false;
+		}
+
+		// Ensure existing v1 characters have intact spear + bow mastery rows and no unknown weapon_type identities.
+		int64 MissingV1MasteryChars = 0;
+		if (!QueryPragmaInt(
+			Db,
+			TEXT("SELECT COUNT(*) FROM characters c ")
+			TEXT("WHERE (SELECT COUNT(*) FROM weapon_mastery m ")
+			TEXT("WHERE m.character_id = c.id AND m.weapon_type IN ('spear', 'bow')) != 2;"),
+			MissingV1MasteryChars,
+			OutErr))
+		{
+			return false;
+		}
+		if (MissingV1MasteryChars != 0)
+		{
+			OutErr.Message = TEXT("Pre-migration v1 database has characters missing required spear/bow weapon_mastery rows");
+			return false;
+		}
+
+		int64 UnknownMasteryRows = 0;
+		if (!QueryPragmaInt(
+			Db,
+			TEXT("SELECT COUNT(*) FROM weapon_mastery ")
+			TEXT("WHERE weapon_type NOT IN ('spear', 'bow', 'maul', 'pulse', 'mender');"),
+			UnknownMasteryRows,
+			OutErr))
+		{
+			return false;
+		}
+		if (UnknownMasteryRows != 0)
+		{
+			OutErr.Message = TEXT("Pre-migration database contains unrecognized weapon_mastery weapon_type identities");
+			return false;
+		}
+
+		if (bNeedsMasteryRebuild)
+		{
+			// weapon_mastery is a leaf table (nothing references it via FK), so rebuilding it with
+			// foreign_keys=ON stays fully atomic inside BEGIN IMMEDIATE and enforces every FK + CHECK.
+			static const TCHAR* RebuildStatements[] = {
+				TEXT("CREATE TABLE weapon_mastery_v2 (")
+				TEXT("character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE, ")
+				TEXT("weapon_type TEXT NOT NULL CHECK (weapon_type IN ('spear', 'bow', 'maul', 'pulse', 'mender')), ")
+				TEXT("level INTEGER NOT NULL DEFAULT 1 CHECK (level >= 1 AND level <= 20), ")
+				TEXT("xp INTEGER NOT NULL DEFAULT 0 CHECK (xp >= 0), ")
+				TEXT("PRIMARY KEY (character_id, weapon_type)")
+				TEXT(");"),
+
+				TEXT("INSERT INTO weapon_mastery_v2 (character_id, weapon_type, level, xp) ")
+				TEXT("SELECT character_id, weapon_type, level, xp FROM weapon_mastery;"),
+
+				TEXT("DROP TABLE weapon_mastery;"),
+
+				TEXT("ALTER TABLE weapon_mastery_v2 RENAME TO weapon_mastery;"),
+			};
+			for (const TCHAR* Sql : RebuildStatements)
+			{
+				if (!ExecNoRows(Db, Sql, OutErr))
+				{
+					return false;
+				}
+			}
+		}
+
+		// Backfill the three new Part 8 mastery tracks at level 1, xp 0 without synthesizing any new items.
+		static const TCHAR* NewMasteryKeys[] = { TEXT("maul"), TEXT("pulse"), TEXT("mender") };
+		for (const TCHAR* Key : NewMasteryKeys)
+		{
+			FCalSqlStatement BackfillStmt = Db.PrepareStatement(
+				TEXT("INSERT OR IGNORE INTO weapon_mastery (character_id, weapon_type, level, xp) ")
+				TEXT("SELECT id, ?1, 1, 0 FROM characters;"));
+			if (!BackfillStmt.IsValid() ||
+				!BackfillStmt.SetBindingValueByIndex(1, Key) ||
+				!StepDone(Db, BackfillStmt, OutErr))
+			{
+				return false;
+			}
+		}
+
+		// Preserve / verify all required indexes remain present.
+		for (const TCHAR* IdxSql : IndexStatements)
+		{
+			if (!ExecNoRows(Db, IdxSql, OutErr))
+			{
+				return false;
+			}
+		}
+
+		// Verify post-migration consistency inside the transaction before committing.
+		int64 CharCount = 0;
+		int64 MasteryCount = 0;
+		int64 IncompleteChars = 0;
+		if (!VerifyRequiredTablesExist(Db, OutErr) ||
+			!VerifyRequiredIndexesExist(Db, OutErr) ||
+			!CheckForeignKeysClean(Db, OutErr) ||
+			!QueryPragmaInt(Db, TEXT("SELECT COUNT(*) FROM characters;"), CharCount, OutErr) ||
+			!QueryPragmaInt(Db, TEXT("SELECT COUNT(*) FROM weapon_mastery;"), MasteryCount, OutErr) ||
+			!QueryPragmaInt(
+				Db,
+				TEXT("SELECT COUNT(*) FROM characters c ")
+				TEXT("WHERE (SELECT COUNT(*) FROM weapon_mastery m ")
+				TEXT("WHERE m.character_id = c.id ")
+				TEXT("AND m.weapon_type IN ('spear', 'bow', 'maul', 'pulse', 'mender')) != 5;"),
+				IncompleteChars,
+				OutErr))
+		{
+			return false;
+		}
+		if (IncompleteChars != 0 || MasteryCount != CharCount * CalyxRoster::WeaponCount)
+		{
+			OutErr.Message = TEXT("Post-migration weapon_mastery row consistency check failed");
+			return false;
+		}
+
+		if (!ExecNoRows(Db, TEXT("PRAGMA user_version = 2;"), OutErr))
+		{
+			return false;
+		}
+	}
+	else
+	{
+		for (const TCHAR* Sql : SchemaStatements)
+		{
+			if (!ExecNoRows(Db, Sql, OutErr))
+			{
+				return false;
+			}
+		}
+		if (!VerifyRequiredTablesExist(Db, OutErr) ||
+			!VerifyRequiredIndexesExist(Db, OutErr) ||
+			!CheckForeignKeysClean(Db, OutErr))
 		{
 			return false;
 		}
@@ -1074,7 +1589,10 @@ ELookupStatus LoadCharacterForAccount(
 	OutState = FCalProgress{};
 	OutCheckpoint = FCalCheckpoint{};
 
+	FString StoredNameKey;
+	int32 AppearanceVersion = 0;
 	FString AppearanceJson;
+	int32 CharLevel = 0;
 	FString PrimaryWeaponUid;
 	FString SecondaryWeaponUid;
 	FString ArmorSlotsJson;
@@ -1082,7 +1600,7 @@ ELookupStatus LoadCharacterForAccount(
 
 	{
 		FCalSqlStatement Stmt = Db.PrepareStatement(
-			TEXT("SELECT id, name, appearance_json, xp, shards, salvage, revision, ")
+			TEXT("SELECT id, name, name_key, appearance_version, appearance_json, level, xp, shards, salvage, revision, ")
 			TEXT("hp, stamina, active_weapon, safe_pos_x, safe_pos_y, safe_pos_z, checkpoint_revision, ")
 			TEXT("primary_weapon_uid, secondary_weapon_uid, armor_slots_json ")
 			TEXT("FROM characters WHERE account_id = ?1;"));
@@ -1108,30 +1626,42 @@ ELookupStatus LoadCharacterForAccount(
 		const bool bReadOk =
 			Stmt.GetColumnValueByIndex(0, OutCharacterId) &&
 			Stmt.GetColumnValueByIndex(1, OutState.Name) &&
-			Stmt.GetColumnValueByIndex(2, AppearanceJson) &&
-			Stmt.GetColumnValueByIndex(3, OutState.XP) &&
-			Stmt.GetColumnValueByIndex(4, OutState.Shards) &&
-			Stmt.GetColumnValueByIndex(5, OutState.Salvage) &&
-			Stmt.GetColumnValueByIndex(6, OutState.Revision) &&
-			Stmt.GetColumnValueByIndex(7, OutCheckpoint.Hp) &&
-			Stmt.GetColumnValueByIndex(8, OutCheckpoint.Stamina) &&
-			Stmt.GetColumnValueByIndex(9, ActiveWeaponInt) &&
-			Stmt.GetColumnValueByIndex(10, PosX) &&
-			Stmt.GetColumnValueByIndex(11, PosY) &&
-			Stmt.GetColumnValueByIndex(12, PosZ) &&
-			Stmt.GetColumnValueByIndex(13, OutCheckpoint.Sequence) &&
-			Stmt.GetColumnValueByIndex(14, PrimaryWeaponUid) &&
-			Stmt.GetColumnValueByIndex(15, SecondaryWeaponUid) &&
-			Stmt.GetColumnValueByIndex(16, ArmorSlotsJson);
+			Stmt.GetColumnValueByIndex(2, StoredNameKey) &&
+			Stmt.GetColumnValueByIndex(3, AppearanceVersion) &&
+			Stmt.GetColumnValueByIndex(4, AppearanceJson) &&
+			Stmt.GetColumnValueByIndex(5, CharLevel) &&
+			Stmt.GetColumnValueByIndex(6, OutState.XP) &&
+			Stmt.GetColumnValueByIndex(7, OutState.Shards) &&
+			Stmt.GetColumnValueByIndex(8, OutState.Salvage) &&
+			Stmt.GetColumnValueByIndex(9, OutState.Revision) &&
+			Stmt.GetColumnValueByIndex(10, OutCheckpoint.Hp) &&
+			Stmt.GetColumnValueByIndex(11, OutCheckpoint.Stamina) &&
+			Stmt.GetColumnValueByIndex(12, ActiveWeaponInt) &&
+			Stmt.GetColumnValueByIndex(13, PosX) &&
+			Stmt.GetColumnValueByIndex(14, PosY) &&
+			Stmt.GetColumnValueByIndex(15, PosZ) &&
+			Stmt.GetColumnValueByIndex(16, OutCheckpoint.Sequence) &&
+			Stmt.GetColumnValueByIndex(17, PrimaryWeaponUid) &&
+			Stmt.GetColumnValueByIndex(18, SecondaryWeaponUid) &&
+			Stmt.GetColumnValueByIndex(19, ArmorSlotsJson);
 		Stmt.Reset();
 
-		if (!bReadOk || (ActiveWeaponInt != 0 && ActiveWeaponInt != 1))
+		FGuid PrimaryGuid;
+		FGuid SecondaryGuid;
+		if (!bReadOk ||
+			OutCharacterId.IsEmpty() ||
+			AppearanceVersion != AppearanceSchemaVersion ||
+			CharLevel < 1 || CharLevel > CalyxGear::MaxLevel ||
+			(ActiveWeaponInt != 0 && ActiveWeaponInt != 1) ||
+			!ParseCanonicalLowerGuid(PrimaryWeaponUid, PrimaryGuid) ||
+			!ParseCanonicalLowerGuid(SecondaryWeaponUid, SecondaryGuid) ||
+			PrimaryGuid == SecondaryGuid)
 		{
-			OutErr.Message = TEXT("Corrupted character row");
+			OutErr.Message = TEXT("Corrupted character row or stored weapon identities");
 			return ELookupStatus::Error;
 		}
 		OutCheckpoint.At = FVector(PosX, PosY, PosZ);
-		OutCheckpoint.bBow = (ActiveWeaponInt != 0);
+		OutCheckpoint.bSecondary = (ActiveWeaponInt != 0);
 	}
 
 	if (!ParseLookJson(AppearanceJson, OutState.Look))
@@ -1140,18 +1670,17 @@ ELookupStatus LoadCharacterForAccount(
 		return ELookupStatus::Error;
 	}
 
-	// Load weapon mastery rows (spear & bow).
+	// Load and strictly verify all five canonical weapon_mastery identities.
 	{
 		FCalSqlStatement Stmt = Db.PrepareStatement(
-			TEXT("SELECT weapon_type, xp FROM weapon_mastery WHERE character_id = ?1;"));
+			TEXT("SELECT weapon_type, level, xp FROM weapon_mastery WHERE character_id = ?1;"));
 		if (!Stmt.IsValid() || !Stmt.SetBindingValueByIndex(1, OutCharacterId))
 		{
 			OutErr.Message = TEXT("Failed to prepare mastery query");
 			return ELookupStatus::Error;
 		}
 
-		bool bGotSpear = false;
-		bool bGotBow = false;
+		uint32 SeenMask = 0;
 		for (;;)
 		{
 			const EStepStatus Step = StepStatement(Db, Stmt, OutErr);
@@ -1166,29 +1695,42 @@ ELookupStatus LoadCharacterForAccount(
 			}
 
 			FString WeaponType;
+			int32 MasteryLevel = 0;
 			int32 WeaponXp = 0;
-			if (!Stmt.GetColumnValueByIndex(0, WeaponType) || !Stmt.GetColumnValueByIndex(1, WeaponXp) || WeaponXp < 0)
+			if (!Stmt.GetColumnValueByIndex(0, WeaponType) ||
+				!Stmt.GetColumnValueByIndex(1, MasteryLevel) ||
+				!Stmt.GetColumnValueByIndex(2, WeaponXp) ||
+				MasteryLevel < 1 || MasteryLevel > CalyxGear::MaxLevel ||
+				WeaponXp < 0)
 			{
 				Stmt.Reset();
 				OutErr.Message = TEXT("Corrupted weapon_mastery row");
 				return ELookupStatus::Error;
 			}
-			if (WeaponType == TEXT("spear"))
+
+			const int32 BindingIndex = FindMasteryBindingByKey(WeaponType);
+			if (BindingIndex == INDEX_NONE)
 			{
-				OutState.SpearXP = WeaponXp;
-				bGotSpear = true;
+				Stmt.Reset();
+				OutErr.Message = TEXT("Unrecognized weapon_mastery weapon_type identity");
+				return ELookupStatus::Error;
 			}
-			else if (WeaponType == TEXT("bow"))
+			const uint32 Bit = 1u << static_cast<uint32>(BindingIndex);
+			if ((SeenMask & Bit) != 0)
 			{
-				OutState.BowXP = WeaponXp;
-				bGotBow = true;
+				Stmt.Reset();
+				OutErr.Message = TEXT("Duplicate weapon_mastery track");
+				return ELookupStatus::Error;
 			}
+			SeenMask |= Bit;
+			OutState.*(WeaponMasteryBindings[BindingIndex].XpMember) = WeaponXp;
 		}
 		Stmt.Reset();
 
-		if (!bGotSpear || !bGotBow)
+		constexpr uint32 ExpectedMask = (1u << static_cast<uint32>(CalyxRoster::WeaponCount)) - 1u;
+		if (SeenMask != ExpectedMask)
 		{
-			OutErr.Message = TEXT("Missing weapon_mastery rows");
+			OutErr.Message = TEXT("Missing required weapon_mastery rows");
 			return ELookupStatus::Error;
 		}
 	}
@@ -1196,7 +1738,7 @@ ELookupStatus LoadCharacterForAccount(
 	// Load normalized item rows in deterministic slot_index order.
 	{
 		FCalSqlStatement Stmt = Db.PrepareStatement(
-			TEXT("SELECT uid, owner_type, template_id, quantity, coils_json, equipped_slot ")
+			TEXT("SELECT uid, owner_type, template_id, rarity, quantity, coils_json, equipped_slot ")
 			TEXT("FROM items WHERE owner_id = ?1 ORDER BY slot_index ASC;"));
 		if (!Stmt.IsValid() || !Stmt.SetBindingValueByIndex(1, OutCharacterId))
 		{
@@ -1220,6 +1762,7 @@ ELookupStatus LoadCharacterForAccount(
 			FString UidStr;
 			FString OwnerType;
 			int32 TemplateId = 0;
+			int32 RarityInt = 0;
 			int32 Quantity = 0;
 			FString CoilsJson;
 			int32 EquippedSlotInt = 0;
@@ -1227,9 +1770,10 @@ ELookupStatus LoadCharacterForAccount(
 				Stmt.GetColumnValueByIndex(0, UidStr) &&
 				Stmt.GetColumnValueByIndex(1, OwnerType) &&
 				Stmt.GetColumnValueByIndex(2, TemplateId) &&
-				Stmt.GetColumnValueByIndex(3, Quantity) &&
-				Stmt.GetColumnValueByIndex(4, CoilsJson) &&
-				Stmt.GetColumnValueByIndex(5, EquippedSlotInt);
+				Stmt.GetColumnValueByIndex(3, RarityInt) &&
+				Stmt.GetColumnValueByIndex(4, Quantity) &&
+				Stmt.GetColumnValueByIndex(5, CoilsJson) &&
+				Stmt.GetColumnValueByIndex(6, EquippedSlotInt);
 			if (!bReadOk)
 			{
 				Stmt.Reset();
@@ -1238,13 +1782,14 @@ ELookupStatus LoadCharacterForAccount(
 			}
 
 			FCalItemRow Row;
-			if (!FGuid::ParseExact(UidStr, EGuidFormats::DigitsWithHyphensLower, Row.Id) || !Row.Id.IsValid())
+			if (!ParseCanonicalLowerGuid(UidStr, Row.Id))
 			{
 				Stmt.Reset();
-				OutErr.Message = TEXT("Corrupted item Guid");
+				OutErr.Message = TEXT("Corrupted or non-canonical item Guid");
 				return ELookupStatus::Error;
 			}
 			if (TemplateId <= static_cast<int32>(ECalItem::None) || TemplateId >= static_cast<int32>(ECalItem::Count) ||
+				RarityInt < 0 || RarityInt > static_cast<int32>(ECalRarity::Epic) ||
 				EquippedSlotInt < static_cast<int32>(ECalSlot::None) || EquippedSlotInt > static_cast<int32>(ECalSlot::Back))
 			{
 				Stmt.Reset();
@@ -1288,13 +1833,18 @@ ELookupStatus LoadCharacterForAccount(
 		return ELookupStatus::Error;
 	}
 
-	FString UnusedKey;
+	FString ComputedNameKey;
 	FString ValidationErr;
 	FCalProgress Validated;
-	if (!ValidateProgressState(OutState, false, Validated, UnusedKey, ValidationErr) ||
+	if (!ValidateProgressState(OutState, false, Validated, ComputedNameKey, ValidationErr) ||
 		!ValidateCheckpointValue(OutCheckpoint, ValidationErr))
 	{
 		OutErr.Message = FString::Printf(TEXT("Stored profile failed validation: %s"), *ValidationErr);
+		return ELookupStatus::Error;
+	}
+	if (!StoredNameKey.Equals(ComputedNameKey, ESearchCase::CaseSensitive))
+	{
+		OutErr.Message = TEXT("Stored character name_key does not match normalized name");
 		return ELookupStatus::Error;
 	}
 	OutState = MoveTemp(Validated);
@@ -1319,6 +1869,18 @@ bool UpsertWeaponMastery(FCalSqlDatabase& Db, const FString& CharacterId, const 
 		return false;
 	}
 	return StepDone(Db, Stmt, OutErr);
+}
+
+bool UpsertAllWeaponMasteries(FCalSqlDatabase& Db, const FString& CharacterId, const FCalProgress& State, FDbError& OutErr)
+{
+	for (const FWeaponMasteryBinding& Binding : WeaponMasteryBindings)
+	{
+		if (!UpsertWeaponMastery(Db, CharacterId, Binding.DbKey, State.*(Binding.XpMember), OutErr))
+		{
+			return false;
+		}
+	}
+	return true;
 }
 
 bool SeedDefaultProfessions(FCalSqlDatabase& Db, const FString& CharacterId, FDbError& OutErr)
@@ -1615,7 +2177,7 @@ private:
 		}
 
 		FDbError InitErr;
-		if (!InitializeSchema(Db, bIsMemory, InitErr))
+		if (!InitializeSchema(Db, FileName, bIsMemory, InitErr))
 		{
 			StartupError = InitErr.Message.IsEmpty() ? TEXT("Failed to initialize profile schema") : InitErr.Message;
 			UE_LOG(LogCalyx, Error, TEXT("FCalyxProfileStore schema initialization failed: %s"), *StartupError);
@@ -1722,7 +2284,7 @@ private:
 			return Out;
 		}
 
-		// Ensure local trusted dev account exists for this host slot.
+		// Ensure local trusted dev account exists for this host slot and verify stored slot identity.
 		{
 			FCalSqlStatement AccStmt = Db.PrepareStatement(
 				TEXT("INSERT INTO accounts (id, local_slot, display_name, role, allowlisted, preferences_json, created_utc, updated_utc) ")
@@ -1738,6 +2300,23 @@ private:
 			if (!bBound || !StepDone(Db, AccStmt, DbErr))
 			{
 				Out.Error = DbErr.Message;
+				return Out;
+			}
+
+			FCalSqlStatement VerifyAccStmt = Db.PrepareStatement(
+				TEXT("SELECT local_slot FROM accounts WHERE id = ?1;"));
+			int32 StoredSlot = 0;
+			if (!VerifyAccStmt.IsValid() || !VerifyAccStmt.SetBindingValueByIndex(1, AccountId))
+			{
+				Out.Error = TEXT("Failed to prepare account identity verification");
+				return Out;
+			}
+			const EStepStatus AccStep = StepStatement(Db, VerifyAccStmt, DbErr);
+			const bool bReadSlot = (AccStep == EStepStatus::Row) && VerifyAccStmt.GetColumnValueByIndex(0, StoredSlot);
+			VerifyAccStmt.Reset();
+			if (!bReadSlot || StoredSlot != Slot)
+			{
+				Out.Error = TEXT("Stored account local_slot identity mismatch");
 				return Out;
 			}
 		}
@@ -1962,7 +2541,7 @@ private:
 				InsChar.SetBindingValueByIndex(11, CleanState.Revision) &&
 				InsChar.SetBindingValueByIndex(12, DefaultCp.Hp) &&
 				InsChar.SetBindingValueByIndex(13, static_cast<double>(DefaultCp.Stamina)) &&
-				InsChar.SetBindingValueByIndex(14, DefaultCp.bBow ? 1 : 0) &&
+				InsChar.SetBindingValueByIndex(14, DefaultCp.bSecondary ? 1 : 0) &&
 				InsChar.SetBindingValueByIndex(15, DefaultZoneId) &&
 				InsChar.SetBindingValueByIndex(16, DefaultCp.At.X) &&
 				InsChar.SetBindingValueByIndex(17, DefaultCp.At.Y) &&
@@ -1983,8 +2562,8 @@ private:
 			}
 		}
 
-		if (!UpsertWeaponMastery(Db, CharacterId, TEXT("spear"), CleanState.SpearXP, DbErr) ||
-			!UpsertWeaponMastery(Db, CharacterId, TEXT("bow"), CleanState.BowXP, DbErr) ||
+		// Persist all five mastery tracks and exact caller items (no extra weapon items synthesized).
+		if (!UpsertAllWeaponMasteries(Db, CharacterId, CleanState, DbErr) ||
 			!SeedDefaultProfessions(Db, CharacterId, DbErr) ||
 			!ReplaceCharacterItems(Db, CharacterId, CleanState.Items, DbErr) ||
 			!AppendAuditLog(Db, NowUtc, AccountId, CharacterId, TEXT("create"), FString(), CleanState, TEXT("character_created"), DbErr) ||
@@ -2192,8 +2771,7 @@ private:
 			}
 		}
 
-		if (!UpsertWeaponMastery(Db, CharacterId, TEXT("spear"), CleanState.SpearXP, DbErr) ||
-			!UpsertWeaponMastery(Db, CharacterId, TEXT("bow"), CleanState.BowXP, DbErr) ||
+		if (!UpsertAllWeaponMasteries(Db, CharacterId, CleanState, DbErr) ||
 			!ReplaceCharacterItems(Db, CharacterId, CleanState.Items, DbErr))
 		{
 			Out.Error = DbErr.Message;
@@ -2300,8 +2878,9 @@ private:
 			return Out;
 		}
 
-		// Lane A update: strictly touches vitals, active weapon, safe position & checkpoint_revision.
-		// Never touches Lane B revision, XP, currency, mastery, appearance, items or grants.
+		// Lane A update: strictly touches vitals, active weapon slot (0=Primary, 1=Secondary),
+		// safe position & checkpoint_revision. Never touches Lane B revision, XP, currency,
+		// mastery, appearance, items or grants.
 		{
 			FCalSqlStatement UpdCp = Db.PrepareStatement(
 				TEXT("UPDATE characters SET ")
@@ -2314,7 +2893,7 @@ private:
 				UpdCp.IsValid() &&
 				UpdCp.SetBindingValueByIndex(1, Value.Hp) &&
 				UpdCp.SetBindingValueByIndex(2, static_cast<double>(Value.Stamina)) &&
-				UpdCp.SetBindingValueByIndex(3, Value.bBow ? 1 : 0) &&
+				UpdCp.SetBindingValueByIndex(3, Value.bSecondary ? 1 : 0) &&
 				UpdCp.SetBindingValueByIndex(4, Value.At.X) &&
 				UpdCp.SetBindingValueByIndex(5, Value.At.Y) &&
 				UpdCp.SetBindingValueByIndex(6, Value.At.Z) &&

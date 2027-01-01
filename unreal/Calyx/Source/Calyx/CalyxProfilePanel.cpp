@@ -6,6 +6,7 @@
 #include "CalyxProfileComponent.h"
 #include "CalyxProfileTypes.h"
 #include "CalyxWeaponData.h"
+#include "CalyxWeaponKind.h"
 #include "CalyxWorld.h"
 #include "HuntClientGroup.h"
 
@@ -18,6 +19,8 @@
 #include "Camera/CameraTypes.h"
 #include "CollisionQueryParams.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/SpotLightComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/HitResult.h"
@@ -60,7 +63,8 @@ namespace CalyxProfileUI
 	enum class ESheetTab : uint8
 	{
 		Gear = 0,
-		Appearance = 1,
+		Armory = 1,
+		Appearance = 2,
 	};
 
 	enum class EDraftKind : uint8
@@ -69,6 +73,7 @@ namespace CalyxProfileUI
 		EquipItem = 1,
 		UnequipSlot = 2,
 		Style = 3,
+		ArmoryWeapon = 4,
 	};
 
 	enum class ESocketActionMode : uint8
@@ -288,14 +293,14 @@ namespace CalyxProfileUI
 	{
 		switch (Slot)
 		{
-		case ECalSlot::Spear:  return TEXT("SPEAR");
-		case ECalSlot::Bow:    return TEXT("BOW");
-		case ECalSlot::Head:   return TEXT("HEAD");
-		case ECalSlot::Chest:  return TEXT("CHEST");
-		case ECalSlot::Gloves: return TEXT("GLOVES");
-		case ECalSlot::Legs:   return TEXT("LEGS");
-		case ECalSlot::Back:   return TEXT("BACK");
-		default:               return TEXT("ITEM");
+		case ECalSlot::Primary:   return TEXT("SLOT 1");
+		case ECalSlot::Secondary: return TEXT("SLOT 2");
+		case ECalSlot::Head:      return TEXT("HEAD");
+		case ECalSlot::Chest:     return TEXT("CHEST");
+		case ECalSlot::Gloves:    return TEXT("GLOVES");
+		case ECalSlot::Legs:      return TEXT("LEGS");
+		case ECalSlot::Back:      return TEXT("BACK");
+		default:                  return TEXT("ITEM");
 		}
 	}
 
@@ -303,7 +308,91 @@ namespace CalyxProfileUI
 	{
 		if (CalyxGear::IsCoil(Kind)) return TEXT("COIL");
 		if (Kind == ECalItem::HealingSalve) return TEXT("SALVE");
+		if (CalyxGear::IsWeapon(Kind)) return TEXT("WEAPON");
 		return SlotLabel(Slot);
+	}
+
+	static ECalyxWeapon ResolveActiveWeapon(const ACalyxCharacter* C, const FCalProgress& Saved)
+	{
+		const ECalyxWeapon Primary = CalyxGear::WeaponAt(Saved, false);
+		const ECalyxWeapon Secondary = CalyxGear::WeaponAt(Saved, true);
+		if (C && CalyxRoster::Valid(C->Weapon) && (C->Weapon == Primary || C->Weapon == Secondary))
+		{
+			return C->Weapon;
+		}
+		return Primary;
+	}
+
+	static bool TryWeaponFromItem(ECalItem Kind, ECalyxWeapon& OutWeapon)
+	{
+		for (int32 i = 0; i < CalyxRoster::WeaponCount; ++i)
+		{
+			const ECalyxWeapon W = static_cast<ECalyxWeapon>(i);
+			if (CalyxGear::WeaponKind(W) == Kind)
+			{
+				OutWeapon = W;
+				return true;
+			}
+		}
+		return false;
+	}
+
+	static const FCalItemRow* FindOwnedWeapon(const FCalProgress& Saved, ECalyxWeapon Weapon)
+	{
+		const ECalItem Kind = CalyxGear::WeaponKind(Weapon);
+		if (Kind == ECalItem::None) return nullptr;
+		for (const FCalItemRow& Row : Saved.Items)
+		{
+			if (Row.Kind == Kind) return &Row;
+		}
+		return nullptr;
+	}
+
+	static const TCHAR* WeaponControlsSummary(ECalyxWeapon Weapon)
+	{
+		switch (Weapon)
+		{
+		case ECalyxWeapon::Spear:
+			return TEXT("LMB: 3-Hit Thrust Combo  \u00B7  RMB: Hold Kinetic Shield Guard (blocks & builds charge)");
+		case ECalyxWeapon::Bow:
+			return TEXT("LMB: Draw & Loose Arrow  \u00B7  RMB: Hold Aim Zoom (2.0\u00D7 weakpoint crit)");
+		case ECalyxWeapon::Maul:
+			return TEXT("LMB: Wide Maul Swing  \u00B7  RMB: Hold Charged Maul Smash (heavy stagger)");
+		case ECalyxWeapon::Pulse:
+			return TEXT("LMB: Pulse Bolt  \u00B7  RMB: Hold Charged Pulse Lob (scaling AoE blast)");
+		case ECalyxWeapon::Mender:
+			return TEXT("LMB: Mender Bolt  \u00B7  RMB: Hold Targeted Heal Beam (restores ally HP)");
+		default:
+			return TEXT("");
+		}
+	}
+
+	static const TCHAR* SkillShortSummary(ECalAction Action)
+	{
+		switch (Action)
+		{
+		case ECalAction::Lunge:     return TEXT("Gap closer & high threat");
+		case ECalAction::Taunt:     return TEXT("AoE taunt + brief shield");
+		case ECalAction::Slam:      return TEXT("Cone stagger & weakpoint expose");
+		case ECalAction::Dome:      return TEXT("Ally damage-reduction field");
+		case ECalAction::Fire:      return TEXT("Ignites canisters + Burn DoT");
+		case ECalAction::Frost:     return TEXT("Builds Frost / Brittle");
+		case ECalAction::Tear:      return TEXT("Delayed sonic part-strip blast");
+		case ECalAction::Volley:    return TEXT("3-arrow spread volley");
+		case ECalAction::Cleave:    return TEXT("Wide cleave + armor shred");
+		case ECalAction::Whirlwind: return TEXT("Spinning multi-hit AoE");
+		case ECalAction::Leap:      return TEXT("Leap slam, bonus part tear");
+		case ECalAction::Overdrive: return TEXT("Attack speed + shock buildup");
+		case ECalAction::Blaze:     return TEXT("Impact + burning fire pool");
+		case ECalAction::Tether:    return TEXT("Roots & slows charging foes");
+		case ECalAction::Nova:      return TEXT("Ranged Frost burst + expose");
+		case ECalAction::Beam:      return TEXT("Channeled piercing shock beam");
+		case ECalAction::Circle:    return TEXT("Deployable AoE healing zone");
+		case ECalAction::Purge:     return TEXT("Cleanse ailments + burst heal");
+		case ECalAction::Mark:      return TEXT("+20% party weakpoint damage");
+		case ECalAction::Beacon:    return TEXT("Ally shield + 2\u00D7 rescue speed");
+		default:                    return TEXT("");
+		}
 	}
 
 	static const TCHAR* WeightName(ECalWeight Weight)
@@ -420,15 +509,15 @@ namespace CalyxProfileUI
 		return FString::Join(Parts, TEXT("   \u00B7   "));
 	}
 
-	static FString BuildWeaponSkillsLine(const UCalyxProfileComponent& Profile, bool bBow, int32 WeaponXP)
+	static FString BuildWeaponSkillsLine(const UCalyxProfileComponent& Profile, ECalyxWeapon Weapon, int32 WeaponXP)
 	{
 		TArray<FString> Skills;
-		Skills.Reserve(4);
-		for (int32 Slot = 0; Slot < 4; ++Slot)
+		Skills.Reserve(CalyxWeapons::SkillSlotCount);
+		for (int32 Slot = 0; Slot < CalyxWeapons::SkillSlotCount; ++Slot)
 		{
-			const ECalAction Act = CalyxWeapons::Skill(bBow, Slot);
+			const ECalAction Act = CalyxWeapons::Skill(Weapon, Slot);
 			const TCHAR* Name = SafeText(CalyxWeapons::Get(Act).Name);
-			const bool bUnlocked = Profile.AllowsSkill(bBow, Slot) || CalyxGear::SkillUnlocked(WeaponXP, Slot);
+			const bool bUnlocked = Profile.AllowsSkill(Weapon, Slot) || CalyxGear::SkillUnlocked(WeaponXP, Slot);
 			Skills.Add(FString::Printf(TEXT("[%d] %s %s"), Slot + 1, bUnlocked ? TEXT("\u25CF") : TEXT("\u25CB"), Name));
 		}
 		return FString::Join(Skills, TEXT("   \u00B7   "));
@@ -453,11 +542,11 @@ namespace CalyxProfileUI
 	static void BuildSocketChoices(
 		const FCalProgress& Saved,
 		const FCalItemRow& SelRow,
-		bool bUsingBow,
+		ECalyxWeapon ActiveWeapon,
 		TArray<FSocketChoice>& OutChoices)
 	{
 		OutChoices.Reset();
-		const FCalGearStats SavedStats = CalyxGear::Stats(Saved, bUsingBow);
+		const FCalGearStats SavedStats = CalyxGear::Stats(Saved, ActiveWeapon);
 		const FCalItemInfo& SelInfo = CalyxGear::Info(SelRow.Kind);
 
 		if (CalyxGear::IsCoil(SelRow.Kind))
@@ -472,7 +561,7 @@ namespace CalyxProfileUI
 				FCalProgress Test = Saved;
 				FString Err;
 				const bool bCanSock = CalyxGear::Socket(Test, Host.Id, SelRow.Id, Err);
-				const FCalGearStats Proj = bCanSock ? CalyxGear::Stats(Test, bUsingBow) : SavedStats;
+				const FCalGearStats Proj = bCanSock ? CalyxGear::Stats(Test, ActiveWeapon) : SavedStats;
 				const FString Delta = bCanSock ? BuildStatComparisonSummary(SavedStats, Proj) : (Err.IsEmpty() ? TEXT("Unavailable") : Err);
 				const TCHAR* Where = (Host.Equipped != ECalSlot::None) ? TEXT("Equipped") : TEXT("Pack");
 
@@ -507,7 +596,7 @@ namespace CalyxProfileUI
 			FCalProgress Test = Saved;
 			FString Err;
 			const bool bCanUnsock = CalyxGear::Unsocket(Test, SelRow.Id, SockIdx, Err);
-			const FCalGearStats Proj = bCanUnsock ? CalyxGear::Stats(Test, bUsingBow) : SavedStats;
+			const FCalGearStats Proj = bCanUnsock ? CalyxGear::Stats(Test, ActiveWeapon) : SavedStats;
 			const FString Delta = bCanUnsock ? BuildStatComparisonSummary(SavedStats, Proj) : (Err.IsEmpty() ? TEXT("Cannot remove") : Err);
 
 			FSocketChoice C;
@@ -536,7 +625,7 @@ namespace CalyxProfileUI
 				FCalProgress Test = Saved;
 				FString Err;
 				const bool bCanSock = CalyxGear::Socket(Test, SelRow.Id, BagItem.Id, Err);
-				const FCalGearStats Proj = bCanSock ? CalyxGear::Stats(Test, bUsingBow) : SavedStats;
+				const FCalGearStats Proj = bCanSock ? CalyxGear::Stats(Test, ActiveWeapon) : SavedStats;
 				const FString Delta = bCanSock ? BuildStatComparisonSummary(SavedStats, Proj) : (Err.IsEmpty() ? TEXT("Unavailable") : Err);
 
 				FSocketChoice C;
@@ -566,6 +655,9 @@ namespace CalyxProfileUI
 		int32 XP = 0;
 		int32 SpearXP = 0;
 		int32 BowXP = 0;
+		int32 MaulXP = 0;
+		int32 PulseXP = 0;
+		int32 MenderXP = 0;
 		int32 Shards = 0;
 		int32 Salvage = 0;
 		FCalLook SavedLook;
@@ -575,8 +667,11 @@ namespace CalyxProfileUI
 		FString LocalNotice;
 		bool bLocalNoticeError = false;
 		bool bBusy = false;
+		bool bPendingWeaponChange = false;
 		bool bAtCamp = false;
-		bool bUsingBow = false;
+		ECalyxWeapon ActiveWeapon = ECalyxWeapon::Spear;
+		bool bArmoryTargetSecondary = false;
+		ECalyxWeapon ArmoryFocusedWeapon = ECalyxWeapon::Spear;
 		FKey SalveKey;
 		bool bSheetOpen = false;
 		ESheetTab ActiveTab = ESheetTab::Gear;
@@ -653,6 +748,7 @@ namespace CalyxProfileUI
 		FButtonStyle CellSavedButtonStyle;
 		FButtonStyle StepButtonStyle;
 		FButtonStyle SwatchButtonStyle;
+		FButtonStyle KinButtonStyle, KinSelectedButtonStyle;
 
 		FEditableTextBoxStyle InputStyle;
 		FScrollBoxStyle ScrollBoxStyle;
@@ -728,16 +824,24 @@ namespace CalyxProfileUI
 
 			SubtleButtonStyle       = MakeBtn(Colors.PineWell, Colors.PineHover, Colors.Hairline, Colors.HairlineHi, StdPad);
 			BrassButtonStyle        = MakeBtn(SRGB(44, 34, 18, 0.95f), SRGB(62, 48, 25, 0.98f), Colors.BrassSoft, Colors.Brass, StdPad);
+			// Compact padding keeps the longest kin names legible in a side-by-side desktop session.
+			KinButtonStyle = SubtleButtonStyle;
+			KinSelectedButtonStyle = BrassButtonStyle;
+			for (FButtonStyle* Button : { &KinButtonStyle, &KinSelectedButtonStyle })
+			{
+				Button->SetNormalPadding(FMargin(3.f, 5.f));
+				Button->SetPressedPadding(FMargin(3.f, 6.f, 3.f, 4.f));
+			}
 			TealButtonStyle         = MakeBtn(SRGB(16, 60, 56, 0.96f), SRGB(22, 82, 76, 0.99f), Colors.TealSoft, Colors.TealBright, StdPad, 3.0f, 1.15f);
 			EmberButtonStyle        = MakeBtn(SRGB(52, 22, 19, 0.94f), SRGB(74, 30, 25, 0.98f), Colors.EmberSoft, Colors.Ember, StdPad);
-			TabActiveButtonStyle    = MakeBtn(SRGB(18, 56, 52, 0.97f), SRGB(22, 70, 65, 0.99f), Colors.Teal, Colors.TealBright, FMargin(12.0f, 6.0f), 3.0f, 1.25f);
-			TabIdleButtonStyle      = MakeBtn(Colors.PineWell, Colors.PineHover, Colors.Hairline, Colors.HairlineHi, FMargin(12.0f, 6.0f));
+			TabActiveButtonStyle    = MakeBtn(SRGB(18, 56, 52, 0.97f), SRGB(22, 70, 65, 0.99f), Colors.Teal, Colors.TealBright, FMargin(9.0f, 5.0f), 3.0f, 1.25f);
+			TabIdleButtonStyle      = MakeBtn(Colors.PineWell, Colors.PineHover, Colors.Hairline, Colors.HairlineHi, FMargin(9.0f, 5.0f));
 			SlotButtonStyle         = MakeBtn(Colors.PineCard, Colors.PineHover, WithAlpha(Colors.Hairline, 0.75f), Colors.Brass, FMargin(8.0f, 10.0f));
 			SlotSelectedButtonStyle = MakeBtn(Colors.SavedFill, SRGB(18, 54, 51, 0.98f), Colors.Teal, Colors.TealBright, FMargin(8.0f, 10.0f), 3.0f, 1.5f);
-			CellButtonStyle         = MakeBtn(Colors.PineWell, Colors.PineHover, WithAlpha(Colors.Hairline, 0.55f), Colors.BrassSoft, FMargin(6.0f, 5.0f), 2.5f);
-			CellSelectedButtonStyle = MakeBtn(SRGB(20, 38, 39, 0.97f), SRGB(26, 50, 51, 0.99f), Colors.IvorySoft, Colors.Ivory, FMargin(6.0f, 5.0f), 2.5f, 1.45f);
-			CellDraftButtonStyle    = MakeBtn(Colors.DraftFill, SRGB(56, 42, 20, 0.98f), Colors.Brass, Colors.BrassBright, FMargin(6.0f, 5.0f), 2.5f, 1.5f);
-			CellSavedButtonStyle    = MakeBtn(Colors.SavedFill, SRGB(18, 48, 46, 0.97f), Colors.TealSoft, Colors.Teal, FMargin(6.0f, 5.0f), 2.5f, 1.2f);
+			CellButtonStyle         = MakeBtn(Colors.PineWell, Colors.PineHover, WithAlpha(Colors.Hairline, 0.55f), Colors.BrassSoft, FMargin(5.0f, 3.5f), 2.5f);
+			CellSelectedButtonStyle = MakeBtn(SRGB(20, 38, 39, 0.97f), SRGB(26, 50, 51, 0.99f), Colors.IvorySoft, Colors.Ivory, FMargin(5.0f, 3.5f), 2.5f, 1.45f);
+			CellDraftButtonStyle    = MakeBtn(Colors.DraftFill, SRGB(56, 42, 20, 0.98f), Colors.Brass, Colors.BrassBright, FMargin(5.0f, 3.5f), 2.5f, 1.5f);
+			CellSavedButtonStyle    = MakeBtn(Colors.SavedFill, SRGB(18, 48, 46, 0.97f), Colors.TealSoft, Colors.Teal, FMargin(5.0f, 3.5f), 2.5f, 1.2f);
 			StepButtonStyle         = MakeBtn(Colors.PineWell, Colors.PineHover, Colors.Hairline, Colors.Brass, CompactPad, 2.5f);
 			SwatchButtonStyle       = MakeBtn(FLinearColor::Transparent, WithAlpha(Colors.Ivory, 0.16f), FLinearColor::Transparent, Colors.Ivory, FMargin(1.5f), 2.0f);
 
@@ -786,6 +890,60 @@ class SCalyxProfileOverlay;
 
 // ------------------------------------------------------------------ Private Presenter Implementation
 
+namespace CalyxProfileUI
+{
+	// What each preset must hold, in centimetres above her feet and out from her middle. The reed crown's tips stand at 198.
+	// The room over her head never depends on what she wears, so trying on a crown does not move the camera.
+	struct FPreviewShot
+	{
+		double Low, High, Reach, Toes; // Toes: how far boots stand ahead of her middle, where the shot ends at the ground
+		double Bar;                    // 1 keeps the camera bar's strip free below Low
+		double Settle;                 // where spare height goes: 0 all below her, 0.5 evenly
+		double Fov;
+		double Level;                  // degrees taken off the orbit's pitch, which rests at 4. All of it puts the lens at her own eye height
+	};
+	// Her eyes stand at 159 and bare hair ends below 182. Creation never shows a hat, so there the closer shots fit the head itself.
+	constexpr FPreviewShot PreviewShots[2][3] =
+	{
+		{
+			{  -3.0, 201.0, 50.0, 30.0, 1.0, 0.5, 46.0, 0.0 }, // Full: boots to crown
+			{  84.0, 201.0, 46.0,  0.0, 0.0, 0.0, 44.0, 2.0 }, // Torso: upper hips to crown
+			{ 120.0, 201.0, 34.0,  0.0, 0.0, 0.0, 40.0, 4.0 }, // Face: chest to crown, her eyes a little below the middle
+		},
+		{
+			{  -3.0, 201.0, 50.0, 30.0, 1.0, 0.5, 46.0, 0.0 },
+			{  84.0, 186.0, 46.0,  0.0, 0.0, 0.0, 44.0, 2.0 }, // her eyes nearly a third of the way down
+			{ 130.0, 184.0, 30.0,  0.0, 0.0, 0.0, 40.0, 4.0 }, // her eyes in the middle
+		},
+	};
+	constexpr double PreviewWidestFov = 78.0;
+	constexpr float PreviewBall = 14.0f; // the camera's own room
+
+	/** One shot of her on this screen, and every place a camera could take it from. */
+	struct FPreviewFrame
+	{
+		FPreviewShot Shot;
+		FVector2D Screen;
+		FVector Feet;
+		double Left, Right, Top, Bottom; // the part of the screen she may fill, from -1 to 1 each way
+		double Pitch, Sin, Cos;          // the camera's downward pitch in degrees
+		double LensAspect;
+
+		double Lens(double Widen) const { return FMath::Lerp(Shot.Fov, PreviewWidestFov, Widen); }
+		FVector Middle() const { return Feet + FVector(0.0, 0.0, (Shot.Low + Shot.High) * 0.5); }
+		FVector Place(double Yaw, double Fov) const;
+		bool IsClear(const UWorld& World, const AActor& Her, double Yaw, double Fov) const;
+	};
+
+	/** Scenery only. A friend who walks past must not push the camera about. */
+	static FCollisionResponseParams PreviewScenery()
+	{
+		FCollisionResponseParams Scenery;
+		Scenery.CollisionResponse.SetResponse(ECC_Pawn, ECR_Ignore);
+		return Scenery;
+	}
+}
+
 struct FCalyxProfilePanel::FImpl
 {
 	TWeakObjectPtr<ACalyxController> OwnerController;
@@ -820,6 +978,12 @@ struct FCalyxProfilePanel::FImpl
 	ECalSlot SelectedEquipSlot = ECalSlot::None;
 	int32 KeyboardGridIndex = 0; // 0..6 = equipped slots, 7..30 = 24 bag slots
 
+	// Playing Camp Armory state
+	bool bArmoryTargetSecondary = false;
+	ECalyxWeapon ArmoryFocusedWeapon = ECalyxWeapon::Spear;
+	ECalyxWeapon LastClickedArmoryWeapon = ECalyxWeapon::Spear;
+	double LastArmoryClickTime = -10.0;
+
 	// Playing Draft Preview state
 	CalyxProfileUI::EDraftKind DraftKind = CalyxProfileUI::EDraftKind::None;
 	FGuid DraftItemId;
@@ -846,12 +1010,26 @@ struct FCalyxProfilePanel::FImpl
 	FString LocalNotice;
 	bool bLocalNoticeError = false;
 
-	// Preview camera state (owned with PreviewCamera; do not alter framing behavior)
-	float OrbitYaw = 18.0f;
+	// Preview camera state. OrbitYaw is always the angle between her front and the camera, to her right when positive.
+	// From her left front all five weapons stand clear of her face. Both staffs cross it from the other side.
+	static constexpr float HeroYaw = -22.0f;
+	float OrbitYaw = HeroYaw;
 	float OrbitPitch = 4.0f;
 	float ZoomTarget = 0.0f; // 0 = Full, 0.5 = Torso, 1.0 = Face
 	float ZoomCurrent = 0.0f;
 	CalyxProfileUI::ECamPreset CamPreset = CalyxProfileUI::ECamPreset::Full;
+
+	// Where the camera stands round her. StagePreview settles it once a frame, before the camera is asked for.
+	TWeakObjectPtr<USkeletalMeshComponent> StageMesh; // the body on show. Only its local drawing ever turns
+	FRotator StageMeshRest = FRotator::ZeroRotator;
+	FVector StageFeet = FVector::ZeroVector;
+	double StageTurn = 0.0;  // degrees the drawn body stands away from its capsule
+	double StageYaw = 0.0;   // world direction from her to the camera
+	double StageWiden = 0.0; // 0 the preset's own lens, 1 the widest
+	double StageRetry = 0.0;
+	bool bStageClear = false;
+	mutable double LensAspect = 16.0 / 9.0;
+	TWeakObjectPtr<USpotLightComponent> PortraitLight; // only while a new Seeker is made, and only on this machine
 
 	// Responsive layout metrics
 	float CurrentDrawerWidth = CalyxProfileUI::DefaultDrawerWidth;
@@ -884,6 +1062,7 @@ struct FCalyxProfilePanel::FImpl
 	void FinishSubmittedActionIfReady(UCalyxProfileComponent* Profile);
 	void ApplyCreatePreview(UCalyxProfileComponent* Profile);
 	void ApplyStyleDraftPreview(UCalyxProfileComponent* Profile);
+	void ApplyArmoryDraftPreview(UCalyxProfileComponent* Profile);
 	void SelectGearItem(UCalyxProfileComponent* Profile, const FGuid& ItemId, bool bAutoPreviewArmor);
 	void SelectEquippedSlot(UCalyxProfileComponent* Profile, ECalSlot Slot);
 
@@ -915,6 +1094,12 @@ struct FCalyxProfilePanel::FImpl
 	void OnLookPresetCycle(bool bCreator);
 
 	void OnSwitchTab(CalyxProfileUI::ESheetTab NewTab);
+	void OnCycleTab(int32 Delta);
+	void OnOpenArmoryForSlot(bool bSecondary, ECalyxWeapon FocusWeapon);
+	void OnArmorySlotClicked(bool bSecondary);
+	void OnArmoryWeaponClicked(ECalyxWeapon Weapon);
+	void OnArmoryCommitClicked();
+	void OnArmoryRevertClicked();
 	void OnCloseSheetClicked();
 	void OnSignOutClicked();
 	void OnSignOutCancelClicked();
@@ -935,6 +1120,11 @@ struct FCalyxProfilePanel::FImpl
 	void HandlePhaseTransitions(ACalyxController& PC, UCalyxProfileComponent& Profile);
 	bool HandleInput(ACalyxController& PC, float Dt, bool bOtherPanelOpen);
 	bool PreviewCamera(FMinimalViewInfo& Camera) const;
+	CalyxProfileUI::FPreviewFrame FramePreview(const ACalyxCharacter& C) const;
+	void StagePreview(const ACalyxController& PC);
+	void EndStage();
+	void LightPortrait(ACalyxCharacter& C, const CalyxProfileUI::FPreviewFrame& Frame);
+	void EndPortraitLight();
 	void SyncOverlay(ACalyxController& PC, UCalyxProfileComponent& Profile);
 	void Shutdown();
 };
@@ -1046,11 +1236,11 @@ struct FCalyxProfileLookWidgets
 		{
 			TSharedPtr<SButton> Btn;
 			PresetStrip->AddSlot()
-				.FillWidth(1.0f)
+				.FillWidth(float(FCString::Strlen(CalyxProfileUI::KinPresets[i].Name) + 2))
 				.Padding(FMargin(i == 0 ? 0.0f : 4.0f, 0.0f, 0.0f, 0.0f))
 				[
 					SAssignNew(Btn, SButton)
-					.ButtonStyle(&Style.SubtleButtonStyle)
+					.ButtonStyle(&Style.KinButtonStyle)
 					.IsFocusable(false)
 					.OnClicked_Lambda([OwnerSlot, bCreator, i]()
 					{
@@ -1300,7 +1490,7 @@ struct FCalyxProfileLookWidgets
 				[
 					SAssignNew(Row.RowBorder, SBorder)
 					.BorderImage(&Style.CardBrush)
-					.Padding(FMargin(10.0f, 5.0f))
+					.Padding(FMargin(10.0f, bCreator ? 3.0f : 5.0f))
 					[
 						Line
 					]
@@ -1406,7 +1596,7 @@ struct FCalyxProfileLookWidgets
 			if (QuickPresetButtons[i].IsValid())
 			{
 				QuickPresetButtons[i]->SetEnabled(bCanEditTraits);
-				QuickPresetButtons[i]->SetButtonStyle(i == PresetIndex ? &Style.BrassButtonStyle : &Style.SubtleButtonStyle);
+				QuickPresetButtons[i]->SetButtonStyle(i == PresetIndex ? &Style.KinSelectedButtonStyle : &Style.KinButtonStyle);
 			}
 		}
 		if (CyclePresetButton.IsValid()) CyclePresetButton->SetEnabled(bCanEditTraits);
@@ -1646,8 +1836,8 @@ public:
 
 		EquipSlots.Empty();
 		TSharedRef<SHorizontalBox> WeaponsRow = SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(FMargin(0.0f, 0.0f, 4.0f, 0.0f))[ BuildEquipCard(ECalSlot::Spear, 56.0f) ]
-			+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(FMargin(4.0f, 0.0f, 0.0f, 0.0f))[ BuildEquipCard(ECalSlot::Bow, 56.0f) ];
+			+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(FMargin(0.0f, 0.0f, 4.0f, 0.0f))[ BuildEquipCard(ECalSlot::Primary, 46.0f) ]
+			+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(FMargin(4.0f, 0.0f, 0.0f, 0.0f))[ BuildEquipCard(ECalSlot::Secondary, 46.0f) ];
 
 		TSharedRef<SHorizontalBox> ArmorRow = SNew(SHorizontalBox);
 		for (int32 i = 0; i < 5; ++i)
@@ -1656,12 +1846,12 @@ public:
 				.FillWidth(1.0f)
 				.Padding(FMargin(i == 0 ? 0.0f : 4.0f, 0.0f, 0.0f, 0.0f))
 				[
-					BuildEquipCard(ArmorSlots[i], 70.0f)
+					BuildEquipCard(ArmorSlots[i], 54.0f)
 				];
 		}
 
-		// Build 24-Slot Pack Grid (6 cols x 4 rows — roomy cells, full wrapped item names)
-		TSharedRef<SUniformGridPanel> BagGrid = SNew(SUniformGridPanel).SlotPadding(FMargin(3.0f));
+		// Build 24-Slot Pack Grid (6 cols x 4 rows — compact cells, full wrapped item names)
+		TSharedRef<SUniformGridPanel> BagGrid = SNew(SUniformGridPanel).SlotPadding(FMargin(2.5f));
 		BagCells.Empty();
 		for (int32 i = 0; i < CalyxGear::BagSize; ++i)
 		{
@@ -1678,7 +1868,7 @@ public:
 				})
 				[
 					SNew(SBox)
-					.MinDesiredHeight(58.0f)
+					.MinDesiredHeight(42.0f)
 					[
 						SNew(SVerticalBox)
 						+ SVerticalBox::Slot()
@@ -1754,6 +1944,150 @@ public:
 				];
 			SocketActionBtns.Add(Btn);
 			SocketActionTexts.Add(Txt);
+		}
+
+		// Build Camp Armory Slot 1 / Slot 2 Target Cards
+		auto BuildArmorySlotCard = [&](bool bSecondary) -> TSharedRef<SWidget>
+		{
+			FArmorySlotCard& Card = ArmorySlotCards[bSecondary ? 1 : 0];
+			return SAssignNew(Card.Button, SButton)
+				.ButtonStyle(&Style.CellSavedButtonStyle)
+				.IsFocusable(false)
+				.OnClicked_Lambda([this, bSecondary]()
+				{
+					if (Owner) Owner->OnArmorySlotClicked(bSecondary);
+					return FReply::Handled();
+				})
+				[
+					SNew(SBox)
+					.MinDesiredHeight(46.0f)
+					[
+						SNew(SVerticalBox)
+						+ SVerticalBox::Slot().AutoHeight()
+						[
+							SNew(SHorizontalBox)
+							+ SHorizontalBox::Slot().AutoWidth()
+							[
+								SAssignNew(Card.SlotText, STextBlock)
+								.Text(FText::FromString(bSecondary ? TEXT("SLOT 2  [2]") : TEXT("SLOT 1  [1]")))
+								.Font(Style.FontMicro)
+								.ColorAndOpacity(P.IvoryMuted)
+							]
+							+ SHorizontalBox::Slot().FillWidth(1.0f).HAlign(HAlign_Right)
+							[
+								SAssignNew(Card.StateText, STextBlock)
+								.Font(Style.FontMicro)
+								.ColorAndOpacity(P.TealBright)
+							]
+						]
+						+ SVerticalBox::Slot().FillHeight(1.0f).VAlign(VAlign_Center).Padding(FMargin(0.0f, 2.0f))
+						[
+							SAssignNew(Card.NameText, STextBlock)
+							.Font(Style.FontBodyBold)
+							.ColorAndOpacity(P.Ivory)
+						]
+						+ SVerticalBox::Slot().AutoHeight()
+						[
+							SAssignNew(Card.SubText, STextBlock)
+							.Font(Style.FontMicro)
+							.ColorAndOpacity(P.IvoryMuted)
+						]
+					]
+				];
+		};
+
+		TSharedRef<SHorizontalBox> ArmorySlotsRow = SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(FMargin(0.0f, 0.0f, 4.0f, 0.0f))[ BuildArmorySlotCard(false) ]
+			+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(FMargin(4.0f, 0.0f, 0.0f, 0.0f))[ BuildArmorySlotCard(true) ];
+
+		// Build 5-Weapon Camp Armory Roster List
+		TSharedRef<SVerticalBox> ArmoryRosterBox = SNew(SVerticalBox);
+		ArmoryWeaponRows.Empty();
+		ArmoryWeaponRows.Reserve(CalyxRoster::WeaponCount);
+		for (int32 i = 0; i < CalyxRoster::WeaponCount; ++i)
+		{
+			const ECalyxWeapon W = static_cast<ECalyxWeapon>(i);
+			FArmoryWeaponRow Row;
+			Row.Weapon = W;
+			ArmoryRosterBox->AddSlot()
+				.AutoHeight()
+				.Padding(FMargin(0.0f, i == 0 ? 0.0f : 3.0f, 0.0f, 0.0f))
+				[
+					SAssignNew(Row.Button, SButton)
+					.ButtonStyle(&Style.CellButtonStyle)
+					.IsFocusable(false)
+					.OnClicked_Lambda([this, W]()
+					{
+						if (Owner) Owner->OnArmoryWeaponClicked(W);
+						return FReply::Handled();
+					})
+					[
+						SNew(SHorizontalBox)
+						+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+						[
+							SNew(SHorizontalBox)
+							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+							[
+								SAssignNew(Row.NameText, STextBlock)
+								.Font(Style.FontSmallBold)
+								.ColorAndOpacity(P.Ivory)
+							]
+							+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(8.0f, 0.0f, 0.0f, 0.0f))
+							[
+								SAssignNew(Row.RoleText, STextBlock)
+								.Font(Style.FontMicro)
+								.ColorAndOpacity(P.IvoryMuted)
+							]
+						]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(6.0f, 0.0f, 10.0f, 0.0f))
+						[
+							SAssignNew(Row.MasteryText, STextBlock)
+							.Font(Style.FontMicro)
+							.ColorAndOpacity(P.IvorySoft)
+						]
+						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+						[
+							SAssignNew(Row.StatusBadgeBorder, SBorder)
+							.BorderImage(&Style.WellBrush)
+							.Padding(FMargin(6.0f, 2.0f))
+							[
+								SAssignNew(Row.StatusBadgeText, STextBlock)
+								.Font(Style.FontMicro)
+								.ColorAndOpacity(P.IvoryMuted)
+							]
+						]
+					]
+				];
+			ArmoryWeaponRows.Add(MoveTemp(Row));
+		}
+
+		// Build 2x2 Compact Skill Descriptions Grid for Selected Armory Weapon
+		TSharedRef<SUniformGridPanel> ArmorySkillGrid = SNew(SUniformGridPanel).SlotPadding(FMargin(3.0f, 2.0f));
+		for (int32 s = 0; s < CalyxWeapons::SkillSlotCount; ++s)
+		{
+			ArmorySkillGrid->AddSlot(s % 2, s / 2)
+			[
+				SNew(SBorder)
+				.BorderImage(&Style.WellBrush)
+				.Padding(FMargin(7.0f, 4.0f))
+				[
+					SNew(SVerticalBox)
+					+ SVerticalBox::Slot().AutoHeight()
+					[
+						SAssignNew(ArmorySkillNameTexts[s], STextBlock)
+						.Font(Style.FontLabel)
+						.ColorAndOpacity(P.Ivory)
+						.AutoWrapText(true)
+					]
+					+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 1.0f, 0.0f, 0.0f))
+					[
+						SAssignNew(ArmorySkillDescTexts[s], STextBlock)
+						.Font(Style.FontMicro)
+						.ColorAndOpacity(P.IvoryMuted)
+						.AutoWrapText(true)
+					]
+				]
+			];
 		}
 
 		// Root Tree
@@ -1946,7 +2280,7 @@ public:
 							// Shared Drawer Header
 							+ SVerticalBox::Slot()
 							.AutoHeight()
-							.Padding(FMargin(16.0f, 12.0f, 14.0f, 10.0f))
+							.Padding(FMargin(14.0f, 9.0f, 14.0f, 7.0f))
 							[
 								SNew(SHorizontalBox)
 								+ SHorizontalBox::Slot()
@@ -2002,18 +2336,18 @@ public:
 								]
 							]
 
-							// Playing Tab Bar (Gear & Pack vs Appearance, Tab key switches)
+							// Playing Tab Bar (Gear & Pack, Armory, Appearance; Tab cycles)
 							+ SVerticalBox::Slot()
 							.AutoHeight()
 							[
 								SAssignNew(PlayingTabBarBox, SBox)
-								.Padding(FMargin(16.0f, 0.0f, 16.0f, 10.0f))
+								.Padding(FMargin(14.0f, 0.0f, 14.0f, 7.0f))
 								.Visibility(EVisibility::Collapsed)
 								[
 									SNew(SHorizontalBox)
 									+ SHorizontalBox::Slot()
 									.AutoWidth()
-									.Padding(FMargin(0.0f, 0.0f, 8.0f, 0.0f))
+									.Padding(FMargin(0.0f, 0.0f, 6.0f, 0.0f))
 									[
 										SAssignNew(TabGearBtn, SButton)
 										.ButtonStyle(&Style.TabActiveButtonStyle)
@@ -2028,7 +2362,21 @@ public:
 									]
 									+ SHorizontalBox::Slot()
 									.AutoWidth()
-									.Padding(FMargin(0.0f, 0.0f, 10.0f, 0.0f))
+									.Padding(FMargin(0.0f, 0.0f, 6.0f, 0.0f))
+									[
+										SAssignNew(TabArmoryBtn, SButton)
+										.ButtonStyle(&Style.TabIdleButtonStyle)
+										.IsFocusable(false)
+										.OnClicked_Lambda([this]() { if (Owner) Owner->OnSwitchTab(CalyxProfileUI::ESheetTab::Armory); return FReply::Handled(); })
+										[
+											SAssignNew(TabArmoryText, STextBlock)
+											.Text(FText::FromString(TEXT("ARMORY")))
+											.Font(Style.FontSection)
+											.ColorAndOpacity(P.IvorySoft)
+										]
+									]
+									+ SHorizontalBox::Slot()
+									.AutoWidth()
 									[
 										SAssignNew(TabStyleBtn, SButton)
 										.ButtonStyle(&Style.TabIdleButtonStyle)
@@ -2041,15 +2389,6 @@ public:
 											.ColorAndOpacity(P.IvorySoft)
 										]
 									]
-									+ SHorizontalBox::Slot()
-									.AutoWidth()
-									.VAlign(VAlign_Center)
-									[
-										SNew(STextBlock)
-										.Text(FText::FromString(TEXT("[TAB]")))
-										.Font(Style.FontMicro)
-										.ColorAndOpacity(P.IvoryMuted)
-									]
 									+ SHorizontalBox::Slot().FillWidth(1.0f)[ SNew(SSpacer) ]
 									+ SHorizontalBox::Slot()
 									.AutoWidth()
@@ -2057,7 +2396,7 @@ public:
 									[
 										SAssignNew(CampBadgeBorder, SBorder)
 										.BorderImage(&Style.BadgeSavedBrush)
-										.Padding(FMargin(8.0f, 3.0f))
+										.Padding(FMargin(7.0f, 3.0f))
 										[
 											SAssignNew(CampBadgeText, STextBlock)
 											.Font(Style.FontLabel)
@@ -2111,7 +2450,7 @@ public:
 							// Scrollable Main Body
 							+ SVerticalBox::Slot()
 							.FillHeight(1.0f)
-							.Padding(FMargin(16.0f, 12.0f, 12.0f, 10.0f))
+							.Padding(FMargin(14.0f, 8.0f, 10.0f, 8.0f))
 							[
 								SAssignNew(BodyScrollBox, SScrollBox)
 								.Style(&Style.ScrollBoxStyle)
@@ -2336,7 +2675,7 @@ public:
 									[
 										SNew(SBorder)
 										.BorderImage(&Style.WellBrush)
-										.Padding(FMargin(11.0f, 9.0f))
+										.Padding(FMargin(11.0f, 6.0f))
 										[
 											SNew(SVerticalBox)
 											+ SVerticalBox::Slot().AutoHeight()
@@ -2383,7 +2722,7 @@ public:
 									]
 									+ SVerticalBox::Slot()
 									.AutoHeight()
-									.Padding(FMargin(2.0f, 8.0f, 2.0f, 8.0f))
+									.Padding(FMargin(2.0f, 5.0f, 2.0f, 5.0f))
 									[
 										SNew(STextBlock)
 										.Text(FText::FromString(TEXT("Starts with Arc-Spear, Hunter Bow, woven trail gear & Healing Salves.")))
@@ -2576,11 +2915,11 @@ public:
 									// Identity + XP + Currencies + Weapon Mastery Card
 									+ SVerticalBox::Slot()
 									.AutoHeight()
-									.Padding(FMargin(0.0f, 0.0f, 0.0f, 10.0f))
+									.Padding(FMargin(0.0f, 0.0f, 0.0f, 6.0f))
 									[
 										SNew(SBorder)
 										.BorderImage(&Style.CardBrush)
-										.Padding(FMargin(12.0f, 9.0f))
+										.Padding(FMargin(10.0f, 6.0f))
 										[
 											SNew(SVerticalBox)
 											+ SVerticalBox::Slot().AutoHeight()
@@ -2605,11 +2944,11 @@ public:
 													.ColorAndOpacity(P.Brass)
 												]
 											]
-											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 6.0f, 0.0f, 5.0f))
+											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 4.0f, 0.0f, 4.0f))
 											[
 												SAssignNew(GearXpTrackBox, SBox)
 												.WidthOverride(600.0f)
-												.HeightOverride(5.0f)
+												.HeightOverride(4.0f)
 												[
 													SNew(SBorder)
 													.BorderImage(&Style.BarTrackBrush)
@@ -2636,7 +2975,7 @@ public:
 									// Equipped Weapons & Armor
 									+ SVerticalBox::Slot()
 									.AutoHeight()
-									.Padding(FMargin(0.0f, 0.0f, 0.0f, 5.0f))
+									.Padding(FMargin(0.0f, 0.0f, 0.0f, 3.0f))
 									[
 										SNew(SHorizontalBox)
 										+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
@@ -2653,13 +2992,13 @@ public:
 											.ColorAndOpacity(P.TealBright)
 										]
 									]
-									+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 0.0f, 0.0f, 6.0f))[ WeaponsRow ]
-									+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 0.0f, 0.0f, 10.0f))[ ArmorRow ]
+									+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 0.0f, 0.0f, 4.0f))[ WeaponsRow ]
+									+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 0.0f, 0.0f, 6.0f))[ ArmorRow ]
 
 									// 24-Slot Pack
 									+ SVerticalBox::Slot()
 									.AutoHeight()
-									.Padding(FMargin(0.0f, 0.0f, 0.0f, 5.0f))
+									.Padding(FMargin(0.0f, 0.0f, 0.0f, 3.0f))
 									[
 										SNew(SHorizontalBox)
 										+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
@@ -2678,7 +3017,7 @@ public:
 									]
 									+ SVerticalBox::Slot()
 									.AutoHeight()
-									.Padding(FMargin(0.0f, 0.0f, 0.0f, 10.0f))
+									.Padding(FMargin(0.0f, 0.0f, 0.0f, 6.0f))
 									[
 										BagGrid
 									]
@@ -2686,11 +3025,11 @@ public:
 									// Item Inspector + Comparative Stats + Draft/Saved Actions
 									+ SVerticalBox::Slot()
 									.AutoHeight()
-									.Padding(FMargin(0.0f, 0.0f, 0.0f, 8.0f))
+									.Padding(FMargin(0.0f, 0.0f, 0.0f, 6.0f))
 									[
 										SAssignNew(InspectorBorder, SBorder)
 										.BorderImage(&Style.CardBrush)
-										.Padding(FMargin(12.0f, 10.0f))
+										.Padding(FMargin(10.0f, 8.0f))
 										[
 											SNew(SVerticalBox)
 											+ SVerticalBox::Slot().AutoHeight()
@@ -2771,6 +3110,7 @@ public:
 														if (PrimaryBtnAction == 1) Owner->OnConfirmEquipClicked();
 														else if (PrimaryBtnAction == 2) Owner->OnConfirmUnequipClicked();
 														else if (PrimaryBtnAction == 3) Owner->OnUseSalveClicked();
+														else if (PrimaryBtnAction == 4) Owner->OnOpenArmoryForSlot(bInspOpenArmorySecondary, InspOpenArmoryWeapon);
 														return FReply::Handled();
 													})
 													[
@@ -2790,6 +3130,7 @@ public:
 														if (!Owner) return FReply::Handled();
 														if (SecondaryBtnAction == 1) Owner->OnCancelPreviewClicked();
 														else if (SecondaryBtnAction == 2) Owner->OnPreviewUnequipClicked();
+														else if (SecondaryBtnAction == 3) Owner->OnOpenArmoryForSlot(bInspOpenArmorySecondary, InspOpenArmoryWeapon);
 														return FReply::Handled();
 													})
 													[
@@ -2879,7 +3220,7 @@ public:
 									[
 										SNew(SBorder)
 										.BorderImage(&Style.WellBrush)
-										.Padding(FMargin(12.0f, 8.0f))
+										.Padding(FMargin(10.0f, 6.0f))
 										[
 											SNew(SVerticalBox)
 											+ SVerticalBox::Slot().AutoHeight()
@@ -2889,20 +3230,227 @@ public:
 												.Font(Style.FontLabel)
 												.ColorAndOpacity(P.Brass)
 											]
-											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 4.0f, 0.0f, 0.0f))
+											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 2.0f, 0.0f, 0.0f))
 											[
 												SAssignNew(GearStatsPrimaryText, STextBlock)
 												.Font(Style.FontSmallBold)
 												.ColorAndOpacity(P.Ivory)
 												.AutoWrapText(true)
 											]
-											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 3.0f, 0.0f, 0.0f))
+											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 2.0f, 0.0f, 0.0f))
 											[
 												SAssignNew(GearStatsSecondaryText, STextBlock)
 												.Font(Style.FontSmall)
 												.ColorAndOpacity(P.IvoryMuted)
 												.AutoWrapText(true)
 												.Visibility(EVisibility::Collapsed)
+											]
+										]
+									]
+								]
+
+								// ---------------- PLAYING: CAMP ARMORY (5 WEAPONS, SLOT 1 / SLOT 2)
+								+ SScrollBox::Slot()
+								[
+									SAssignNew(PlayingArmoryPanel, SVerticalBox)
+									.Visibility(EVisibility::Collapsed)
+
+									// Camp / Travel Restriction Notice
+									+ SVerticalBox::Slot()
+									.AutoHeight()
+									.Padding(FMargin(0.0f, 0.0f, 0.0f, 6.0f))
+									[
+										SAssignNew(ArmoryCampNoticeBorder, SBorder)
+										.BorderImage(&Style.NoticeInfoBrush)
+										.Padding(FMargin(10.0f, 6.0f))
+										[
+											SAssignNew(ArmoryCampNoticeText, STextBlock)
+											.Font(Style.FontSmall)
+											.ColorAndOpacity(P.IvorySoft)
+											.AutoWrapText(true)
+										]
+									]
+
+									// Slot 1 / Slot 2 Loadout Target Selector
+									+ SVerticalBox::Slot()
+									.AutoHeight()
+									.Padding(FMargin(0.0f, 0.0f, 0.0f, 3.0f))
+									[
+										SNew(SHorizontalBox)
+										+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+										[
+											SAssignNew(ArmoryTargetHeaderText, STextBlock)
+											.Text(FText::FromString(TEXT("LOADOUT SLOTS")))
+											.Font(Style.FontSection)
+											.ColorAndOpacity(P.Brass)
+										]
+										+ SHorizontalBox::Slot().FillWidth(1.0f).HAlign(HAlign_Right).VAlign(VAlign_Center)
+										[
+											SNew(STextBlock)
+											.Text(FText::FromString(TEXT("Q swaps Held \u2194 Stowed in world")))
+											.Font(Style.FontMicro)
+											.ColorAndOpacity(P.IvoryMuted)
+										]
+									]
+									+ SVerticalBox::Slot()
+									.AutoHeight()
+									.Padding(FMargin(0.0f, 0.0f, 0.0f, 6.0f))
+									[
+										ArmorySlotsRow
+									]
+
+									// 5-Weapon Roster
+									+ SVerticalBox::Slot()
+									.AutoHeight()
+									.Padding(FMargin(0.0f, 0.0f, 0.0f, 3.0f))
+									[
+										SNew(SHorizontalBox)
+										+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+										[
+											SNew(STextBlock)
+											.Text(FText::FromString(TEXT("ARMORY ROSTER")))
+											.Font(Style.FontSection)
+											.ColorAndOpacity(P.Brass)
+										]
+										+ SHorizontalBox::Slot().FillWidth(1.0f).HAlign(HAlign_Right).VAlign(VAlign_Center)
+										[
+											SAssignNew(ArmoryBagCountText, STextBlock)
+											.Font(Style.FontLabel)
+											.ColorAndOpacity(P.IvorySoft)
+										]
+									]
+									+ SVerticalBox::Slot()
+									.AutoHeight()
+									.Padding(FMargin(0.0f, 0.0f, 0.0f, 6.0f))
+									[
+										ArmoryRosterBox
+									]
+
+									// Selected Weapon Details, Action Descriptions & Consequences
+									+ SVerticalBox::Slot()
+									.AutoHeight()
+									[
+										SAssignNew(ArmoryDetailBorder, SBorder)
+										.BorderImage(&Style.CardBrush)
+										.Padding(FMargin(10.0f, 8.0f))
+										[
+											SNew(SVerticalBox)
+											+ SVerticalBox::Slot().AutoHeight()
+											[
+												SNew(SHorizontalBox)
+												+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+												[
+													SAssignNew(ArmoryDetailNameText, STextBlock)
+													.Font(Style.FontTitle)
+													.ColorAndOpacity(P.Ivory)
+												]
+												+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(8.0f, 0.0f, 0.0f, 0.0f))
+												[
+													SAssignNew(ArmoryDetailBadgeBorder, SBorder)
+													.BorderImage(&Style.BadgeSavedBrush)
+													.Padding(FMargin(7.0f, 2.0f))
+													[
+														SAssignNew(ArmoryDetailBadgeText, STextBlock)
+														.Font(Style.FontLabel)
+														.ColorAndOpacity(P.TealBright)
+													]
+												]
+											]
+											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 2.0f, 0.0f, 0.0f))
+											[
+												SAssignNew(ArmoryDetailMetaText, STextBlock)
+												.Font(Style.FontSmall)
+												.ColorAndOpacity(P.IvoryMuted)
+												.AutoWrapText(true)
+											]
+											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 2.0f, 0.0f, 0.0f))
+											[
+												SAssignNew(ArmoryDetailMasteryText, STextBlock)
+												.Font(Style.FontSmall)
+												.ColorAndOpacity(P.TealBright)
+												.AutoWrapText(true)
+											]
+											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 4.0f, 0.0f, 4.0f))
+											[
+												SAssignNew(ArmoryDetailControlsText, STextBlock)
+												.Font(Style.FontSmallBold)
+												.ColorAndOpacity(P.IvorySoft)
+												.AutoWrapText(true)
+											]
+											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 0.0f, 0.0f, 6.0f))
+											[
+												ArmorySkillGrid
+											]
+											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 0.0f, 0.0f, 6.0f))
+											[
+												SNew(SBox).HeightOverride(1.0f)
+												[ SNew(SBorder).BorderImage(&Style.HairlineRuleBrush).Padding(0.0f) ]
+											]
+											+ SVerticalBox::Slot().AutoHeight()
+											[
+												SNew(SHorizontalBox)
+												+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.0f, 0.0f, 8.0f, 0.0f))
+												[
+													SAssignNew(ArmoryActionBadgeBorder, SBorder)
+													.BorderImage(&Style.BadgeDraftBrush)
+													.Padding(FMargin(7.0f, 2.0f))
+													[
+														SAssignNew(ArmoryActionBadgeText, STextBlock)
+														.Font(Style.FontLabel)
+														.ColorAndOpacity(P.BrassBright)
+													]
+												]
+												+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+												[
+													SAssignNew(ArmoryConsequenceText, STextBlock)
+													.Font(Style.FontSmall)
+													.ColorAndOpacity(P.IvorySoft)
+													.AutoWrapText(true)
+												]
+											]
+											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 4.0f, 0.0f, 0.0f))
+											[
+												SAssignNew(ArmoryStatDeltaText, STextBlock)
+												.Font(Style.FontSmallBold)
+												.ColorAndOpacity(P.BrassBright)
+												.AutoWrapText(true)
+												.Visibility(EVisibility::Collapsed)
+											]
+											+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 7.0f, 0.0f, 0.0f))
+											[
+												SNew(SHorizontalBox)
+												+ SHorizontalBox::Slot().FillWidth(1.0f).Padding(FMargin(0.0f, 0.0f, 8.0f, 0.0f))
+												[
+													SAssignNew(ArmoryCommitBtn, SButton)
+													.ButtonStyle(&Style.TealButtonStyle)
+													.IsFocusable(false)
+													.OnClicked_Lambda([this]() { if (Owner) Owner->OnArmoryCommitClicked(); return FReply::Handled(); })
+													[
+														SNew(SBox).HAlign(HAlign_Center).Padding(FMargin(0.0f, 4.0f))
+														[
+															SAssignNew(ArmoryCommitText, STextBlock)
+															.Font(Style.FontSection)
+															.ColorAndOpacity(P.Ivory)
+														]
+													]
+												]
+												+ SHorizontalBox::Slot().AutoWidth()
+												[
+													SAssignNew(ArmoryRevertBtn, SButton)
+													.ButtonStyle(&Style.BrassButtonStyle)
+													.IsFocusable(false)
+													.Visibility(EVisibility::Collapsed)
+													.OnClicked_Lambda([this]() { if (Owner) Owner->OnArmoryRevertClicked(); return FReply::Handled(); })
+													[
+														SNew(SBox).HAlign(HAlign_Center).Padding(FMargin(8.0f, 4.0f))
+														[
+															SNew(STextBlock)
+															.Text(FText::FromString(TEXT("REVERT [R]")))
+															.Font(Style.FontSection)
+															.ColorAndOpacity(P.BrassBright)
+														]
+													]
+												]
 											]
 										]
 									]
@@ -2987,7 +3535,7 @@ public:
 							// Shared Footer (clean keyboard hints + deliberate 2-step Sign Out in Playing)
 							+ SVerticalBox::Slot()
 							.AutoHeight()
-							.Padding(FMargin(16.0f, 9.0f, 14.0f, 10.0f))
+							.Padding(FMargin(14.0f, 7.0f, 14.0f, 8.0f))
 							[
 								SNew(SHorizontalBox)
 								+ SHorizontalBox::Slot()
@@ -3062,13 +3610,10 @@ public:
 			return SCompoundWidget::OnPreviewKeyDown(MyGeometry, InKeyEvent);
 		}
 
-		// Tab inside open Playing sheet switches between Gear & Pack and Appearance.
+		// Tab inside open Playing sheet cycles Gear & Pack, Armory, and Appearance.
 		if (Key == EKeys::Tab && !InKeyEvent.IsRepeat() && Owner->bSheetOpen)
 		{
-			const CalyxProfileUI::ESheetTab Next = (Owner->ActiveTab == CalyxProfileUI::ESheetTab::Gear)
-				? CalyxProfileUI::ESheetTab::Appearance
-				: CalyxProfileUI::ESheetTab::Gear;
-			Owner->OnSwitchTab(Next);
+			Owner->OnCycleTab(InKeyEvent.IsShiftDown() ? -1 : +1);
 			Owner->MarkInputConsumedThisFrame();
 			return FReply::Handled();
 		}
@@ -3158,10 +3703,31 @@ public:
 		}
 	}
 
+	void ScrollToTop()
+	{
+		if (BodyScrollBox.IsValid())
+		{
+			BodyScrollBox->ScrollToStart();
+		}
+	}
+
+	void ScrollInspectorIntoView(bool bPreferConfirmCard)
+	{
+		if (!BodyScrollBox.IsValid()) return;
+		if (bPreferConfirmCard && SocketConfirmBorder.IsValid())
+		{
+			BodyScrollBox->ScrollDescendantIntoView(SocketConfirmBorder, true, EDescendantScrollDestination::IntoView);
+		}
+		else if (InspectorBorder.IsValid())
+		{
+			BodyScrollBox->ScrollDescendantIntoView(InspectorBorder, true, EDescendantScrollDestination::IntoView);
+		}
+	}
+
 	void UpdateAll(
 		const FCalyxProfilePanel::FImpl& State,
 		const UCalyxProfileComponent& Profile,
-		bool bUsingBow)
+		ECalyxWeapon ActiveWeapon)
 	{
 		const ECalProfileStep Step = Profile.Step();
 		const bool bVisible = Profile.Enabled() && (!Profile.Playing() || State.bSheetOpen);
@@ -3189,6 +3755,9 @@ public:
 		Key.XP = Saved.XP;
 		Key.SpearXP = Saved.SpearXP;
 		Key.BowXP = Saved.BowXP;
+		Key.MaulXP = Saved.MaulXP;
+		Key.PulseXP = Saved.PulseXP;
+		Key.MenderXP = Saved.MenderXP;
 		Key.Shards = Saved.Shards;
 		Key.Salvage = Saved.Salvage;
 		Key.SavedLook = Saved.Look;
@@ -3198,8 +3767,11 @@ public:
 		Key.LocalNotice = State.LocalNotice;
 		Key.bLocalNoticeError = State.bLocalNoticeError;
 		Key.bBusy = Profile.Busy();
+		Key.bPendingWeaponChange = Profile.HasPendingWeaponChange();
 		Key.bAtCamp = Profile.AtCamp();
-		Key.bUsingBow = bUsingBow;
+		Key.ActiveWeapon = ActiveWeapon;
+		Key.bArmoryTargetSecondary = State.bArmoryTargetSecondary;
+		Key.ArmoryFocusedWeapon = State.ArmoryFocusedWeapon;
 		Key.SalveKey = CalyxPrefs::Get(Profile.GetWorld()).Key(ECalBind::Salve);
 		Key.bSheetOpen = State.bSheetOpen;
 		Key.ActiveTab = State.ActiveTab;
@@ -3228,6 +3800,9 @@ public:
 		Key.CamPreset = State.CamPreset;
 		Key.DrawerWidthPx = FMath::RoundToInt(DrawerWidthCached);
 
+		const CalyxProfileUI::ESocketActionMode PrevSocketMode = LastSyncKey.bValid
+			? LastSyncKey.SocketMode
+			: CalyxProfileUI::ESocketActionMode::None;
 		if (Key == LastSyncKey)
 		{
 			return;
@@ -3322,7 +3897,20 @@ public:
 		case ECalProfileStep::Create:  HeaderTitleText->SetText(FText::FromString(TEXT("CREATE SEEKER"))); break;
 		case ECalProfileStep::Ready:   HeaderTitleText->SetText(FText::FromString(TEXT("SEEKER READY"))); break;
 		case ECalProfileStep::Failed:  HeaderTitleText->SetText(FText::FromString(TEXT("PROFILE ERROR"))); break;
-		case ECalProfileStep::Playing: HeaderTitleText->SetText(FText::FromString(TEXT("CHARACTER"))); break;
+		case ECalProfileStep::Playing:
+			if (State.ActiveTab == CalyxProfileUI::ESheetTab::Armory)
+			{
+				HeaderTitleText->SetText(FText::FromString(Profile.AtCamp() ? TEXT("SUNREACH ARMORY") : TEXT("WEAPON ARMORY")));
+			}
+			else if (State.ActiveTab == CalyxProfileUI::ESheetTab::Appearance)
+			{
+				HeaderTitleText->SetText(FText::FromString(Profile.AtCamp() ? TEXT("CAMP STYLING") : TEXT("APPEARANCE")));
+			}
+			else
+			{
+				HeaderTitleText->SetText(FText::FromString(TEXT("CHARACTER")));
+			}
+			break;
 		default: break;
 		}
 
@@ -3344,7 +3932,7 @@ public:
 		}
 		else if (bBusy && Step != ECalProfileStep::Loading)
 		{
-			BannerMsg = TEXT("Saving changes...");
+			BannerMsg = Profile.HasPendingWeaponChange() ? TEXT("Updating camp armory loadout...") : TEXT("Saving changes...");
 			bBannerError = false;
 		}
 
@@ -3367,6 +3955,7 @@ public:
 		CreatePanel->SetVisibility(Step == ECalProfileStep::Create ? EVisibility::Visible : EVisibility::Collapsed);
 		ReadyPanel->SetVisibility(Step == ECalProfileStep::Ready ? EVisibility::Visible : EVisibility::Collapsed);
 		PlayingGearPanel->SetVisibility(Step == ECalProfileStep::Playing && State.ActiveTab == CalyxProfileUI::ESheetTab::Gear ? EVisibility::Visible : EVisibility::Collapsed);
+		PlayingArmoryPanel->SetVisibility(Step == ECalProfileStep::Playing && State.ActiveTab == CalyxProfileUI::ESheetTab::Armory ? EVisibility::Visible : EVisibility::Collapsed);
 		PlayingStylePanel->SetVisibility(Step == ECalProfileStep::Playing && State.ActiveTab == CalyxProfileUI::ESheetTab::Appearance ? EVisibility::Visible : EVisibility::Collapsed);
 
 		// Phase-specific sync
@@ -3395,14 +3984,22 @@ public:
 		}
 		else if (Step == ECalProfileStep::Ready)
 		{
-			SyncReady(Saved, bUsingBow, bBusy);
+			SyncReady(Saved, ActiveWeapon, bBusy);
 		}
 		else if (Step == ECalProfileStep::Playing)
 		{
 			SyncPlayingHeader(State, Profile);
 			if (State.ActiveTab == CalyxProfileUI::ESheetTab::Gear)
 			{
-				SyncPlayingGear(State, Profile, Saved, bUsingBow, bBusy);
+				SyncPlayingGear(State, Profile, Saved, ActiveWeapon, bBusy);
+				if (State.SocketMode != PrevSocketMode && State.SocketMode != CalyxProfileUI::ESocketActionMode::None)
+				{
+					ScrollInspectorIntoView(State.SocketMode != CalyxProfileUI::ESocketActionMode::PickChoice);
+				}
+			}
+			else if (State.ActiveTab == CalyxProfileUI::ESheetTab::Armory)
+			{
+				SyncPlayingArmory(State, Profile, Saved, ActiveWeapon, bBusy);
 			}
 			else
 			{
@@ -3431,6 +4028,26 @@ private:
 		TSharedPtr<STextBlock> TopRightText;
 		TSharedPtr<STextBlock> NameText;
 		TSharedPtr<STextBlock> BottomText;
+	};
+
+	struct FArmorySlotCard
+	{
+		TSharedPtr<SButton> Button;
+		TSharedPtr<STextBlock> SlotText;
+		TSharedPtr<STextBlock> StateText;
+		TSharedPtr<STextBlock> NameText;
+		TSharedPtr<STextBlock> SubText;
+	};
+
+	struct FArmoryWeaponRow
+	{
+		ECalyxWeapon Weapon = ECalyxWeapon::Spear;
+		TSharedPtr<SButton> Button;
+		TSharedPtr<STextBlock> NameText;
+		TSharedPtr<STextBlock> RoleText;
+		TSharedPtr<STextBlock> MasteryText;
+		TSharedPtr<SBorder> StatusBadgeBorder;
+		TSharedPtr<STextBlock> StatusBadgeText;
 	};
 
 	void SyncChoose(const FCalyxProfilePanel::FImpl& State, bool bBusy)
@@ -3479,7 +4096,7 @@ private:
 		CreateBackBtn->SetEnabled(!bBusy);
 	}
 
-	void SyncReady(const FCalProgress& Saved, bool bUsingBow, bool bBusy)
+	void SyncReady(const FCalProgress& Saved, ECalyxWeapon ActiveWeapon, bool bBusy)
 	{
 		const int32 Lv = CalyxGear::Level(Saved.XP);
 		const int32 CurXp = CalyxGear::LevelXP(Lv);
@@ -3497,10 +4114,12 @@ private:
 			? FString::Printf(TEXT("Max Level   \u00B7   %d Shards   \u00B7   %d Salvage   \u00B7   Pack %d/%d"), Saved.Shards, Saved.Salvage, CalyxGear::BagCount(Saved), CalyxGear::BagSize)
 			: FString::Printf(TEXT("%d / %d XP   \u00B7   %d Shards   \u00B7   %d Salvage   \u00B7   Pack %d/%d"), Saved.XP, NextXp, Saved.Shards, Saved.Salvage, CalyxGear::BagCount(Saved), CalyxGear::BagSize)));
 
+		const ECalyxWeapon PrimaryW = CalyxGear::WeaponAt(Saved, false);
+		const ECalyxWeapon SecondaryW = CalyxGear::WeaponAt(Saved, true);
 		ReadyWeaponsText->SetText(FText::FromString(FString::Printf(
-			TEXT("Arc-Spear M.%d   \u00B7   Hunter Bow M.%d%s"),
-			CalyxGear::Mastery(Saved.SpearXP),
-			CalyxGear::Mastery(Saved.BowXP),
+			TEXT("Slot 1: %s M.%d   \u00B7   Slot 2: %s M.%d%s"),
+			CalyxRoster::Label(PrimaryW), CalyxGear::Mastery(CalyxGear::WeaponXP(Saved, PrimaryW)),
+			CalyxRoster::Label(SecondaryW), CalyxGear::Mastery(CalyxGear::WeaponXP(Saved, SecondaryW)),
 			Saved.Look.bHideHelmet ? TEXT("   \u00B7   Helmet Hidden") : TEXT(""))));
 
 		static const ECalSlot ArmorSlots[5] = { ECalSlot::Head, ECalSlot::Chest, ECalSlot::Gloves, ECalSlot::Legs, ECalSlot::Back };
@@ -3525,7 +4144,7 @@ private:
 			}
 		}
 
-		const FCalGearStats Stats = CalyxGear::Stats(Saved, bUsingBow);
+		const FCalGearStats Stats = CalyxGear::Stats(Saved, ActiveWeapon);
 		ReadyStatsText->SetText(FText::FromString(CalyxProfileUI::BuildPrimaryStatsLine(Stats)));
 
 		ReadyEnterBtn->SetEnabled(!bBusy);
@@ -3535,13 +4154,21 @@ private:
 	void SyncPlayingHeader(const FCalyxProfilePanel::FImpl& State, const UCalyxProfileComponent& Profile)
 	{
 		const CalyxProfileUI::FPalette& P = Style.Colors;
-		const bool bGearTab = State.ActiveTab == CalyxProfileUI::ESheetTab::Gear;
-		TabGearBtn->SetButtonStyle(bGearTab ? &Style.TabActiveButtonStyle : &Style.TabIdleButtonStyle);
-		TabStyleBtn->SetButtonStyle(!bGearTab ? &Style.TabActiveButtonStyle : &Style.TabIdleButtonStyle);
-		TabStyleText->SetText(FText::FromString(Profile.AtCamp() ? TEXT("APPEARANCE \u25C6") : TEXT("APPEARANCE")));
-		TabStyleText->SetColorAndOpacity(!bGearTab ? P.Ivory : (Profile.AtCamp() ? P.BrassBright : P.IvorySoft));
-
 		const bool bAtCamp = Profile.AtCamp();
+		const bool bGearTab = State.ActiveTab == CalyxProfileUI::ESheetTab::Gear;
+		const bool bArmoryTab = State.ActiveTab == CalyxProfileUI::ESheetTab::Armory;
+		const bool bStyleTab = State.ActiveTab == CalyxProfileUI::ESheetTab::Appearance;
+
+		TabGearBtn->SetButtonStyle(bGearTab ? &Style.TabActiveButtonStyle : &Style.TabIdleButtonStyle);
+		TabArmoryBtn->SetButtonStyle(bArmoryTab ? &Style.TabActiveButtonStyle : &Style.TabIdleButtonStyle);
+		TabStyleBtn->SetButtonStyle(bStyleTab ? &Style.TabActiveButtonStyle : &Style.TabIdleButtonStyle);
+
+		TabArmoryText->SetText(FText::FromString(bAtCamp ? TEXT("ARMORY \u25C6") : TEXT("ARMORY")));
+		TabArmoryText->SetColorAndOpacity(bArmoryTab ? P.Ivory : (bAtCamp ? P.BrassBright : P.IvorySoft));
+
+		TabStyleText->SetText(FText::FromString(bAtCamp ? TEXT("APPEARANCE \u25C6") : TEXT("APPEARANCE")));
+		TabStyleText->SetColorAndOpacity(bStyleTab ? P.Ivory : (bAtCamp ? P.BrassBright : P.IvorySoft));
+
 		CampBadgeBorder->SetBorderImage(bAtCamp ? &Style.BadgeSavedBrush : &Style.WellBrush);
 		CampBadgeText->SetText(FText::FromString(bAtCamp ? TEXT("SUNREACH CAMP") : TEXT("IN FIELD")));
 		CampBadgeText->SetColorAndOpacity(bAtCamp ? P.TealBright : P.IvoryMuted);
@@ -3551,7 +4178,7 @@ private:
 		const FCalyxProfilePanel::FImpl& State,
 		const UCalyxProfileComponent& Profile,
 		const FCalProgress& Saved,
-		bool bUsingBow,
+		ECalyxWeapon ActiveWeapon,
 		bool bBusy)
 	{
 		const CalyxProfileUI::FPalette& P = Style.Colors;
@@ -3571,20 +4198,27 @@ private:
 			: FString::Printf(TEXT("LV %d  (%d / %d XP)"), Lv, Saved.XP, NextXp)));
 		GearCurrencyText->SetText(FText::FromString(FString::Printf(TEXT("%d Shards  \u00B7  %d Salvage"), Saved.Shards, Saved.Salvage)));
 
-		auto SkillPips = [&Profile](bool bBow, int32 WeaponXP)
+		const ECalyxWeapon PrimaryW = CalyxGear::WeaponAt(Saved, false);
+		const ECalyxWeapon SecondaryW = CalyxGear::WeaponAt(Saved, true);
+		const bool bSecondaryHeld = (ActiveWeapon == SecondaryW && PrimaryW != SecondaryW);
+
+		auto SkillPips = [&Profile, &Saved](ECalyxWeapon W)
 		{
+			const int32 WXP = CalyxGear::WeaponXP(Saved, W);
 			FString S;
-			for (int32 i = 0; i < 4; ++i)
+			for (int32 i = 0; i < CalyxWeapons::SkillSlotCount; ++i)
 			{
-				const bool bUnlocked = Profile.AllowsSkill(bBow, i) || CalyxGear::SkillUnlocked(WeaponXP, i);
+				const bool bUnlocked = Profile.AllowsSkill(W, i) || CalyxGear::SkillUnlocked(WXP, i);
 				S += bUnlocked ? TEXT("\u25CF") : TEXT("\u25CB");
 			}
 			return S;
 		};
 		GearMasteryText->SetText(FText::FromString(FString::Printf(
-			TEXT("Arc-Spear M.%d %s    \u00B7    Hunter Bow M.%d %s"),
-			CalyxGear::Mastery(Saved.SpearXP), *SkillPips(false, Saved.SpearXP),
-			CalyxGear::Mastery(Saved.BowXP), *SkillPips(true, Saved.BowXP))));
+			TEXT("%s%s M.%d %s    \u00B7    %s%s M.%d %s"),
+			!bSecondaryHeld ? TEXT("\u25C6 ") : TEXT(""),
+			CalyxRoster::Label(PrimaryW), CalyxGear::Mastery(CalyxGear::WeaponXP(Saved, PrimaryW)), *SkillPips(PrimaryW),
+			bSecondaryHeld ? TEXT("\u25C6 ") : TEXT(""),
+			CalyxRoster::Label(SecondaryW), CalyxGear::Mastery(CalyxGear::WeaponXP(Saved, SecondaryW)), *SkillPips(SecondaryW))));
 
 		const bool bHasEquipDraft = (State.DraftKind == CalyxProfileUI::EDraftKind::EquipItem || State.DraftKind == CalyxProfileUI::EDraftKind::UnequipSlot) && State.bPreviewActive;
 		GearEquipStateHint->SetText(FText::FromString(bHasEquipDraft ? TEXT("PREVIEWING DRAFT") : TEXT("SAVED")));
@@ -3599,7 +4233,7 @@ private:
 			}
 			else if (const FCalItemRow* DraftRow = CalyxGear::Find(Saved, State.DraftItemId))
 			{
-				if (DraftRow->Equipped == ECalSlot::None)
+				if (DraftRow->Equipped == ECalSlot::None && !CalyxGear::IsWeapon(DraftRow->Kind))
 				{
 					DraftAffectedSlot = CalyxGear::Info(DraftRow->Kind).Slot;
 				}
@@ -3613,8 +4247,8 @@ private:
 			const FCalItemRow* WornRow = CalyxGear::Worn(Saved, W.Slot);
 			const bool bIsSelected = (State.SelectedEquipSlot == W.Slot) || (WornRow && State.SelectedItemId == WornRow->Id);
 			const bool bIsDraftSlot = (DraftAffectedSlot == W.Slot);
-			const bool bIsWeapon = (W.Slot == ECalSlot::Spear || W.Slot == ECalSlot::Bow);
-			const bool bIsActiveWeapon = (W.Slot == ECalSlot::Spear && !bUsingBow) || (W.Slot == ECalSlot::Bow && bUsingBow);
+			const bool bIsWeaponSlot = (W.Slot == ECalSlot::Primary || W.Slot == ECalSlot::Secondary);
+			const bool bIsHeldWeapon = (W.Slot == ECalSlot::Primary && !bSecondaryHeld) || (W.Slot == ECalSlot::Secondary && bSecondaryHeld);
 
 			if (bIsDraftSlot) W.Button->SetButtonStyle(&Style.CellDraftButtonStyle);
 			else if (bIsSelected) W.Button->SetButtonStyle(&Style.CellSelectedButtonStyle);
@@ -3631,10 +4265,10 @@ private:
 					W.TagText->SetText(FText::FromString(TEXT("DRAFT")));
 					W.TagText->SetColorAndOpacity(P.BrassBright);
 				}
-				else if (bIsWeapon)
+				else if (bIsWeaponSlot)
 				{
-					W.TagText->SetText(FText::FromString(bIsActiveWeapon ? TEXT("ACTIVE") : TEXT("STOWED")));
-					W.TagText->SetColorAndOpacity(bIsActiveWeapon ? P.TealBright : P.IvoryMuted);
+					W.TagText->SetText(FText::FromString(bIsHeldWeapon ? TEXT("HELD") : TEXT("STOWED")));
+					W.TagText->SetColorAndOpacity(bIsHeldWeapon ? P.TealBright : P.IvoryMuted);
 				}
 				else
 				{
@@ -3642,9 +4276,16 @@ private:
 					W.TagText->SetColorAndOpacity(P.TealBright);
 				}
 
-				if (bIsWeapon)
+				if (bIsWeaponSlot)
 				{
-					W.SubText->SetText(FText::FromString(FString::Printf(TEXT("%d PWR  %s"), Info.Power, *CalyxProfileUI::SocketPipsText(WornRow->Coils.Num(), Info.Sockets))));
+					const ECalyxWeapon SlotWeapon = (W.Slot == ECalSlot::Secondary) ? SecondaryW : PrimaryW;
+					const FCalWeaponInfo& WInfo = CalyxWeapons::WeaponInfo(SlotWeapon);
+					W.SubText->SetText(FText::FromString(FString::Printf(
+						TEXT("%s \u00B7 %d PWR \u00B7 M.%d %s"),
+						CalyxProfileUI::SafeText(WInfo.Role),
+						Info.Power,
+						CalyxGear::Mastery(CalyxGear::WeaponXP(Saved, SlotWeapon)),
+						*CalyxProfileUI::SocketPipsText(WornRow->Coils.Num(), Info.Sockets))));
 				}
 				else if (Info.Sockets > 0)
 				{
@@ -3729,6 +4370,15 @@ private:
 					Cell.BottomText->SetText(FText::FromString(FString::Printf(TEXT("Req Lv %d"), Info.Level)));
 					Cell.BottomText->SetColorAndOpacity(P.EmberBright);
 				}
+				else if (CalyxGear::IsWeapon(Row.Kind))
+				{
+					ECalyxWeapon BagWeapon = ECalyxWeapon::Spear;
+					const int32 WMastery = CalyxProfileUI::TryWeaponFromItem(Row.Kind, BagWeapon)
+						? CalyxGear::Mastery(CalyxGear::WeaponXP(Saved, BagWeapon))
+						: 1;
+					Cell.BottomText->SetText(FText::FromString(FString::Printf(TEXT("%d PWR \u00B7 M.%d"), Info.Power, WMastery)));
+					Cell.BottomText->SetColorAndOpacity(P.TealBright);
+				}
 				else if (Info.Armor > 0)
 				{
 					Cell.BottomText->SetText(FText::FromString(FString::Printf(TEXT("+%d ARM"), Info.Armor)));
@@ -3741,7 +4391,7 @@ private:
 				}
 				else if (Row.Kind == ECalItem::HealingSalve)
 				{
-					Cell.BottomText->SetText(FText::FromString(FString::Printf(TEXT("+%d HP"), CalyxGear::SalveAmount(Profile.Stats(bUsingBow)))));
+					Cell.BottomText->SetText(FText::FromString(FString::Printf(TEXT("+%d HP"), CalyxGear::SalveAmount(Profile.Stats(ActiveWeapon)))));
 					Cell.BottomText->SetColorAndOpacity(P.TealBright);
 				}
 				else if (CalyxGear::IsCoil(Row.Kind))
@@ -3766,22 +4416,27 @@ private:
 			}
 		}
 
-		SyncInspector(State, Profile, Saved, bUsingBow, bBusy, Lv);
+		SyncInspector(State, Profile, Saved, ActiveWeapon, bBusy, Lv);
 	}
 
 	void SyncInspector(
 		const FCalyxProfilePanel::FImpl& State,
 		const UCalyxProfileComponent& Profile,
 		const FCalProgress& Saved,
-		bool bUsingBow,
+		ECalyxWeapon ActiveWeapon,
 		bool bBusy,
 		int32 PlayerLevel)
 	{
 		const CalyxProfileUI::FPalette& P = Style.Colors;
-		const FCalGearStats SavedStats = CalyxGear::Stats(Saved, bUsingBow);
+		const FCalGearStats SavedStats = CalyxGear::Stats(Saved, ActiveWeapon);
+		const ECalyxWeapon PrimaryW = CalyxGear::WeaponAt(Saved, false);
+		const ECalyxWeapon SecondaryW = CalyxGear::WeaponAt(Saved, true);
+		const bool bSecondaryHeld = (ActiveWeapon == SecondaryW && PrimaryW != SecondaryW);
 
 		PrimaryBtnAction = 0;
 		SecondaryBtnAction = 0;
+		bInspOpenArmorySecondary = bSecondaryHeld;
+		InspOpenArmoryWeapon = ActiveWeapon;
 		InspPrimaryBtn->SetVisibility(EVisibility::Collapsed);
 		InspSecondaryBtn->SetVisibility(EVisibility::Collapsed);
 		InspSocketsText->SetVisibility(EVisibility::Collapsed);
@@ -3803,7 +4458,10 @@ private:
 
 		auto SyncStatsCard = [&](const FCalGearStats& StatsToShow, bool bDraftStats)
 		{
-			GearStatsTitle->SetText(FText::FromString(bDraftStats ? TEXT("STATS  \u00B7  PREVIEW") : TEXT("STATS")));
+			const FString Title = bDraftStats
+				? FString::Printf(TEXT("STATS  \u00B7  %s  \u00B7  PREVIEW"), CalyxRoster::Label(ActiveWeapon))
+				: FString::Printf(TEXT("STATS  \u00B7  %s"), CalyxRoster::Label(ActiveWeapon));
+			GearStatsTitle->SetText(FText::FromString(Title));
 			GearStatsTitle->SetColorAndOpacity(bDraftStats ? P.BrassBright : P.Brass);
 			GearStatsPrimaryText->SetText(FText::FromString(CalyxProfileUI::BuildPrimaryStatsLine(StatsToShow)));
 			GearStatsPrimaryText->SetColorAndOpacity(bDraftStats ? P.BrassBright : P.Ivory);
@@ -3837,6 +4495,8 @@ private:
 		const bool bEquipped = (SelRow->Equipped != ECalSlot::None);
 		const bool bIsCoil = CalyxGear::IsCoil(SelRow->Kind);
 		const bool bIsSalve = (SelRow->Kind == ECalItem::HealingSalve);
+		ECalyxWeapon SelWeapon = ECalyxWeapon::Spear;
+		const bool bIsWeaponItem = CalyxProfileUI::TryWeaponFromItem(SelRow->Kind, SelWeapon);
 
 		// Strict draft classification: an EquipItem draft can never masquerade as a Removal draft once equipped.
 		const bool bIsPreviewingEquip = State.bPreviewActive
@@ -3866,6 +4526,15 @@ private:
 			InspStateBadgeText->SetText(FText::FromString(TEXT("PREVIEWING REMOVAL")));
 			InspStateBadgeText->SetColorAndOpacity(P.BrassBright);
 		}
+		else if (bEquipped && bIsWeaponItem)
+		{
+			const bool bInSecondary = (SelRow->Equipped == ECalSlot::Secondary);
+			const bool bHeld = (bInSecondary == bSecondaryHeld);
+			InspStateBadgeBorder->SetBorderImage(&Style.BadgeSavedBrush);
+			InspStateBadgeText->SetText(FText::FromString(FString::Printf(
+				TEXT("SLOT %d \u00B7 %s"), bInSecondary ? 2 : 1, bHeld ? TEXT("HELD") : TEXT("STOWED"))));
+			InspStateBadgeText->SetColorAndOpacity(bHeld ? P.TealBright : P.IvorySoft);
+		}
 		else if (bEquipped)
 		{
 			InspStateBadgeBorder->SetBorderImage(&Style.BadgeSavedBrush);
@@ -3882,7 +4551,15 @@ private:
 		// Meta line
 		TArray<FString> Meta;
 		Meta.Add(CalyxProfileUI::RarityName(Info.Rarity));
-		if (Info.Slot != ECalSlot::None) Meta.Add(CalyxProfileUI::SlotLabel(Info.Slot));
+		if (bIsWeaponItem)
+		{
+			Meta.Add(CalyxProfileUI::SafeText(CalyxWeapons::WeaponInfo(SelWeapon).Role));
+			Meta.Add(bEquipped ? CalyxProfileUI::SlotLabel(SelRow->Equipped) : TEXT("Weapon"));
+		}
+		else if (Info.Slot != ECalSlot::None)
+		{
+			Meta.Add(CalyxProfileUI::SlotLabel(Info.Slot));
+		}
 		if (Info.Weight != ECalWeight::None) Meta.Add(FString::Printf(TEXT("%s Armor"), CalyxProfileUI::WeightName(Info.Weight)));
 		Meta.Add(FString::Printf(TEXT("Level %d%s"), Info.Level, PlayerLevel >= Info.Level ? TEXT("") : TEXT(" (Required)")));
 		if (Info.Armor > 0) Meta.Add(FString::Printf(TEXT("Armor %d"), Info.Armor));
@@ -3905,16 +4582,15 @@ private:
 			InspSocketsText->SetText(FText::FromString(Line));
 		}
 
-		// Weapon skill unlocks for Spear / Bow
-		if (Info.Slot == ECalSlot::Spear || Info.Slot == ECalSlot::Bow)
+		// Weapon skill unlocks for all 5 weapons (equipped or in pack)
+		if (bIsWeaponItem)
 		{
-			const bool bItemBow = (Info.Slot == ECalSlot::Bow);
-			const int32 WeaponXP = bItemBow ? Saved.BowXP : Saved.SpearXP;
+			const int32 WeaponXP = CalyxGear::WeaponXP(Saved, SelWeapon);
 			InspSkillsText->SetVisibility(EVisibility::Visible);
 			InspSkillsText->SetText(FText::FromString(FString::Printf(
 				TEXT("Mastery %d  \u00B7  %s"),
 				CalyxGear::Mastery(WeaponXP),
-				*CalyxProfileUI::BuildWeaponSkillsLine(Profile, bItemBow, WeaponXP))));
+				*CalyxProfileUI::BuildWeaponSkillsLine(Profile, SelWeapon, WeaponXP))));
 		}
 
 		// Comparative stat simulation + actions
@@ -3946,6 +4622,22 @@ private:
 		{
 			// Socket destinations and explicit confirmation are rendered via BuildSocketChoices below.
 		}
+		else if (!bEquipped && bIsWeaponItem)
+		{
+			InspCompareText->SetVisibility(EVisibility::Visible);
+			InspCompareText->SetText(FText::FromString(Profile.AtCamp()
+				? TEXT("Stored in Pack (coils kept). Assign to Slot 1 or Slot 2 in the Camp Armory.")
+				: TEXT("Stored in Pack (coils kept). Visit Sunreach Camp Armory to equip.")));
+			InspCompareText->SetColorAndOpacity(Profile.AtCamp() ? P.TealBright : P.IvoryMuted);
+
+			PrimaryBtnAction = 4;
+			bInspOpenArmorySecondary = bSecondaryHeld;
+			InspOpenArmoryWeapon = SelWeapon;
+			InspPrimaryBtn->SetVisibility(EVisibility::Visible);
+			InspPrimaryBtn->SetEnabled(!bBusy);
+			InspPrimaryBtn->SetButtonStyle(Profile.AtCamp() ? &Style.BrassButtonStyle : &Style.SubtleButtonStyle);
+			InspPrimaryText->SetText(FText::FromString(Profile.AtCamp() ? TEXT("OPEN ARMORY  [ENTER]") : TEXT("VIEW IN ARMORY  [ENTER]")));
+		}
 		else if (!bEquipped && Info.Slot != ECalSlot::None)
 		{
 			FCalProgress Candidate = Saved;
@@ -3954,7 +4646,7 @@ private:
 
 			if (bCanEquip)
 			{
-				ActiveShownStats = CalyxGear::Stats(Candidate, bUsingBow);
+				ActiveShownStats = CalyxGear::Stats(Candidate, ActiveWeapon);
 				bShowingDraftStats = true;
 				InspCompareText->SetVisibility(EVisibility::Visible);
 				InspCompareText->SetText(FText::FromString(FString::Printf(TEXT("If equipped:  %s"), *CalyxProfileUI::BuildStatComparisonSummary(SavedStats, ActiveShownStats))));
@@ -3980,6 +4672,17 @@ private:
 				InspSecondaryText->SetText(FText::FromString(TEXT("CANCEL PREVIEW  [R]")));
 			}
 		}
+		else if (bEquipped && bIsWeaponItem)
+		{
+			SecondaryBtnAction = 3;
+			bInspOpenArmorySecondary = (SelRow->Equipped == ECalSlot::Secondary);
+			InspOpenArmoryWeapon = SelWeapon;
+			InspSecondaryBtn->SetVisibility(EVisibility::Visible);
+			InspSecondaryBtn->SetEnabled(!bBusy);
+			InspSecondaryText->SetText(FText::FromString(Profile.AtCamp()
+				? FString::Printf(TEXT("CHANGE SLOT %d IN ARMORY"), bInspOpenArmorySecondary ? 2 : 1)
+				: TEXT("INSPECT IN ARMORY")));
+		}
 		else if (bEquipped)
 		{
 			FCalProgress Candidate = Saved;
@@ -3988,7 +4691,7 @@ private:
 
 			if (bCanUnequip)
 			{
-				const FCalGearStats IfRemoved = CalyxGear::Stats(Candidate, bUsingBow);
+				const FCalGearStats IfRemoved = CalyxGear::Stats(Candidate, ActiveWeapon);
 				if (bIsPreviewingRemove)
 				{
 					ActiveShownStats = IfRemoved;
@@ -4015,7 +4718,7 @@ private:
 		TArray<CalyxProfileUI::FSocketChoice> SocketChoices;
 		if (bIsCoil || Info.Sockets > 0)
 		{
-			CalyxProfileUI::BuildSocketChoices(Saved, *SelRow, bUsingBow, SocketChoices);
+			CalyxProfileUI::BuildSocketChoices(Saved, *SelRow, ActiveWeapon, SocketChoices);
 		}
 
 		if (bIsCoil && SocketChoices.Num() == 0)
@@ -4050,8 +4753,7 @@ private:
 			}
 			else
 			{
-				const bool bIsWeaponHost = (Info.Slot == ECalSlot::Spear || Info.Slot == ECalSlot::Bow);
-				SocketSectionHeaderText->SetText(FText::FromString(bIsWeaponHost
+				SocketSectionHeaderText->SetText(FText::FromString(bEquipped && bIsWeaponItem
 					? TEXT("COIL SOCKETS  \u00B7  CLICK OR [ENTER / U]")
 					: TEXT("COIL SOCKETS  \u00B7  CLICK OR [U]")));
 				SocketSectionHeaderText->SetColorAndOpacity(P.Brass);
@@ -4129,6 +4831,370 @@ private:
 		SyncStatsCard(ActiveShownStats, bShowingDraftStats);
 	}
 
+	void SyncPlayingArmory(
+		const FCalyxProfilePanel::FImpl& State,
+		const UCalyxProfileComponent& Profile,
+		const FCalProgress& Saved,
+		ECalyxWeapon ActiveWeapon,
+		bool bBusy)
+	{
+		const CalyxProfileUI::FPalette& P = Style.Colors;
+		const bool bAtCamp = Profile.AtCamp();
+		const ECalyxWeapon PrimaryW = CalyxGear::WeaponAt(Saved, false);
+		const ECalyxWeapon SecondaryW = CalyxGear::WeaponAt(Saved, true);
+		const bool bSecondaryHeld = (ActiveWeapon == SecondaryW && PrimaryW != SecondaryW);
+		const int32 BagUsed = CalyxGear::BagCount(Saved);
+
+		const bool bTargetSecondary = State.bArmoryTargetSecondary;
+		const ECalyxWeapon FocusWeapon = CalyxRoster::Valid(State.ArmoryFocusedWeapon) ? State.ArmoryFocusedWeapon : PrimaryW;
+		const ECalyxWeapon TargetCurrentW = bTargetSecondary ? SecondaryW : PrimaryW;
+		const ECalyxWeapon OtherSlotW = bTargetSecondary ? PrimaryW : SecondaryW;
+		const int32 TargetSlotNum = bTargetSecondary ? 2 : 1;
+		const int32 OtherSlotNum = bTargetSecondary ? 1 : 2;
+		const bool bTargetSlotIsHeld = (bTargetSecondary == bSecondaryHeld);
+
+		const bool bPreviewingArmory = State.bPreviewActive && State.DraftKind == CalyxProfileUI::EDraftKind::ArmoryWeapon;
+
+		// Camp / Travel notice banner
+		if (bAtCamp)
+		{
+			ArmoryCampNoticeBorder->SetBorderImage(bPreviewingArmory ? &Style.NoticeDraftBrush : &Style.NoticeInfoBrush);
+			ArmoryCampNoticeText->SetText(FText::FromString(bPreviewingArmory
+				? TEXT("Sunreach Armory \u2014 Previewing weapon change. Confirm to save, or Revert [R] to cancel.")
+				: TEXT("Sunreach Armory \u2014 Free weapon issue & pairing outside combat. Active slot stays held; displaced weapons keep coils in Pack.")));
+			ArmoryCampNoticeText->SetColorAndOpacity(bPreviewingArmory ? P.BrassBright : P.IvorySoft);
+		}
+		else
+		{
+			ArmoryCampNoticeBorder->SetBorderImage(&Style.WellBrush);
+			ArmoryCampNoticeText->SetText(FText::FromString(TEXT("In Field \u2014 Return to the Sunreach Camp styling station outside combat to issue or change weapons. All 5 kits remain inspectable here.")));
+			ArmoryCampNoticeText->SetColorAndOpacity(P.IvoryMuted);
+		}
+
+		ArmoryTargetHeaderText->SetText(FText::FromString(FString::Printf(TEXT("LOADOUT SLOTS  \u00B7  EDITING SLOT %d"), TargetSlotNum)));
+		ArmoryBagCountText->SetText(FText::FromString(FString::Printf(TEXT("Pack %d / %d"), BagUsed, CalyxGear::BagSize)));
+
+		// Sync Slot 1 & Slot 2 target cards
+		for (int32 SlotIdx = 0; SlotIdx < 2; ++SlotIdx)
+		{
+			const bool bSec = (SlotIdx == 1);
+			const ECalyxWeapon SlotW = bSec ? SecondaryW : PrimaryW;
+			const bool bSelectedTarget = (bSec == bTargetSecondary);
+			const bool bHeld = (bSec == bSecondaryHeld);
+			const FCalItemRow* SlotRow = CalyxGear::Worn(Saved, bSec ? ECalSlot::Secondary : ECalSlot::Primary);
+			const FCalItemInfo& WItemInfo = CalyxGear::Info(CalyxGear::WeaponKind(SlotW));
+			const FCalWeaponInfo& WMeta = CalyxWeapons::WeaponInfo(SlotW);
+
+			FArmorySlotCard& Card = ArmorySlotCards[SlotIdx];
+			Card.Button->SetButtonStyle(bSelectedTarget ? &Style.CellDraftButtonStyle : &Style.CellSavedButtonStyle);
+			Card.SlotText->SetText(FText::FromString(bSec
+				? (bSelectedTarget ? TEXT("\u25B6 SLOT 2  [2]") : TEXT("SLOT 2  [2]"))
+				: (bSelectedTarget ? TEXT("\u25B6 SLOT 1  [1]") : TEXT("SLOT 1  [1]"))));
+			Card.SlotText->SetColorAndOpacity(bSelectedTarget ? P.BrassBright : P.IvoryMuted);
+			Card.StateText->SetText(FText::FromString(bHeld ? TEXT("HELD") : TEXT("STOWED")));
+			Card.StateText->SetColorAndOpacity(bHeld ? P.TealBright : P.IvoryMuted);
+			Card.NameText->SetText(FText::FromString(CalyxRoster::Label(SlotW)));
+			Card.NameText->SetColorAndOpacity(P.Ivory);
+			const int32 Coils = SlotRow ? SlotRow->Coils.Num() : 0;
+			Card.SubText->SetText(FText::FromString(FString::Printf(
+				TEXT("%s \u00B7 %d PWR \u00B7 M.%d %s"),
+				CalyxProfileUI::SafeText(WMeta.Role),
+				WItemInfo.Power,
+				CalyxGear::Mastery(CalyxGear::WeaponXP(Saved, SlotW)),
+				*CalyxProfileUI::SocketPipsText(Coils, WItemInfo.Sockets))));
+		}
+
+		// Sync 5-weapon roster list
+		for (int32 i = 0; i < ArmoryWeaponRows.Num(); ++i)
+		{
+			FArmoryWeaponRow& Row = ArmoryWeaponRows[i];
+			const ECalyxWeapon W = Row.Weapon;
+			const bool bFocused = (W == FocusWeapon);
+			const bool bInPrimary = (W == PrimaryW);
+			const bool bInSecondary = (W == SecondaryW);
+			const FCalItemRow* OwnedRow = CalyxProfileUI::FindOwnedWeapon(Saved, W);
+			const FCalWeaponInfo& WMeta = CalyxWeapons::WeaponInfo(W);
+			const int32 WXP = CalyxGear::WeaponXP(Saved, W);
+			const int32 WMastery = CalyxGear::Mastery(WXP);
+
+			if (bFocused)
+			{
+				Row.Button->SetButtonStyle((bAtCamp && W != TargetCurrentW) ? &Style.CellDraftButtonStyle : &Style.CellSelectedButtonStyle);
+			}
+			else if (bInPrimary || bInSecondary)
+			{
+				Row.Button->SetButtonStyle(&Style.CellSavedButtonStyle);
+			}
+			else
+			{
+				Row.Button->SetButtonStyle(&Style.CellButtonStyle);
+			}
+
+			Row.NameText->SetText(FText::FromString(bFocused
+				? FString::Printf(TEXT("\u25B6 %s"), CalyxRoster::Label(W))
+				: FString(CalyxRoster::Label(W))));
+			Row.NameText->SetColorAndOpacity(bFocused ? P.BrassBright : P.Ivory);
+			Row.RoleText->SetText(FText::FromString(CalyxProfileUI::SafeText(WMeta.Role)));
+
+			FString Pips;
+			for (int32 s = 0; s < CalyxWeapons::SkillSlotCount; ++s)
+			{
+				const bool bUnl = Profile.AllowsSkill(W, s) || CalyxGear::SkillUnlocked(WXP, s);
+				Pips += bUnl ? TEXT("\u25CF") : TEXT("\u25CB");
+			}
+			FString MasteryStr = FString::Printf(TEXT("M.%d %s"), WMastery, *Pips);
+			if (OwnedRow && OwnedRow->Coils.Num() > 0)
+			{
+				MasteryStr += FString::Printf(TEXT("  \u00B7  %d coil"), OwnedRow->Coils.Num());
+			}
+			Row.MasteryText->SetText(FText::FromString(MasteryStr));
+
+			if (bInPrimary)
+			{
+				const bool bHeld = !bSecondaryHeld;
+				Row.StatusBadgeBorder->SetBorderImage(&Style.BadgeSavedBrush);
+				Row.StatusBadgeText->SetText(FText::FromString(bHeld ? TEXT("SLOT 1 \u00B7 HELD") : TEXT("SLOT 1 \u00B7 STOWED")));
+				Row.StatusBadgeText->SetColorAndOpacity(bHeld ? P.TealBright : P.IvorySoft);
+			}
+			else if (bInSecondary)
+			{
+				const bool bHeld = bSecondaryHeld;
+				Row.StatusBadgeBorder->SetBorderImage(&Style.BadgeSavedBrush);
+				Row.StatusBadgeText->SetText(FText::FromString(bHeld ? TEXT("SLOT 2 \u00B7 HELD") : TEXT("SLOT 2 \u00B7 STOWED")));
+				Row.StatusBadgeText->SetColorAndOpacity(bHeld ? P.TealBright : P.IvorySoft);
+			}
+			else if (OwnedRow)
+			{
+				Row.StatusBadgeBorder->SetBorderImage(&Style.WellBrush);
+				Row.StatusBadgeText->SetText(FText::FromString(TEXT("IN PACK")));
+				Row.StatusBadgeText->SetColorAndOpacity(P.IvorySoft);
+			}
+			else
+			{
+				Row.StatusBadgeBorder->SetBorderImage(&Style.BadgeDraftBrush);
+				Row.StatusBadgeText->SetText(FText::FromString(TEXT("FREE ISSUE")));
+				Row.StatusBadgeText->SetColorAndOpacity(P.BrassBright);
+			}
+		}
+
+		// Sync Selected Weapon Details, Action Descriptions & Consequences
+		const FCalWeaponInfo& FocusMeta = CalyxWeapons::WeaponInfo(FocusWeapon);
+		const FCalItemInfo& FocusItemInfo = CalyxGear::Info(CalyxGear::WeaponKind(FocusWeapon));
+		const FCalItemRow* FocusOwnedRow = CalyxProfileUI::FindOwnedWeapon(Saved, FocusWeapon);
+		const FCalItemRow* DisplacedRow = CalyxGear::Worn(Saved, bTargetSecondary ? ECalSlot::Secondary : ECalSlot::Primary);
+		const int32 FocusXP = CalyxGear::WeaponXP(Saved, FocusWeapon);
+		const int32 FocusMastery = CalyxGear::Mastery(FocusXP);
+		const int32 NextMasteryXP = (FocusMastery < CalyxGear::MaxLevel) ? CalyxGear::MasteryXP(FocusMastery + 1) : FocusXP;
+
+		ArmoryDetailBorder->SetBorderImage(bPreviewingArmory ? &Style.CardDraftBrush : ((FocusWeapon == TargetCurrentW) ? &Style.CardSavedBrush : &Style.CardBrush));
+		ArmoryDetailNameText->SetText(FText::FromString(CalyxProfileUI::SafeText(FocusMeta.Name)));
+
+		if (FocusWeapon == PrimaryW)
+		{
+			ArmoryDetailBadgeBorder->SetBorderImage(&Style.BadgeSavedBrush);
+			ArmoryDetailBadgeText->SetText(FText::FromString(!bSecondaryHeld ? TEXT("SLOT 1 \u00B7 HELD") : TEXT("SLOT 1 \u00B7 STOWED")));
+			ArmoryDetailBadgeText->SetColorAndOpacity(!bSecondaryHeld ? P.TealBright : P.IvorySoft);
+		}
+		else if (FocusWeapon == SecondaryW)
+		{
+			ArmoryDetailBadgeBorder->SetBorderImage(&Style.BadgeSavedBrush);
+			ArmoryDetailBadgeText->SetText(FText::FromString(bSecondaryHeld ? TEXT("SLOT 2 \u00B7 HELD") : TEXT("SLOT 2 \u00B7 STOWED")));
+			ArmoryDetailBadgeText->SetColorAndOpacity(bSecondaryHeld ? P.TealBright : P.IvorySoft);
+		}
+		else if (FocusOwnedRow)
+		{
+			ArmoryDetailBadgeBorder->SetBorderImage(&Style.WellBrush);
+			ArmoryDetailBadgeText->SetText(FText::FromString(TEXT("OWNED IN PACK")));
+			ArmoryDetailBadgeText->SetColorAndOpacity(P.IvorySoft);
+		}
+		else
+		{
+			ArmoryDetailBadgeBorder->SetBorderImage(&Style.BadgeDraftBrush);
+			ArmoryDetailBadgeText->SetText(FText::FromString(TEXT("NEW \u00B7 FREE ISSUE")));
+			ArmoryDetailBadgeText->SetColorAndOpacity(P.BrassBright);
+		}
+
+		TArray<FString> MetaParts;
+		MetaParts.Add(FString::Printf(TEXT("Role: %s"), CalyxProfileUI::SafeText(FocusMeta.Role)));
+		MetaParts.Add(FString::Printf(TEXT("Power %d"), FocusItemInfo.Power));
+		if (FocusItemInfo.Armor > 0) MetaParts.Add(FString::Printf(TEXT("Armor %d"), FocusItemInfo.Armor));
+		const int32 OwnedCoils = FocusOwnedRow ? FocusOwnedRow->Coils.Num() : 0;
+		MetaParts.Add(FString::Printf(TEXT("Sockets %s"), *CalyxProfileUI::SocketPipsText(OwnedCoils, FocusItemInfo.Sockets)));
+		ArmoryDetailMetaText->SetText(FText::FromString(FString::Join(MetaParts, TEXT("  \u00B7  "))));
+
+		FString MasteryLine = (FocusMastery >= CalyxGear::MaxLevel)
+			? FString::Printf(TEXT("Mastery %d MAX"), FocusMastery)
+			: FString::Printf(TEXT("Mastery %d  (%d / %d XP)"), FocusMastery, FocusXP, NextMasteryXP);
+		if (FocusOwnedRow && FocusOwnedRow->Coils.Num() > 0)
+		{
+			TArray<FString> CoilNames;
+			for (ECalItem C : FocusOwnedRow->Coils) CoilNames.Add(CalyxProfileUI::SafeText(CalyxGear::Info(C).Name));
+			MasteryLine += FString::Printf(TEXT("  \u00B7  Coils: %s"), *FString::Join(CoilNames, TEXT(", ")));
+		}
+		ArmoryDetailMasteryText->SetText(FText::FromString(MasteryLine));
+		ArmoryDetailControlsText->SetText(FText::FromString(CalyxProfileUI::WeaponControlsSummary(FocusWeapon)));
+
+		// 4 Active Abilities in 2x2 grid (names & cooldowns from CalyxWeapons)
+		for (int32 s = 0; s < CalyxWeapons::SkillSlotCount; ++s)
+		{
+			const ECalAction Act = CalyxWeapons::Skill(FocusWeapon, s);
+			const FCalMove& Move = CalyxWeapons::Get(Act);
+			const bool bUnlocked = Profile.AllowsSkill(FocusWeapon, s) || CalyxGear::SkillUnlocked(FocusXP, s);
+			const FString CdStr = (Move.CooldownSec > 0.0f)
+				? FString::Printf(TEXT("  %.1fs"), Move.CooldownSec)
+				: TEXT("");
+			const FString LockStr = bUnlocked ? TEXT("") : TEXT(" (M.2)");
+			ArmorySkillNameTexts[s]->SetText(FText::FromString(FString::Printf(
+				TEXT("[%d] %s %s%s%s"),
+				s + 1,
+				bUnlocked ? TEXT("\u25CF") : TEXT("\u25CB"),
+				CalyxProfileUI::SafeText(Move.Name),
+				*CdStr,
+				*LockStr)));
+			ArmorySkillNameTexts[s]->SetColorAndOpacity(bUnlocked ? P.Ivory : P.IvoryMuted);
+			ArmorySkillDescTexts[s]->SetText(FText::FromString(CalyxProfileUI::SkillShortSummary(Act)));
+		}
+
+		// Authoritative consequence simulation via CalyxGear::SetWeapon
+		FCalProgress Candidate = Saved;
+		FString SetErr;
+		const bool bAlreadyInSlot = (FocusWeapon == TargetCurrentW);
+		const bool bIsSwap = (!bAlreadyInSlot && FocusWeapon == OtherSlotW);
+		const bool bOwnedInPack = (!bAlreadyInSlot && !bIsSwap && FocusOwnedRow != nullptr && FocusOwnedRow->Equipped == ECalSlot::None);
+		const bool bLegalChange = !bAlreadyInSlot && CalyxGear::SetWeapon(Candidate, FocusWeapon, bTargetSecondary, SetErr);
+
+		const FCalGearStats SavedStats = CalyxGear::Stats(Saved, ActiveWeapon);
+		const FString DisplacedCoilsNote = (DisplacedRow && DisplacedRow->Coils.Num() > 0)
+			? FString::Printf(TEXT(" (%d coil kept)"), DisplacedRow->Coils.Num())
+			: TEXT("");
+
+		ArmoryStatDeltaText->SetVisibility(EVisibility::Collapsed);
+
+		if (bAlreadyInSlot)
+		{
+			ArmoryActionBadgeBorder->SetBorderImage(&Style.BadgeSavedBrush);
+			ArmoryActionBadgeText->SetText(FText::FromString(TEXT("EQUIPPED")));
+			ArmoryActionBadgeText->SetColorAndOpacity(P.TealBright);
+			ArmoryConsequenceText->SetText(FText::FromString(FString::Printf(
+				TEXT("Already in Slot %d (%s). Select Slot %d to swap slots, or pick another weapon."),
+				TargetSlotNum,
+				bTargetSlotIsHeld ? TEXT("Held") : TEXT("Stowed"),
+				OtherSlotNum)));
+			ArmoryConsequenceText->SetColorAndOpacity(P.IvoryMuted);
+
+			ArmoryCommitBtn->SetEnabled(false);
+			ArmoryCommitBtn->SetButtonStyle(&Style.SubtleButtonStyle);
+			ArmoryCommitText->SetText(FText::FromString(FString::Printf(TEXT("ALREADY IN SLOT %d"), TargetSlotNum)));
+			ArmoryCommitText->SetColorAndOpacity(P.IvoryMuted);
+		}
+		else if (!bLegalChange)
+		{
+			ArmoryActionBadgeBorder->SetBorderImage(&Style.NoticeErrorBrush);
+			ArmoryActionBadgeText->SetText(FText::FromString(TEXT("BLOCKED")));
+			ArmoryActionBadgeText->SetColorAndOpacity(P.EmberBright);
+			ArmoryConsequenceText->SetText(FText::FromString(SetErr.IsEmpty()
+				? TEXT("Cannot equip this weapon right now.")
+				: SetErr));
+			ArmoryConsequenceText->SetColorAndOpacity(P.EmberBright);
+
+			ArmoryCommitBtn->SetEnabled(false);
+			ArmoryCommitBtn->SetButtonStyle(&Style.SubtleButtonStyle);
+			ArmoryCommitText->SetText(FText::FromString(TEXT("CANNOT EQUIP")));
+			ArmoryCommitText->SetColorAndOpacity(P.IvoryMuted);
+		}
+		else
+		{
+			const int32 NextBagUsed = CalyxGear::BagCount(Candidate);
+			const ECalyxWeapon ProjectedActive = CalyxGear::WeaponAt(Candidate, bSecondaryHeld);
+			const FCalGearStats ProjectedActiveStats = CalyxGear::Stats(Candidate, ProjectedActive);
+			const FString HeldNote = bTargetSlotIsHeld
+				? FString::Printf(TEXT(" Active Slot %d holds %s."), TargetSlotNum, CalyxRoster::Label(FocusWeapon))
+				: FString();
+
+			FString Consequence;
+			FString ActionLabel;
+			if (bIsSwap)
+			{
+				ArmoryActionBadgeBorder->SetBorderImage(&Style.BadgeDraftBrush);
+				ArmoryActionBadgeText->SetText(FText::FromString(TEXT("SWAP SLOTS")));
+				ArmoryActionBadgeText->SetColorAndOpacity(P.BrassBright);
+				Consequence = FString::Printf(
+					TEXT("Swap Slot 1 (%s) \u2194 Slot 2 (%s). Keeps both items & coils. Pack %d/%d. Active Slot %d stays held \u2192 holds %s."),
+					CalyxRoster::Label(PrimaryW),
+					CalyxRoster::Label(SecondaryW),
+					NextBagUsed, CalyxGear::BagSize,
+					bSecondaryHeld ? 2 : 1,
+					CalyxRoster::Label(ProjectedActive));
+				ActionLabel = TEXT("SWAP SLOTS 1 \u2194 2  [ENTER]");
+			}
+			else if (bOwnedInPack)
+			{
+				const FString IncomingCoilsNote = (FocusOwnedRow && FocusOwnedRow->Coils.Num() > 0)
+					? FString::Printf(TEXT(" (%d coil)"), FocusOwnedRow->Coils.Num())
+					: TEXT("");
+				ArmoryActionBadgeBorder->SetBorderImage(&Style.BadgeSavedBrush);
+				ArmoryActionBadgeText->SetText(FText::FromString(TEXT("EQUIP FROM PACK")));
+				ArmoryActionBadgeText->SetColorAndOpacity(P.TealBright);
+				Consequence = FString::Printf(
+					TEXT("Equip your %s%s into Slot %d. %s%s returns to Pack (%d/%d).%s"),
+					CalyxRoster::Label(FocusWeapon), *IncomingCoilsNote,
+					TargetSlotNum,
+					CalyxRoster::Label(TargetCurrentW), *DisplacedCoilsNote,
+					NextBagUsed, CalyxGear::BagSize,
+					*HeldNote);
+				ActionLabel = FString::Printf(TEXT("EQUIP TO SLOT %d  [ENTER]"), TargetSlotNum);
+			}
+			else
+			{
+				ArmoryActionBadgeBorder->SetBorderImage(&Style.BadgeDraftBrush);
+				ArmoryActionBadgeText->SetText(FText::FromString(TEXT("FREE CAMP ISSUE")));
+				ArmoryActionBadgeText->SetColorAndOpacity(P.BrassBright);
+				Consequence = FString::Printf(
+					TEXT("Issue 1 bound %s into Slot %d. %s%s moves to Pack (%d \u2192 %d/%d).%s"),
+					CalyxRoster::Label(FocusWeapon),
+					TargetSlotNum,
+					CalyxRoster::Label(TargetCurrentW), *DisplacedCoilsNote,
+					BagUsed, NextBagUsed, CalyxGear::BagSize,
+					*HeldNote);
+				ActionLabel = FString::Printf(TEXT("ISSUE & EQUIP SLOT %d  [ENTER]"), TargetSlotNum);
+			}
+
+			ArmoryConsequenceText->SetText(FText::FromString(Consequence));
+			ArmoryConsequenceText->SetColorAndOpacity(P.IvorySoft);
+
+			ArmoryStatDeltaText->SetVisibility(EVisibility::Visible);
+			if (ProjectedActive != ActiveWeapon)
+			{
+				ArmoryStatDeltaText->SetText(FText::FromString(FString::Printf(
+					TEXT("Held stats (%s \u2192 %s):  %s"),
+					CalyxRoster::Label(ActiveWeapon),
+					CalyxRoster::Label(ProjectedActive),
+					*CalyxProfileUI::BuildStatComparisonSummary(SavedStats, ProjectedActiveStats))));
+			}
+			else
+			{
+				const FCalGearStats FocusWieldStats = CalyxGear::Stats(Candidate, FocusWeapon);
+				ArmoryStatDeltaText->SetText(FText::FromString(FString::Printf(
+					TEXT("Held %s unchanged  \u00B7  When holding %s:  %s"),
+					CalyxRoster::Label(ActiveWeapon),
+					CalyxRoster::Label(FocusWeapon),
+					*CalyxProfileUI::BuildStatComparisonSummary(SavedStats, FocusWieldStats))));
+			}
+			ArmoryStatDeltaText->SetColorAndOpacity(P.BrassBright);
+
+			const bool bCanCommitNow = bAtCamp && !bBusy;
+			ArmoryCommitBtn->SetEnabled(bCanCommitNow);
+			ArmoryCommitBtn->SetButtonStyle(bCanCommitNow ? &Style.TealButtonStyle : &Style.SubtleButtonStyle);
+			ArmoryCommitText->SetText(FText::FromString(bBusy
+				? TEXT("UPDATING ARMORY...")
+				: (bAtCamp ? ActionLabel : TEXT("SUNREACH CAMP ONLY"))));
+			ArmoryCommitText->SetColorAndOpacity(bCanCommitNow ? P.Ivory : P.IvoryMuted);
+		}
+
+		ArmoryRevertBtn->SetVisibility(bPreviewingArmory ? EVisibility::Visible : EVisibility::Collapsed);
+		ArmoryRevertBtn->SetEnabled(!bBusy);
+	}
+
 	void SyncPlayingStyle(
 		const FCalyxProfilePanel::FImpl& State,
 		const UCalyxProfileComponent& Profile,
@@ -4191,11 +5257,15 @@ private:
 			{
 				FooterHintText->SetText(FText::FromString(TEXT("Enter Confirm Socket Change  \u00B7  Esc / R Cancel")));
 			}
+			else if (State.ActiveTab == CalyxProfileUI::ESheetTab::Armory)
+			{
+				FooterHintText->SetText(FText::FromString(TEXT("Tab Switch  \u00B7  1/2 or \u2190\u2192 Slot  \u00B7  \u2191\u2193 Weapon  \u00B7  Enter Equip  \u00B7  R Revert  \u00B7  Esc Close")));
+			}
 			else
 			{
 				FooterHintText->SetText(FText::FromString(State.ActiveTab == CalyxProfileUI::ESheetTab::Gear
-					? TEXT("Tab Appearance  \u00B7  Arrows Inspect  \u00B7  Enter Action  \u00B7  U Sockets  \u00B7  R Revert  \u00B7  Esc Close")
-					: TEXT("Tab Gear & Pack  \u00B7  \u2191\u2193\u2190\u2192 Style  \u00B7  H Helmet  \u00B7  Esc Close")));
+					? TEXT("Tab Switch  \u00B7  Arrows Inspect  \u00B7  Enter Action  \u00B7  U Sockets  \u00B7  R Revert  \u00B7  Esc Close")
+					: TEXT("Tab Switch  \u00B7  \u2191\u2193\u2190\u2192 Style  \u00B7  H Helmet  \u00B7  Esc Close")));
 			}
 			break;
 		default:
@@ -4267,8 +5337,10 @@ private:
 	float ReadyXpFrac = 0.0f;
 	float GearXpFrac = 0.0f;
 	bool bSuppressNameEvent = false;
-	int32 PrimaryBtnAction = 0;   // 1=ConfirmEquip, 2=ConfirmUnequip, 3=UseSalve
-	int32 SecondaryBtnAction = 0; // 1=CancelPreview, 2=PreviewUnequip
+	int32 PrimaryBtnAction = 0;   // 1=ConfirmEquip, 2=ConfirmUnequip, 3=UseSalve, 4=OpenArmory
+	int32 SecondaryBtnAction = 0; // 1=CancelPreview, 2=PreviewUnequip, 3=OpenArmory
+	bool bInspOpenArmorySecondary = false;
+	ECalyxWeapon InspOpenArmoryWeapon = ECalyxWeapon::Spear;
 
 	TSharedPtr<SCalyxProfileStageCapture> StageCapture;
 	TSharedPtr<SBorder> StageStatusPill;
@@ -4293,6 +5365,8 @@ private:
 
 	TSharedPtr<SBox> PlayingTabBarBox;
 	TSharedPtr<SButton> TabGearBtn;
+	TSharedPtr<SButton> TabArmoryBtn;
+	TSharedPtr<STextBlock> TabArmoryText;
 	TSharedPtr<SButton> TabStyleBtn;
 	TSharedPtr<STextBlock> TabStyleText;
 	TSharedPtr<SBorder> CampBadgeBorder;
@@ -4383,6 +5457,31 @@ private:
 	TSharedPtr<STextBlock> GearStatsTitle;
 	TSharedPtr<STextBlock> GearStatsPrimaryText;
 	TSharedPtr<STextBlock> GearStatsSecondaryText;
+
+	// Playing Camp Armory
+	TSharedPtr<SVerticalBox> PlayingArmoryPanel;
+	TSharedPtr<SBorder> ArmoryCampNoticeBorder;
+	TSharedPtr<STextBlock> ArmoryCampNoticeText;
+	TSharedPtr<STextBlock> ArmoryTargetHeaderText;
+	TSharedPtr<STextBlock> ArmoryBagCountText;
+	FArmorySlotCard ArmorySlotCards[2];
+	TArray<FArmoryWeaponRow> ArmoryWeaponRows;
+	TSharedPtr<SBorder> ArmoryDetailBorder;
+	TSharedPtr<STextBlock> ArmoryDetailNameText;
+	TSharedPtr<SBorder> ArmoryDetailBadgeBorder;
+	TSharedPtr<STextBlock> ArmoryDetailBadgeText;
+	TSharedPtr<STextBlock> ArmoryDetailMetaText;
+	TSharedPtr<STextBlock> ArmoryDetailMasteryText;
+	TSharedPtr<STextBlock> ArmoryDetailControlsText;
+	TSharedPtr<STextBlock> ArmorySkillNameTexts[CalyxWeapons::SkillSlotCount];
+	TSharedPtr<STextBlock> ArmorySkillDescTexts[CalyxWeapons::SkillSlotCount];
+	TSharedPtr<SBorder> ArmoryActionBadgeBorder;
+	TSharedPtr<STextBlock> ArmoryActionBadgeText;
+	TSharedPtr<STextBlock> ArmoryConsequenceText;
+	TSharedPtr<STextBlock> ArmoryStatDeltaText;
+	TSharedPtr<SButton> ArmoryCommitBtn;
+	TSharedPtr<STextBlock> ArmoryCommitText;
+	TSharedPtr<SButton> ArmoryRevertBtn;
 
 	// Playing Style
 	TSharedPtr<SVerticalBox> PlayingStylePanel;
@@ -4668,6 +5767,33 @@ void FCalyxProfilePanel::FImpl::ApplyStyleDraftPreview(UCalyxProfileComponent* P
 	bPreviewActive = true;
 }
 
+void FCalyxProfilePanel::FImpl::ApplyArmoryDraftPreview(UCalyxProfileComponent* Profile)
+{
+	if (!Profile || !Profile->Playing() || !Profile->AtCamp() || !CalyxRoster::Valid(ArmoryFocusedWeapon))
+	{
+		if (DraftKind == CalyxProfileUI::EDraftKind::ArmoryWeapon) ClearDraftAndEndPreview(Profile);
+		return;
+	}
+	const FCalProgress& Saved = Profile->Progress();
+	if (CalyxGear::WeaponAt(Saved, bArmoryTargetSecondary) == ArmoryFocusedWeapon)
+	{
+		if (DraftKind == CalyxProfileUI::EDraftKind::ArmoryWeapon) ClearDraftAndEndPreview(Profile);
+		return;
+	}
+	FCalProgress Candidate = Saved;
+	FString Err;
+	if (!CalyxGear::SetWeapon(Candidate, ArmoryFocusedWeapon, bArmoryTargetSecondary, Err))
+	{
+		if (DraftKind == CalyxProfileUI::EDraftKind::ArmoryWeapon) ClearDraftAndEndPreview(Profile);
+		return;
+	}
+	FCalOutfit Outfit = CalyxGear::Outfit(Candidate);
+	Outfit.bActive = true;
+	Profile->Preview(Outfit);
+	bPreviewActive = true;
+	DraftKind = CalyxProfileUI::EDraftKind::ArmoryWeapon;
+}
+
 void FCalyxProfilePanel::FImpl::OpenSheet(ACalyxController& PC, CalyxProfileUI::ESheetTab Tab, bool bFocusBag)
 {
 	UCalyxProfileComponent* Profile = ResolveProfile(PC);
@@ -4680,16 +5806,24 @@ void FCalyxProfilePanel::FImpl::OpenSheet(ACalyxController& PC, CalyxProfileUI::
 	LocalNotice.Reset();
 	ClearDraftAndEndPreview(Profile);
 
-	LastObservedRevision = Profile->Progress().Revision;
-	DraftStyle = Profile->Progress().Look;
+	const FCalProgress& Saved = Profile->Progress();
+	LastObservedRevision = Saved.Revision;
+	DraftStyle = Saved.Look;
 	StyleFocusedRow = 0;
 	SelectedItemId.Invalidate();
 	SelectedEquipSlot = ECalSlot::None;
 	KeyboardGridIndex = bFocusBag ? 7 : 0;
 
+	const ACalyxCharacter* C = ResolveCharacter(PC);
+	const ECalyxWeapon PrimaryW = CalyxGear::WeaponAt(Saved, false);
+	const ECalyxWeapon SecondaryW = CalyxGear::WeaponAt(Saved, true);
+	const ECalyxWeapon ActiveW = CalyxProfileUI::ResolveActiveWeapon(C, Saved);
+	bArmoryTargetSecondary = (ActiveW == SecondaryW && PrimaryW != SecondaryW);
+	ArmoryFocusedWeapon = CalyxGear::WeaponAt(Saved, bArmoryTargetSecondary);
+
 	if (bFocusBag)
 	{
-		for (const FCalItemRow& Row : Profile->Progress().Items)
+		for (const FCalItemRow& Row : Saved.Items)
 		{
 			if (Row.Equipped == ECalSlot::None && Row.Kind != ECalItem::None)
 			{
@@ -4699,7 +5833,9 @@ void FCalyxProfilePanel::FImpl::OpenSheet(ACalyxController& PC, CalyxProfileUI::
 		}
 	}
 
-	OrbitYaw = 18.0f;
+	if (OverlayWidget.IsValid()) OverlayWidget->ScrollToTop();
+
+	OrbitYaw = HeroYaw;
 	OrbitPitch = 4.0f;
 	OnSetCameraPreset(CalyxProfileUI::ECamPreset::Full);
 	ZoomCurrent = ZoomTarget;
@@ -5136,10 +6272,116 @@ void FCalyxProfilePanel::FImpl::OnSwitchTab(CalyxProfileUI::ESheetTab NewTab)
 	ActiveTab = NewTab;
 	bSignOutConfirm = false;
 	LocalNotice.Reset();
+	if (OverlayWidget.IsValid()) OverlayWidget->ScrollToTop();
 	if (Profile && NewTab == CalyxProfileUI::ESheetTab::Appearance)
 	{
 		DraftStyle = Profile->Progress().Look;
 	}
+	else if (Profile && NewTab == CalyxProfileUI::ESheetTab::Armory)
+	{
+		ArmoryFocusedWeapon = CalyxGear::WeaponAt(Profile->Progress(), bArmoryTargetSecondary);
+	}
+}
+
+void FCalyxProfilePanel::FImpl::OnCycleTab(int32 Delta)
+{
+	constexpr int32 TabCount = 3;
+	const int32 Next = (static_cast<int32>(ActiveTab) + Delta + TabCount) % TabCount;
+	OnSwitchTab(static_cast<CalyxProfileUI::ESheetTab>(Next));
+}
+
+void FCalyxProfilePanel::FImpl::OnOpenArmoryForSlot(bool bSecondary, ECalyxWeapon FocusWeapon)
+{
+	ACalyxController* PC = OwnerController.Get();
+	UCalyxProfileComponent* Profile = PC ? ResolveProfile(*PC) : nullptr;
+	if (!Profile || !Profile->Playing()) return;
+	ClearDraftAndEndPreview(Profile);
+	ActiveTab = CalyxProfileUI::ESheetTab::Armory;
+	bSignOutConfirm = false;
+	LocalNotice.Reset();
+	bArmoryTargetSecondary = bSecondary;
+	ArmoryFocusedWeapon = CalyxRoster::Valid(FocusWeapon)
+		? FocusWeapon
+		: CalyxGear::WeaponAt(Profile->Progress(), bSecondary);
+	if (OverlayWidget.IsValid()) OverlayWidget->ScrollToTop();
+	ApplyArmoryDraftPreview(Profile);
+	MarkInputConsumedThisFrame();
+}
+
+void FCalyxProfilePanel::FImpl::OnArmorySlotClicked(bool bSecondary)
+{
+	ACalyxController* PC = OwnerController.Get();
+	UCalyxProfileComponent* Profile = PC ? ResolveProfile(*PC) : nullptr;
+	bArmoryTargetSecondary = bSecondary;
+	LocalNotice.Reset();
+	ApplyArmoryDraftPreview(Profile);
+}
+
+void FCalyxProfilePanel::FImpl::OnArmoryWeaponClicked(ECalyxWeapon Weapon)
+{
+	if (!CalyxRoster::Valid(Weapon)) return;
+	ACalyxController* PC = OwnerController.Get();
+	UCalyxProfileComponent* Profile = PC ? ResolveProfile(*PC) : nullptr;
+	const double Now = FPlatformTime::Seconds();
+	const bool bDoubleClick = (LastClickedArmoryWeapon == Weapon && (Now - LastArmoryClickTime) <= 0.45);
+	ArmoryFocusedWeapon = Weapon;
+	LastClickedArmoryWeapon = Weapon;
+	LastArmoryClickTime = Now;
+	LocalNotice.Reset();
+	ApplyArmoryDraftPreview(Profile);
+	if (bDoubleClick && Profile && Profile->AtCamp() && !Profile->Busy()
+		&& CalyxGear::WeaponAt(Profile->Progress(), bArmoryTargetSecondary) != Weapon)
+	{
+		OnArmoryCommitClicked();
+	}
+}
+
+void FCalyxProfilePanel::FImpl::OnArmoryCommitClicked()
+{
+	ACalyxController* PC = OwnerController.Get();
+	UCalyxProfileComponent* Profile = PC ? ResolveProfile(*PC) : nullptr;
+	if (!Profile || Profile->Busy() || !Profile->Playing()) return;
+	if (!CalyxRoster::Valid(ArmoryFocusedWeapon)) return;
+
+	if (!Profile->AtCamp())
+	{
+		LocalNotice = TEXT("Visit the Sunreach camp armory to change weapons.");
+		bLocalNoticeError = true;
+		return;
+	}
+	if (CalyxGear::WeaponAt(Profile->Progress(), bArmoryTargetSecondary) == ArmoryFocusedWeapon)
+	{
+		LocalNotice.Reset();
+		return;
+	}
+
+	FCalProgress Test = Profile->Progress();
+	FString Err;
+	if (!CalyxGear::SetWeapon(Test, ArmoryFocusedWeapon, bArmoryTargetSecondary, Err))
+	{
+		LocalNotice = Err.IsEmpty() ? TEXT("Cannot equip that weapon.") : Err;
+		bLocalNoticeError = true;
+		ClearDraftAndEndPreview(Profile);
+		return;
+	}
+
+	LocalNotice.Reset();
+	bActionSubmitted = true;
+	Profile->ServerSetWeaponSlot(ArmoryFocusedWeapon, bArmoryTargetSecondary);
+	FinishSubmittedActionIfReady(Profile);
+	MarkInputConsumedThisFrame();
+}
+
+void FCalyxProfilePanel::FImpl::OnArmoryRevertClicked()
+{
+	ACalyxController* PC = OwnerController.Get();
+	UCalyxProfileComponent* Profile = PC ? ResolveProfile(*PC) : nullptr;
+	ClearDraftAndEndPreview(Profile);
+	if (Profile)
+	{
+		ArmoryFocusedWeapon = CalyxGear::WeaponAt(Profile->Progress(), bArmoryTargetSecondary);
+	}
+	LocalNotice.Reset();
 }
 
 void FCalyxProfilePanel::FImpl::OnCloseSheetClicked()
@@ -5183,7 +6425,7 @@ void FCalyxProfilePanel::FImpl::OnEquipSlotClicked(ECalSlot Slot)
 	UCalyxProfileComponent* Profile = PC ? ResolveProfile(*PC) : nullptr;
 	if (!Profile) return;
 
-	static const ECalSlot Order[7] = { ECalSlot::Spear, ECalSlot::Bow, ECalSlot::Head, ECalSlot::Chest, ECalSlot::Gloves, ECalSlot::Legs, ECalSlot::Back };
+	static const ECalSlot Order[7] = { ECalSlot::Primary, ECalSlot::Secondary, ECalSlot::Head, ECalSlot::Chest, ECalSlot::Gloves, ECalSlot::Legs, ECalSlot::Back };
 	for (int32 i = 0; i < 7; ++i)
 	{
 		if (Order[i] == Slot) { KeyboardGridIndex = i; break; }
@@ -5309,9 +6551,9 @@ void FCalyxProfilePanel::FImpl::OnBeginSocketPicker()
 	if (!SelRow) return;
 
 	const ACalyxCharacter* C = ResolveCharacter(*PC);
-	const bool bUsingBow = C && C->Weapon == ECalyxWeapon::Bow;
+	const ECalyxWeapon ActiveWeapon = CalyxProfileUI::ResolveActiveWeapon(C, Saved);
 	TArray<CalyxProfileUI::FSocketChoice> Choices;
-	CalyxProfileUI::BuildSocketChoices(Saved, *SelRow, bUsingBow, Choices);
+	CalyxProfileUI::BuildSocketChoices(Saved, *SelRow, ActiveWeapon, Choices);
 	if (Choices.Num() == 0)
 	{
 		LocalNotice = CalyxGear::IsCoil(SelRow->Kind)
@@ -5333,6 +6575,7 @@ void FCalyxProfilePanel::FImpl::OnBeginSocketPicker()
 	PendingSocketHostId.Invalidate();
 	PendingSocketCoilId.Invalidate();
 	PendingUnsocketIndex = INDEX_NONE;
+	if (OverlayWidget.IsValid()) OverlayWidget->ScrollInspectorIntoView(false);
 }
 
 void FCalyxProfilePanel::FImpl::OnSocketChoiceClicked(int32 ChoiceIndex)
@@ -5350,9 +6593,9 @@ void FCalyxProfilePanel::FImpl::OnSocketChoiceClicked(int32 ChoiceIndex)
 	if (!SelRow) return;
 
 	const ACalyxCharacter* C = ResolveCharacter(*PC);
-	const bool bUsingBow = C && C->Weapon == ECalyxWeapon::Bow;
+	const ECalyxWeapon ActiveWeapon = CalyxProfileUI::ResolveActiveWeapon(C, Saved);
 	TArray<CalyxProfileUI::FSocketChoice> Choices;
-	CalyxProfileUI::BuildSocketChoices(Saved, *SelRow, bUsingBow, Choices);
+	CalyxProfileUI::BuildSocketChoices(Saved, *SelRow, ActiveWeapon, Choices);
 	if (!Choices.IsValidIndex(ChoiceIndex)) return;
 
 	const CalyxProfileUI::FSocketChoice& Choice = Choices[ChoiceIndex];
@@ -5372,6 +6615,7 @@ void FCalyxProfilePanel::FImpl::OnSocketChoiceClicked(int32 ChoiceIndex)
 	SocketMode = Choice.bUnsocket
 		? CalyxProfileUI::ESocketActionMode::ConfirmUnsocket
 		: CalyxProfileUI::ESocketActionMode::ConfirmSocket;
+	if (OverlayWidget.IsValid()) OverlayWidget->ScrollInspectorIntoView(true);
 	MarkInputConsumedThisFrame();
 }
 
@@ -5499,6 +6743,11 @@ void FCalyxProfilePanel::FImpl::HandlePhaseTransitions(ACalyxController& PC, UCa
 		ClearDraftAndEndPreview(&Profile);
 		DraftStyle = Profile.Progress().Look;
 	}
+	if (Step == ECalProfileStep::Playing && bPreviewActive && !Profile.AtCamp()
+		&& (DraftKind == CalyxProfileUI::EDraftKind::ArmoryWeapon || DraftKind == CalyxProfileUI::EDraftKind::Style))
+	{
+		ClearDraftAndEndPreview(&Profile);
+	}
 	LastObservedRevision = CurRev;
 	bWasBusy = bNowBusy;
 
@@ -5581,7 +6830,7 @@ void FCalyxProfilePanel::FImpl::HandlePhaseTransitions(ACalyxController& PC, UCa
 			CreatePresetIndex = 0;
 			CreateDraftLook = CalyxProfileUI::LookFromPreset(0);
 			CreateFocusedRow = 0;
-			OrbitYaw = 18.0f;
+			OrbitYaw = HeroYaw;
 			OrbitPitch = 4.0f;
 			OnSetCameraPreset(CalyxProfileUI::ECamPreset::Full);
 			ZoomCurrent = ZoomTarget;
@@ -5599,7 +6848,7 @@ void FCalyxProfilePanel::FImpl::HandlePhaseTransitions(ACalyxController& PC, UCa
 		bSheetOpen = false;
 		ClearDraftAndEndPreview(&Profile);
 		CreateFormSlot = 0;
-		OrbitYaw = 18.0f;
+		OrbitYaw = HeroYaw;
 		OrbitPitch = 4.0f;
 		OnSetCameraPreset(CalyxProfileUI::ECamPreset::Full);
 		ZoomCurrent = ZoomTarget;
@@ -5804,9 +7053,8 @@ bool FCalyxProfilePanel::FImpl::HandleInput(ACalyxController& PC, float Dt, bool
 		}
 		if (!bAltDown && !bCtrlDown && PC.WasInputKeyJustPressed(EKeys::Tab))
 		{
-			OnSwitchTab(ActiveTab == CalyxProfileUI::ESheetTab::Gear
-				? CalyxProfileUI::ESheetTab::Appearance
-				: CalyxProfileUI::ESheetTab::Gear);
+			const bool bShiftDown = PC.IsInputKeyDown(EKeys::LeftShift) || PC.IsInputKeyDown(EKeys::RightShift);
+			OnCycleTab(bShiftDown ? -1 : +1);
 		}
 		else if (!bAltDown && !bCtrlDown && PC.ActionPressed(ECalBind::Character))
 		{
@@ -5817,7 +7065,7 @@ bool FCalyxProfilePanel::FImpl::HandleInput(ACalyxController& PC, float Dt, bool
 		}
 		else if (!bAltDown && !bCtrlDown && PC.ActionPressed(ECalBind::Inventory))
 		{
-			if (ActiveTab == CalyxProfileUI::ESheetTab::Appearance)
+			if (ActiveTab != CalyxProfileUI::ESheetTab::Gear)
 			{
 				OnSwitchTab(CalyxProfileUI::ESheetTab::Gear);
 			}
@@ -5845,6 +7093,7 @@ bool FCalyxProfilePanel::FImpl::HandleInput(ACalyxController& PC, float Dt, bool
 		{
 			if (SocketMode != CalyxProfileUI::ESocketActionMode::None) OnCancelSocketFlowClicked();
 			else if (ActiveTab == CalyxProfileUI::ESheetTab::Appearance) OnRevertStyleClicked();
+			else if (ActiveTab == CalyxProfileUI::ESheetTab::Armory) OnArmoryRevertClicked();
 			else OnCancelPreviewClicked();
 		}
 
@@ -5871,9 +7120,9 @@ bool FCalyxProfilePanel::FImpl::HandleInput(ACalyxController& PC, float Dt, bool
 				const FCalItemRow* SelRow = SelectedItemId.IsValid() ? CalyxGear::Find(Saved, SelectedItemId) : nullptr;
 				if (!SelRow && SelectedEquipSlot != ECalSlot::None) SelRow = CalyxGear::Worn(Saved, SelectedEquipSlot);
 				const ACalyxCharacter* CharPtr = ResolveCharacter(PC);
-				const bool bUsingBow = CharPtr && CharPtr->Weapon == ECalyxWeapon::Bow;
+				const ECalyxWeapon ActiveWeapon = CalyxProfileUI::ResolveActiveWeapon(CharPtr, Saved);
 				TArray<CalyxProfileUI::FSocketChoice> Choices;
-				if (SelRow) CalyxProfileUI::BuildSocketChoices(Saved, *SelRow, bUsingBow, Choices);
+				if (SelRow) CalyxProfileUI::BuildSocketChoices(Saved, *SelRow, ActiveWeapon, Choices);
 
 				if (Choices.Num() == 0)
 				{
@@ -5933,7 +7182,7 @@ bool FCalyxProfilePanel::FImpl::HandleInput(ACalyxController& PC, float Dt, bool
 
 			if (bMoved)
 			{
-				static const ECalSlot Order[7] = { ECalSlot::Spear, ECalSlot::Bow, ECalSlot::Head, ECalSlot::Chest, ECalSlot::Gloves, ECalSlot::Legs, ECalSlot::Back };
+				static const ECalSlot Order[7] = { ECalSlot::Primary, ECalSlot::Secondary, ECalSlot::Head, ECalSlot::Chest, ECalSlot::Gloves, ECalSlot::Legs, ECalSlot::Back };
 				if (KeyboardGridIndex < 7) SelectEquippedSlot(Profile, Order[KeyboardGridIndex]);
 				else OnBagSlotClicked(KeyboardGridIndex - 7);
 			}
@@ -5942,7 +7191,8 @@ bool FCalyxProfilePanel::FImpl::HandleInput(ACalyxController& PC, float Dt, bool
 			{
 				if (const FCalItemRow* Sel = SelectedItemId.IsValid() ? CalyxGear::Find(Profile->Progress(), SelectedItemId) : nullptr)
 				{
-					const FCalItemInfo& SelInfo = CalyxGear::Info(Sel->Kind);
+					ECalyxWeapon SelWeapon = ECalyxWeapon::Spear;
+					const bool bIsWeapon = CalyxProfileUI::TryWeaponFromItem(Sel->Kind, SelWeapon);
 					if (Sel->Kind == ECalItem::HealingSalve)
 					{
 						OnUseSalveClicked();
@@ -5952,13 +7202,22 @@ bool FCalyxProfilePanel::FImpl::HandleInput(ACalyxController& PC, float Dt, bool
 						// Never auto-consume a coil: open explicit destination picker & confirm flow.
 						OnBeginSocketPicker();
 					}
+					else if (Sel->Equipped == ECalSlot::None && bIsWeapon)
+					{
+						// Bagged weapons are equipped via the Sunreach camp armory.
+						const FCalProgress& SavedProg = Profile->Progress();
+						const ECalyxWeapon PrimaryW = CalyxGear::WeaponAt(SavedProg, false);
+						const ECalyxWeapon SecondaryW = CalyxGear::WeaponAt(SavedProg, true);
+						const ECalyxWeapon ActiveW = CalyxProfileUI::ResolveActiveWeapon(ResolveCharacter(PC), SavedProg);
+						OnOpenArmoryForSlot(ActiveW == SecondaryW && PrimaryW != SecondaryW, SelWeapon);
+					}
 					else if (Sel->Equipped == ECalSlot::None)
 					{
 						OnConfirmEquipClicked();
 					}
-					else if (SelInfo.Slot == ECalSlot::Spear || SelInfo.Slot == ECalSlot::Bow)
+					else if (Sel->Equipped == ECalSlot::Primary || Sel->Equipped == ECalSlot::Secondary)
 					{
-						// Weapons stay equipped; Enter opens explicit coil socket/unsocket picker.
+						// Equipped weapons stay paired; Enter opens explicit coil socket/unsocket picker.
 						OnBeginSocketPicker();
 					}
 					else if (DraftKind == CalyxProfileUI::EDraftKind::UnequipSlot && bPreviewActive && DraftItemId == Sel->Id)
@@ -5970,6 +7229,41 @@ bool FCalyxProfilePanel::FImpl::HandleInput(ACalyxController& PC, float Dt, bool
 						OnPreviewUnequipClicked();
 					}
 				}
+			}
+		}
+		else if (ActiveTab == CalyxProfileUI::ESheetTab::Armory)
+		{
+			if (!bAltDown && !bCtrlDown && PC.WasInputKeyJustPressed(EKeys::One))
+			{
+				OnArmorySlotClicked(false);
+			}
+			else if (!bAltDown && !bCtrlDown && PC.WasInputKeyJustPressed(EKeys::Two))
+			{
+				OnArmorySlotClicked(true);
+			}
+			else if (PC.WasInputKeyJustPressed(EKeys::Left) || PC.WasInputKeyJustPressed(EKeys::Right))
+			{
+				OnArmorySlotClicked(!bArmoryTargetSecondary);
+			}
+			else if (PC.WasInputKeyJustPressed(EKeys::Up))
+			{
+				const int32 Cur = CalyxRoster::Valid(ArmoryFocusedWeapon) ? static_cast<int32>(ArmoryFocusedWeapon) : 0;
+				const ECalyxWeapon Prev = static_cast<ECalyxWeapon>((Cur + CalyxRoster::WeaponCount - 1) % CalyxRoster::WeaponCount);
+				ArmoryFocusedWeapon = Prev;
+				LocalNotice.Reset();
+				ApplyArmoryDraftPreview(Profile);
+			}
+			else if (PC.WasInputKeyJustPressed(EKeys::Down))
+			{
+				const int32 Cur = CalyxRoster::Valid(ArmoryFocusedWeapon) ? static_cast<int32>(ArmoryFocusedWeapon) : 0;
+				const ECalyxWeapon Next = static_cast<ECalyxWeapon>((Cur + 1) % CalyxRoster::WeaponCount);
+				ArmoryFocusedWeapon = Next;
+				LocalNotice.Reset();
+				ApplyArmoryDraftPreview(Profile);
+			}
+			else if (!bBusy && (PC.WasInputKeyJustPressed(EKeys::Enter) || PC.WasInputKeyJustPressed(EKeys::SpaceBar)))
+			{
+				OnArmoryCommitClicked();
 			}
 		}
 		else // Appearance tab
@@ -6022,6 +7316,234 @@ bool FCalyxProfilePanel::FImpl::HandleInput(ACalyxController& PC, float Dt, bool
 	return false;
 }
 
+// The nearest place that holds the whole shot, seen from Yaw. Sliding the camera without turning it keeps her upright and off centre.
+// A point Up above and Ahead beyond her feet, seen from Distance back and Rise up, lies at (Up - Rise) / (Distance + Ahead) on the lens.
+// Keeping the top and bottom points inside their edges gives two lines in Distance and Rise. Where they cross is the closest fit. Sideways is the same.
+FVector CalyxProfileUI::FPreviewFrame::Place(double Yaw, double Fov) const
+{
+	const double TanV = FMath::Tan(FMath::DegreesToRadians(Fov * 0.5)) / LensAspect, TanH = TanV * Screen.X / Screen.Y;
+	const double L = Left * TanH, R = Right * TanH, U = Top * TanV, D = Bottom * TanV;
+	auto Above = [&](double Height, double Out) { return Height * Cos + Out * Sin - U * (Out * Cos - Height * Sin); };
+	auto Below = [&](double Height, double Out) { return -(Height * Cos + Out * Sin) - D * (Out * Cos - Height * Sin); };
+	constexpr double Brim = 14.0;
+	const double Over = FMath::Max(Above(Shot.High, Brim), Above(Shot.High, -Brim));
+	const double Under = FMath::Max(Below(Shot.Low, Shot.Toes), Below(Shot.Low, -Shot.Toes));
+	const double Nearest = FMath::Min(-Shot.High * Sin, -Shot.Low * Sin); // the end of her that leans toward the lens
+	const double Farthest = FMath::Max(-Shot.High * Sin, -Shot.Low * Sin);
+	const double ToRight = Shot.Reach - R * (R >= 0.0 ? Nearest : Farthest), ToLeft = Shot.Reach - L * Nearest;
+	const double Distance = FMath::Max((Over + Under) / (U + D), (ToRight + ToLeft) / (L + R));
+	const double Rise = FMath::Lerp(Over - U * Distance, D * Distance - Under, Shot.Settle);
+	const double Aside = (ToRight - R * Distance + L * Distance - ToLeft) * 0.5;
+
+	const FVector Ahead = -FRotator(0.0, Yaw, 0.0).Vector();
+	const FVector Look = Ahead * Cos - FVector::UpVector * Sin, Up = Ahead * Sin + FVector::UpVector * Cos;
+	return Feet - Look * Distance + Up * Rise + FVector::CrossProduct(FVector::UpVector, Ahead) * Aside; // up cross ahead is right
+}
+
+/** True when nothing solid stands between the lens and either side of her, from the lowest thing in the shot to the highest. */
+bool CalyxProfileUI::FPreviewFrame::IsClear(const UWorld& World, const AActor& Her, double Yaw, double Fov) const
+{
+	const FVector Spot = Place(Yaw, Fov);
+	const FVector Across = FVector::CrossProduct(FVector::UpVector, -FRotator(0.0, Yaw, 0.0).Vector());
+	const FCollisionQueryParams Params(SCENE_QUERY_STAT(CalyxProfilePreviewSight), false, &Her);
+	const FCollisionResponseParams Scenery = PreviewScenery();
+	if (World.SweepTestByChannel(Middle(), Spot, FQuat::Identity, ECC_Camera, FCollisionShape::MakeSphere(PreviewBall), Params, Scenery)) return false;
+
+	// Every point lies inside her own capsule, so a wall she leans on does not count. Boots sit high enough to clear a slope.
+	struct FMark { double Up, Out; };
+	constexpr FMark Marks[] = { { 0.0, 16.0 }, { 0.35, 34.0 }, { 0.7, 34.0 }, { 1.0, 8.0 } };
+	const double Low = FMath::Max(Shot.Low, 0.0) + 14.0, High = Shot.High - 8.0;
+	const FCollisionShape Thread = FCollisionShape::MakeSphere(4.0f);
+	for (const FMark& Mark : Marks)
+	{
+		for (const double Side : { -1.0, 1.0 })
+		{
+			const FVector From = Feet + Across * (Mark.Out * Side) + FVector(0.0, 0.0, FMath::Lerp(Low, High, Mark.Up));
+			// Trunks and slim posts let the camera pass, but they still hide her. Hanging cloth stops nothing except the camera.
+			for (const ECollisionChannel Channel : { ECC_Visibility, ECC_Camera })
+			{
+				if (World.SweepTestByChannel(From, Spot, FQuat::Identity, Channel, Thread, Params, Scenery)) return false;
+			}
+		}
+	}
+	return true;
+}
+
+CalyxProfileUI::FPreviewFrame FCalyxProfilePanel::FImpl::FramePreview(const ACalyxCharacter& C) const
+{
+	using namespace CalyxProfileUI;
+	const double Zoom = FMath::Clamp(double(ZoomCurrent), 0.0, 1.0) * 2.0;
+	const int32 First = Zoom < 1.0 ? 0 : 1;
+	const bool bBare = C.Profile && C.Profile->Step() == ECalProfileStep::Create;
+	const FPreviewShot& A = PreviewShots[bBare ? 1 : 0][First];
+	const FPreviewShot& B = PreviewShots[bBare ? 1 : 0][First + 1];
+	const double T = Zoom - First;
+	FPreviewFrame Out;
+	Out.Shot = { FMath::Lerp(A.Low, B.Low, T), FMath::Lerp(A.High, B.High, T), FMath::Lerp(A.Reach, B.Reach, T), FMath::Lerp(A.Toes, B.Toes, T),
+		FMath::Lerp(A.Bar, B.Bar, T), FMath::Lerp(A.Settle, B.Settle, T), FMath::Lerp(A.Fov, B.Fov, T), FMath::Lerp(A.Level, B.Level, T) };
+
+	// The drawer's width on this screen: the same physical scale used to lay out the panel.
+	Out.Screen = FVector2D(1920.0, 1080.0);
+	const UWorld* World = C.GetWorld();
+	if (const UGameViewportClient* Viewport = World ? World->GetGameViewport() : nullptr) Viewport->GetViewportSize(Out.Screen);
+	if (Out.Screen.X <= 1.0 || Out.Screen.Y <= 1.0) Out.Screen = FVector2D(1920.0, 1080.0);
+	constexpr double DrawerMargin = 24.0;
+	const double Covered = FMath::Clamp((CurrentDrawerWidth + DrawerMargin) * CurrentViewportScale / Out.Screen.X, 0.0, 0.6);
+	// The camera bar and its margin stand 66 high, and the boots keep a little above that. Small screens give it a larger share.
+	constexpr double BarStrip = 74.0;
+	const double Under = Out.Shot.Bar * FMath::Clamp(BarStrip * CurrentViewportScale / Out.Screen.Y, 0.07, 0.2);
+
+	Out.Left = 0.95;
+	Out.Right = 0.95 - 2.0 * Covered;
+	Out.Top = 0.90;
+	Out.Bottom = 1.0 - 2.0 * Under;
+	Out.Feet = C.GetActorLocation() - FVector(0.0, 0.0, C.GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	Out.Pitch = double(OrbitPitch) - Out.Shot.Level;
+	Out.Sin = FMath::Sin(FMath::DegreesToRadians(Out.Pitch));
+	Out.Cos = FMath::Cos(FMath::DegreesToRadians(Out.Pitch));
+	Out.LensAspect = LensAspect;
+	return Out;
+}
+
+/**
+ * Keeps the camera in the open and the asked angle on her at the same time. The camera goes round her as far as the view stays clear.
+ * Where it would meet scenery it stops, and her drawn body turns the rest of the way instead. At the loom, whose bench stands right
+ * before her, that puts the camera over the open stair with her front to it. Capsule, server facing and everybody else's view stay as they are.
+ */
+void FCalyxProfilePanel::FImpl::StagePreview(const ACalyxController& PC)
+{
+	ACalyxCharacter* C = ResolveCharacter(PC);
+	const UWorld* World = C ? C->GetWorld() : nullptr;
+	USkeletalMeshComponent* Mesh = World && C->GetCapsuleComponent() && WantsPreviewCamera(ResolveProfile(PC)) ? C->GetMesh() : nullptr;
+	if (StageMesh.Get() != Mesh) EndStage();
+	if (!Mesh) return;
+
+	const CalyxProfileUI::FPreviewFrame Frame = FramePreview(*C);
+	const double Front = C->GetActorRotation().Yaw;
+	const bool bOpening = !StageMesh.IsValid();
+	if (bOpening)
+	{
+		StageMesh = Mesh;
+		StageMeshRest = Mesh->GetRelativeRotation();
+	}
+	const double Want = Front + StageTurn + OrbitYaw;
+	if (bOpening || FVector::DistSquared(StageFeet, Frame.Feet) > FMath::Square(30.0))
+	{
+		StageFeet = Frame.Feet;
+		StageYaw = Want;
+		StageRetry = 0.0;
+		bStageClear = false;
+	}
+	auto Open = [&](double Yaw, double Widen) { return Frame.IsClear(*World, *C, Yaw, Frame.Lens(Widen)); };
+	if (bStageClear)
+	{
+		if (Open(Want, StageWiden)) StageYaw = Want;
+		else bStageClear = Open(StageYaw, StageWiden);
+	}
+
+	const double Now = FPlatformTime::Seconds();
+	if (!bStageClear && Now >= StageRetry)
+	{
+		StageRetry = Now + 0.5; // the whole round is only walked again this often when she is walled in
+		const double Around = StageYaw;
+		auto Take = [&](double Yaw, double Widen) { StageYaw = FRotator::NormalizeAxis(Yaw); StageWiden = Widen; bStageClear = true; };
+		for (const double Widen : { 0.0, 0.25 })
+		{
+			if (!bStageClear && Open(Around, Widen)) Take(Around, Widen);
+		}
+		// Otherwise the way with the most open room on both sides, and the nearest of those. A wider lens holds the same shot from nearer, so it comes last.
+		constexpr int32 Ways = 24;
+		for (double Widen = 0.0; !bStageClear && Widen <= 1.0; Widen += 0.25)
+		{
+			bool bOpen[Ways];
+			for (int32 I = 0; I < Ways; ++I) bOpen[I] = Open(Around + I * 360.0 / Ways, Widen);
+			int32 Best = INDEX_NONE, BestRoom = INDEX_NONE;
+			for (int32 Step = 0; Step < Ways; ++Step)
+			{
+				const int32 I = Step & 1 ? (Step + 1) / 2 : (Ways - Step / 2) % Ways; // 0, 1, -1, 2, -2
+				if (!bOpen[I]) continue;
+				int32 Room = 0;
+				while (Room < 3 && bOpen[(I + Room + 1) % Ways] && bOpen[(I + Ways - Room - 1) % Ways]) ++Room;
+				if (Room > BestRoom) { Best = I; BestRoom = Room; }
+			}
+			if (Best != INDEX_NONE) Take(Around + Best * 360.0 / Ways, Widen);
+		}
+	}
+	if (!bStageClear)
+	{
+		// Walled in on every side. Keep the asked direction. PreviewCamera stops at the wall.
+		StageYaw = Want;
+		StageWiden = 1.0;
+	}
+	StageTurn = FRotator::NormalizeAxis(StageYaw - OrbitYaw - Front);
+	Mesh->SetRelativeRotation(StageMeshRest + FRotator(0.0, StageTurn, 0.0));
+	LightPortrait(*C, Frame);
+}
+
+/**
+ * A soft, nearly white light for the close shots of a new Seeker. Her brow shades her eyes wherever the sun is overhead or behind her.
+ * It adds the same light to every skin tone and changes no material. It ends 55 cm behind her face and never reaches the ground,
+ * casts no shadow, and stays out of Lumen and the fog. Nobody else's machine ever has it.
+ */
+void FCalyxProfilePanel::FImpl::LightPortrait(ACalyxCharacter& C, const CalyxProfileUI::FPreviewFrame& Frame)
+{
+	constexpr double Strength = 1.4; // on the sun's scale, which is 7. About 0.8 of it arrives at her face
+	constexpr double EyeHeight = 159.0, Away = 95.0, Reach = 150.0, Above = 12.0, Beside = 25.0;
+	const bool bCreate = C.Profile && C.Profile->Step() == ECalProfileStep::Create;
+	const double Close = bCreate ? FMath::Clamp(double(ZoomCurrent) * 2.0, 0.0, 1.0) : 0.0; // none in Full, all of it from Torso on
+	if (Close < 0.01)
+	{
+		EndPortraitLight();
+		return;
+	}
+	USpotLightComponent* Light = PortraitLight.Get();
+	if (!Light)
+	{
+		Light = NewObject<USpotLightComponent>(&C, NAME_None, RF_Transient);
+		Light->ComponentTags.Add(TEXT("Calyx.Portrait"));
+		Light->SetMobility(EComponentMobility::Movable);
+		Light->SetupAttachment(C.GetRootComponent());
+		Light->SetUsingAbsoluteLocation(true);
+		Light->SetUsingAbsoluteRotation(true);
+		Light->SetUseInverseSquaredFalloff(false); // on the sun's scale, like the workshop's lights
+		Light->SetLightFalloffExponent(1.f);
+		Light->SetIntensity(0.f);
+		Light->SetLightColor(FLinearColor(1.f, 0.95f, 0.89f));
+		Light->SetAttenuationRadius(float(Reach));
+		Light->SetInnerConeAngle(13.f);
+		Light->SetOuterConeAngle(26.f);
+		Light->SetSourceRadius(6.f); // small enough to leave a point of light in each eye
+		Light->SetSpecularScale(0.8f);
+		Light->SetCastShadows(false);
+		Light->SetAffectGlobalIllumination(false);
+		Light->SetAffectReflection(false);
+		Light->SetIndirectLightingIntensity(0.f);
+		Light->SetVolumetricScatteringIntensity(0.f);
+		Light->RegisterComponent();
+		PortraitLight = Light;
+	}
+	// It keeps to her front and leans towards the camera, so turning her still shows the shape of her face. Beside is the screen's left.
+	const double Yaw = StageYaw - OrbitYaw + 45.0 * FMath::Sin(FMath::DegreesToRadians(double(OrbitYaw))) + Beside;
+	const FVector Toward = FRotator(Above, Yaw, 0.0).Vector();
+	Light->SetWorldLocationAndRotation(Frame.Feet + FVector(0.0, 0.0, EyeHeight) + Toward * Away, (-Toward).Rotation());
+	Light->SetIntensity(float(Strength * Close));
+}
+
+void FCalyxProfilePanel::FImpl::EndPortraitLight()
+{
+	if (USpotLightComponent* Light = PortraitLight.Get()) Light->DestroyComponent();
+	PortraitLight.Reset();
+}
+
+void FCalyxProfilePanel::FImpl::EndStage()
+{
+	EndPortraitLight();
+	if (USkeletalMeshComponent* Mesh = StageMesh.Get()) Mesh->SetRelativeRotation(StageMeshRest);
+	StageMesh.Reset();
+	StageTurn = StageWiden = 0.0;
+	bStageClear = false;
+}
+
 bool FCalyxProfilePanel::FImpl::PreviewCamera(FMinimalViewInfo& Camera) const
 {
 	const ACalyxController* PC = OwnerController.Get();
@@ -6032,117 +7554,24 @@ bool FCalyxProfilePanel::FImpl::PreviewCamera(FMinimalViewInfo& Camera) const
 	const ACalyxCharacter* C = ResolveCharacter(*PC);
 	if (!C || !C->GetCapsuleComponent()) return false;
 
-	// What each preset must hold, in centimetres above her feet and out from her middle. The reed crown's tips stand at 198.
-	// The room over her head never depends on what she wears, so trying on a crown does not move the camera.
-	struct FShot
-	{
-		double Low, High, Reach, Toes; // Toes: how far boots stand ahead of her middle, where the shot ends at the ground
-		double Under;                  // share of the screen kept free below Low. The camera bar sits there
-		double Settle;                 // where spare height goes: 0 all below her, 0.5 evenly
-		double Fov;
-	};
-	constexpr FShot Shots[] =
-	{
-		{  -3.0, 201.0, 50.0, 30.0, 0.07, 0.5, 46.0 }, // Full: boots to crown
-		{  84.0, 201.0, 46.0,  0.0, 0.00, 0.0, 44.0 }, // Torso: upper hips to crown
-		{ 136.0, 201.0, 34.0,  0.0, 0.00, 0.0, 40.0 }, // Face: shoulders to crown
-	};
-	const double Zoom = FMath::Clamp(double(ZoomCurrent), 0.0, 1.0) * 2.0;
-	const int32 First = Zoom < 1.0 ? 0 : 1;
-	const FShot& A = Shots[First];
-	const FShot& B = Shots[First + 1];
-	const double T = Zoom - First;
-	const FShot Shot = { FMath::Lerp(A.Low, B.Low, T), FMath::Lerp(A.High, B.High, T), FMath::Lerp(A.Reach, B.Reach, T), FMath::Lerp(A.Toes, B.Toes, T),
-		FMath::Lerp(A.Under, B.Under, T), FMath::Lerp(A.Settle, B.Settle, T), FMath::Lerp(A.Fov, B.Fov, T) };
-
-	// The drawer's width on this screen: the same physical scale used to lay out the panel.
-	FVector2D Screen(1920.0, 1080.0);
-	const UWorld* World = C->GetWorld();
-	if (const UGameViewportClient* Viewport = World ? World->GetGameViewport() : nullptr) Viewport->GetViewportSize(Screen);
-	if (Screen.X <= 1.0 || Screen.Y <= 1.0) Screen = FVector2D(1920.0, 1080.0);
-	constexpr double DrawerMargin = 24.0;
-	const double Covered = FMath::Clamp((CurrentDrawerWidth + DrawerMargin) * CurrentViewportScale / Screen.X, 0.0, 0.6);
-
-	// The part of the screen she may fill, from -1 to 1 each way.
-	const double Left = 0.95, Right = 0.95 - 2.0 * Covered, Top = 0.90, Bottom = 1.0 - 2.0 * Shot.Under;
-
-	const FVector Feet = C->GetActorLocation() - FVector(0.0, 0.0, C->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
-	const double Pitch = FMath::DegreesToRadians(double(OrbitPitch));
-	const double Sin = FMath::Sin(Pitch), Cos = FMath::Cos(Pitch);
 	// FOV is horizontal at the lens's own shape. The engine keeps the vertical angle from that and lets the screen's shape set the width.
-	const double LensAspect = Camera.AspectRatio > 0.1f ? double(Camera.AspectRatio) : 16.0 / 9.0;
-
-	// The nearest place that holds the whole shot, looking along the orbit. Sliding the camera without turning it keeps her upright and off centre.
-	// A point Up above and Ahead beyond her feet, seen from Distance back and Rise up, lies at (Up - Rise) / (Distance + Ahead) on the lens.
-	// Keeping the top and bottom points inside their edges gives two lines in Distance and Rise. Where they cross is the closest fit. Sideways is the same.
-	auto Place = [&](double Yaw, double Fov)
+	LensAspect = Camera.AspectRatio > 0.1f ? double(Camera.AspectRatio) : 16.0 / 9.0;
+	const CalyxProfileUI::FPreviewFrame Frame = FramePreview(*C);
+	const bool bStaged = StageMesh.IsValid() && StageMesh.Get() == C->GetMesh();
+	const double Yaw = bStaged ? StageYaw : C->GetActorRotation().Yaw + OrbitYaw;
+	const double Fov = Frame.Lens(bStaged ? StageWiden : 0.0);
+	FVector Spot = Frame.Place(Yaw, Fov);
+	const UWorld* World = C->GetWorld();
+	if (World && !(bStaged && bStageClear))
 	{
-		const double TanV = FMath::Tan(FMath::DegreesToRadians(Fov * 0.5)) / LensAspect, TanH = TanV * Screen.X / Screen.Y;
-		const double L = Left * TanH, R = Right * TanH, U = Top * TanV, D = Bottom * TanV;
-		auto Above = [&](double Height, double Out) { return Height * Cos + Out * Sin - U * (Out * Cos - Height * Sin); };
-		auto Below = [&](double Height, double Out) { return -(Height * Cos + Out * Sin) - D * (Out * Cos - Height * Sin); };
-		constexpr double Brim = 14.0;
-		const double Over = FMath::Max(Above(Shot.High, Brim), Above(Shot.High, -Brim));
-		const double Under = FMath::Max(Below(Shot.Low, Shot.Toes), Below(Shot.Low, -Shot.Toes));
-		const double Nearest = FMath::Min(-Shot.High * Sin, -Shot.Low * Sin); // the end of her that leans toward the lens
-		const double Farthest = FMath::Max(-Shot.High * Sin, -Shot.Low * Sin);
-		const double ToRight = Shot.Reach - R * (R >= 0.0 ? Nearest : Farthest), ToLeft = Shot.Reach - L * Nearest;
-		const double Distance = FMath::Max((Over + Under) / (U + D), (ToRight + ToLeft) / (L + R));
-		const double Rise = FMath::Lerp(Over - U * Distance, D * Distance - Under, Shot.Settle);
-		const double Aside = (ToRight - R * Distance + L * Distance - ToLeft) * 0.5;
-
-		const FVector Ahead = -FRotator(0.0, Yaw, 0.0).Vector();
-		const FVector Look = Ahead * Cos - FVector::UpVector * Sin, Up = Ahead * Sin + FVector::UpVector * Cos;
-		return Feet - Look * Distance + Up * Rise + FVector::CrossProduct(FVector::UpVector, Ahead) * Aside; // up cross ahead is right
-	};
-
-	// Orbit around the stationary pawn without touching its transform or mesh rotation.
-	double Yaw = C->GetActorRotation().Yaw + OrbitYaw;
-	double Fov = Shot.Fov;
-	FVector Spot = Place(Yaw, Fov);
-
-	const FVector Middle = Feet + FVector(0.0, 0.0, (Shot.Low + Shot.High) * 0.5);
-	const FCollisionQueryParams Params(SCENE_QUERY_STAT(CalyxProfilePreviewCam), false, C);
-	const FCollisionShape Ball = FCollisionShape::MakeSphere(14.0f);
-	auto Blocked = [&](const FVector& To) { return World && World->SweepTestByChannel(Middle, To, FQuat::Identity, ECC_Camera, Ball, Params); };
-	if (Blocked(Spot))
-	{
-		// Something stands behind the camera. A wider lens holds the same shot from nearer, so she never grows. If that is not enough, look from the side.
-		constexpr double Widest = 78.0;
-		bool bOpen = false;
-		for (const double Turn : { 0.0, 20.0, -20.0, 40.0, -40.0, 65.0, -65.0, 90.0, -90.0 })
-		{
-			Spot = Place(Yaw + Turn, Widest);
-			if (Blocked(Spot)) continue;
-			Yaw += Turn;
-			bOpen = true;
-			break;
-		}
-		if (bOpen)
-		{
-			// The longest lens that still fits, since it flatters her most.
-			double Long = Shot.Fov;
-			Fov = Widest;
-			for (int32 Step = 0; Step < 7; ++Step)
-			{
-				const double Try = (Long + Fov) * 0.5;
-				const FVector Candidate = Place(Yaw, Try);
-				if (Blocked(Candidate)) Long = Try;
-				else { Fov = Try; Spot = Candidate; }
-			}
-		}
-		else
-		{
-			// Walled in on every side. Stop at the wall.
-			Fov = Widest;
-			Spot = Place(Yaw, Fov);
-			FHitResult Hit;
-			if (World->SweepSingleByChannel(Hit, Middle, Spot, FQuat::Identity, ECC_Camera, Ball, Params)) Spot = Hit.Location;
-		}
+		FHitResult Hit;
+		const FCollisionQueryParams Params(SCENE_QUERY_STAT(CalyxProfilePreviewCam), false, C);
+		if (World->SweepSingleByChannel(Hit, Frame.Middle(), Spot, FQuat::Identity, ECC_Camera,
+			FCollisionShape::MakeSphere(CalyxProfileUI::PreviewBall), Params, CalyxProfileUI::PreviewScenery())) Spot = Hit.Location;
 	}
 
 	Camera.Location = Spot;
-	Camera.Rotation = FRotator(-OrbitPitch, FRotator::NormalizeAxis(Yaw + 180.0), 0.0);
+	Camera.Rotation = FRotator(-Frame.Pitch, FRotator::NormalizeAxis(Yaw + 180.0), 0.0);
 	Camera.FOV = float(Fov);
 	Camera.bConstrainAspectRatio = false;
 	return true;
@@ -6152,12 +7581,13 @@ void FCalyxProfilePanel::FImpl::SyncOverlay(ACalyxController& PC, UCalyxProfileC
 {
 	if (!OverlayWidget.IsValid()) return;
 	const ACalyxCharacter* C = ResolveCharacter(PC);
-	const bool bUsingBow = C && C->Weapon == ECalyxWeapon::Bow;
-	OverlayWidget->UpdateAll(*this, Profile, bUsingBow);
+	const ECalyxWeapon ActiveWeapon = CalyxProfileUI::ResolveActiveWeapon(C, Profile.Progress());
+	OverlayWidget->UpdateAll(*this, Profile, ActiveWeapon);
 }
 
 void FCalyxProfilePanel::FImpl::Shutdown()
 {
+	EndStage();
 	if (ACalyxController* PC = OwnerController.Get())
 	{
 		ClearDraftAndEndPreview(ResolveProfile(*PC));
@@ -6218,7 +7648,10 @@ bool FCalyxProfilePanel::IsOpen() const
 
 bool FCalyxProfilePanel::HandleInput(ACalyxController& PC, float Dt, bool bOtherPanelOpen)
 {
-	return Impl ? Impl->HandleInput(PC, Dt, bOtherPanelOpen) : false;
+	if (!Impl) return false;
+	const bool bUsed = Impl->HandleInput(PC, Dt, bOtherPanelOpen);
+	Impl->StagePreview(PC); // after every way out of the input code, so opening and closing both show in this frame
+	return bUsed;
 }
 
 bool FCalyxProfilePanel::PreviewCamera(FMinimalViewInfo& Camera) const

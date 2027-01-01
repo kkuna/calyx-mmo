@@ -18,7 +18,7 @@
 
 ## 1. Third-person controls and camera
 
-**Current Unreal hunt** · Move with WASD, look with the mouse, sprint with Shift, jump with E and dodge with Space. Attack with the left mouse button, aim with the right and swap spear and bow with Q. F claims personal loot. Guests can also toggle their mantle with F. Saved Seekers equip it with C. Relay visits are tracked for this outing and reset on character change or restart. Esc closes the top panel or opens the game menu. Use F11 or Alt+Enter to switch fullscreen during play. From the character list, F10 opens settings. The table below describes the intended full controls. The [browser reference](../README.md#threejs-reference) also has a walk modifier, relays and a workshop fitting view.
+**Current Unreal hunt** · Move with WASD, look with the mouse, sprint with Shift, jump with E and dodge with Space. Attack with the left mouse button, use the weapon’s secondary action with the right and swap your carried pair with Q. F claims personal loot. Guests can also toggle their mantle with F. Saved Seekers equip it with C. Relay visits are tracked for this outing and reset on character change or restart. Esc closes the top panel or opens the game menu. Use F11 or Alt+Enter to switch fullscreen during play. From the character list, F10 opens settings. The table below describes the intended full controls. The [browser reference](../README.md#threejs-reference) also has a walk modifier, relays and a workshop fitting view.
 
 ### Focused play and fullscreen (Part 7)
 
@@ -32,8 +32,8 @@ Give the player an **Exit fullscreen** action and keep Escape and the desktop wi
 | :--- | :--- |
 | `W A S D` | Move relative to camera yaw |
 | `Mouse Move` | Orbit camera & aim reticle (crosshair centered slightly right of character shoulder) |
-| `Left Click (LMB)` | Primary attack (melee 3-hit combo / draw & fire bow / cast bolt) |
-| `Right Click (RMB)` | Hold to **Aim Zoom** (ranged) or **Raise Kinetic Shield / Heavy Guard** (melee) |
+| `Left Click (LMB)` | Spear combo, bow draw and release, maul swing or staff bolt |
+| `Right Click (RMB)` | Spear guard, bow zoom, charged maul smash, charged Pulse lob or Mender healing beam |
 | `Space` | **Dodge Roll** (stamina cost, brief invulnerability frames / i-frames, directional burst) |
 | `Shift` | Sprint (drains stamina slowly out of combat / faster in combat) |
 | `1` `2` `3` `4` | Active Weapon Abilities (4 skills per equipped weapon!) |
@@ -41,22 +41,28 @@ Give the player an **Exit fullscreen** action and keep Escape and the desktop wi
 | `5` | Use a Healing Salve from a saved inventory. Additional consumables are planned. |
 | `E` | Jump |
 | `F` | Interact with the focused NPC, resource, wreck, tower or vault. Guests can also use F to toggle a claimed mantle. Saved Seekers equip it from their inventory. |
-| `C` at the loom | Fit equipment. Away from the loom, open the character sheet. |
+| `C` or `I` | Open the saved equipment sheet. Use `Tab` inside it to switch between Gear & Pack, Armory and Appearance. Edit your pair at the Sunreach loom outside combat. |
 | `Tab` or `Alt` | Free the cursor. Inventory (`I`), Character (`C`), Quests (`J`), Map (`M`) and Chat (`Enter`) also release the mouse. Resume from an explicit in-game action. |
 
 ---
 
 ## 2. Weapon-Driven Role System (Swap Roles Anytime!)
 
-Every player has **one main Seeker character** (keeps all quests, professions, and town standing together) and equips **2 Weapons** in active combat + **Armor Weight** (Light / Medium / Heavy). Leveling a weapon unlocks its 4 active abilities and passive perks up to **Weapon Mastery Lv 20**.
+A Seeker starts with the Arc-Spear and Hunter Bow. A saved character can carry any two different weapons from the five below. In the Armory, choose slot `1` or `2`, browse with the arrow keys and press `Enter` to confirm. First issue needs one free place in the pack. Benched weapons keep their fitted coils. Use `Q` in combat to switch roles. Guests keep the original pair.
+
+Skills 1–3 start unlocked. At 120 XP in one weapon, its fourth skill opens at mastery 2. Ranks through 20 grant automatic stat improvements. Selectable talents and the full leveling curve are future work. Claim salvage with `F` to earn character XP and advance one mastery track. Switching weapons just before picking up the reward does not move that credit.
 
 | Weapon Archetype | Role | LMB / RMB | 4 Active Abilities (`1`–`4`) |
 | :--- | :--- | :--- | :--- |
 | **Arc-Spear & Kinetic Shield** | **Tank / Vanguard** | 3-hit thrust combo / Hold Kinetic Block (reduces damage & builds charge) | `1` **Shock Lunge** (gap closer + high threat)<br>`2` **Pulse Taunt** (AoE aggro shout + brief shield)<br>`3` **Arc Slam** (cone stagger + weakpoint expose)<br>`4` **Aegis Dome** (absorbs heavy boss slam for nearby allies) |
-| **Shock-Maul / Scrap-Greatblade** | **Melee Bruiser DPS** | Wide cleave swings / Charged Overhead Smash | `1` **Rending Cleave** (wide arc + armor shred)<br>`2` **Whirlwind Surge** (spinning AoE around self)<br>`3` **Breaker Leap** (leap slam, bonus part-tear damage)<br>`4` **Overdrive** (burst attack speed + shock damage) |
-| **Hunter / Sharpshot Bow** | **Ranged Precision DPS** | Quick draw arrow / Hold Zoom Aim (bonus weakpoint crit) | `1` **Fire Arrow** (ignites Blaze canisters / Burn DoT)<br>`2` **Frost Arrow** (builds Brittle status)<br>`3` **Tearblast Shot** (sonic blast that strips machine parts & armor!)<br>`4` **Volley Rain** (targeted AoE arrow shower) |
-| **Elemental Sling / Pulse-Staff** | **Control & AoE DPS** | Energy bolt / Charged Elemental Lob | `1` **Blaze Bomb** (fire ground pool)<br>`2` **Shock Tether** (fires shock-ropes that root/slow a charging machine)<br>`3` **Cryo Nova** (frost burst around target)<br>`4` **Overload Beam** (channeled piercing energy beam) |
-| **Mender's Staff / Nanite Beacon** | **Support & Healer** | Light pulse / Targeted Heal Beam | `1` **Verdant Circle** (deployable AoE healing zone on ground)<br>`2` **Purge Pulse** (cleanses Burn/Shock/Corrupt + instant burst heal)<br>`3` **Hunter's Mark** (tags machine weakpoint: +20% party damage)<br>`4` **Revive Beacon** (long-range ally shield + rapid revive boost) |
+| **Shock-Maul** | **Melee Bruiser DPS** | Wide cleave swings / Charged Overhead Smash | `1` **Rending Cleave** (wide arc + armor shred)<br>`2` **Whirlwind Surge** (spinning AoE around self)<br>`3` **Breaker Leap** (leap slam, bonus part-tear damage)<br>`4` **Overdrive** (burst attack speed + shock damage) |
+| **Hunter / Sharpshot Bow** | **Ranged Precision DPS** | Quick draw arrow / Hold Zoom Aim (bonus weakpoint crit) | `1` **Fire Arrow** (ignites Blaze canisters / Burn DoT)<br>`2` **Frost Arrow** (builds Brittle status)<br>`3` **Tearblast Shot** (sonic blast that strips machine parts & armor!)<br>`4` **Volley Rain** (fires three arrows in a spread) |
+| **Pulse Staff** | **Control & AoE DPS** | Energy bolt / Charged Elemental Lob | `1` **Blaze Bomb** (fire ground pool)<br>`2` **Shock Tether** (interrupt a charge or briefly root a susceptible machine)<br>`3` **Cryo Nova** (frost burst around target)<br>`4` **Overload Beam** (channeled piercing energy beam) |
+| **Mender's Staff** | **Support & Healer** | Light pulse / Targeted Heal Beam | `1` **Verdant Circle** (deployable AoE healing zone on ground)<br>`2` **Purge Pulse** (cleanses Burn/Shock/Corrupt + instant burst heal)<br>`3` **Hunter's Mark** (+20% allied weakpoint damage for 8 seconds)<br>`4` **Revive Beacon** (long-range ally shield + rapid revive boost) |
+
+**Support in a shared fight.** Heal, shield and mark for other public players or members of your own invited party in the same zone. The Bull can resist Tether. Someone still needs to reach a fallen teammate and use `F`. Beacon can halve that channel from three seconds to 1.5 and grant 15 more HP if it lasts through the rescue.
+
+Damage earns a personal share. A healer can instead restore a cumulative 20 missing HP to allies who damaged the machine in the 15 seconds before each heal. A successful rescue of someone who damaged the Bull also earns a share. Self-healing, excess healing, shielding, marking and party membership alone grant none. Claim at the wreck before it resets.
 
 ### Armor Weights & Mod Coils
 - **Armor Slots (5 clean slots — zero bloat):** Head, Chest, Gloves, Legs, Cloak/Charm.
@@ -156,5 +162,5 @@ Instead of a dead 20-person Auction House, the economy centers on **cooperative 
 - **PvP:** Pure PvE co-op in the open world and dungeons — **zero griefing**. In Sunreach, players can issue **opt-in 1v1 Duels** or step into the **Sparring Arena Ring** for friendly 1v1 / 2v2 / free-for-all practice (auto-heals to 100% when someone hits 1 HP).
 - **Death Penalty (Forgiving & Zero Rage-Quit):**
   - In Redrock Foundry, standing teammates have up to **20 seconds** to help a downed Seeker. Move within 2.4 m, keep a clear line of sight and press **F**. After three uninterrupted seconds, the Seeker stands up at 45 HP with three seconds of protection. Taking damage, dodging or pressing **F** cancels the rescue. Reviving someone who damaged the Bull earns personal salvage, even if the helper landed no hits.
-  - A full wipe shortens the downed timer to four seconds. The Bull returns to full health with fresh valves, and Seekers return to the sheltered arrival point. Later, the Mender’s Revive Beacon should speed up rescues.
+  - A full wipe shortens the downed timer to four seconds. The Bull returns to full health with fresh valves, and Seekers return to the sheltered arrival point. Start a rescue within an active Mender’s Beacon to halve the time to 1.5 seconds. If the Beacon still covers the rescue when it finishes, the revived player returns with 15 extra HP.
   - In the wider world, the plan is to respawn at the **nearest restored Relay Tower** (or Sunreach) with a small **Metal Shard repair fee** — you **never** lose equipped gear or inventory loot.

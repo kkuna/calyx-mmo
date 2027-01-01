@@ -118,6 +118,7 @@ namespace BellowBullRules
 
 	inline constexpr float TauntThreatBonus = 220.f;
 	inline constexpr float LungeThreatMultiplier = 1.5f;
+	inline constexpr float StickyHysteresisRatio = 0.10f;
 
 	// ---- Attack cooldowns (seconds) ----
 	inline constexpr float SweepCooldownIntactSec = 7.5f;
@@ -518,11 +519,15 @@ namespace BellowBullRules
 	{
 		TMap<FString, FThreatRecord> ThreatByGuest;
 		TMap<FString, int32> ContributionByGuest;
+		TMap<FString, double> LastDamageTimeByGuest;
+		TMap<FString, int32> HealingDoneByGuest;
 
 		void Reset()
 		{
 			ThreatByGuest.Reset();
 			ContributionByGuest.Reset();
+			LastDamageTimeByGuest.Reset();
+			HealingDoneByGuest.Reset();
 		}
 
 		void RecordHit(const FString& GuestId, int32 AppliedDamage, float ThreatGain, double Now)
@@ -534,10 +539,90 @@ namespace BellowBullRules
 			if (AppliedDamage > 0)
 			{
 				ContributionByGuest.FindOrAdd(GuestId) += AppliedDamage;
+				LastDamageTimeByGuest.FindOrAdd(GuestId) = Now;
 			}
 			FThreatRecord& Rec = ThreatByGuest.FindOrAdd(GuestId);
 			Rec.Threat += FMath::Max(0.f, ThreatGain);
 			Rec.LastActiveTime = Now;
+		}
+
+		/** Reliable Vanguard Taunt: snaps taunter above highest active threat plus lead margin. */
+		void RecordTaunt(
+			const FString& GuestId,
+			int32 AppliedDamage,
+			float BaseThreatGain,
+			double Now,
+			float LeadScale = 1.10f,
+			float LeadFlat = 45.f)
+		{
+			if (GuestId.IsEmpty())
+			{
+				return;
+			}
+			const float MaxExisting = GetMaxThreat();
+			const float Current = GetThreat(GuestId);
+			const float Desired = FMath::Max(Current + FMath::Max(0.f, BaseThreatGain), MaxExisting * LeadScale + LeadFlat);
+			RecordHit(GuestId, AppliedDamage, FMath::Max(0.f, Desired - Current), Now);
+		}
+
+		/** Rewards Kinetic Guard blocks with sustained threat without manufacturing fake damage. */
+		void RecordGuardBlock(const FString& GuestId, float ThreatGain, double Now)
+		{
+			if (GuestId.IsEmpty() || ThreatGain <= 0.f)
+			{
+				return;
+			}
+			FThreatRecord& Rec = ThreatByGuest.FindOrAdd(GuestId);
+			Rec.Threat += ThreatGain;
+			Rec.LastActiveTime = Now;
+		}
+
+		bool HasRecentDamageContribution(const FString& GuestId, double Now, double WindowSec = 15.0) const
+		{
+			if (GuestId.IsEmpty() || GetContribution(GuestId) <= 0)
+			{
+				return false;
+			}
+			const double* LastHit = LastDamageTimeByGuest.Find(GuestId);
+			return LastHit != nullptr && (Now - *LastHit) <= WindowSec;
+		}
+
+		/**
+		 * Records effective healing threat and support loot eligibility without creating fake damage.
+		 * Requires the patient to have dealt real damage recently in this active encounter.
+		 */
+		bool RecordHealing(
+			const FString& HealerId,
+			const FString& PatientId,
+			int32 EffectiveRestoredHp,
+			float ThreatGain,
+			double Now,
+			bool& bOutNewlyEarnedCredit,
+			double RecentWindowSec = 15.0,
+			int32 MinCreditHp = 20)
+		{
+			bOutNewlyEarnedCredit = false;
+			if (HealerId.IsEmpty() || PatientId.IsEmpty() || HealerId == PatientId || EffectiveRestoredHp <= 0)
+			{
+				return false;
+			}
+			if (!HasRecentDamageContribution(PatientId, Now, RecentWindowSec))
+			{
+				return false;
+			}
+
+			FThreatRecord& Rec = ThreatByGuest.FindOrAdd(HealerId);
+			Rec.Threat += FMath::Max(0.f, ThreatGain);
+			Rec.LastActiveTime = Now;
+
+			int32& TotalHealed = HealingDoneByGuest.FindOrAdd(HealerId);
+			TotalHealed += EffectiveRestoredHp;
+			if (TotalHealed >= MinCreditHp && !ContributionByGuest.Contains(HealerId))
+			{
+				ContributionByGuest.Add(HealerId, 0);
+				bOutNewlyEarnedCredit = true;
+			}
+			return true;
 		}
 
 		// A successful rescue counts as support. Keep the damage ledger exact and don't manufacture threat.
@@ -572,9 +657,39 @@ namespace BellowBullRules
 			return Rec ? Rec->Threat : 0.f;
 		}
 
+		float GetMaxThreat() const
+		{
+			float MaxVal = 0.f;
+			for (const TPair<FString, FThreatRecord>& Pair : ThreatByGuest)
+			{
+				MaxVal = FMath::Max(MaxVal, Pair.Value.Threat);
+			}
+			return MaxVal;
+		}
+
+		float GetThreatRatio(const FString& GuestId) const
+		{
+			if (GuestId.IsEmpty())
+			{
+				return 0.f;
+			}
+			const float MaxVal = GetMaxThreat();
+			if (MaxVal <= KINDA_SMALL_NUMBER)
+			{
+				return 0.f;
+			}
+			return FMath::Clamp(GetThreat(GuestId) / MaxVal, 0.f, 1.f);
+		}
+
 		int32 GetContribution(const FString& GuestId) const
 		{
 			const int32* Val = ContributionByGuest.Find(GuestId);
+			return Val ? *Val : 0;
+		}
+
+		int32 GetHealingDone(const FString& GuestId) const
+		{
+			const int32* Val = HealingDoneByGuest.Find(GuestId);
 			return Val ? *Val : 0;
 		}
 
@@ -596,7 +711,7 @@ namespace BellowBullRules
 			}
 		}
 
-		/** Selects the highest-priority valid yard candidate, honoring active Taunt and mild target stickiness. */
+		/** Selects the highest-priority valid yard candidate, honoring active Taunt and sustained focus stickiness. */
 		int32 SelectTargetIndex(
 			TConstArrayView<FTargetCandidate> Candidates,
 			const FVector& BullLoc,
@@ -627,7 +742,9 @@ namespace BellowBullRules
 			{
 				const FTargetCandidate& C = Candidates[Idx];
 				const float Threat = GetThreat(C.GuestId);
-				const float Sticky = (!StickyGuestId.IsEmpty() && C.GuestId == StickyGuestId) ? 24.f : 0.f;
+				const float Sticky = (!StickyGuestId.IsEmpty() && C.GuestId == StickyGuestId)
+					? (24.f + Threat * StickyHysteresisRatio)
+					: 0.f;
 				const float Dist = static_cast<float>(FVector::Dist2D(BullLoc, C.Location));
 				const float Score = Threat + Sticky - Dist * 0.04f;
 				if (Score > BestScore)

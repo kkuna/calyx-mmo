@@ -4,6 +4,7 @@
 #include "AnimationRuntime.h"
 #include "HAL/IConsoleManager.h"
 #include "SeekerAppearanceComponent.h"
+#include "SeekerImplementsComponent.h"
 #include "TwoBoneIK.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -237,7 +238,7 @@ void FCalyxAnimProxy::SampleLocomotion(FPoseContext& Output)
 	const float Speed = In.Velocity.Size2D();
 	UpdateDodge(Dt);
 	for (int32 W = 0; W < 2; ++W) Fight[W].Step(In, W == 1, Dt);
-	Fighting = FMath::Max(Fight[0].Weight, Fight[1].Weight);
+	Fighting = FMath::Max3(Fight[0].Weight, Fight[1].Weight, Role.Weight);
 	UpdateGait(Dt);
 	UpdateTerrain(Dt);
 	const float Dodging = FMath::Clamp(DodgeLeg.X, 0.f, 1.f);
@@ -449,6 +450,8 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 	const bool bTorso = CVarTorso.GetValueOnAnyThread() != 0;
 	const float Raised = FMath::Max(In.Aim, Fighting), Loose = 1 - Raised, Dodging = FMath::Clamp(DodgeLeg.X, 0.f, 1.f), Run = FMath::Clamp(Sprint.X, 0.f, 1.f);
 	const float Crouched = FMath::Max(Crouch.X, 0.f);
+	// The maul and the staffs place her feet: always while she stands, and on the move only where a blow says so.
+	const float Stand = bAir ? 0.f : Role.Weight * (1 - Dodging) * (1 - Rescue.Legs) * FMath::Lerp(FMath::Square(1 - MoveWeight), 1.f, FMath::Clamp(Role.Pose[FRolePose::Legs], 0.f, 1.f));
 	auto ToMesh = [&](double X, double Y) { FVector V = In.MeshToWorld.InverseTransformVectorNoScale(FVector(X, Y, 0)); V.Z = 0; return V; };
 
 	// Measured acceleration drives the lean. Remote players get it too, no extra data sent.
@@ -507,6 +510,15 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 			Ankle[S] = Point.RotateVector(Ankle[S]);
 			FootRot[S] = Point * FootRot[S];
 		}
+		if (Stand > 0.001f)
+		{
+			// The foot lock turns a new place for the foot into a step.
+			const int32 C = S ? FRolePose::FRX : FRolePose::FLX;
+			Ball[S] = FMath::Lerp(Ball[S], Role.Pose.At(C) + Up * 0.8, Stand);
+			const FQuat Was = FootRot[S];
+			FootRot[S] = FQuat::Slerp(Was, Yaw(Role.Pose[C + 3]) * Pitch(-Role.Pose[C + 4]) * RefMesh(Pose, Leg[S][2]).GetRotation(), Stand);
+			Ankle[S] = (FootRot[S] * Was.Inverse()).RotateVector(Ankle[S]);
+		}
 		if (Rescue.Legs > 0)
 		{
 			// Left foot flat in front, right foot on its toes behind the knee that goes down. The steps there are the foot lock's own.
@@ -545,6 +557,9 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 				P.AddToTranslation(F.Pose.At(FBattlePose::HipX) * (F.Weight * Plant));
 				P.SetRotation(Yaw(F.Pose[FBattlePose::HipTurn] * F.Weight * Plant) * Pitch(F.Pose[FBattlePose::HipPitch] * F.Weight * Plant) * P.GetRotation());
 			}
+			const float Mine = Role.Weight * FMath::Max(Plant, FMath::Clamp(Role.Pose[FRolePose::Legs], 0.f, 1.f));
+			P.AddToTranslation(Role.Pose.At(FRolePose::HipX) * Mine);
+			P.SetRotation(Yaw(Role.Pose[FRolePose::HipTurn] * Mine) * Pitch(Role.Pose[FRolePose::HipPitch] * Mine) * P.GetRotation());
 		}
 		R.Set(Pelvis, P);
 		R.Solve(Pelvis.GetInt() + 1);
@@ -586,10 +601,10 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 	const float Uneven = FMath::Min(FMath::Max(FMath::Abs(Feet[0].Rise), FMath::Abs(Feet[1].Rise)) * 0.6f, 16.f);
 
 	// Legs: a planted foot keeps its ball and its heading in the world. In the air it catches up with the clip.
-	const bool bStill = MoveWeight < 0.25f, bPivot = PivotTime > 0;
+	const bool bStill = MoveWeight < 0.25f || Stand > 0.5f, bPivot = PivotTime > 0;
 	const bool bLeap = LastDodge >= 0.07f && LastDodge < DodgeLand - 0.02f;
 	const float BodyYaw = In.MeshToWorld.Rotator().Yaw, Speed = In.Velocity.Size2D();
-	const float MaxDrop = (bPivot ? 16.f : 4.f) + Uneven + 6.f * Fighting;
+	const float MaxDrop = (bPivot ? 16.f : 4.f) + Uneven + 6.f * Fighting + 6.f * Stand;
 	const bool bStopping = !In.bWish && LastDodge < 0 && Speed < 320.f;
 	LastBody = In.MeshToWorld.GetLocation();
 	bWasAir = bAir;
@@ -606,7 +621,7 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 		const FVector Hip = R.At(Leg[S][0]).GetLocation();
 		LegLength[S] = FVector::Dist(Hip, R.At(Leg[S][1]).GetLocation()) + FVector::Dist(R.At(Leg[S][1]).GetLocation(), R.At(Leg[S][2]).GetLocation());
 		const float P = FMath::Frac(Report.Phase + (S ? 0.5f : 0.f) + 0.5f) - 0.5f; // 0 at this foot's mid-stance
-		const bool bMayPlant = bLockFeet && !bAir && !bLeap;
+		const bool bMayPlant = bLockFeet && !bAir && !bLeap && !(Stand > 0.5f && Role.Pose[S ? FRolePose::FRZ : FRolePose::FLZ] > 3); // nor a foot that a blow has lifted
 		// A walking foot is down for well over half the stride, a running one for about a quarter.
 		const float Until = FMath::Lerp(FMath::Lerp(0.15f, 0.11f, FMath::SmoothStep(560.f, 720.f, Speed)), 0.24f, Gait);
 		// Coming to a stop, a foot that is down stays down wherever the stride has got to. Otherwise the blend to standing drags both along the ground.
@@ -647,7 +662,7 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 		}
 		if (!F.bLocked && bLockFeet)
 		{
-			const float W = bStill ? 12.f : 22.f;
+			const float W = bStill ? FMath::Lerp(12.f, 25.f, Stand) : 22.f; // a step into a blow is down before the blow lands
 			F.OffX.Step(Ahead.X, W, Dt);
 			F.OffY.Step(Ahead.Y, W, Dt);
 			F.Turn *= FMath::Exp(-Dt * 14.f);
@@ -715,6 +730,8 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 			if (Long > Soft) AnkleGoal[S] = Hip + To * ((Soft + Room * (1 - FMath::Exp(-(Long - Soft) / Room))) / Long);
 		}
 		FVector Knee = R.At(Leg[S][1]).GetLocation() + Yaw(Feet[S].Turn * 0.5f).RotateVector(Fwd) * (12.f + 14.f * Crouched);
+		// In a deep stance the clip's knee can lie on the line from hip to ankle, and the leg would bend either way. Point it over the toes.
+		if (Stand > 0) Knee = FMath::Lerp(Knee, (Hip + AnkleGoal[S]) * 0.5 + Yaw(Feet[S].Turn + Role.Pose[S ? FRolePose::FRTurn : FRolePose::FLTurn]).RotateVector(FVector(S ? -6 : 6, 40, 20)), (double)FMath::Min(Stand * 2, 1.f));
 		if (Rescue.Legs > 0)
 		{
 			// The clip's knee ends up under the floor once the hips are down. Point ahead of the line from hip to ankle instead.
@@ -728,6 +745,13 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 			FTransform Toes = R.At(Leg[S][3]);
 			const FQuat Flat = AnkleRot[S] * FootRot[S].Inverse() * Yaw(Rescue.Pose[S ? FRescuePose::ToeTurn : FRescuePose::FootTurn]) * RefMesh(Pose, Leg[S][3]).GetRotation();
 			Toes.SetRotation(FQuat::Slerp(Toes.GetRotation(), Flat, Rescue.Legs));
+			R.Set(Leg[S][3], Toes);
+		}
+		else if (Stand > 0.001f)
+		{
+			FTransform Toes = R.At(Leg[S][3]);
+			const FQuat Flat = AnkleRot[S] * FootRot[S].Inverse() * Yaw(Role.Pose[S ? FRolePose::FRTurn : FRolePose::FLTurn]) * RefMesh(Pose, Leg[S][3]).GetRotation();
+			Toes.SetRotation(FQuat::Slerp(Toes.GetRotation(), Flat, Stand));
 			R.Set(Leg[S][3], Toes);
 		}
 	}
@@ -749,7 +773,7 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 		// Arms: a bigger, bent-elbow drive in a sprint, drag through changes of speed, and a low guard in a dodge.
 		for (int32 S = 0; S < 2; ++S)
 		{
-			const float Free = Loose * (S == (bSpear ? 1 : 0) ? 0.6f : 1.f); // the hand with the weapon is steadier
+			const float Free = Loose * (S == (In.Held == ECalyxWeapon::Bow ? 0 : 1) ? 0.6f : 1.f); // the hand with the weapon is steadier
 			if (Free < 0.01f) continue;
 			const float Out = S ? -1.f : 1.f, Drive = Swing * Out;
 			FVector Drag = ArmDrag;
@@ -768,20 +792,23 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 	// Fighting: the chest and head take a heading of their own, whatever the clip underneath is doing with them.
 	// Behind a raised shield the shoulders still answer the legs. The hands and the head stay where they are.
 	const float Sway = Swing * 5.f * FMath::Clamp(In.Guard, 0.f, 1.f);
-	for (const FBattleLayer& F : Fight)
+	static_assert((int32)FRolePose::HipX == (int32)FBattlePose::HipX && (int32)FRolePose::Turn == (int32)FBattlePose::Turn && (int32)FRolePose::Nod == (int32)FBattlePose::Nod);
+	auto LeadChest = [&](const float* V, float Following, float Weight) // the first nine channels are common to every layer
 	{
-		if (F.Weight <= 0 || !bTorso) continue;
+		if (Weight <= 0 || !bTorso) return;
 		const FQuat Was = R.At(Chest).GetRotation() * RefMesh(Pose, Chest).GetRotation().Inverse();
 		const FVector Facing = Was.RotateVector(Fwd);
-		const float Turn = FMath::Clamp(F.Pose[FBattlePose::Turn] + Sway - FMath::RadiansToDegrees((float)FMath::Atan2(-Facing.X, Facing.Y)), -110.f, 110.f) * F.Weight;
-		const float Back = (F.Pose[FBattlePose::Lean] + In.ViewPitch * 0.5f * F.Pose[FBattlePose::Follow] * (1 - In.Aim)) * F.Weight; // a raised weapon already bends the back to the aim
+		const float Turn = FMath::Clamp(V[FBattlePose::Turn] + Sway - FMath::RadiansToDegrees((float)FMath::Atan2(-Facing.X, Facing.Y)), -110.f, 110.f) * Weight;
+		const float Back = (V[FBattlePose::Lean] + In.ViewPitch * 0.5f * Following * (1 - In.Aim)) * Weight; // a raised weapon already bends the back to the aim
 		static const float Share[5] = { 0.12f, 0.16f, 0.2f, 0.24f, 0.28f };
 		for (int32 N = 0; N < 5; ++N)
-			R.Turn(Spine[N], Yaw(Turn * Share[N]) * Pitch(Back / 5) * FQuat(Fwd, FMath::DegreesToRadians(F.Pose[FBattlePose::Tilt] * F.Weight / 5)));
-		const FQuat Look = Yaw(FMath::Clamp(LookSide, -40.f, 40.f) * LookFade) * Pitch(In.ViewPitch * 0.5f + F.Pose[FBattlePose::Nod]) * RefMesh(Pose, Head).GetRotation();
-		R.Turn(Neck, FQuat::Slerp(FQuat::Identity, Look * R.At(Head).GetRotation().Inverse(), 0.45f * F.Weight));
-		R.Turn(Head, FQuat::Slerp(FQuat::Identity, Look * R.At(Head).GetRotation().Inverse(), 0.9f * F.Weight));
-	}
+			R.Turn(Spine[N], Yaw(Turn * Share[N]) * Pitch(Back / 5) * FQuat(Fwd, FMath::DegreesToRadians(V[FBattlePose::Tilt] * Weight / 5)));
+		const FQuat Look = Yaw(FMath::Clamp(LookSide, -40.f, 40.f) * LookFade) * Pitch(In.ViewPitch * 0.5f + V[FBattlePose::Nod]) * RefMesh(Pose, Head).GetRotation();
+		R.Turn(Neck, FQuat::Slerp(FQuat::Identity, Look * R.At(Head).GetRotation().Inverse(), 0.45f * Weight));
+		R.Turn(Head, FQuat::Slerp(FQuat::Identity, Look * R.At(Head).GetRotation().Inverse(), 0.9f * Weight));
+	};
+	for (const FBattleLayer& F : Fight) LeadChest(F.Pose.V, F.Pose[FBattlePose::Follow], F.Weight);
+	LeadChest(Role.Pose.V, Role.Pose[FRolePose::Follow], Role.Weight);
 
 	// Kneeling: back, neck and head take their own place whatever lies underneath.
 	const FVector Friend = In.MeshToWorld.InverseTransformPosition(Rescue.Partner);
@@ -821,7 +848,7 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 	};
 	auto PalmOf = [&](int32 S) { const FTransform& H = R.At(Arm[S][2]); return H.GetLocation() + GripFrom(S, H.GetRotation()); };
 	// Lays each finger round the handle: three joint directions, measured from straight fingers towards the palm.
-	auto Close = [&](int32 S, const float (&Bend)[3], float W, bool bThumb)
+	auto Close = [&](int32 S, const float (&Bend)[3], float W, bool bThumb, int32 Last = 4)
 	{
 		if (W < 0.02f || CVarGrip.GetValueOnAnyThread() == 0) return;
 		static const FName Names[2][5][3] = {
@@ -830,7 +857,7 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 		const FQuat H = R.At(Arm[S][2]).GetRotation();
 		const float M = S ? 1.f : -1.f;
 		const FVector Along = H.RotateVector(FVector(-M, 0, 0)), In2 = H.RotateVector(FVector(0, M, 0)), Thumb = H.RotateVector(FVector(0, 0, M));
-		for (int32 N = 0; N < (bThumb ? 5 : 4); ++N)
+		for (int32 N = 0; N <= (bThumb ? Last : FMath::Min(Last, 3)); ++N)
 		{
 			const FCompactPoseBoneIndex B[3] = { R.Find(Names[S][N][0]), R.Find(Names[S][N][1]), R.Find(Names[S][N][2]) };
 			if (!B[0].IsValid() || !B[1].IsValid() || !B[2].IsValid()) continue; // dropped at this level of detail
@@ -856,7 +883,7 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 		}
 	};
 	// Angles that follow a circle of the handle's radius plus half a finger, starting at the knuckle.
-	static const float Fist[3] = { 63, 134, 181 }, Handle[3] = { 58, 124, 168 }, Hook[3] = { 25, 95, 140 };
+	static const float Fist[3] = { 63, 134, 181 }, Handle[3] = { 58, 124, 168 }, Hook[3] = { 25, 95, 140 }, Straight[3] = { 6, 12, 16 };
 
 	const FVector Bob = R.At(Chest).GetLocation() - FVector(-1, -5, 138);
 	const FQuat AimQ = Pitch(In.ViewPitch * 0.95f);
@@ -864,6 +891,12 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 	const float SwapW = In.SwapTime >= 0 ? FMath::Sin(FMath::Clamp(In.SwapTime / 0.42f, 0.f, 1.f) * PI) : 0.f;
 	FTransform Held = FTransform::Identity;
 	float Closed[2] = { 0, 0 };
+	// Trading one of the long weapons: the gear changes places at 0.17 s, when the hand is over the shoulder. Until then she still has the old one.
+	const bool bSwapping = In.SwapTime >= 0, bBefore = bSwapping && In.SwapTime <= 0.17f, bTrade = bSwapping && (FRoleLayer::Draws(In.Held) || FRoleLayer::Draws(In.Stowed));
+	const float Over = !bTrade ? 0.f : bBefore ? FMath::SmoothStep(0.f, 0.17f, In.SwapTime) : 1 - FMath::SmoothStep(0.17f, 0.45f, In.SwapTime);
+	const ECalyxWeapon InHand = bTrade && bBefore ? In.Stowed : In.Held;
+	const FVector OverShoulder[2] = { Bob + FVector(20, -14, 166), Bob + FVector(-20, -14, 166) };
+	const FVector Round(-2, 26, 8), OverPole(-60, 25, 30); // the hand goes round the shoulder joint and not through it, with the elbow up. The left hand mirrors both
 	auto HangingBow = [&]() { const FQuat Q = R.At(Arm[0][2]).GetRotation(); return FTransform(FRotationMatrix::MakeFromZX((-Q.GetAxisZ()).GetSafeNormal(), Q.GetAxisX()).ToQuat(), PalmOf(0)); };
 	auto SpearInFist = [&]() { const FQuat Q = R.At(Arm[1][2]).GetRotation(); return FTransform(FRotationMatrix::MakeFromXZ(Q.GetAxisZ(), Q.GetAxisX()).ToQuat(), PalmOf(1)); };
 	if (bSpear)
@@ -875,7 +908,7 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 		const float Both = Fight[0].bKit ? 0.f : In.Aim; // with a shield on the arm the spear stays in one hand
 		const FVector Dir = FMath::Lerp(CarryDir, AimDir, Both).GetSafeNormal();
 		const FVector Palm = FMath::Lerp(HipCarry, Rear, Both);
-		Reach(1, Palm, HandRotT(1, Dir, -Up), 1 - SwapW);
+		Reach(1, Palm, HandRotT(1, Dir, -Up), bTrade ? 1.f : 1 - SwapW);
 		// The front hand takes the shaft where it really is, as far along as the arm can reach.
 		const FQuat FrontRot = HandRotT(0, Dir, FVector(-0.5f, 0, 0.8f));
 		const FVector Shaft = PalmOf(1), From = Shaft - GripFrom(0, FrontRot) - R.At(Arm[0][0]).GetLocation();
@@ -883,24 +916,40 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 		const double Near = From | Dir, Room = Near * Near - From.SizeSquared() + FMath::Square(0.985 * ArmLength);
 		const double Along = FMath::Clamp(FMath::Min(48. - FMath::Max(Thrust, 0.f) * 0.7, -Near + FMath::Sqrt(FMath::Max(Room, 0.))), 18., 60.);
 		Reach(0, Shaft + Dir * Along, FrontRot, Both * (1 - SwapW));
-		if (SwapW > 0) Reach(1, Bob + FVector(-17, -17, 152), HandRotT(1, Up, -Fwd), SwapW);
-		Held = FTransform(FRotationMatrix::MakeFromXZ(SwapW > 0.3f ? R.At(Arm[1][2]).GetRotation().GetAxisZ() : Dir, Up).ToQuat(), PalmOf(1));
+		if (SwapW > 0 && !bTrade) Reach(1, Bob + FVector(-17, -17, 152), HandRotT(1, Up, -Fwd), SwapW);
+		Held = FTransform(FRotationMatrix::MakeFromXZ(SwapW > 0.3f && !bTrade ? R.At(Arm[1][2]).GetRotation().GetAxisZ() : Dir, Up).ToQuat(), PalmOf(1));
 		Closed[0] = Fight[0].bKit ? 1 - SwapW : In.Aim * (1 - SwapW);
-		Closed[1] = 1 - 0.8f * SwapW;
+		Closed[1] = 1 - 0.8f * (bTrade ? Over : SwapW);
+	}
+	else if (FRoleLayer::Draws(In.Held))
+	{
+		// The arms follow below. Only a spear or a bow on its way to the back is dealt with here.
+		if (bBefore && In.Stowed == ECalyxWeapon::Spear)
+		{
+			const FVector Dir = FVector(0.1, 0.95, 0.3).GetSafeNormal();
+			Reach(1, FVector(-29, 4, 92) + Bob * 0.6, HandRotT(1, Dir, -Up), 1);
+			Held = FTransform(FRotationMatrix::MakeFromXZ(Dir, Up).ToQuat(), PalmOf(1));
+		}
+		else if (bBefore && In.Stowed == ECalyxWeapon::Bow)
+		{
+			Reach(0, Bob + FVector(-3, 0, 148) + AimDir * 60, HandRotT(0, AimUp, AimDir), In.Aim * (1 - Over));
+			Closed[0] = 1 - 0.8f * Over;
+		}
+		Closed[1] = 1 - 0.8f * Over;
 	}
 	else
 	{
 		const FVector Line = Bob + FVector(-3, 0, 148);
 		const FVector Front = Line + AimDir * 60.f;
-		Reach(0, Front, HandRotT(0, AimUp, AimDir), In.Aim * (1 - SwapW));
+		Reach(0, Front, HandRotT(0, AimUp, AimDir), In.Aim * (1 - (bTrade ? Over : SwapW)));
 		const float Pull = In.Aim * FMath::SmoothStep(0.f, 0.2f, In.Draw) * (1 - SwapW);
 		const FVector String = FMath::Lerp(Front, PalmOf(0), In.Aim) - AimDir * (16.f + 46.f * In.Draw); // from the bow as it is held, not as planned
 		Reach(1, String, HandRotT(1, AimUp, AimDir), Pull);
-		if (SwapW > 0) Reach(0, Bob + FVector(17, -17, 150), HandRotT(0, Up, -Fwd), SwapW);
+		if (SwapW > 0 && !bTrade) Reach(0, Bob + FVector(17, -17, 150), HandRotT(0, Up, -Fwd), SwapW);
 		// Relaxed bow hangs level from the hand; raised bow stands up on the line of aim.
 		const FQuat Standing = FRotationMatrix::MakeFromXZ(AimDir, AimUp).ToQuat();
 		Held = FTransform(FQuat::Slerp(HangingBow().GetRotation(), Standing, In.Aim), PalmOf(0));
-		Closed[0] = 1 - 0.8f * SwapW;
+		Closed[0] = 1 - 0.8f * (bTrade ? Over : SwapW);
 		Closed[1] = Pull;
 	}
 
@@ -996,8 +1045,128 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 		}
 	}
 
+	// The maul and the staffs: the shaft goes where the carry or the blow wants it, and each fist takes it the way its own forearm comes in.
+	const USeekerImplementsComponent::FFacts* Tool = USeekerImplementsComponent::Facts(InHand);
+	float Pointing = 0;
+	const bool bNewTool = KeptFor != InHand;
+	KeptFor = InHand;
+	// A hand closed round a shaft, its knuckles as near to the line of the forearm as the shaft allows.
+	auto Grasp = [&](int32 S, const FVector& Palm, const FVector& Shaft, const FVector& PoleAt)
+	{
+		const FVector Root = R.At(Arm[S][0]).GetLocation(), Pole = PoleAt.GetSafeNormal(), Usual(0, 0.6, -0.8);
+		const double L1 = FVector::Dist(Root, R.At(Arm[S][1]).GetLocation()), L2 = FVector::Dist(R.At(Arm[S][1]).GetLocation(), R.At(Arm[S][2]).GetLocation());
+		FVector Fore = (Palm - Root).GetSafeNormal();
+		FQuat Rot = FQuat::Identity;
+		for (int32 N = 0; N < 3; ++N)
+		{
+			const FVector Fingers = Fore - Shaft * (Fore | Shaft) + (Usual - Shaft * (Usual | Shaft)) * 0.25;
+			Rot = HandRotT(S, Shaft, Fingers.GetSafeNormal());
+			const FVector Wrist = Palm - GripFrom(S, Rot), Line = (Wrist - Root).GetSafeNormal();
+			const double Long = FMath::Clamp(FVector::Dist(Wrist, Root), 5., L1 + L2), X = (L1 * L1 + Long * Long - L2 * L2) / (2 * Long);
+			const FVector Elbow = Root + Line * X + (Pole - Line * (Pole | Line)).GetSafeNormal() * FMath::Sqrt(FMath::Max(L1 * L1 - X * X, 0.));
+			Fore = (Fore + (Wrist - Elbow).GetSafeNormal()).GetSafeNormal();
+		}
+		return Rot;
+	};
+	if (Tool)
+	{
+		auto Along = [](float Turn, float Rise) { return (Yaw(Turn) * Pitch(Rise)).RotateVector(Fwd); };
+		const FRolePose &C = FRoleLayer::Carry(InHand), &K = Role.Pose;
+		const float W = FMath::Min(Role.Weight, 1.f), Home = 1 - Over;
+		auto Mix = [&](int32 I) { return FMath::Lerp(C[I], K[I], W); };
+		auto Mix3 = [&](int32 I) { return FMath::Lerp(C.At(I), K.At(I), (double)W); };
+		// Carried, the weapon goes along with the chest. In a blow it follows the aim.
+		const FQuat Trunk = R.At(Chest).GetRotation() * RefMesh(Pose, Chest).GetRotation().Inverse();
+		const FQuat Frame = FQuat::Slerp(FQuat::Slerp(FQuat::Identity, Trunk, 0.6), Pitch(In.ViewPitch * 0.95f * K[FRolePose::Follow]), W);
+		FVector Dir = Frame.RotateVector(Along(Mix(FRolePose::STurn), Mix(FRolePose::SPitch)));
+		FVector Palm = Shoulders2 + Frame.RotateVector(Mix3(FRolePose::RX));
+		Palm += (PalmOf(1) - FVector(-24, 6, 88)) * ((0.3f + 0.25f * Run) * (1 - W) * (1 - C[FRolePose::Two])); // one-handed, it swings with the arm
+		// The shaft keeps out of her body and legs, wherever a blow, the aim or a stride would bring them together. Near the fist the hand gives way,
+		// further down the shaft turns in it. The radii are her own, with the shaft's 2 cm and 1 to spare.
+		{
+			struct FRound { FCompactPoseBoneIndex From, To; double Thick, Thin; };
+			const FRound Body[] = { { Pelvis, Chest, 18, 17.5 }, { Leg[1][0], Leg[1][1], 14, 11 }, { Leg[0][0], Leg[0][1], 14, 11 }, { Leg[1][1], Leg[1][2], 11, 9 }, { Leg[0][1], Leg[0][2], 11, 9 }, { Leg[1][2], Leg[1][3], 8, 7 }, { Leg[0][2], Leg[0][3], 8, 7 } };
+			const FVector Meant = Palm, Aimed = Dir, Outward = Trunk.RotateVector(Fwd).GetSafeNormal2D();
+			for (int32 Pass = 0; Pass < 2; ++Pass)
+				for (const FRound& B : Body)
+				{
+					const FVector A = R.At(B.From).GetLocation(), Axis = R.At(B.To).GetLocation() - A;
+					FVector Way = FVector::ZeroVector;
+					double Lever = 0, Sum = 0;
+					for (int32 N = 0; N <= 8; ++N)
+					{
+						const double L = FMath::Lerp((double)Tool->Butt, 20., N / 8.);
+						const FVector P = Palm + Dir * L;
+						const double T = FMath::Clamp(((P - A) | Axis) / FMath::Max(Axis.SizeSquared(), 1.), 0., 1.);
+						FVector V = P - (A + Axis * T);
+						const double Front = (V | Outward) - 3;
+						V += Outward * ((FMath::Sqrt(Front * Front + 9) - Front) * 0.5); // always out at the front or the side, even from behind the middle
+						const double Far = FMath::Max(V.Size(), 1e-3), In3 = FMath::Lerp(B.Thick, B.Thin, T) - Far, Depth = (In3 + FMath::Sqrt(In3 * In3 + 4)) * 0.5, Say = FMath::Square(Depth * Depth);
+						Way += V * (Depth * Say / Far);
+						Lever += L * Say;
+						Sum += Say;
+					}
+					if (Sum < 1e-9) continue;
+					Way *= Home / Sum;
+					Lever /= Sum;
+					const double Give = 1 / (900 + Lever * Lever);
+					Palm += Way * (900 * Give);
+					Dir = (Dir + Way * (Lever * Give)).GetSafeNormal();
+				}
+			const FVector Move = Palm - Meant, Turned2 = Dir - Aimed;
+			for (int32 N = 0; N < 3; ++N)
+			{
+				if (bNewTool) { KeepMove[N] = KeepTurn[N] = FSpring(); KeepMove[N].X = Move[N]; KeepTurn[N].X = Turned2[N]; }
+				else { KeepMove[N].Step(Move[N], 200.f, Dt); KeepTurn[N].Step(Turned2[N], 200.f, Dt); } // only takes the edge off
+			}
+			Palm = Meant + FVector(KeepMove[0].X, KeepMove[1].X, KeepMove[2].X);
+			Dir = (Aimed + FVector(KeepTurn[0].X, KeepTurn[1].X, KeepTurn[2].X)).GetSafeNormal();
+		}
+		FVector Face = Frame.RotateVector(Along(Mix(FRolePose::FTurn), Mix(FRolePose::FPitch)));
+		Face = (Face - Dir * (Face | Dir)).GetSafeNormal(UE_SMALL_NUMBER, -Up);
+		// Nothing goes into the ground: a staff that is stamped down stands on it, and the maul stops there.
+		const double Floor = (Feet[0].Rise + Feet[1].Rise) * 0.5 + 0.5, Lowest = FMath::Min(Dir.Z * Tool->Butt, Dir.Z * Tool->Strike.X - Face.Z * Tool->Strike.Z);
+		Palm.Z += FMath::Max(Floor - Palm.Z - Lowest, 0.);
+
+		const FVector RightPole = FMath::Lerp(Mix3(FRolePose::RPX), OverPole, (double)Over);
+		const FVector Right = FMath::Lerp(Palm, OverShoulder[1] + Round * (4 * Home), (double)Over);
+		Strike(1, Right, Grasp(1, Right, FMath::Lerp(Dir, Up, (double)Over).GetSafeNormal(), RightPole), RightPole, 1, 35);
+		const FVector Fist2 = PalmOf(1);
+		const float Two = FMath::Clamp(Mix(FRolePose::Two), 0.f, 1.f), Much = FMath::Lerp(C[FRolePose::Two], 1.f, W) * (1 - FMath::SmoothStep(0.f, 0.5f, Over)); // it lets go before the shaft goes up
+		if (Much > 0.01f)
+		{
+			const FVector Pole = Mix3(FRolePose::LPX), Root = R.At(Arm[0][0]).GetLocation();
+			// The top hand slides along the shaft and never further than the arm goes.
+			double Slide = FMath::Clamp(Mix(FRolePose::Slide), Tool->LeftLeast, Tool->LeftMost);
+			const FQuat On = Grasp(0, Fist2 + Dir * Slide, Dir, Pole);
+			const FVector From = Fist2 - GripFrom(0, On) - Root;
+			const double ArmLength = FVector::Dist(Root, R.At(Arm[0][1]).GetLocation()) + FVector::Dist(R.At(Arm[0][1]).GetLocation(), R.At(Arm[0][2]).GetLocation());
+			const double Near = From | Dir, Spare = FMath::Max(Near * Near - From.SizeSquared() + FMath::Square(0.985 * ArmLength), 0.), Room = Spare / FMath::Sqrt(Spare + 100); // a root without its sudden start
+			const double Most = Room - Near, Gap = Slide - Most; // it eases into that limit
+			Slide = FMath::Clamp(FMath::Max((Slide + Most - FMath::Sqrt(Gap * Gap + 9)) * 0.5, -Near - Room), (double)Tool->LeftLeast, (double)Tool->LeftMost);
+			const FQuat Hand = Frame * Yaw(Mix(FRolePose::LTurn)) * Pitch(Mix(FRolePose::LPitch));
+			const FQuat Loose2 = HandRotT(0, (Hand * FQuat(Fwd, FMath::DegreesToRadians(Mix(FRolePose::LRoll)))).RotateVector(Up), Hand.RotateVector(Fwd));
+			Strike(0, FMath::Lerp(Shoulders2 + Frame.RotateVector(Mix3(FRolePose::LX)), Fist2 + Dir * Slide, (double)Two), FQuat::Slerp(Loose2, On, Two), Pole, Much, 35 * Two);
+		}
+		Held = FTransform(FRotationMatrix::MakeFromXZ(Dir, -Face).ToQuat(), Fist2);
+		const float Opened = Mix(FRolePose::Open);
+		Pointing = FMath::Clamp(Opened - 1, 0.f, 1.f) * (1 - Two) * Much;
+		Closed[0] = FMath::Lerp(Closed[0], FMath::Lerp(FMath::Abs(1 - Opened), 1.f, Two), Much);
+		Closed[1] = 1 - 0.8f * Over;
+	}
+	if (bTrade && (In.Held == ECalyxWeapon::Bow || In.Stowed == ECalyxWeapon::Bow))
+	{
+		// The bow goes over the left shoulder the same way.
+		const FVector Pole = FMath::Lerp(FVector(26, -14, -34), FVector(60, 25, 30), (double)Over), Palm = OverShoulder[0] + FVector(2, 26, 8) * (4 * (1 - Over));
+		Strike(0, Palm, Grasp(0, Palm, Up, Pole), Pole, Over, 35);
+		if (InHand == ECalyxWeapon::Bow) Held = FTransform(FQuat::Slerp(HangingBow().GetRotation(), FRotationMatrix::MakeFromXZ(AimDir, AimUp).ToQuat(), In.Aim * (1 - Over)), PalmOf(0));
+	}
+	if (bTrade && !Tool) Strike(1, OverShoulder[1] + Round * (4 * (1 - Over)), Grasp(1, OverShoulder[1], Up, OverPole), OverPole, Over, 35); // the same way with a spear, or with the hand that leaves a staff there for the bow
+
 	// Kneeling: the weapon is something to lean on, and the other hand guards the ribs or works.
+	const bool bHeadDown = InHand == ECalyxWeapon::Maul; // too short to stand on its foot, so she leans on it the other way up
 	FQuat Prop = FQuat::Identity;
+	FVector PropAt = FVector::ZeroVector; // from the fist to the weapon's own origin
 	const int32 Holds = Rescue.bBow ? 0 : 1;
 	if (Rescue.Arms > 0)
 	{
@@ -1019,8 +1188,9 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 			// The butt stands on the ground, so the hand goes wherever the shaft puts it.
 			const FQuat Point = Yaw(K[FRescuePose::WTurn]) * Pitch(K[FRescuePose::WPitch]);
 			const FVector Shaft = Point.RotateVector(Fwd), Butt = K.At(FRescuePose::WX) + Up * ((Feet[0].Rise + Feet[1].Rise) * 0.5 + 24 * W * (1 - W)); // swung over the ground on the way there
-			Strike(1, Butt + Shaft * FRescueLayer::ButtLength, HandRotT(1, Shaft, Point.RotateVector(-Up)), K.At(FRescuePose::WPX), W, 35);
-			Prop = FRotationMatrix::MakeFromXZ(Shaft, Point.RotateVector(Up)).ToQuat();
+			Strike(1, Butt + Shaft * (bHeadDown ? 62.f : FRescueLayer::ButtLength), HandRotT(1, Shaft, Point.RotateVector(-Up)), K.At(FRescuePose::WPX), W, 35);
+			Prop = FRotationMatrix::MakeFromXZ(bHeadDown ? -Shaft : Shaft, Point.RotateVector(Up)).ToQuat();
+			if (bHeadDown) PropAt = Shaft * 36; // its crown is 98 cm up the shaft
 		}
 		const int32 S = 1 - Holds;
 		const double Out = S ? -1. : 1.;
@@ -1047,10 +1217,36 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 		const FTransform T = W > 0 ? FTransform(FQuat::Slerp(Rest.GetRotation(), Blow, W), PalmOf(S)) : Rest;
 		return Rescue.Arms > 0 && S == Holds ? FTransform(FQuat::Slerp(T.GetRotation(), Prop, Rescue.Arms), PalmOf(S)) : T;
 	};
-	if (Grip[0].IsValid() && (!bSpear || (bOld && Fight[0].bKit))) R.Set(Grip[0], Follow(bSpear ? HangingBow() : Held, Limbs2, 1, 0));
-	if (Grip[1].IsValid() && (bSpear || (bOld && Fight[0].bKit))) R.Set(Grip[1], Follow(bSpear ? Held : SpearInFist(), Shaft2, 0, 1));
-	Close(1, bSpear ? Fist : Hook, Closed[1], bSpear);
-	Close(0, bSpear ? Fist : Handle, Closed[0], true);
+	if (bTrade)
+	{
+		// From the hand to its own place on the back, or from there to the hand, so that nothing jumps when the gear changes places.
+		auto OnBack = [&](ECalyxWeapon Weapon)
+		{
+			const bool bQuiver = In.Held == ECalyxWeapon::Bow || In.Stowed == ECalyxWeapon::Bow;
+			const USeekerImplementsComponent::FFacts* F = USeekerImplementsComponent::Facts(Weapon);
+			const bool bBow = Weapon == ECalyxWeapon::Bow; // spear and bow as in ACalyxCharacter::UpdateGear
+			const FVector At = F ? bQuiver ? F->QuiverAt : F->BackAt : bBow ? FVector(-2, -22, 122) : FVector(16, -19, 92);
+			const FVector X = F ? bQuiver ? F->QuiverX : F->BackX : bBow ? FVector(0, -1, 0) : FVector(-0.42, 0, 0.9), Z = F ? bQuiver ? F->QuiverZ : F->BackZ : bBow ? FVector(0.5, 0, 0.86) : FVector(0, -1, 0);
+			return FTransform(FRotationMatrix::MakeFromXZ(X, Z).ToQuat(), At).GetRelativeTransform(RefMesh(Pose, Chest)) * R.At(Chest);
+		};
+		const int32 S = InHand == ECalyxWeapon::Bow ? 0 : 1;
+		const FTransform Back = OnBack(InHand), Now(Held.GetRotation(), PalmOf(S));
+		if (Grip[S].IsValid()) R.Set(Grip[S], FTransform(FQuat::Slerp(Now.GetRotation(), Back.GetRotation(), Over), FMath::Lerp(Now.GetLocation(), Back.GetLocation(), (double)Over)));
+	}
+	else if (Tool)
+	{
+		const float W = Holds == 1 ? Rescue.Arms : 0.f;
+		if (Grip[1].IsValid()) R.Set(Grip[1], FTransform(FQuat::Slerp(Held.GetRotation(), Prop, W), PalmOf(1) + PropAt * W));
+	}
+	else
+	{
+		if (Grip[0].IsValid() && (!bSpear || (bOld && Fight[0].bKit))) R.Set(Grip[0], Follow(bSpear ? HangingBow() : Held, Limbs2, 1, 0));
+		if (Grip[1].IsValid() && (bSpear || (bOld && Fight[0].bKit))) R.Set(Grip[1], Follow(bSpear ? Held : SpearInFist(), Shaft2, 0, 1));
+	}
+	const bool bBowHand = In.Held == ECalyxWeapon::Bow;
+	Close(1, bBowHand ? Hook : Fist, Closed[1], !bBowHand);
+	Close(0, bBowHand ? Handle : Fist, Closed[0], true);
+	if (Pointing > 0) Close(0, Straight, Pointing, false, 0); // the index finger again
 	Report.Twist = Twist.X;
 	Report.Lean = Amount * 13.f;
 }
@@ -1137,11 +1333,12 @@ void FCalyxAnimProxy::Fill(FCompactPose& Pose) const
 
 bool FCalyxAnimProxy::Evaluate(FPoseContext& Output)
 {
+	Role.Step(In, Step);
 	UpdateHeading(Step);
 	const FTransform Capsule = In.MeshToWorld;
 	CapsuleYaw = In.ActorYaw;
 	Rescue.Step(Aid, In, !bAir, bFirst || FVector::DistSquared2D(Capsule.GetLocation(), LastBody) > FMath::Square(150.), Step);
-	const float Behind = FRotator::NormalizeAxis(Heading.X - CapsuleYaw) * (1 - FMath::Clamp(Steady.X, 0.f, 1.f)) + Rescue.Face;
+	const float Behind = FRotator::NormalizeAxis(Heading.X - CapsuleYaw) * (1 - FMath::Clamp(Steady.X, 0.f, 1.f)) + Rescue.Face + Role.Turned;
 	const FQuat Ease(FVector::UpVector, FMath::DegreesToRadians(Behind));
 	In.MeshToWorld.SetRotation(Ease * Capsule.GetRotation());
 	In.ActorYaw = FRotator::NormalizeAxis(CapsuleYaw + Behind);

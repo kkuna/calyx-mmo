@@ -104,6 +104,17 @@ UStaticMeshComponent* USeekerArmoryComponent::Hang(int32 Piece, USceneComponent*
 }
 
 /** Puts everything on, the first time a client presents it. By then the character has hung its trial gear. */
+void USeekerArmoryComponent::SetCarried(bool bSpear, bool bBow)
+{
+	bShieldCarried = bSpear;
+	bQuiverCarried = bBow;
+	if (!Driver) return;
+	using namespace SeekerArmory;
+	if (Parts[Plate]) Parts[Plate]->SetHiddenInGame(!bSpear, true);
+	if (Parts[Bracket]) Parts[Bracket]->SetHiddenInGame(!bSpear);
+	if (Parts[Quiver]) Parts[Quiver]->SetHiddenInGame(!bBow);
+}
+
 bool USeekerArmoryComponent::Dress()
 {
 	using namespace SeekerArmory;
@@ -152,6 +163,7 @@ bool USeekerArmoryComponent::Dress()
 		OldQuiver->SetVisibility(false);
 	}
 	else Hang(Quiver, Driver, QuiverBone)->SetRelativeTransform(Posed(FVector(-7, -15, 112), FVector(0, -1, 0), FVector(-0.45, 0, 0.9)).GetRelativeTransform(Bind(QuiverBone)));
+	SetCarried(bShieldCarried, bQuiverCarried);
 	return true;
 }
 

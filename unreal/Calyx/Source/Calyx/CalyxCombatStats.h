@@ -17,6 +17,15 @@ namespace CalyxCombatStats
 {
 	inline constexpr uint8 AllSkillMask = static_cast<uint8>((1u << CalyxWeapons::SkillSlotCount) - 1u);
 
+	// Fire ticks suppress re-ignition, and Tear applies its effect only on the blast.
+	// Keep mastery and gear tied to the original attack even if the player has since swapped.
+	inline ECalyxWeapon CreditWeapon(ECalyxWeapon Held, ECalAction Effect, ECalAction Source)
+	{
+		if (Source != ECalAction::None && CalyxWeapons::IsValid(Source)) return CalyxWeapons::WeaponFor(Source);
+		if (Effect != ECalAction::None && CalyxWeapons::IsValid(Effect)) return CalyxWeapons::WeaponFor(Effect);
+		return Held;
+	}
+
 	inline float SanitizeScale(float Scale, float MinVal, float MaxVal)
 	{
 		return (FMath::IsFinite(Scale) && Scale > 0.0f)
@@ -38,16 +47,16 @@ namespace CalyxCombatStats
 		return Char && Char->HasEnteredWorld();
 	}
 
-	inline FCalGearStats StatsFor(const ACalyxCharacter* Char, bool bBow)
+	inline FCalGearStats StatsFor(const ACalyxCharacter* Char, ECalyxWeapon Weapon)
 	{
 		if (Char && Char->Profile && Char->Profile->Playing())
 		{
-			return Char->Profile->Stats(bBow);
+			return Char->Profile->Stats(Weapon);
 		}
 		return FCalGearStats{};
 	}
 
-	inline bool AllowsSkill(const ACalyxCharacter* Char, bool bBow, int32 Slot)
+	inline bool AllowsSkill(const ACalyxCharacter* Char, ECalyxWeapon Weapon, int32 Slot)
 	{
 		if (Slot < 0 || Slot >= CalyxWeapons::SkillSlotCount)
 		{
@@ -57,10 +66,10 @@ namespace CalyxCombatStats
 		{
 			return true;
 		}
-		return Char->Profile->Playing() && Char->Profile->AllowsSkill(bBow, Slot);
+		return Char->Profile->Playing() && Char->Profile->AllowsSkill(Weapon, Slot);
 	}
 
-	inline uint8 SkillMaskFor(const ACalyxCharacter* Char, bool bBow)
+	inline uint8 SkillMaskFor(const ACalyxCharacter* Char, ECalyxWeapon Weapon)
 	{
 		if (!Char || !Char->Profile || !Char->Profile->Enabled())
 		{
@@ -73,12 +82,26 @@ namespace CalyxCombatStats
 		uint8 Mask = 0u;
 		for (int32 Slot = 0; Slot < CalyxWeapons::SkillSlotCount; ++Slot)
 		{
-			if (Char->Profile->AllowsSkill(bBow, Slot))
+			if (Char->Profile->AllowsSkill(Weapon, Slot))
 			{
 				Mask |= static_cast<uint8>(1u << Slot);
 			}
 		}
 		return Mask;
+	}
+
+	// Compatibility for the spear / bow practice pilots and original rule cases.
+	inline FCalGearStats StatsFor(const ACalyxCharacter* Char, bool bBow)
+	{
+		return StatsFor(Char, bBow ? ECalyxWeapon::Bow : ECalyxWeapon::Spear);
+	}
+	inline bool AllowsSkill(const ACalyxCharacter* Char, bool bBow, int32 Slot)
+	{
+		return AllowsSkill(Char, bBow ? ECalyxWeapon::Bow : ECalyxWeapon::Spear, Slot);
+	}
+	inline uint8 SkillMaskFor(const ACalyxCharacter* Char, bool bBow)
+	{
+		return SkillMaskFor(Char, bBow ? ECalyxWeapon::Bow : ECalyxWeapon::Spear);
 	}
 
 	/** Scales direct weapon/DoT/blast base damage once by HitScale (exact passthrough at 1.0f). */

@@ -1,17 +1,27 @@
 #include "CalyxBattleFx.h"
+#include "BellowBull.h"
 #include "Calyx.h"
+#include "CalyxCharacter.h"
+#include "CalyxCombatComponent.h"
+#include "CalyxRoleMoveRules.h"
+#include "CalyxSupportComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "CollisionQueryParams.h"
 #include "Components/PointLightComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
+#include "HuntPlayerComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/App.h"
+#include "ReachMachine.h"
 #include "ReachTraversal.h"
+#include "ScrapHound.h"
 #include "TextureResource.h"
 
 namespace BattleFx
@@ -30,6 +40,7 @@ constexpr float HeightSpan = 11200.f;   // the same number stands in scripts/bat
 constexpr float DomeClose = 0.45f;      // how long a dome that is cut short takes to go
 constexpr float OtherLevel = 0.65f;     // other players' strikes and arrows, next to one's own
 constexpr int32 MaxLamps = 6;           // lit at once in one world
+constexpr float BusySec = 0.6f;         // how long a strike counts towards the crowd
 constexpr float SightCm = 7000.f, LampSightCm = 3500.f;
 
 // Drawn by every character alike, so there is one of each. The components keep them alive.
@@ -126,9 +137,9 @@ void UCalyxBattleFx::Show(int32 Piece, const FTransform& Where, const FLook& Loo
 		C->bAffectDynamicIndirectLighting = false;
 		C->SetReceivesDecals(false);
 		C->SetTranslucentSortPriority(Mesh); // the ground first, sparks over everything
-		if (Piece != DomeEdge && Piece != Dome) C->SetCullDistance(Mesh == 2 ? 12000.f : 9000.f);
+		if (Piece != DomeEdge && Piece != Dome && Piece != CircleEdge && Piece != FireEdge) C->SetCullDistance(Mesh == 2 ? 12000.f : 9000.f);
 		if (Mesh == 0 && GroundLook) C->SetMaterial(0, GroundLook);
-		if (Piece == Ward) // the only piece that travels
+		if (Piece == Ward || Piece == Bark) // these travel with the character
 		{
 			C->SetupAttachment(GetOwner()->GetRootComponent());
 			C->SetUsingAbsoluteRotation(true);
@@ -137,13 +148,15 @@ void UCalyxBattleFx::Show(int32 Piece, const FTransform& Where, const FLook& Loo
 		C->SetVisibility(false);
 		C->RegisterComponent();
 	}
-	if (Piece == Ward) C->SetRelativeTransform(Where);
+	if (Piece == Ward || Piece == Bark) C->SetRelativeTransform(Where);
 	else C->SetWorldTransform(Where);
 	C->SetCustomPrimitiveDataVector4(0, FVector4(Now - Look.Late, Look.Life, FMath::Frac(Now * 7.31 + Piece * 0.377), Look.Level));
 	C->SetCustomPrimitiveDataVector4(4, FVector4(Look.Hue.R, Look.Hue.G, Look.Hue.B, Look.Kind));
 	C->SetCustomPrimitiveDataVector4(8, Look.X);
 	C->SetVisibility(true);
-	Until[Piece] = Now - Look.Late + Look.Life + Look.Fade;
+	Born[Piece] = Now - Look.Late;
+	Sent[Piece] = Look;
+	Until[Piece] = Born[Piece] + Look.Life + Look.Fade;
 }
 
 FVector UCalyxBattleFx::Feet() const
@@ -186,14 +199,14 @@ void UCalyxBattleFx::ShowStreak(const FVector& From, const FVector& To, FLook Lo
 	Look.X.X = FMath::Min(1.0, TailCm / Length);
 	Look.X.Z = Look.Fade;
 	Look.X.W = FMath::Min(1.0, LeadCm / Length);
-	Show(Free(Streak, Burst - Streak), FTransform(FRotationMatrix::MakeFromX(Way).ToQuat(), From, FVector(Length / 100, 1, 1)), Look);
+	Show(Free(Streak, Ray - Streak), FTransform(FRotationMatrix::MakeFromX(Way).ToQuat(), From, FVector(Length / 100, 1, 1)), Look);
 }
 
-void UCalyxBattleFx::ShowBurst(const FVector& At, const FVector& Normal, const FLinearColor& Hue, float Kind, float Life, float Size, bool bWeak)
+void UCalyxBattleFx::ShowBurst(const FVector& At, const FVector& Normal, const FLinearColor& Hue, float Kind, float Life, float Size, bool bWeak, float Level)
 {
 	FLook Look{ Hue, Kind, Life };
 	const APawn* Pawn = Cast<APawn>(GetOwner());
-	Look.Level = Pawn && Pawn->IsLocallyControlled() ? 1.f : BattleFx::OtherLevel;
+	Look.Level = Level >= 0 ? Level : Pawn && Pawn->IsLocallyControlled() ? 1.f : BattleFx::OtherLevel;
 	Look.X = FVector4(Size, bWeak ? 1 : 0, 0, 0);
 	Show(Free(Burst, PieceCount - Burst), FTransform(FRotationMatrix::MakeFromZ(Normal).ToQuat(), At, FVector(Kind == BattleFx::TearBurst ? 1.6f : 1.f)), Look);
 }
@@ -209,18 +222,18 @@ void UCalyxBattleFx::Present(float, ECalAction Action, float ActionAge, float Do
 	else
 	{
 		// The same action again counts as new once its age has clearly gone back. A corrected clock only nudges it.
-		if (Action != LastAction || ActionAge < LastAge - 0.25f) { ActionFrom = Feet(); bStruck = false; }
+		if (Action != LastAction || ActionAge < LastAge - 0.25f) { ActionFrom = Feet(); bStruck = false; bFresh = true; }
 		LastAction = Action;
 		LastAge = ActionAge;
 		const float Late = ActionAge - CalyxWeapons::Get(Action).WindupSec;
-		if (!bStruck && Late >= 0)
+		if (Action < ECalAction::MaulSwing && !bStruck && Late >= 0) // PresentKits times the rest
 		{
 			bStruck = true;
 			if (Late < 0.35f) Strike(Action, Late); // otherwise it was over before this client saw it
 		}
 	}
 	UpdateDome(DomeTimeLeft, DomeCenter);
-	UpdateWard(ShieldTimeLeft);
+	UpdateShell(Ward, WardShell, ShieldTimeLeft, BattleFx::Arc, FVector(0.66, 0.66, 1.05));
 	if (bTearHeld && Now >= TearDue) BlowTear();
 	UpdateLight();
 }
@@ -230,6 +243,7 @@ void UCalyxBattleFx::Strike(ECalAction Action, float Late)
 	const FCalMove& Move = CalyxWeapons::Get(Action);
 	const FVector At = Feet();
 	if (!InSight(At, BattleFx::SightCm)) return;
+	Busy = Now + BattleFx::BusySec;
 	const APawn* Pawn = Cast<APawn>(GetOwner());
 	const float Yaw = GetOwner()->GetActorRotation().Yaw;
 	FLook Look{ BattleFx::Arc };
@@ -311,28 +325,28 @@ void UCalyxBattleFx::UpdateDome(float TimeLeft, const FVector& Center)
 	Pieces[Dome]->SetCustomPrimitiveDataFloat(8, Quiet);
 }
 
-void UCalyxBattleFx::UpdateWard(float TimeLeft)
+void UCalyxBattleFx::UpdateShell(int32 Piece, FShell& Shell, float TimeLeft, const FLinearColor& Hue, const FVector& Size)
 {
-	bool bShow = FMath::IsFinite(TimeLeft) && TimeLeft > (bWardUp ? 0.f : 0.1f);
+	bool bShow = FMath::IsFinite(TimeLeft) && TimeLeft > (Shell.bUp ? 0.f : 0.1f);
 	// A dome already says that everyone inside is safe.
 	if (bShow)
 		for (const TWeakObjectPtr<UCalyxBattleFx>& Fx : BattleFx::Live)
 			if (Fx.IsValid() && Fx->bDomeUp && Fx->GetWorld() == GetWorld() && FVector::DistSquared2D(Fx->DomeAt, GetOwner()->GetActorLocation()) < FMath::Square((double)CalyxWeapons::Get(ECalAction::Dome).RadiusCm)) { bShow = false; break; }
 	if (!bShow)
 	{
-		if (bWardUp) Hide(Ward);
-		bWardUp = false;
+		if (Shell.bUp) Hide(Piece);
+		Shell.bUp = false;
 		return;
 	}
 	const double End = Now + TimeLeft;
-	if (bWardUp && FMath::Abs(End - WardEnd) < 0.25) return;
-	if (!bWardUp) WardStart = Now;
-	bWardUp = true;
-	WardEnd = End;
-	FLook Look{ BattleFx::Arc, BattleFx::WardKind, (float)(End - WardStart) };
-	Look.Late = Now - WardStart;
+	if (Shell.bUp && FMath::Abs(End - Shell.End) < 0.25) return;
+	if (!Shell.bUp) Shell.Start = Now;
+	Shell.bUp = true;
+	Shell.End = End;
+	FLook Look{ Hue, BattleFx::WardKind, (float)(End - Shell.Start) };
+	Look.Late = Now - Shell.Start;
 	Look.X = FVector4(1, 0, 0, 0);
-	Show(Ward, FTransform(FQuat::Identity, FVector(0, 0, -4), FVector(0.66, 0.66, 1.05)), Look);
+	Show(Piece, FTransform(FQuat::Identity, FVector(0, 0, -4), Size), Look);
 }
 
 // ---------------------------------------------------------------- arrows and hits
@@ -341,6 +355,8 @@ void UCalyxBattleFx::Arrow(ECalAction Action, FVector Start, FVector End, float 
 {
 	if (!Build() || Start.ContainsNaN() || End.ContainsNaN() || !FMath::IsFinite(Flight)) return;
 	if (!InSight(Start, BattleFx::SightCm) && !InSight(End, BattleFx::SightCm)) return;
+	if (Action >= ECalAction::MaulSwing) { KitShot(Action, Start, End, Flight); return; }
+	Busy = Now + BattleFx::BusySec;
 	const APawn* Pawn = Cast<APawn>(GetOwner());
 	FLook Look{ BattleFx::Pale, BattleFx::PlainTape, FMath::Max(Flight, 0.02f) }; // ACalyxArrow's own shortest flight
 	Look.Level = Pawn && Pawn->IsLocallyControlled() ? 1.f : BattleFx::OtherLevel;
@@ -363,6 +379,7 @@ void UCalyxBattleFx::Impact(ECalAction Action, FVector At, FVector Normal, bool 
 {
 	if (!Build() || At.ContainsNaN() || Normal.ContainsNaN()) return;
 	Normal = Normal.GetSafeNormal(UE_SMALL_NUMBER, (GetOwner()->GetActorLocation() - At).GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector));
+	if (Action >= ECalAction::MaulSwing) { KitHit(Action, At, Normal, bWeak); return; }
 	if (Action == ECalAction::Tear)
 	{
 		// The head takes hold, hums, and goes off. A second call for the blast itself lands on the same one.
@@ -456,3 +473,5 @@ void UCalyxBattleFx::OnComponentDestroyed(bool bDestroyingHierarchy)
 	BattleFx::Live.RemoveAll([this](const TWeakObjectPtr<UCalyxBattleFx>& Fx) { return !Fx.IsValid() || Fx.Get() == this; });
 	Super::OnComponentDestroyed(bDestroyingHierarchy);
 }
+
+#include "CalyxRoleFx.inl"

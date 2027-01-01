@@ -1,4 +1,5 @@
 #include "HuntPlayerComponent.h"
+#include "CalyxSupportComponent.h"
 #include "CalyxCharacter.h"
 #include "CalyxCombatComponent.h"
 #include "CalyxFitting.h"
@@ -459,7 +460,7 @@ bool UHuntPlayerComponent::ServerGrant(AActor& Wreck, FCalyxHuntCredit& Credit, 
 				(CallbackWall - AcceptedWall) * 1000.0));
 			Seeker->Hunt->PublishSalvage(Seeker, Drop, Seeker->Profile->Progress().Salvage);
 		};
-		const bool bAccepted = Player->Profile->ServerAward(Credit.LifeKey(), Drop.Kind, Drop.Parts, MoveTemp(Publish));
+		const bool bAccepted = Player->Profile->ServerAward(Credit.LifeKey(), Drop.Kind, Drop.Parts, MoveTemp(Publish), Credit.EarnedWith(Id));
 		if (bAccepted)
 		{
 			FCalyxTelemetry::Event(GetWorld(), TEXT("award_accepted"), FString::Printf(
@@ -917,7 +918,10 @@ bool UHuntPlayerComponent::ServerTryStartRevive(ACalyxCharacter* Target)
 	}
 
 	const double Now = GetClockTime();
-	const double End = Now + static_cast<double>(CalyxRescue::ReviveChannelDurationSec);
+	const float Duration = Target->Support
+		? Target->Support->RescueDuration(CalyxRescue::ReviveChannelDurationSec)
+		: CalyxRescue::ReviveChannelDurationSec;
+	const double End = Now + static_cast<double>(Duration);
 
 	// The controller keeps the camera free while channeling the revive.
 	RescuerChar->SetSprinting(false);
@@ -945,7 +949,7 @@ bool UHuntPlayerComponent::ServerTryStartRevive(ACalyxCharacter* Target)
 
 	FCalyxTelemetry::Event(World, TEXT("revive_start"), FString::Printf(
 		TEXT("\"who\":\"%s\",\"rescuer\":\"%s\",\"sec\":%.2f"),
-		*PlayerTag(Target), *PlayerTag(RescuerChar), CalyxRescue::ReviveChannelDurationSec));
+		*PlayerTag(Target), *PlayerTag(RescuerChar), Duration));
 
 	RescuerChar->ForceNetUpdate();
 	Target->ForceNetUpdate();
@@ -1059,7 +1063,9 @@ void UHuntPlayerComponent::ServerCompleteRevive()
 	RescuerStartWeapon = 0;
 	bTrainingRecovery = false;
 
-	Hp = CalyxRescue::ComputeRevivedHp(MaxHp);
+	// Only a Beacon still active at completion augments a successful manual rescue.
+	Hp = CalyxSupportRules::RevivedHp(MaxHp, DownedChar->Support && DownedChar->Support->HasBeacon());
+	if (DownedChar->Support) DownedChar->Support->ResetState();
 	bInvulnerable = true;
 
 	if (DownedChar->Combat)
@@ -1229,6 +1235,7 @@ void UHuntPlayerComponent::ServerApplyDamage(int32 Damage, const FVector& Source
 	}
 
 	Damage = OwnerChar->Combat->Mitigate(Damage);
+	if (Damage > 0 && OwnerChar->Support) Damage = OwnerChar->Support->Absorb(Damage);
 	if (Damage <= 0) return;
 
 	// Taking any HP damage immediately interrupts an active rescue channel.
@@ -1248,6 +1255,11 @@ void UHuntPlayerComponent::ServerApplyDamage(int32 Damage, const FVector& Source
 	const bool bTraining = IsValid(InstigatorActor) && InstigatorActor->IsA<ACalyxTrainingDummy>();
 	Damage = FMath::Min(Damage, bTraining ? Hp - 1 : Hp);
 	Hp -= Damage;
+	if (OwnerChar->Support)
+	{
+		if (Hp <= 0) OwnerChar->Support->ResetState();
+		else if (Damage > 0 && !bTraining) OwnerChar->Support->Damaged(InstigatorActor, AttackIndex, Damage);
+	}
 	FTimerManager& Timers = World->GetTimerManager();
 	Timers.ClearTimer(RecoveryTimer);
 	bTrainingRecovery = bTraining && Hp <= 1;
@@ -1716,6 +1728,7 @@ void UHuntPlayerComponent::ServerRespawn()
 		Passage.FoundryEngagedUntil = CalyxRescue::InactiveTime;
 	}
 	OwnerChar->Combat->ServerResetCombat();
+	if (OwnerChar->Support) OwnerChar->Support->ResetState();
 	Hp = MaxHp;
 	bInvulnerable = true;
 

@@ -3,10 +3,12 @@
 #include "CalyxProfileComponent.h"
 #include "CalyxSocial.h"
 #include "CalyxCombatComponent.h"
+#include "CalyxSupportComponent.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "WeaverKitComponent.h"
 #include "SeekerArmoryComponent.h"
+#include "SeekerImplementsComponent.h"
 #include "CalyxBattleFx.h"
 #include "Calyx.h"
 #include "CalyxAnim.h"
@@ -86,10 +88,12 @@ ACalyxCharacter::ACalyxCharacter(const FObjectInitializer& Init)
 	Outfit = CreateDefaultSubobject<USeekerAppearanceComponent>(TEXT("Outfit"));
 	WeaverKit = CreateDefaultSubobject<UWeaverKitComponent>(TEXT("WeaverKit"));
 	Armory = CreateDefaultSubobject<USeekerArmoryComponent>(TEXT("Armory"));
+	Implements = CreateDefaultSubobject<USeekerImplementsComponent>(TEXT("Implements"));
 	BattleFx = CreateDefaultSubobject<UCalyxBattleFx>(TEXT("BattleFx"));
 	Fitting = CreateDefaultSubobject<UCalyxFittingComponent>(TEXT("Fitting"));
 	Profile = CreateDefaultSubobject<UCalyxProfileComponent>(TEXT("Profile"));
 	Hunt = CreateDefaultSubobject<UHuntPlayerComponent>(TEXT("Hunt"));
+	Support = CreateDefaultSubobject<UCalyxSupportComponent>(TEXT("Support"));
 	Combat = CreateDefaultSubobject<UCalyxCombatComponent>(TEXT("Combat"));
 	HuntSound = CreateDefaultSubobject<UHuntSoundComponent>(TEXT("HuntSound"));
 
@@ -119,6 +123,7 @@ void ACalyxCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutL
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(ACalyxCharacter, Weapon);
+	DOREPLIFETIME(ACalyxCharacter, FireField);
 	DOREPLIFETIME(ACalyxCharacter, Seat);
 	DOREPLIFETIME_CONDITION(ACalyxCharacter, bSprinting, COND_SkipOwner);
 	DOREPLIFETIME_CONDITION(ACalyxCharacter, DodgeSerial, COND_SkipOwner);
@@ -325,7 +330,7 @@ void ACalyxCharacter::CombatPose(ECalAction Action)
 {
 	if (Action == ECalAction::None) return;
 	++LastAttack.Serial;
-	LastAttack.Weapon = CalyxWeapons::IsBow(Action) ? ECalyxWeapon::Bow : ECalyxWeapon::Spear;
+	LastAttack.Weapon = CalyxWeapons::WeaponFor(Action);
 	BeginAttackPose(LastAttack.Weapon);
 	FCalyxTelemetry::Event(GetWorld(), HasAuthority() ? TEXT("attack_accepted") : TEXT("saw_attack"),
 		FString::Printf(TEXT("\"who\":\"%s\",\"weapon\":%d,\"action\":%d"), *SeatName(), (int32)LastAttack.Weapon, (int32)Action));
@@ -423,8 +428,11 @@ void ACalyxCharacter::ServerResolveAttack(ECalyxWeapon Used)
 void ACalyxCharacter::MulticastArrow_Implementation(FVector_NetQuantize Start, FVector_NetQuantize End, float Flight, ECalAction Action)
 {
 	if (IsNetMode(NM_DedicatedServer)) return;
-	ACalyxArrow* A = GetWorld()->SpawnActor<ACalyxArrow>(Start, (End - Start).Rotation());
-	if (A) A->Fly(Start, End, Flight);
+	if (CalyxWeapons::IsBow(Action))
+	{
+		ACalyxArrow* A = GetWorld()->SpawnActor<ACalyxArrow>(Start, (End - Start).Rotation());
+		if (A) A->Fly(Start, End, Flight);
+	}
 	BattleFx->Arrow(Action, Start, End, Flight);
 }
 
@@ -439,7 +447,8 @@ void ACalyxCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 
 void ACalyxCharacter::UpdateFacing()
 {
-	const bool bFaceView = bAiming || Combat->IsDrawing() || GetWorld()->GetTimeSeconds() - AttackStart < 0.6f;
+	const bool bFaceView = bAiming || Combat->IsDrawing() || Combat->IsSecondaryCharging()
+		|| Combat->IsChanneling() || GetWorld()->GetTimeSeconds() - AttackStart < 0.6f;
 	GetCharacterMovement()->bOrientRotationToMovement = !bFaceView;
 	GetCharacterMovement()->bUseControllerDesiredRotation = bFaceView;
 }
@@ -464,16 +473,34 @@ void ACalyxCharacter::Tick(float Dt)
 	P.ViewYaw = IsLocallyControlled() ? View.Yaw : P.ActorYaw;
 	P.ViewPitch = FRotator::NormalizeAxis(View.Pitch);
 	P.Held = Weapon;
+	ECalyxWeapon Back = Combat->StowedWeapon();
+	// The preview changes only how this Seeker looks on the owner's screen.
+	// Match the confirmed active slot even if a draft swaps the two weapons.
+	if (IsLocallyControlled() && Profile && Profile->Playing())
+	{
+		if (const FCalOutfit* Draft = Profile->PreviewForDisplay())
+		{
+			const bool bSecond = Profile->Worn().Secondary == Weapon;
+			P.Held = bSecond ? Draft->Secondary : Draft->Primary;
+			Back = bSecond ? Draft->Primary : Draft->Secondary;
+		}
+	}
 	P.DodgeTime = IsDodging() ? Now - DodgeStart : -1.f;
 	P.bSprinting = bSprinting;
 	P.AttackTime = Now - AttackStart < 0.9f ? Now - AttackStart : -1.f;
 	P.SwapTime = Now - SwapStart < CalyxWeapons::Timing().SwapDurationSec ? Now - SwapStart : -1.f;
 	P.Action = Combat->Action();
 	P.ActionAge = Combat->ActionAge();
+	P.Stowed = Back;
+	P.bCharging = Combat->IsSecondaryCharging();
+	P.Charge = Combat->SecondaryCharge01();
+	const float Lasts = Combat->ActionDuration();
+	P.ActionPace = Lasts > 0.f && P.Action != ECalAction::None && P.Action != ECalAction::HealBeam
+		? CalyxWeapons::Get(P.Action).DurationSec / Lasts : 1.f;
 	P.Guard = FMath::FInterpTo(P.Guard, Combat->GuardRaise01(), Dt, 20.f);
 	P.bDrawing = Combat->IsDrawing();
 	if (P.Action != ECalAction::None) P.AttackTime = P.ActionAge;
-	const bool bUp = (bAiming || P.bDrawing || (P.AttackTime >= 0 && P.AttackTime < 0.62f)) && P.SwapTime < 0;
+	const bool bUp = (bAiming || P.bDrawing || P.bCharging || Combat->IsChanneling() || (P.AttackTime >= 0 && P.AttackTime < 0.62f)) && P.SwapTime < 0;
 	P.Aim = FMath::FInterpTo(P.Aim, bUp ? 1.f : 0.f, Dt, bUp ? 16.f : 9.f);
 	const bool bBowAttack = P.AttackTime >= 0 && AttackWeapon == ECalyxWeapon::Bow;
 	if (!bPracticePilot)
@@ -492,27 +519,62 @@ void ACalyxCharacter::Tick(float Dt)
 	}
 	UpdateGear(Dt);
 	BattleFx->Present(Dt, P.Action, P.ActionAge, Combat->DomeTimeLeft(), Combat->DomeCenter(), Combat->ShieldTimeLeft());
+	FVector Tip;
+	const bool bTip = Implements && Implements->GlowPoint(Tip);
+	BattleFx->PresentKits(Dt, *this, bTip ? &Tip : nullptr);
 	// The shield also opens for the short beats in which the spear kit uses it.
 	const bool bShowShield = Combat->IsGuarding() || P.Action == ECalAction::Taunt ||
 		P.Action == ECalAction::Lunge || P.Action == ECalAction::Dome;
-	Armory->Present(Dt, Weapon == ECalyxWeapon::Bow, bShowShield, Combat->Charge01(),
+	Armory->Present(Dt, P.Held != ECalyxWeapon::Spear, bShowShield, Combat->Charge01(),
 		Combat->ShieldTimeLeft() / CalyxWeapons::Get(ECalAction::Taunt).ShieldSec, P.SwapTime);
 }
 
-void ACalyxCharacter::UpdateGear(float)
+void ACalyxCharacter::UpdateGear(float Dt)
 {
-	if (!Spear) return;
-	// The old weapon goes to the back and the new one comes to hand as the reaching hand passes the shoulder.
-	if (Shown != Weapon && (!bPlacedGear || PoseInput.SwapTime < 0 || PoseInput.SwapTime > 0.17f))
+	if (!Spear || !Bow) return;
+	const ECalyxWeapon Held = PoseInput.Held;
+	const ECalyxWeapon Back = PoseInput.Stowed;
+	// Change the rig when the reaching hand passes the shoulder, including
+	// a camp edit that replaces just the weapon on the back.
+	if ((!bPlacedGear || Shown != Held || ShownBack != Back)
+		&& (!bPlacedGear || PoseInput.SwapTime < 0 || PoseInput.SwapTime > 0.17f))
 	{
-		const bool bSpear = Weapon == ECalyxWeapon::Spear;
-		const FTransform SpearOnBack = Facing(FVector(16, -19, 92), FVector(-0.42, 0, 0.9), FVector(0, -1, 0));
-		const FTransform BowOnBack = Facing(FVector(-2, -22, 122), FVector(0, -1, 0), FVector(0.5, 0, 0.86));
-		if (bSpear) { Spear->AttachToComponent(GetMesh(), FAttachmentTransformRules::KeepRelativeTransform, TEXT("ik_hand_r")); Spear->SetRelativeTransform(FTransform::Identity); AttachInMeshSpace(Bow, TEXT("spine_05"), BowOnBack); }
-		else { Bow->AttachToComponent(GetMesh(), FAttachmentTransformRules::KeepRelativeTransform, TEXT("ik_hand_l")); Bow->SetRelativeTransform(FTransform::Identity); AttachInMeshSpace(Spear, TEXT("spine_05"), SpearOnBack); }
-		Shown = Weapon;
+		const bool bSpear = Held == ECalyxWeapon::Spear || Back == ECalyxWeapon::Spear;
+		const bool bCarriesBow = Held == ECalyxWeapon::Bow || Back == ECalyxWeapon::Bow;
+		if (Held == ECalyxWeapon::Spear)
+		{
+			Spear->AttachToComponent(GetMesh(), FAttachmentTransformRules::KeepRelativeTransform, TEXT("ik_hand_r"));
+			Spear->SetRelativeTransform(FTransform::Identity);
+		}
+		else if (bSpear)
+			AttachInMeshSpace(Spear, TEXT("spine_05"), Facing(FVector(16, -19, 92), FVector(-0.42, 0, 0.9), FVector(0, -1, 0)));
+		if (Held == ECalyxWeapon::Bow)
+		{
+			Bow->AttachToComponent(GetMesh(), FAttachmentTransformRules::KeepRelativeTransform, TEXT("ik_hand_l"));
+			Bow->SetRelativeTransform(FTransform::Identity);
+		}
+		else if (bCarriesBow)
+			AttachInMeshSpace(Bow, TEXT("spine_05"), Facing(FVector(-2, -22, 122), FVector(0, -1, 0), FVector(0.5, 0, 0.86)));
+
+		Spear->SetHiddenInGame(!bSpear);
+		Bow->SetHiddenInGame(!bCarriesBow, true);
+		Armory->SetCarried(bSpear, bCarriesBow);
+		Shown = Held;
+		ShownBack = Back;
 		bPlacedGear = true;
 	}
+
+	const ECalAction Doing = PoseInput.Action;
+	const bool bNewKit = Doing != ECalAction::None && CalyxWeapons::WeaponFor(Doing) == Shown
+		&& USeekerImplementsComponent::Draws(Shown);
+	const float Lands = bNewKit ? CalyxWeapons::Get(Doing).WindupSec / FMath::Max(PoseInput.ActionPace, 0.25f) : 0.f;
+	if (bNewKit && PoseInput.ActionAge >= Lands && (LastBlowAge < Lands || LastBlowAge > PoseInput.ActionAge))
+		Implements->Strike();
+	LastBlowAge = bNewKit ? PoseInput.ActionAge : -1.f;
+	const float Charge = Combat->IsOverdriveActive() || Combat->IsChanneling() ? 1.f : PoseInput.Charge;
+	Implements->Present(Dt, Shown, ShownBack, Shown == ECalyxWeapon::Bow || ShownBack == ECalyxWeapon::Bow,
+		Charge, bNewKit ? 1.f : 0.f);
+
 	// Bow space: +X towards the target, +Z up the limbs. The string meets the drawing hand.
 	const bool bBow = Shown == ECalyxWeapon::Bow;
 	const float Pull = bBow ? 16.f + 46.f * PoseInput.Draw : 16.f;

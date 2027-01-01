@@ -1,6 +1,6 @@
 """Single-process standalone desktop visual & interactive UI check for Part 6 character/wardrobe panel.
 
-Launches ONE private NM_Standalone Unreal 5.9 offscreen desktop client (1600x900) through
+Launches ONE private NM_Standalone Unreal 5.9 offscreen desktop client (1600x900 or paired 960x540) through
 scripts/local_runtime.py using an isolated test SQLite database under
 Calyx/Saved/ProfileTests/<uniqueAlnum>/Reach.sqlite (never touches the user's real profile DB
 and never starts guest networking).
@@ -14,6 +14,7 @@ Verifies real local UI keyboard controls + Slate text entry across:
      R revert + re-preview capture 03_sheet_draft.png, Enter commit Copper Guards & Reed Crown,
      H hide-helmet round-trip, verify Armor/Power/Bag/Revision changes, capture 04_sheet_equipped.png)
   4. Close sheet with Escape, verify ordinary gameplay movement stays active, capture 05_play.png
+  5. With --kits, change both slots at the loom and check Whirlwind, Blaze and Circle in the clearing.
 """
 import argparse
 import hashlib
@@ -30,8 +31,8 @@ except ImportError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
     from local_runtime import ROOT, LocalRuntime
 
-EXPECTED_WIDTH = 1600
-EXPECTED_HEIGHT = 900
+DEFAULT_SIZE = (1600, 900)
+PAIRED_SIZE = (960, 540)
 MIN_PNG_BYTES = 25_000
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 PNG_IEND_TRAILER = b"IEND\xaeB`\x82"
@@ -42,6 +43,14 @@ EXPECTED_SHOTS = (
     "03_sheet_draft.png",
     "04_sheet_equipped.png",
     "05_play.png",
+)
+
+KIT_SHOTS = (
+    "06_maul_draft.png", "07_pulse_draft.png", "08_carry.png", "09_whirlwind.png",
+    "10_blaze.png", "11_mender_draft.png", "12_circle.png",
+)
+KIT_MILESTONES = ("WARDROBECHECK MILESTONE armory_reverted",) + tuple(
+    f"WARDROBECHECK MILESTONE armory_commit kit={kit} " for kit in range(3)
 )
 
 REQUIRED_MILESTONES = (
@@ -65,7 +74,7 @@ REQUIRED_MILESTONES = (
 )
 
 
-def _validate_png(path, run_started):
+def _validate_png(path, run_started, expected_size=DEFAULT_SIZE):
     if not path.is_file():
         return None, f"{path.name}: missing"
     stat = path.stat()
@@ -79,15 +88,16 @@ def _validate_png(path, run_started):
     if data[12:16] != b"IHDR":
         return None, f"{path.name}: missing IHDR chunk"
     width, height = struct.unpack(">II", data[16:24])
-    if width != EXPECTED_WIDTH or height != EXPECTED_HEIGHT:
-        return None, f"{path.name}: expected {EXPECTED_WIDTH}x{EXPECTED_HEIGHT}, got {width}x{height}"
+    if (width, height) != expected_size:
+        return None, f"{path.name}: expected {expected_size[0]}x{expected_size[1]}, got {width}x{height}"
     if not data.endswith(PNG_IEND_TRAILER):
         return None, f"{path.name}: truncated PNG (missing IEND)"
     digest = hashlib.sha256(data).hexdigest()
     return (width, height, stat.st_size, digest), None
 
 
-def run(test_id=None, timeout=150):
+def run(test_id=None, timeout=150, kits=False, paired_size=False, portraits=False):
+    size = PAIRED_SIZE if paired_size else DEFAULT_SIZE
     if test_id is None:
         test_id = f"wui{time.strftime('%Y%m%d%H%M%S')}{os.getpid()}"
     if not re.fullmatch(r"[A-Za-z0-9]{4,40}", test_id):
@@ -112,14 +122,23 @@ def run(test_id=None, timeout=150):
         "-RenderOffscreen",
         "-windowed",
         "-ForceRes",
-        f"-ResX={EXPECTED_WIDTH}",
-        f"-ResY={EXPECTED_HEIGHT}",
+        f"-ResX={size[0]}",
+        f"-ResY={size[1]}",
         "-notracethreading",
         "-CalyxProfiles",
         f"-CalyxProfileTest={test_id}",
         f"-CalyxWardrobeShots={out}",
         "-ExecCmds=t.MaxFPS 60,t.IdleWhenNotForeground 0",
     ]
+
+    if kits:
+        args.append("-CalyxWardrobeKits")
+    expected_shots = EXPECTED_SHOTS + (KIT_SHOTS if kits else ())
+    milestones = REQUIRED_MILESTONES + (KIT_MILESTONES if kits else ())
+    if portraits:
+        args.append("-CalyxWardrobePortraits")
+        expected_shots += ("portrait_torso.png", "portrait_face.png")
+        milestones += ("WARDROBECHECK MILESTONE portrait_torso", "WARDROBECHECK MILESTONE portrait_face")
 
     with LocalRuntime(out) as rt:
         game = rt.start("wardrobe", args, render=True)
@@ -143,7 +162,7 @@ def run(test_id=None, timeout=150):
                 faults.append(f"log error: {line.strip()}")
                 break
 
-    for token in REQUIRED_MILESTONES:
+    for token in milestones:
         if token not in text:
             faults.append(f"missing milestone: {token.strip()}")
 
@@ -151,13 +170,13 @@ def run(test_id=None, timeout=150):
         faults.append(f"isolated test DB missing or empty: {db_file}")
 
     digests = {}
-    for name in EXPECTED_SHOTS:
-        info, err = _validate_png(out / name, run_started)
+    for name in expected_shots:
+        info, err = _validate_png(out / name, run_started, size)
         if err:
             faults.append(err)
         else:
-            w, h, size, digest = info
-            print(f"PNG OK: {name} ({w}x{h}, {size} bytes)", flush=True)
+            w, h, file_bytes, digest = info
+            print(f"PNG OK: {name} ({w}x{h}, {file_bytes} bytes)", flush=True)
             if digest in digests:
                 faults.append(f"{name}: identical pixel digest to {digests[digest]} (frozen capture)")
             digests[digest] = name
@@ -167,7 +186,7 @@ def run(test_id=None, timeout=150):
             "Wardrobe UI check failed:\n  - " + "\n  - ".join(faults) + f"\nLogs & captures in: {out}"
         )
 
-    print(f"Wardrobe UI check passed ({len(EXPECTED_SHOTS)} PNGs verified): {out}", flush=True)
+    print(f"Wardrobe UI check passed ({len(expected_shots)} PNGs verified): {out}", flush=True)
 
 
 if __name__ == "__main__":
@@ -183,5 +202,8 @@ if __name__ == "__main__":
         default=150,
         help="Bounded process timeout in seconds (default: 150)",
     )
+    parser.add_argument("--kits", action="store_true", help="Also preview, equip and use the three new weapons.")
+    parser.add_argument("--paired-size", action="store_true", help="Check the 960x540 window used by Play Together.")
+    parser.add_argument("--portraits", action="store_true", help="Compare two looks, verify the portrait light leaves with the close view.")
     opts = parser.parse_args()
-    run(test_id=opts.test_id, timeout=opts.timeout)
+    run(test_id=opts.test_id, timeout=opts.timeout, kits=opts.kits, paired_size=opts.paired_size, portraits=opts.portraits)

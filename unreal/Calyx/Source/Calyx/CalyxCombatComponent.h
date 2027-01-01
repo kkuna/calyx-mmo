@@ -3,13 +3,13 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "Engine/NetSerialization.h"
+#include "CalyxWeaponKind.h"
 #include "CalyxCharacter.h"
 #include "CalyxWeaponData.h"
 #include "CalyxCombatComponent.generated.h"
 
 /**
- * Stamina and locomotion-adjacent combat constants translated from
- * game/packages/shared/src/math/movementMath.ts.
+ * Stamina, locomotion-adjacent combat constants, and Part 8 role timing defaults.
  */
 namespace CalyxCombatConstants
 {
@@ -33,9 +33,31 @@ namespace CalyxCombatConstants
 	inline constexpr float LungeHoundStandoffCm = 155.0f;
 	inline constexpr float LungeMaxVerticalDeltaCm = 165.0f;
 	inline constexpr uint16 LungeRootMotionPriority = 350; // Below HunterSidestep dodge priority (400)
+
+	/** Grounded Breaker Leap fallback burst (actual tuning read from CalyxWeapons::Maul().Leap). */
+	inline constexpr float LeapSpeedCmPerSec = 1400.0f;
+	inline constexpr float LeapMaxDistanceCm = 750.0f;
+
+	/** Secondary press-hold-release charge fallback defaults (actual tuning read from CalyxWeapons::Maul()/Pulse().Charge). */
+	inline constexpr float MaulSmashFullChargeSec = 0.80f;
+	inline constexpr float PulseLobFullChargeSec = 0.75f;
+	inline constexpr float SecondaryMinChargeAlpha = 0.15f;
+
+	/** Bounded cancellable channel fallbacks and HealBeam maximum bounded hold duration. */
+	inline constexpr float DefaultWhirlwindDurationSec = 1.40f;
+	inline constexpr float DefaultBeamDurationSec = 2.10f;
+	inline constexpr float DefaultHealBeamDurationSec = 3.00f;
+	inline constexpr float DefaultWhirlwindTickIntervalSec = 0.25f;
+	inline constexpr float DefaultBeamTickIntervalSec = 0.20f;
+	inline constexpr float MinChannelTickIntervalSec = 0.08f;
+	inline constexpr int32 MaxChannelTicksPerCast = 16;
+
+	/** Shock-Maul Overdrive fallback defaults (actual tuning read from CalyxWeapons::Maul().Overdrive). */
+	inline constexpr float OverdriveDefaultDurationSec = 6.0f;
+	inline constexpr float OverdriveAttackSpeedScale = 1.35f;
 }
 
-/** Replicated active combat move with synced GameState server timestamp. */
+/** Replicated active combat move (or bounded channel) with synced GameState server timestamp. */
 USTRUCT()
 struct FCalyxCombatActionRep
 {
@@ -93,7 +115,7 @@ struct FCalyxCombatSwapRep
 	bool operator!=(const FCalyxCombatSwapRep& Other) const { return !(*this == Other); }
 };
 
-/** Replicated held stances (bow draw, spear guard, aim) with synced start timestamps. */
+/** Replicated held stances (bow draw, spear guard, aim, secondary charge) with synced start timestamps. */
 USTRUCT()
 struct FCalyxCombatStanceRep
 {
@@ -114,13 +136,25 @@ struct FCalyxCombatStanceRep
 	UPROPERTY()
 	bool bAiming = false;
 
+	UPROPERTY()
+	bool bCharging = false;
+
+	UPROPERTY()
+	double ChargeStartTime = -1000.0;
+
+	UPROPERTY()
+	float ChargeDuration = 0.0f;
+
 	bool operator==(const FCalyxCombatStanceRep& Other) const
 	{
 		return bDrawing == Other.bDrawing
 			&& DrawStartTime == Other.DrawStartTime
 			&& bGuarding == Other.bGuarding
 			&& GuardStartTime == Other.GuardStartTime
-			&& bAiming == Other.bAiming;
+			&& bAiming == Other.bAiming
+			&& bCharging == Other.bCharging
+			&& ChargeStartTime == Other.ChargeStartTime
+			&& ChargeDuration == Other.ChargeDuration;
 	}
 
 	bool operator!=(const FCalyxCombatStanceRep& Other) const { return !(*this == Other); }
@@ -151,7 +185,7 @@ struct FCalyxCombatDomeRep
 	bool operator!=(const FCalyxCombatDomeRep& Other) const { return !(*this == Other); }
 };
 
-/** Replicated authoritative Shock Lunge root-motion burst (COND_OwnerOnly). */
+/** Replicated authoritative Shock Lunge / Breaker Leap root-motion burst (COND_OwnerOnly). */
 USTRUCT()
 struct FCalyxCombatLungeRep
 {
@@ -184,7 +218,7 @@ struct FCalyxCombatLungeRep
 	bool operator!=(const FCalyxCombatLungeRep& Other) const { return !(*this == Other); }
 };
 
-/** Lightweight standoff cylinder describing a living machine directly ahead of a Shock Lunge. */
+/** Lightweight standoff cylinder describing a living machine directly ahead of a Lunge or Leap. */
 struct FCalyxLungeBlocker
 {
 	FVector Location = FVector::ZeroVector;
@@ -228,35 +262,17 @@ struct FCalyxCombatStaminaRep
 	bool operator!=(const FCalyxCombatStaminaRep& Other) const { return !(*this == Other); }
 };
 
-/** Replicated per-skill cooldown expiration timestamps (COND_OwnerOnly, zero per-tick traffic). */
+/**
+ * Replicated enum-indexed action cooldown expiration timestamps (COND_OwnerOnly, zero per-tick traffic).
+ * Indexed by static_cast<int32>(ECalAction) across all 5 weapons so weapon swaps never bypass cooldowns.
+ */
 USTRUCT()
 struct FCalyxSkillCooldownsRep
 {
 	GENERATED_BODY()
 
 	UPROPERTY()
-	double LungeEnd = -1000.0;
-
-	UPROPERTY()
-	double TauntEnd = -1000.0;
-
-	UPROPERTY()
-	double SlamEnd = -1000.0;
-
-	UPROPERTY()
-	double DomeEnd = -1000.0;
-
-	UPROPERTY()
-	double FireEnd = -1000.0;
-
-	UPROPERTY()
-	double FrostEnd = -1000.0;
-
-	UPROPERTY()
-	double TearEnd = -1000.0;
-
-	UPROPERTY()
-	double VolleyEnd = -1000.0;
+	TArray<double> EndTimes;
 
 	double GetEndTime(ECalAction Action) const;
 	void SetEndTime(ECalAction Action, double EndTime);
@@ -264,17 +280,23 @@ struct FCalyxSkillCooldownsRep
 
 	bool operator==(const FCalyxSkillCooldownsRep& Other) const
 	{
-		return LungeEnd == Other.LungeEnd
-			&& TauntEnd == Other.TauntEnd
-			&& SlamEnd == Other.SlamEnd
-			&& DomeEnd == Other.DomeEnd
-			&& FireEnd == Other.FireEnd
-			&& FrostEnd == Other.FrostEnd
-			&& TearEnd == Other.TearEnd
-			&& VolleyEnd == Other.VolleyEnd;
+		return EndTimes == Other.EndTimes;
 	}
 
 	bool operator!=(const FCalyxSkillCooldownsRep& Other) const { return !(*this == Other); }
+
+private:
+	void EnsureSize();
+};
+
+/** Deterministic timing schedule for a bounded cancellable channel (Whirlwind, Beam, HealBeam). */
+struct FCalyxChannelSchedule
+{
+	float DurationSec = 0.0f;
+	float FirstTickSec = 0.0f;
+	float TickIntervalSec = 0.0f;
+	float ActiveEndSec = 0.0f;
+	int32 MaxTicks = 0;
 };
 
 /** Kind of command held in the 180 ms input buffer. */
@@ -309,6 +331,8 @@ struct FCalyxCombatContext
 {
 	double Now = 0.0;
 	ECalyxWeapon Weapon = ECalyxWeapon::Spear;
+	ECalyxWeapon PrimaryWeapon = ECalyxWeapon::Spear;
+	ECalyxWeapon SecondaryWeapon = ECalyxWeapon::Bow;
 	bool bCanAct = true;
 	bool bDodging = false;
 	bool bSprintingMoving = false;
@@ -317,17 +341,43 @@ struct FCalyxCombatContext
 	FVector AimDirection2D = FVector::ForwardVector;
 	float RegenScale = 1.0f;
 	float CooldownScale = 1.0f;
-	uint8 SpearSkillMask = 0x0F;
-	uint8 BowSkillMask = 0x0F;
+	uint8 SkillMasks[CalyxRoster::WeaponCount] = { 0x0F, 0x0F, 0x0F, 0x0F, 0x0F };
 
-	bool IsSkillAllowed(bool bBow, int32 Slot) const
+	ECalyxWeapon StowedWeapon() const
 	{
-		if (Slot < 0 || Slot >= CalyxWeapons::SkillSlotCount)
+		const ECalyxWeapon P = CalyxRoster::Valid(PrimaryWeapon) ? PrimaryWeapon : ECalyxWeapon::Spear;
+		const ECalyxWeapon S = (CalyxRoster::Valid(SecondaryWeapon) && SecondaryWeapon != P)
+			? SecondaryWeapon
+			: (P == ECalyxWeapon::Spear ? ECalyxWeapon::Bow : ECalyxWeapon::Spear);
+		const ECalyxWeapon Held = CalyxRoster::Valid(Weapon) ? Weapon : P;
+		return CalyxRoster::Alternate(Held, P, S);
+	}
+
+	void SetSkillMask(ECalyxWeapon InWeapon, uint8 Mask)
+	{
+		if (CalyxRoster::Valid(InWeapon))
+		{
+			SkillMasks[static_cast<int32>(InWeapon)] = Mask;
+		}
+	}
+
+	uint8 GetSkillMask(ECalyxWeapon InWeapon) const
+	{
+		return CalyxRoster::Valid(InWeapon) ? SkillMasks[static_cast<int32>(InWeapon)] : 0u;
+	}
+
+	bool IsSkillAllowed(ECalyxWeapon InWeapon, int32 Slot) const
+	{
+		if (!CalyxRoster::Valid(InWeapon) || Slot < 0 || Slot >= CalyxWeapons::SkillSlotCount)
 		{
 			return false;
 		}
-		const uint8 Mask = bBow ? BowSkillMask : SpearSkillMask;
-		return (Mask & static_cast<uint8>(1u << Slot)) != 0;
+		return (SkillMasks[static_cast<int32>(InWeapon)] & static_cast<uint8>(1u << Slot)) != 0;
+	}
+
+	bool IsSkillAllowed(bool bBow, int32 Slot) const
+	{
+		return IsSkillAllowed(bBow ? ECalyxWeapon::Bow : ECalyxWeapon::Spear, Slot);
 	}
 };
 
@@ -344,9 +394,11 @@ struct FCalyxCombatStepEvents
 	bool bCommitSwap = false;
 	ECalyxWeapon NewWeapon = ECalyxWeapon::Spear;
 	ECalAction PoseAction = ECalAction::None;
-	TArray<FCalyxResolveMoveEvent, TInlineAllocator<2>> ResolvedMoves;
+	TArray<FCalyxResolveMoveEvent, TInlineAllocator<4>> ResolvedMoves;
 	bool bStartLunge = false;
 	FVector LungeDirection = FVector::ForwardVector;
+	float LungeMaxDistanceCm = CalyxCombatConstants::LungeMaxDistanceCm;
+	float LungeSpeedCmPerSec = CalyxCombatConstants::LungeSpeedCmPerSec;
 	bool bCancelLungeMotion = false;
 	bool bStopSprint = false;
 	bool bStateChanged = false;
@@ -374,6 +426,21 @@ namespace CalyxCombatQuery
 	bool IsGuarding(const FCalyxCombatStanceRep& StanceState, const FCalyxCombatActionRep& ActionState, const FCalyxCombatSwapRep& SwapState, ECalyxWeapon Weapon, double Now);
 	float GuardRaise01(const FCalyxCombatStanceRep& StanceState, const FCalyxCombatActionRep& ActionState, const FCalyxCombatSwapRep& SwapState, ECalyxWeapon Weapon, double Now);
 
+	bool IsSecondaryChargeWeapon(ECalyxWeapon Weapon);
+	bool IsSecondaryCharging(const FCalyxCombatStanceRep& StanceState, const FCalyxCombatActionRep& ActionState, const FCalyxCombatSwapRep& SwapState, ECalyxWeapon Weapon, double Now);
+	float SecondaryCharge01(const FCalyxCombatStanceRep& StanceState, const FCalyxCombatActionRep& ActionState, const FCalyxCombatSwapRep& SwapState, ECalyxWeapon Weapon, double Now);
+	float SecondaryChargeMinTap(ECalyxWeapon Weapon);
+	float SecondaryChargeDurationSec(ECalyxWeapon Weapon, double OverdriveEndTime, double Now);
+
+	bool IsChannelAction(ECalAction Action);
+	bool IsHeldChannelAction(ECalAction Action);
+	bool IsChanneling(const FCalyxCombatActionRep& ActionState, double Now);
+	FCalyxChannelSchedule ComputeChannelSchedule(ECalAction Action, float SpeedScale = 1.0f);
+
+	float OverdriveTimeLeft(double OverdriveEndTime, ECalyxWeapon Weapon, double Now);
+	bool IsOverdriveActive(double OverdriveEndTime, ECalyxWeapon Weapon, double Now);
+	float AttackSpeedScale(double OverdriveEndTime, ECalyxWeapon Weapon, double Now);
+
 	bool IsAiming(const FCalyxCombatStanceRep& StanceState, const FCalyxCombatSwapRep& SwapState, double Now);
 	bool IsZoomAiming(const FCalyxCombatStanceRep& StanceState, const FCalyxCombatSwapRep& SwapState, ECalyxWeapon Weapon, double Now);
 
@@ -390,7 +457,7 @@ namespace CalyxCombatQuery
 
 	bool CanRecoveryCancel(const FCalyxCombatActionRep& ActionState, bool bImpactResolved, double Now);
 
-	/** Clamps open-ground lunge distance against nearby living machine standoff cylinders along Direction2D. */
+	/** Clamps open-ground lunge/leap distance against nearby living machine standoff cylinders along Direction2D. */
 	float ComputeLungeDistanceCm(
 		const FVector& Origin,
 		const FVector& Direction2D,
@@ -399,11 +466,12 @@ namespace CalyxCombatQuery
 
 	/** Converts clamped lunge distance (cm) to root-motion duration (s); returns 0 when below LungeMinDistanceCm. */
 	float ComputeLungeDurationSec(float DistanceCm);
+	float ComputeLungeDurationSec(float DistanceCm, float MaxDistanceCm, float SpeedCmPerSec);
 }
 
 /**
- * Pure server-authoritative combat state machine translating game/packages/shared/src/combat/simulation.ts
- * and stamina/dodge rules from movement.ts. Independent of UWorld so automation tests verify exact runtime seams.
+ * Pure server-authoritative combat state machine for all 5 weapon roles (31 actions)
+ * and stamina/dodge rules. Independent of UWorld so automation tests verify exact runtime seams.
  */
 struct FCalyxCombatSim
 {
@@ -414,6 +482,7 @@ struct FCalyxCombatSim
 	FCalyxCombatStaminaRep StaminaState;
 	FCalyxSkillCooldownsRep Cooldowns;
 	double ShieldEndTime = -1000.0;
+	double OverdriveEndTime = -1000.0;
 	uint8 ChargeValue = 0;
 	uint8 ComboStepIndex = 0;
 
@@ -421,8 +490,17 @@ struct FCalyxCombatSim
 	bool bImpactResolved = false;
 	bool bPrimaryHeld = false;
 	bool bSecondaryHeld = false;
+	bool bSecondaryLockoutUntilRelease = false;
 	double ComboExpireTime = -1000.0;
 	float LastRegenScale = 1.0f;
+	float PendingDrawAlpha = 0.0f;
+	float ActionWindupSec = 0.0f;
+	float ActionChainSec = 0.0f;
+	int32 ChannelTicksEmitted = 0;
+	float ChannelFirstTickSec = 0.0f;
+	float ChannelTickIntervalSec = 0.0f;
+	float ChannelActiveEndSec = 0.0f;
+	int32 ChannelMaxTicks = 0;
 	FCalyxBufferedInput Buffered;
 
 	void Reset(double Now);
@@ -446,11 +524,15 @@ struct FCalyxCombatSim
 private:
 	void SyncRegenScale(const FCalyxCombatContext& Ctx, FCalyxCombatStepEvents& OutEvents);
 	void AdvanceTimersAndImpact(const FCalyxCombatContext& Ctx, FCalyxCombatStepEvents& OutEvents);
+	void AdvanceChannelTicks(const FCalyxCombatContext& Ctx, double Elapsed, FCalyxCombatStepEvents& OutEvents);
 	void ResolvePendingImpact(const FCalyxCombatContext& Ctx, FCalyxCombatStepEvents& OutEvents);
 	void TryConsumeBuffer(const FCalyxCombatContext& Ctx, FCalyxCombatStepEvents& OutEvents);
 	void ResumeHeldSecondary(const FCalyxCombatContext& Ctx, FCalyxCombatStepEvents& OutEvents);
 	void UpdateStaminaState(const FCalyxCombatContext& Ctx, FCalyxCombatStepEvents& OutEvents);
 	void SnapshotStaminaAt(double Now, bool bNewDraining, float NewRegenDelay, float RegenScale);
+	void ClearChannelRuntime();
+	void ClearActiveAction(FCalyxCombatStepEvents& OutEvents);
+	void ClearSecondaryCharge(FCalyxCombatStepEvents& OutEvents);
 
 	bool CanStartPrimary(double Now, ECalyxWeapon Weapon) const;
 	bool CanStartSwap(double Now) const;
@@ -458,6 +540,9 @@ private:
 
 	void EnterIdle(ECalyxWeapon Weapon, bool bKeepBowAim, FCalyxCombatStepEvents& OutEvents);
 	void EnterGuard(double Now, FCalyxCombatStepEvents& OutEvents);
+	void StartSecondaryCharge(const FCalyxCombatContext& Ctx, bool bQuickRelease, FCalyxCombatStepEvents& OutEvents);
+	void ReleaseSecondaryCharge(const FCalyxCombatContext& Ctx, float ChargeAlpha, FCalyxCombatStepEvents& OutEvents);
+	void StartChannelAction(ECalAction ChannelAction, const FCalyxCombatContext& Ctx, bool bSetAiming, FCalyxCombatStepEvents& OutEvents);
 	void StartPrimary(const FCalyxCombatContext& Ctx, bool bQuickRelease, FCalyxCombatStepEvents& OutEvents);
 	void LooseBowArrow(const FCalyxCombatContext& Ctx, FCalyxCombatStepEvents& OutEvents);
 	void StartSwap(const FCalyxCombatContext& Ctx, FCalyxCombatStepEvents& OutEvents);
@@ -470,9 +555,9 @@ private:
  * Integration contract on ACalyxCharacter:
  *  - Component property: UPROPERTY(VisibleAnywhere) TObjectPtr<UCalyxCombatComponent> Combat;
  *  - Callbacks invoked by UCalyxCombatComponent:
- *      void ServerResolveMove(ECalAction Action, float DrawAlpha, bool bEmpowered);  // authority, once at impact/arrow launch
+ *      void ServerResolveMove(ECalAction Action, float DrawAlpha, bool bEmpowered, const FRotator* BowView = nullptr);  // authority, on active frames / channel ticks / launch
  *      void CommitSwap(ECalyxWeapon NewWeapon);                                      // authority, at start of approved swap
- *      void CombatPose(ECalAction Action);                                           // server + each client, once at attack start or bow release
+ *      void CombatPose(ECalAction Action);                                           // server + each client, once at attack/channel start or release
  *  - Incoming damage mitigation hook (on authority in UHuntPlayerComponent):
  *      int32 Mitigated = Combat->Mitigate(Damage);
  */
@@ -494,17 +579,24 @@ public:
 	void PrimaryReleased();
 	/** Slot in 0..3 matching weapon skills 1-4. */
 	void SkillPressed(int32 Slot);
-	/** Spear: hold Kinetic Guard; Bow: hold Zoom Aim. */
+	/**
+	 * Secondary RMB intent per active weapon:
+	 *  - Spear: hold Kinetic Guard
+	 *  - Bow: hold Zoom Aim
+	 *  - Maul: press-hold-release charge for MaulSmash (auto-releases at full charge)
+	 *  - Pulse: press-hold-release charge for PulseLob (auto-releases at full charge)
+	 *  - Mender: hold bounded HealBeam channel (cancels on release)
+	 */
 	void Guard(bool bHeld);
 	void RequestSwap();
-	/** Clears held primary/guard/aim inputs, draw/guard stance, and buffered commands (e.g. focus loss / menu). */
+	/** Clears held primary/secondary inputs, draw/guard/charge stances, active channels, and buffered commands. */
 	void CancelInput();
 
 	// ---- Movement & authority integration API ----
 
 	bool CanSprint() const;
 	bool CanDodge() const;
-	/** Called on authority after ACalyxCharacter verifies dodge eligibility; spends stamina and applies recovery cancel. */
+	/** Called on authority after ACalyxCharacter verifies dodge eligibility; spends stamina and cancels recovery/channels/charges. */
 	void OnDodge();
 	/**
 	 * Called on authority by UHuntPlayerComponent when incoming damage arrives (after i-frame evasion check).
@@ -513,7 +605,7 @@ public:
 	int32 Mitigate(int32 Damage);
 	/** Grants Kinetic Charge [0..100] on authority (e.g. when ServerResolveMove confirms a spear hit). */
 	void GainCharge(int32 Amount);
-	/** Resets combat state, cooldowns, shields, dome, charge, and stamina on authority (e.g. respawn / reset trail). */
+	/** Resets combat state, cooldowns, shields, Overdrive, dome, charge, and stamina on authority (e.g. respawn / reset trail). */
 	void ServerResetCombat(float InitialStamina = CalyxCombatConstants::MaxStamina);
 
 	// ---- Presentation & gameplay queries (safe on server, owning client, and remote proxies) ----
@@ -529,7 +621,17 @@ public:
 
 	bool IsGuarding() const;
 	float GuardRaise01() const;
-	/** True when holding Bow zoom aim or Spear Kinetic Guard. */
+
+	bool IsSecondaryCharging() const;
+	float SecondaryCharge01() const;
+
+	bool IsChanneling() const;
+
+	bool IsOverdriveActive() const;
+	float OverdriveTimeLeft() const;
+	float AttackSpeedScale() const;
+
+	/** True while holding Bow zoom aim, Spear Kinetic Guard, secondary charge, or HealBeam channel. */
 	bool IsAiming() const;
 	/** True specifically when Bow is equipped and RMB zoom aim is active (for ZoomWeakMultiplier). */
 	bool IsZoomAiming() const;
@@ -563,6 +665,9 @@ public:
 	int32 ComboIndex() const;
 	bool CanCancelRecovery() const;
 	ECalyxWeapon CurrentWeapon() const;
+	ECalyxWeapon PrimaryWeapon() const;
+	ECalyxWeapon SecondaryWeapon() const;
+	ECalyxWeapon StowedWeapon() const;
 	double GetClockTime() const;
 
 private:
@@ -572,10 +677,10 @@ private:
 	void ServerPrimaryPressed();
 
 	UFUNCTION(Server, Reliable)
-	void ServerPrimaryReleased();
+	void ServerPrimaryReleased(uint32 View);
 
 	UFUNCTION(Server, Reliable)
-	void ServerSkillPressed(int32 Slot);
+	void ServerSkillPressed(int32 Slot, uint32 View);
 
 	UFUNCTION(Server, Reliable)
 	void ServerGuard(bool bHeld);
@@ -595,12 +700,12 @@ private:
 	bool HasOwnerAuthority() const;
 	bool IsOwnerLocallyControlled() const;
 	float CurrentRegenScale() const;
-	float CurrentCooldownScale(bool bBow) const;
+	float CurrentCooldownScale(ECalyxWeapon Weapon) const;
 	float CurrentDamageTakenScale() const;
 	FCalyxCombatContext BuildContext() const;
 	void PushReplicatedFromSim();
-	void FlushStepEvents(const FCalyxCombatStepEvents& Events);
-	float ResolveServerLungeDuration(const ACalyxCharacter& OwnerChar, const FVector& Direction2D) const;
+	void FlushStepEvents(const FCalyxCombatStepEvents& Events, const FRotator* BowView = nullptr);
+	float ResolveServerLungeDuration(const ACalyxCharacter& OwnerChar, const FVector& Direction2D, float MaxDistanceCm, float SpeedCmPerSec) const;
 	void ApplyLungeRootMotion(ACalyxCharacter& OwnerChar, const FVector& Direction2D, float SpeedCmPerSec, float DurationSec, float InitialTimeSec) const;
 	void RemoveLungeRootMotion(ACalyxCharacter& OwnerChar) const;
 
@@ -623,6 +728,9 @@ private:
 
 	UPROPERTY(Replicated)
 	double ShieldEndTime = -1000.0;
+
+	UPROPERTY(Replicated)
+	double OverdriveEndTime = -1000.0;
 
 	UPROPERTY(Replicated)
 	uint8 ChargeValue = 0;

@@ -15,32 +15,36 @@ namespace CalyxGearInternal
 	constexpr FCalItemInfo ItemTable[] =
 	{
 		// None
-		{ TEXT("None"),               ECalSlot::None,   ECalWeight::None,   ECalRarity::Common, 1, 0,  0,  0, 0 },
-		// Weapons (starter weapons each have 1 coil socket)
-		{ TEXT("Arc-Spear"),          ECalSlot::Spear,  ECalWeight::None,   ECalRarity::Common, 1, 1,  4, 18, 0 },
-		{ TEXT("Hunter Bow"),         ECalSlot::Bow,    ECalWeight::None,   ECalRarity::Common, 1, 1,  0, 20, 0 },
+		{ TEXT("None"),               ECalSlot::None,      ECalWeight::None,   ECalRarity::Common, 1, 0,  0,  0, 0 },
+		// Weapons (starter weapons each have 1 coil socket; Slot is catalogue default only)
+		{ TEXT("Arc-Spear"),          ECalSlot::Primary,   ECalWeight::None,   ECalRarity::Common, 1, 1,  4, 18, 0 },
+		{ TEXT("Hunter Bow"),         ECalSlot::Secondary, ECalWeight::None,   ECalRarity::Common, 1, 1,  0, 20, 0 },
 		// Head: Design 1 = Reed Crown, Design 2 = Forge Visor
-		{ TEXT("Reed Crown"),         ECalSlot::Head,   ECalWeight::Light,  ECalRarity::Common, 1, 0,  6,  3, 1 },
-		{ TEXT("Forge Visor"),        ECalSlot::Head,   ECalWeight::Heavy,  ECalRarity::Rare,   1, 0, 14,  4, 2 },
+		{ TEXT("Reed Crown"),         ECalSlot::Head,      ECalWeight::Light,  ECalRarity::Common, 1, 0,  6,  3, 1 },
+		{ TEXT("Forge Visor"),        ECalSlot::Head,      ECalWeight::Heavy,  ECalRarity::Rare,   1, 0, 14,  4, 2 },
 		// Chest: Design 1 = Weaver Coat (1 socket), Design 2 = Foundry Cuirass (2 sockets, Lv 2)
-		{ TEXT("Weaver Coat"),        ECalSlot::Chest,  ECalWeight::Light,  ECalRarity::Common, 1, 1, 12,  4, 1 },
-		{ TEXT("Foundry Cuirass"),    ECalSlot::Chest,  ECalWeight::Heavy,  ECalRarity::Rare,   2, 2, 26,  6, 2 },
+		{ TEXT("Weaver Coat"),        ECalSlot::Chest,     ECalWeight::Light,  ECalRarity::Common, 1, 1, 12,  4, 1 },
+		{ TEXT("Foundry Cuirass"),    ECalSlot::Chest,     ECalWeight::Heavy,  ECalRarity::Rare,   2, 2, 26,  6, 2 },
 		// Gloves: Design 1 = Copper Guards, Design 2 = Bull Gauntlets (wearable on first boss kill)
-		{ TEXT("Copper Guards"),      ECalSlot::Gloves, ECalWeight::Medium, ECalRarity::Common, 1, 0,  7,  3, 1 },
-		{ TEXT("Bull Gauntlets"),     ECalSlot::Gloves, ECalWeight::Heavy,  ECalRarity::Rare,   1, 0, 15,  6, 2 },
+		{ TEXT("Copper Guards"),      ECalSlot::Gloves,    ECalWeight::Medium, ECalRarity::Common, 1, 0,  7,  3, 1 },
+		{ TEXT("Bull Gauntlets"),     ECalSlot::Gloves,    ECalWeight::Heavy,  ECalRarity::Rare,   1, 0, 15,  6, 2 },
 		// Legs: Design 1 = Reed Gaiters, Design 2 = Furnace Greaves
-		{ TEXT("Reed Gaiters"),       ECalSlot::Legs,   ECalWeight::Light,  ECalRarity::Common, 1, 0,  9,  2, 1 },
-		{ TEXT("Furnace Greaves"),    ECalSlot::Legs,   ECalWeight::Heavy,  ECalRarity::Rare,   1, 0, 18,  4, 2 },
+		{ TEXT("Reed Gaiters"),       ECalSlot::Legs,      ECalWeight::Light,  ECalRarity::Common, 1, 0,  9,  2, 1 },
+		{ TEXT("Furnace Greaves"),    ECalSlot::Legs,      ECalWeight::Heavy,  ECalRarity::Rare,   1, 0, 18,  4, 2 },
 		// Back: Design 1 = Reed Charm, Design 2 = Scrap-Hound Mantle
-		{ TEXT("Reed Charm"),         ECalSlot::Back,   ECalWeight::Light,  ECalRarity::Common, 1, 0,  4,  4, 1 },
-		{ TEXT("Scrap-Hound Mantle"), ECalSlot::Back,   ECalWeight::Medium, ECalRarity::Rare,   1, 0, 10,  5, 2 },
+		{ TEXT("Reed Charm"),         ECalSlot::Back,      ECalWeight::Light,  ECalRarity::Common, 1, 0,  4,  4, 1 },
+		{ TEXT("Scrap-Hound Mantle"), ECalSlot::Back,      ECalWeight::Medium, ECalRarity::Rare,   1, 0, 10,  5, 2 },
 		// Mod Coils (Focus & Tear Lv 1 for immediate first-boss socketing; Frost Lv 2; Mending Lv 3 Epic)
-		{ TEXT("Focus Coil"),         ECalSlot::None,   ECalWeight::None,   ECalRarity::Rare,   1, 0,  0,  3, 0 },
-		{ TEXT("Frost Coil"),         ECalSlot::None,   ECalWeight::None,   ECalRarity::Rare,   2, 0,  0,  2, 0 },
-		{ TEXT("Tear Coil"),          ECalSlot::None,   ECalWeight::None,   ECalRarity::Rare,   1, 0,  0,  2, 0 },
-		{ TEXT("Mending Coil"),       ECalSlot::None,   ECalWeight::None,   ECalRarity::Epic,   3, 0,  0,  2, 0 },
+		{ TEXT("Focus Coil"),         ECalSlot::None,      ECalWeight::None,   ECalRarity::Rare,   1, 0,  0,  3, 0 },
+		{ TEXT("Frost Coil"),         ECalSlot::None,      ECalWeight::None,   ECalRarity::Rare,   2, 0,  0,  2, 0 },
+		{ TEXT("Tear Coil"),          ECalSlot::None,      ECalWeight::None,   ECalRarity::Rare,   1, 0,  0,  2, 0 },
+		{ TEXT("Mending Coil"),       ECalSlot::None,      ECalWeight::None,   ECalRarity::Epic,   3, 0,  0,  2, 0 },
 		// Consumable
-		{ TEXT("Healing Salve"),      ECalSlot::None,   ECalWeight::None,   ECalRarity::Common, 1, 0,  0,  0, 0 },
+		{ TEXT("Healing Salve"),      ECalSlot::None,      ECalWeight::None,   ECalRarity::Common, 1, 0,  0,  0, 0 },
+		// Armory weapons (appended to preserve stable disk IDs; 1 coil socket each)
+		{ TEXT("Shock-Maul"),         ECalSlot::Primary,   ECalWeight::None,   ECalRarity::Common, 1, 1,  2, 20, 0 },
+		{ TEXT("Pulse Staff"),        ECalSlot::Secondary, ECalWeight::None,   ECalRarity::Common, 1, 1,  0, 19, 0 },
+		{ TEXT("Mender's Staff"),     ECalSlot::Secondary, ECalWeight::None,   ECalRarity::Common, 1, 1,  0, 18, 0 },
 	};
 
 	static_assert(UE_ARRAY_COUNT(ItemTable) == static_cast<int32>(ECalItem::Count), "ItemTable must match ECalItem::Count");
@@ -49,6 +53,12 @@ namespace CalyxGearInternal
 	static_assert(static_cast<int32>(ECalItem::HoundMantle) == 12, "ECalItem order changed");
 	static_assert(static_cast<int32>(ECalItem::FocusCoil) == 13, "ECalItem order changed");
 	static_assert(static_cast<int32>(ECalItem::HealingSalve) == 17, "ECalItem order changed");
+	static_assert(static_cast<int32>(ECalItem::ShockMaul) == 18, "ECalItem order changed");
+	static_assert(static_cast<int32>(ECalItem::PulseStaff) == 19, "ECalItem order changed");
+	static_assert(static_cast<int32>(ECalItem::MenderStaff) == 20, "ECalItem order changed");
+	static_assert(static_cast<int32>(ECalSlot::Primary) == 1, "ECalSlot::Primary numeric value changed");
+	static_assert(static_cast<int32>(ECalSlot::Secondary) == 2, "ECalSlot::Secondary numeric value changed");
+	static_assert(CalyxRoster::WeaponCount == 5, "Update CalyxGear weapon helpers when WeaponCount changes");
 
 	// Compact Lv 1..20 progression (~20 min early levels up to ~90 min late levels, ~15-25h total).
 	constexpr int32 LevelXpTable[CalyxGear::MaxLevel] =
@@ -68,7 +78,7 @@ namespace CalyxGearInternal
 		24375, 28920, 34000, 39645, 45885,
 	};
 
-	// Zero-based skill slots: 0=Lunge/Fire, 1=Taunt/Frost, 2=Slam/Tear, 3=Dome/Volley.
+	// Zero-based skill slots: 0..2 unlocked immediately; slot 3 unlocks at Mastery 2.
 	constexpr int32 SkillRequiredMastery[SkillSlotCount] = { 1, 1, 1, 2 };
 
 	bool IsValidItemKind(ECalItem Kind)
@@ -81,6 +91,48 @@ namespace CalyxGearInternal
 	{
 		const int32 Value = static_cast<int32>(Slot);
 		return Value >= static_cast<int32>(ECalSlot::None) && Value <= static_cast<int32>(ECalSlot::Back);
+	}
+
+	bool IsWeaponSlot(ECalSlot Slot)
+	{
+		return Slot == ECalSlot::Primary || Slot == ECalSlot::Secondary;
+	}
+
+	bool TryWeaponFromItem(ECalItem Kind, ECalyxWeapon& OutWeapon)
+	{
+		switch (Kind)
+		{
+		case ECalItem::ArcSpear:
+			OutWeapon = ECalyxWeapon::Spear;
+			return true;
+		case ECalItem::HunterBow:
+			OutWeapon = ECalyxWeapon::Bow;
+			return true;
+		case ECalItem::ShockMaul:
+			OutWeapon = ECalyxWeapon::Maul;
+			return true;
+		case ECalItem::PulseStaff:
+			OutWeapon = ECalyxWeapon::Pulse;
+			return true;
+		case ECalItem::MenderStaff:
+			OutWeapon = ECalyxWeapon::Mender;
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	int32* WeaponXPPtr(FCalProgress& State, ECalyxWeapon Weapon)
+	{
+		switch (Weapon)
+		{
+		case ECalyxWeapon::Spear:  return &State.SpearXP;
+		case ECalyxWeapon::Bow:    return &State.BowXP;
+		case ECalyxWeapon::Maul:   return &State.MaulXP;
+		case ECalyxWeapon::Pulse:  return &State.PulseXP;
+		case ECalyxWeapon::Mender: return &State.MenderXP;
+		default:                   return nullptr;
+		}
 	}
 
 	bool IsSpaceCode(uint32 Code)
@@ -394,6 +446,25 @@ namespace CalyxGear
 			|| Kind == ECalItem::MendingCoil;
 	}
 
+	bool IsWeapon(ECalItem Kind)
+	{
+		ECalyxWeapon Unused = ECalyxWeapon::Spear;
+		return CalyxGearInternal::TryWeaponFromItem(Kind, Unused);
+	}
+
+	ECalItem WeaponKind(ECalyxWeapon Weapon)
+	{
+		switch (Weapon)
+		{
+		case ECalyxWeapon::Spear:  return ECalItem::ArcSpear;
+		case ECalyxWeapon::Bow:    return ECalItem::HunterBow;
+		case ECalyxWeapon::Maul:   return ECalItem::ShockMaul;
+		case ECalyxWeapon::Pulse:  return ECalItem::PulseStaff;
+		case ECalyxWeapon::Mender: return ECalItem::MenderStaff;
+		default:                   return ECalItem::None;
+		}
+	}
+
 	bool IsLookValid(const FCalLook& Look)
 	{
 		return Look.Build <= 2
@@ -547,15 +618,15 @@ namespace CalyxGear
 		return CalyxGearInternal::LevelXpTable[Clamped - 1];
 	}
 
-	int32 Mastery(int32 WeaponXP)
+	int32 Mastery(int32 InWeaponXP)
 	{
-		if (WeaponXP <= 0)
+		if (InWeaponXP <= 0)
 		{
 			return 1;
 		}
 		for (int32 M = MaxLevel; M >= 1; --M)
 		{
-			if (WeaponXP >= CalyxGearInternal::MasteryXpTable[M - 1])
+			if (InWeaponXP >= CalyxGearInternal::MasteryXpTable[M - 1])
 			{
 				return M;
 			}
@@ -573,13 +644,26 @@ namespace CalyxGear
 		return CalyxGearInternal::MasteryXpTable[Clamped - 1];
 	}
 
-	bool SkillUnlocked(int32 WeaponXP, int32 Slot)
+	int32 WeaponXP(const FCalProgress& State, ECalyxWeapon Weapon)
+	{
+		switch (Weapon)
+		{
+		case ECalyxWeapon::Spear:  return State.SpearXP;
+		case ECalyxWeapon::Bow:    return State.BowXP;
+		case ECalyxWeapon::Maul:   return State.MaulXP;
+		case ECalyxWeapon::Pulse:  return State.PulseXP;
+		case ECalyxWeapon::Mender: return State.MenderXP;
+		default:                   return 0;
+		}
+	}
+
+	bool SkillUnlocked(int32 InWeaponXP, int32 Slot)
 	{
 		if (Slot < 0 || Slot >= CalyxGearInternal::SkillSlotCount)
 		{
 			return false;
 		}
-		return Mastery(WeaponXP) >= CalyxGearInternal::SkillRequiredMastery[Slot];
+		return Mastery(InWeaponXP) >= CalyxGearInternal::SkillRequiredMastery[Slot];
 	}
 
 	int32 BagCount(const FCalProgress& State)
@@ -627,6 +711,17 @@ namespace CalyxGear
 		return nullptr;
 	}
 
+	ECalyxWeapon WeaponAt(const FCalProgress& State, bool bSecondary)
+	{
+		const FCalItemRow* Row = Worn(State, bSecondary ? ECalSlot::Secondary : ECalSlot::Primary);
+		ECalyxWeapon Weapon = bSecondary ? ECalyxWeapon::Bow : ECalyxWeapon::Spear;
+		if (Row && CalyxGearInternal::TryWeaponFromItem(Row->Kind, Weapon))
+		{
+			return Weapon;
+		}
+		return bSecondary ? ECalyxWeapon::Bow : ECalyxWeapon::Spear;
+	}
+
 	bool IsValid(const FCalProgress& State)
 	{
 		using namespace CalyxGearInternal;
@@ -635,6 +730,9 @@ namespace CalyxGear
 			|| State.XP < 0
 			|| State.SpearXP < 0
 			|| State.BowXP < 0
+			|| State.MaulXP < 0
+			|| State.PulseXP < 0
+			|| State.MenderXP < 0
 			|| State.Shards < 0
 			|| State.Salvage < 0
 			|| !IsLookValid(State.Look))
@@ -653,6 +751,8 @@ namespace CalyxGear
 		SeenIds.Reserve(State.Items.Num());
 		uint32 EquippedMask = 0;
 		int32 BagUsed = 0;
+		ECalItem PrimaryKind = ECalItem::None;
+		ECalItem SecondaryKind = ECalItem::None;
 
 		for (const FCalItemRow& Row : State.Items)
 		{
@@ -686,9 +786,27 @@ namespace CalyxGear
 			}
 			else
 			{
-				if (Meta.Slot == ECalSlot::None || Row.Equipped != Meta.Slot || PlayerLevel < Meta.Level)
+				if (IsWeapon(Row.Kind))
 				{
-					return false;
+					if (!IsWeaponSlot(Row.Equipped) || PlayerLevel < Meta.Level)
+					{
+						return false;
+					}
+					if (Row.Equipped == ECalSlot::Primary)
+					{
+						PrimaryKind = Row.Kind;
+					}
+					else
+					{
+						SecondaryKind = Row.Kind;
+					}
+				}
+				else
+				{
+					if (Meta.Slot == ECalSlot::None || IsWeaponSlot(Meta.Slot) || Row.Equipped != Meta.Slot || PlayerLevel < Meta.Level)
+					{
+						return false;
+					}
 				}
 				const uint32 Bit = 1u << static_cast<uint32>(Row.Equipped);
 				if ((EquippedMask & Bit) != 0u)
@@ -711,32 +829,51 @@ namespace CalyxGear
 			}
 		}
 
-		// Both entries in the equipped weapon pair must resolve to real inventory items.
-		constexpr uint32 Pair = (1u << static_cast<uint32>(ECalSlot::Spear))
-			| (1u << static_cast<uint32>(ECalSlot::Bow));
-		return BagUsed <= BagSize && (EquippedMask & Pair) == Pair;
+		// Both entries in the equipped weapon pair must resolve to two distinct real inventory weapons.
+		constexpr uint32 Pair = (1u << static_cast<uint32>(ECalSlot::Primary))
+			| (1u << static_cast<uint32>(ECalSlot::Secondary));
+		return BagUsed <= BagSize
+			&& (EquippedMask & Pair) == Pair
+			&& PrimaryKind != ECalItem::None
+			&& SecondaryKind != ECalItem::None
+			&& PrimaryKind != SecondaryKind;
 	}
 
-	FCalGearStats Stats(const FCalProgress& State, bool bBow)
+	FCalGearStats Stats(const FCalProgress& State, ECalyxWeapon Weapon)
 	{
 		using namespace CalyxGearInternal;
 
 		FCalGearStats Out;
 		const int32 PlayerLevel = Level(State.XP);
-		const int32 ActiveMastery = Mastery(bBow ? State.BowXP : State.SpearXP);
+		const int32 ActiveMastery = Mastery(WeaponXP(State, Weapon));
 
 		// Baseline character level and active weapon mastery progression.
 		Out.Armor += (PlayerLevel - 1) * 2;
 		Out.Power += (PlayerLevel - 1) * 3 + (ActiveMastery - 1) * 2;
 		Out.CooldownScale -= static_cast<float>(ActiveMastery - 1) * 0.005f;
 
-		// Active weapon (stowed weapon does not add stats or coils).
-		if (const FCalItemRow* Weapon = Worn(State, bBow ? ECalSlot::Bow : ECalSlot::Spear))
+		// Active weapon (stowed or bagged weapons do not add stats or coils).
+		const ECalItem WantedKind = WeaponKind(Weapon);
+		const FCalItemRow* ActiveWeapon = nullptr;
+		if (WantedKind != ECalItem::None)
 		{
-			const FCalItemInfo& Meta = Info(Weapon->Kind);
+			const FCalItemRow* PrimaryRow = Worn(State, ECalSlot::Primary);
+			const FCalItemRow* SecondaryRow = Worn(State, ECalSlot::Secondary);
+			if (PrimaryRow && PrimaryRow->Kind == WantedKind)
+			{
+				ActiveWeapon = PrimaryRow;
+			}
+			else if (SecondaryRow && SecondaryRow->Kind == WantedKind)
+			{
+				ActiveWeapon = SecondaryRow;
+			}
+		}
+		if (ActiveWeapon)
+		{
+			const FCalItemInfo& Meta = Info(ActiveWeapon->Kind);
 			Out.Armor += Meta.Armor;
 			Out.Power += Meta.Power;
-			for (const ECalItem Coil : Weapon->Coils)
+			for (const ECalItem Coil : ActiveWeapon->Coils)
 			{
 				ApplyCoilStats(Coil, Out);
 			}
@@ -774,6 +911,11 @@ namespace CalyxGear
 		return Out;
 	}
 
+	FCalGearStats Stats(const FCalProgress& State, bool bBow)
+	{
+		return Stats(State, bBow ? ECalyxWeapon::Bow : ECalyxWeapon::Spear);
+	}
+
 	FCalOutfit Outfit(const FCalProgress& State)
 	{
 		FCalOutfit Out;
@@ -791,6 +933,8 @@ namespace CalyxGear
 		Out.Gloves = DesignFor(ECalSlot::Gloves);
 		Out.Legs = DesignFor(ECalSlot::Legs);
 		Out.Back = DesignFor(ECalSlot::Back);
+		Out.Primary = WeaponAt(State, false);
+		Out.Secondary = WeaponAt(State, true);
 		return Out;
 	}
 
@@ -815,8 +959,8 @@ namespace CalyxGear
 		};
 
 		// Automatically equipped weapons and modest cloth kit.
-		Push(ECalItem::ArcSpear, ECalSlot::Spear, 1);
-		Push(ECalItem::HunterBow, ECalSlot::Bow, 1);
+		Push(ECalItem::ArcSpear, ECalSlot::Primary, 1);
+		Push(ECalItem::HunterBow, ECalSlot::Secondary, 1);
 		Push(ECalItem::WeaverCoat, ECalSlot::Chest, 1);
 		Push(ECalItem::ReedGaiters, ECalSlot::Legs, 1);
 
@@ -831,6 +975,8 @@ namespace CalyxGear
 
 	bool Equip(FCalProgress& State, const FGuid& Id, bool bWear, FString& Error)
 	{
+		using namespace CalyxGearInternal;
+
 		Error.Reset();
 		if (!IsValid(State))
 		{
@@ -869,9 +1015,14 @@ namespace CalyxGear
 
 		if (bWear)
 		{
-			if (Target.Equipped == Meta.Slot)
+			if (Target.Equipped != ECalSlot::None)
 			{
 				Error = FString::Printf(TEXT("%s is already equipped."), Meta.Name);
+				return false;
+			}
+			if (IsWeapon(Target.Kind))
+			{
+				Error = TEXT("Change weapons at the Sunreach armory.");
 				return false;
 			}
 
@@ -904,7 +1055,7 @@ namespace CalyxGear
 		}
 		else
 		{
-			if (Target.Equipped == ECalSlot::Spear || Target.Equipped == ECalSlot::Bow)
+			if (IsWeaponSlot(Target.Equipped))
 			{
 				Error = TEXT("Keep both weapons equipped. Press Q to switch between them.");
 				return false;
@@ -925,6 +1076,120 @@ namespace CalyxGear
 		if (!IsValid(Next))
 		{
 			Error = TEXT("Equipment change produced an invalid state.");
+			return false;
+		}
+
+		State = MoveTemp(Next);
+		return true;
+	}
+
+	bool SetWeapon(FCalProgress& State, ECalyxWeapon Weapon, bool bSecondary, FString& Error)
+	{
+		using namespace CalyxGearInternal;
+
+		Error.Reset();
+		if (!IsValid(State))
+		{
+			Error = TEXT("Character inventory state is invalid.");
+			return false;
+		}
+		const ECalItem WantedKind = WeaponKind(Weapon);
+		if (!CalyxRoster::Valid(Weapon) || WantedKind == ECalItem::None)
+		{
+			Error = TEXT("Unknown weapon choice.");
+			return false;
+		}
+
+		const ECalSlot TargetSlot = bSecondary ? ECalSlot::Secondary : ECalSlot::Primary;
+		const ECalSlot OtherSlot = bSecondary ? ECalSlot::Primary : ECalSlot::Secondary;
+
+		FCalProgress Next = State;
+		int32 TargetSlotIdx = INDEX_NONE;
+		int32 OtherSlotIdx = INDEX_NONE;
+		int32 OwnedBagIdx = INDEX_NONE;
+
+		for (int32 i = 0; i < Next.Items.Num(); ++i)
+		{
+			const FCalItemRow& Row = Next.Items[i];
+			if (Row.Equipped == TargetSlot)
+			{
+				TargetSlotIdx = i;
+			}
+			else if (Row.Equipped == OtherSlot)
+			{
+				OtherSlotIdx = i;
+			}
+			else if (Row.Equipped == ECalSlot::None && Row.Kind == WantedKind && OwnedBagIdx == INDEX_NONE)
+			{
+				OwnedBagIdx = i;
+			}
+		}
+
+		if (TargetSlotIdx == INDEX_NONE || OtherSlotIdx == INDEX_NONE)
+		{
+			Error = TEXT("Character weapon slots are invalid.");
+			return false;
+		}
+
+		const FCalItemInfo& WantedMeta = Info(WantedKind);
+		if (Next.Items[TargetSlotIdx].Kind == WantedKind)
+		{
+			Error = FString::Printf(TEXT("%s is already in that weapon slot."), WantedMeta.Name);
+			return false;
+		}
+
+		if (Next.Items[OtherSlotIdx].Kind == WantedKind)
+		{
+			// Swap primary and secondary slots in place; keeps both UUIDs, coils, and net bag count unchanged.
+			Next.Items[TargetSlotIdx].Equipped = OtherSlot;
+			Next.Items[OtherSlotIdx].Equipped = TargetSlot;
+		}
+		else
+		{
+			const int32 PlayerLevel = Level(Next.XP);
+			if (PlayerLevel < WantedMeta.Level)
+			{
+				Error = FString::Printf(TEXT("%s requires level %d."), WantedMeta.Name, WantedMeta.Level);
+				return false;
+			}
+
+			if (OwnedBagIdx != INDEX_NONE)
+			{
+				// Reuse the Seeker's own weapon from the bag; displaced weapon enters bag (net 0 bag change).
+				for (const ECalItem Coil : Next.Items[OwnedBagIdx].Coils)
+				{
+					const FCalItemInfo& CoilMeta = Info(Coil);
+					if (PlayerLevel < CoilMeta.Level)
+					{
+						Error = FString::Printf(TEXT("%s requires level %d."), CoilMeta.Name, CoilMeta.Level);
+						return false;
+					}
+				}
+				Next.Items[TargetSlotIdx].Equipped = ECalSlot::None;
+				Next.Items[OwnedBagIdx].Equipped = TargetSlot;
+			}
+			else
+			{
+				// First selection of this weapon: displaced item moves to bag, so require one free bag space.
+				if (BagCount(Next) >= BagSize)
+				{
+					Error = TEXT("Inventory is full. Make space before changing weapons.");
+					return false;
+				}
+				Next.Items[TargetSlotIdx].Equipped = ECalSlot::None;
+
+				FCalItemRow Issued;
+				Issued.Id = MakeUniqueGuid(Next);
+				Issued.Kind = WantedKind;
+				Issued.Equipped = TargetSlot;
+				Issued.Quantity = 1;
+				Next.Items.Add(MoveTemp(Issued));
+			}
+		}
+
+		if (!IsValid(Next))
+		{
+			Error = TEXT("Weapon change produced an invalid state.");
 			return false;
 		}
 
@@ -991,9 +1256,7 @@ namespace CalyxGear
 
 		const FCalItemRow& HostRow = Next.Items[HostIndex];
 		const FCalItemInfo& HostMeta = Info(HostRow.Kind);
-		const bool bAllowedHostSlot = HostMeta.Slot == ECalSlot::Spear
-			|| HostMeta.Slot == ECalSlot::Bow
-			|| HostMeta.Slot == ECalSlot::Chest;
+		const bool bAllowedHostSlot = IsWeapon(HostRow.Kind) || HostMeta.Slot == ECalSlot::Chest;
 		if (!bAllowedHostSlot || HostMeta.Sockets <= 0)
 		{
 			Error = FString::Printf(TEXT("%s has no coil sockets."), HostMeta.Name);
@@ -1106,7 +1369,7 @@ namespace CalyxGear
 		return true;
 	}
 
-	bool Award(FCalProgress& State, const FString& Kind, uint8 Parts, bool bBow, FString& Error)
+	bool Award(FCalProgress& State, const FString& Kind, uint8 Parts, ECalyxWeapon Weapon, FString& Error)
 	{
 		using namespace CalyxGearInternal;
 
@@ -1114,6 +1377,11 @@ namespace CalyxGear
 		if (!IsValid(State))
 		{
 			Error = TEXT("Character profile state is invalid.");
+			return false;
+		}
+		if (!CalyxRoster::Valid(Weapon))
+		{
+			Error = TEXT("Unknown weapon type.");
 			return false;
 		}
 
@@ -1178,14 +1446,13 @@ namespace CalyxGear
 
 		FCalProgress Next = State;
 		Next.XP = AddClamped(Next.XP, XpGain, LevelXP(MaxLevel));
-		if (bBow)
+		int32* XpField = WeaponXPPtr(Next, Weapon);
+		if (!XpField)
 		{
-			Next.BowXP = AddClamped(Next.BowXP, WeaponXpGain, MasteryXP(MaxLevel));
+			Error = TEXT("Unknown weapon type.");
+			return false;
 		}
-		else
-		{
-			Next.SpearXP = AddClamped(Next.SpearXP, WeaponXpGain, MasteryXP(MaxLevel));
-		}
+		*XpField = AddClamped(*XpField, WeaponXpGain, MasteryXP(MaxLevel));
 		Next.Salvage = AddClamped(Next.Salvage, SalvageGain, MAX_int32);
 		Next.Shards = AddClamped(Next.Shards, ShardGain, MAX_int32);
 
@@ -1340,5 +1607,10 @@ namespace CalyxGear
 
 		State = MoveTemp(Next);
 		return true;
+	}
+
+	bool Award(FCalProgress& State, const FString& Kind, uint8 Parts, bool bBow, FString& Error)
+	{
+		return Award(State, Kind, Parts, bBow ? ECalyxWeapon::Bow : ECalyxWeapon::Spear, Error);
 	}
 }

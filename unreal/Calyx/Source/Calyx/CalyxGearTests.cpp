@@ -67,6 +67,25 @@ namespace CalyxGearTestHelpers
 		State.Items.Add(MoveTemp(Row));
 		return Id;
 	}
+
+	bool SetWeaponPair(FCalProgress& State, ECalyxWeapon Primary, ECalyxWeapon Secondary, FString& Error)
+	{
+		if (CalyxGear::WeaponAt(State, false) != Primary)
+		{
+			if (!CalyxGear::SetWeapon(State, Primary, false, Error))
+			{
+				return false;
+			}
+		}
+		if (CalyxGear::WeaponAt(State, true) != Secondary)
+		{
+			if (!CalyxGear::SetWeapon(State, Secondary, true, Error))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
@@ -116,9 +135,46 @@ bool FCalyxGearCatalogAndLookTest::RunTest(const FString& Parameters)
 	}
 	TestTrue(TEXT("Catalog covers Light, Medium, and Heavy weights"), bSawLight && bSawMedium && bSawHeavy);
 
-	// Starter weapons and starter chest all accept coils; non-chest armor never has sockets.
-	TestTrue(TEXT("ArcSpear has coil socket"), Info(ECalItem::ArcSpear).Sockets >= 1);
-	TestTrue(TEXT("HunterBow has coil socket"), Info(ECalItem::HunterBow).Sockets >= 1);
+	// All 5 weapons map cleanly through WeaponKind / IsWeapon / Info with 1 socket each.
+	const ECalyxWeapon AllWeapons[CalyxRoster::WeaponCount] =
+	{
+		ECalyxWeapon::Spear,
+		ECalyxWeapon::Bow,
+		ECalyxWeapon::Maul,
+		ECalyxWeapon::Pulse,
+		ECalyxWeapon::Mender,
+	};
+	const ECalItem ExpectedWeaponItems[CalyxRoster::WeaponCount] =
+	{
+		ECalItem::ArcSpear,
+		ECalItem::HunterBow,
+		ECalItem::ShockMaul,
+		ECalItem::PulseStaff,
+		ECalItem::MenderStaff,
+	};
+	for (int32 i = 0; i < CalyxRoster::WeaponCount; ++i)
+	{
+		const ECalItem Kind = WeaponKind(AllWeapons[i]);
+		TestEqual(TEXT("WeaponKind matches expected ECalItem"), Kind, ExpectedWeaponItems[i]);
+		TestTrue(TEXT("IsWeapon true for weapon item"), IsWeapon(Kind));
+		const FCalItemInfo& Meta = Info(Kind);
+		TestEqual(TEXT("Weapon name matches roster label"), FString(Meta.Name), FString(CalyxRoster::Label(AllWeapons[i])));
+		TestTrue(TEXT("Weapon default slot is Primary or Secondary"), Meta.Slot == ECalSlot::Primary || Meta.Slot == ECalSlot::Secondary);
+		TestEqual(TEXT("Weapon has 1 coil socket"), Meta.Sockets, 1);
+		TestEqual(TEXT("Weapon is level 1"), Meta.Level, 1);
+		TestEqual(TEXT("Weapon has Weight None"), Meta.Weight, ECalWeight::None);
+		TestTrue(TEXT("Weapon grants positive Power"), Meta.Power > 0);
+	}
+	TestEqual(TEXT("Invalid ECalyxWeapon maps to ECalItem::None"), WeaponKind(static_cast<ECalyxWeapon>(CalyxRoster::WeaponCount)), ECalItem::None);
+	TestEqual(TEXT("Out-of-range ECalyxWeapon maps to ECalItem::None"), WeaponKind(static_cast<ECalyxWeapon>(250)), ECalItem::None);
+	TestFalse(TEXT("None is not a weapon"), IsWeapon(ECalItem::None));
+	TestFalse(TEXT("Armor is not a weapon"), IsWeapon(ECalItem::WeaverCoat));
+	TestFalse(TEXT("Coil is not a weapon"), IsWeapon(ECalItem::FocusCoil));
+	TestFalse(TEXT("Salve is not a weapon"), IsWeapon(ECalItem::HealingSalve));
+	TestFalse(TEXT("Count is not a weapon"), IsWeapon(ECalItem::Count));
+	TestFalse(TEXT("Out-of-range item is not a weapon"), IsWeapon(static_cast<ECalItem>(250)));
+
+	// Starter chest and FoundryCuirass accept coils; non-chest armor never has sockets.
 	TestTrue(TEXT("WeaverCoat has coil socket"), Info(ECalItem::WeaverCoat).Sockets >= 1);
 	TestTrue(TEXT("FoundryCuirass has >= 2 sockets"), Info(ECalItem::FoundryCuirass).Sockets >= 2);
 	TestEqual(TEXT("Head has 0 sockets"), Info(ECalItem::ForgeVisor).Sockets, 0);
@@ -132,6 +188,7 @@ bool FCalyxGearCatalogAndLookTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("TearCoil is coil"), IsCoil(ECalItem::TearCoil));
 	TestTrue(TEXT("MendingCoil is coil"), IsCoil(ECalItem::MendingCoil));
 	TestFalse(TEXT("ArcSpear is not coil"), IsCoil(ECalItem::ArcSpear));
+	TestFalse(TEXT("ShockMaul is not coil"), IsCoil(ECalItem::ShockMaul));
 	TestFalse(TEXT("HealingSalve is not coil"), IsCoil(ECalItem::HealingSalve));
 	TestFalse(TEXT("None is not coil"), IsCoil(ECalItem::None));
 	TestFalse(TEXT("Count is not coil"), IsCoil(ECalItem::Count));
@@ -300,11 +357,10 @@ bool FCalyxGearProgressionAndMasteryTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Huge XP caps at MaxLevel"), Level(MAX_int32), MaxLevel);
 	TestEqual(TEXT("Huge WeaponXP caps at MaxLevel"), Mastery(MAX_int32), MaxLevel);
 
-	// Zero-based skill unlock curve: mobility (0), defensive (1), and Tear/Slam (2) ready immediately;
-	// slot 3 (Aegis Dome / Volley Rain) unlocks at Mastery 2 during first visit.
+	// Zero-based skill unlock curve: slots 0..2 ready immediately; slot 3 unlocks at Mastery 2 during first visit.
 	TestTrue(TEXT("Slot 0 unlocked at 0 XP"), SkillUnlocked(0, 0));
 	TestTrue(TEXT("Slot 1 unlocked at 0 XP"), SkillUnlocked(0, 1));
-	TestTrue(TEXT("Slot 2 (Tear/Slam) unlocked at 0 XP"), SkillUnlocked(0, 2));
+	TestTrue(TEXT("Slot 2 unlocked at 0 XP"), SkillUnlocked(0, 2));
 	TestFalse(TEXT("Slot 3 locked at 0 XP"), SkillUnlocked(0, 3));
 	TestFalse(TEXT("Slot 3 still locked 1 XP below Mastery 2"), SkillUnlocked(MasteryXP(2) - 1, 3));
 	TestTrue(TEXT("Slot 3 unlocked at Mastery 2"), SkillUnlocked(MasteryXP(2), 3));
@@ -331,28 +387,42 @@ bool FCalyxGearStarterAndValidationTest::RunTest(const FString& Parameters)
 	using namespace CalyxGear;
 	using namespace CalyxGearTestHelpers;
 
+	// Inactive outfit always defaults to spear and bow.
+	FCalOutfit InactiveOutfit;
+	TestFalse(TEXT("Default outfit inactive"), InactiveOutfit.bActive);
+	TestEqual(TEXT("Inactive outfit Primary defaults to Spear"), InactiveOutfit.Primary, ECalyxWeapon::Spear);
+	TestEqual(TEXT("Inactive outfit Secondary defaults to Bow"), InactiveOutfit.Secondary, ECalyxWeapon::Bow);
+
 	FCalLook Look;
 	FCalProgress State = Starter(TEXT("  Tala   Reed "), Look);
 	TestTrue(TEXT("Starter state is valid"), IsValid(State));
 	TestEqual(TEXT("Starter revision is 1"), State.Revision, 1);
 	TestEqual(TEXT("Starter cleans name"), State.Name, FString(TEXT("Tala Reed")));
 
-	// Automatically equipped spear, bow, and modest cloth kit.
-	const FCalItemRow* Spear = Worn(State, ECalSlot::Spear);
-	const FCalItemRow* Bow = Worn(State, ECalSlot::Bow);
+	// Automatically equipped spear, bow, and modest cloth kit; no free armory weapons until selected.
+	const FCalItemRow* Primary = Worn(State, ECalSlot::Primary);
+	const FCalItemRow* Secondary = Worn(State, ECalSlot::Secondary);
 	const FCalItemRow* Chest = Worn(State, ECalSlot::Chest);
 	const FCalItemRow* Legs = Worn(State, ECalSlot::Legs);
-	TestNotNull(TEXT("Starter equips Spear"), Spear);
-	TestNotNull(TEXT("Starter equips Bow"), Bow);
+	TestNotNull(TEXT("Starter equips Primary weapon"), Primary);
+	TestNotNull(TEXT("Starter equips Secondary weapon"), Secondary);
 	TestNotNull(TEXT("Starter equips Chest"), Chest);
 	TestNotNull(TEXT("Starter equips Legs"), Legs);
-	if (Spear && Bow && Chest && Legs)
+	if (Primary && Secondary && Chest && Legs)
 	{
-		TestEqual(TEXT("Starter Spear is ArcSpear"), Spear->Kind, ECalItem::ArcSpear);
-		TestEqual(TEXT("Starter Bow is HunterBow"), Bow->Kind, ECalItem::HunterBow);
+		TestEqual(TEXT("Starter Primary is ArcSpear"), Primary->Kind, ECalItem::ArcSpear);
+		TestEqual(TEXT("Starter Secondary is HunterBow"), Secondary->Kind, ECalItem::HunterBow);
 		TestEqual(TEXT("Starter Chest is WeaverCoat"), Chest->Kind, ECalItem::WeaverCoat);
 		TestEqual(TEXT("Starter Legs is ReedGaiters"), Legs->Kind, ECalItem::ReedGaiters);
 	}
+	TestEqual(TEXT("WeaponAt Primary is Spear"), WeaponAt(State, false), ECalyxWeapon::Spear);
+	TestEqual(TEXT("WeaponAt Secondary is Bow"), WeaponAt(State, true), ECalyxWeapon::Bow);
+	TestEqual(TEXT("No free ShockMaul in starter"), CountKind(State, ECalItem::ShockMaul), 0);
+	TestEqual(TEXT("No free PulseStaff in starter"), CountKind(State, ECalItem::PulseStaff), 0);
+	TestEqual(TEXT("No free MenderStaff in starter"), CountKind(State, ECalItem::MenderStaff), 0);
+	TestEqual(TEXT("Starter MaulXP is 0"), WeaponXP(State, ECalyxWeapon::Maul), 0);
+	TestEqual(TEXT("Starter PulseXP is 0"), WeaponXP(State, ECalyxWeapon::Pulse), 0);
+	TestEqual(TEXT("Starter MenderXP is 0"), WeaponXP(State, ECalyxWeapon::Mender), 0);
 
 	// All starter UUIDs are valid and unique.
 	TSet<FGuid> Ids;
@@ -366,6 +436,8 @@ bool FCalyxGearStarterAndValidationTest::RunTest(const FString& Parameters)
 	// First-time user can change silhouette immediately from bag pieces.
 	const FCalOutfit InitialOutfit = Outfit(State);
 	TestTrue(TEXT("Outfit active for profile"), InitialOutfit.bActive);
+	TestEqual(TEXT("Initial Outfit Primary is Spear"), InitialOutfit.Primary, ECalyxWeapon::Spear);
+	TestEqual(TEXT("Initial Outfit Secondary is Bow"), InitialOutfit.Secondary, ECalyxWeapon::Bow);
 	TestEqual(TEXT("Initial Head 0"), static_cast<int32>(InitialOutfit.Head), 0);
 	TestEqual(TEXT("Initial Chest 1"), static_cast<int32>(InitialOutfit.Chest), 1);
 	TestEqual(TEXT("Initial Legs 1"), static_cast<int32>(InitialOutfit.Legs), 1);
@@ -412,6 +484,11 @@ bool FCalyxGearStarterAndValidationTest::RunTest(const FString& Parameters)
 	};
 	TestInvalid([](FCalProgress& S) { S.Revision = 0; }, TEXT("Revision 0 invalid"));
 	TestInvalid([](FCalProgress& S) { S.XP = -1; }, TEXT("Negative XP invalid"));
+	TestInvalid([](FCalProgress& S) { S.SpearXP = -1; }, TEXT("Negative SpearXP invalid"));
+	TestInvalid([](FCalProgress& S) { S.BowXP = -1; }, TEXT("Negative BowXP invalid"));
+	TestInvalid([](FCalProgress& S) { S.MaulXP = -1; }, TEXT("Negative MaulXP invalid"));
+	TestInvalid([](FCalProgress& S) { S.PulseXP = -1; }, TEXT("Negative PulseXP invalid"));
+	TestInvalid([](FCalProgress& S) { S.MenderXP = -1; }, TEXT("Negative MenderXP invalid"));
 	TestInvalid([](FCalProgress& S) { S.Shards = -1; }, TEXT("Negative Shards invalid"));
 	TestInvalid([](FCalProgress& S) { S.Name = TEXT("  Tala  "); }, TEXT("Uncleaned name invalid"));
 	TestInvalid([](FCalProgress& S) { S.Look.Dye = 99; }, TEXT("Bad look invalid"));
@@ -427,7 +504,40 @@ bool FCalyxGearStarterAndValidationTest::RunTest(const FString& Parameters)
 		Wrong.Kind = ECalItem::ReedGaiters;
 		Wrong.Equipped = ECalSlot::Head;
 		S.Items.Add(Wrong);
-	}, TEXT("Wrong slot equip invalid"));
+	}, TEXT("Wrong armor slot equip invalid"));
+	TestInvalid([](FCalProgress& S)
+	{
+		// Armor placed into Primary weapon slot is invalid.
+		for (FCalItemRow& Row : S.Items)
+		{
+			if (Row.Equipped == ECalSlot::Primary) { Row.Equipped = ECalSlot::None; }
+		}
+		FCalItemRow ArmorInWeapon;
+		ArmorInWeapon.Id = FGuid::NewGuid();
+		ArmorInWeapon.Kind = ECalItem::ReedCrown;
+		ArmorInWeapon.Equipped = ECalSlot::Primary;
+		S.Items.Add(ArmorInWeapon);
+	}, TEXT("Armor in Primary weapon slot invalid"));
+	TestInvalid([](FCalProgress& S)
+	{
+		// Weapon placed into an armor slot is invalid.
+		FCalItemRow WeaponInHead;
+		WeaponInHead.Id = FGuid::NewGuid();
+		WeaponInHead.Kind = ECalItem::ShockMaul;
+		WeaponInHead.Equipped = ECalSlot::Head;
+		S.Items.Add(WeaponInHead);
+	}, TEXT("Weapon in armor slot invalid"));
+	TestInvalid([](FCalProgress& S)
+	{
+		// Duplicate equipped weapon pair (two ArcSpears equipped) is invalid.
+		for (FCalItemRow& Row : S.Items)
+		{
+			if (Row.Equipped == ECalSlot::Secondary)
+			{
+				Row.Kind = ECalItem::ArcSpear;
+			}
+		}
+	}, TEXT("Duplicate equipped weapon pair invalid"));
 	TestInvalid([](FCalProgress& S)
 	{
 		FCalItemRow DupSlot;
@@ -504,7 +614,7 @@ bool FCalyxGearEquipAndRollbackTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("State untouched on duplicate equip"), State == Before);
 	}
 
-	for (const ECalSlot Slot : {ECalSlot::Spear, ECalSlot::Bow})
+	for (const ECalSlot Slot : { ECalSlot::Primary, ECalSlot::Secondary })
 	{
 		const FCalItemRow* Held = Worn(State, Slot);
 		if (!TestNotNull(TEXT("The starter has both weapons"), Held)) return false;
@@ -516,6 +626,31 @@ bool FCalyxGearEquipAndRollbackTest::RunTest(const FString& Parameters)
 		for (FCalItemRow& Item : Missing.Items)
 			if (Item.Id == WeaponId) Item.Equipped = ECalSlot::None;
 		TestFalse(TEXT("An incomplete weapon pair cannot be restored"), CalyxGear::IsValid(Missing));
+	}
+
+	// Bagged weapons cannot be equipped through armor Equip (must use armory SetWeapon), and worn weapons in non-default slot reject duplicate Equip.
+	{
+		FCalProgress ArmoryState = State;
+		TestTrue(TEXT("Set Bow into Primary"), SetWeapon(ArmoryState, ECalyxWeapon::Bow, false, Err));
+		const FCalItemRow* BowPrimary = Worn(ArmoryState, ECalSlot::Primary);
+		if (TestNotNull(TEXT("Bow worn in Primary"), BowPrimary))
+		{
+			const FGuid BowId = BowPrimary->Id;
+			const FCalProgress BeforeDup = ArmoryState;
+			TestFalse(TEXT("Equip rejects already-worn weapon in non-default slot"), Equip(ArmoryState, BowId, true, Err));
+			TestTrue(TEXT("State untouched on worn weapon equip"), ArmoryState == BeforeDup);
+		}
+
+		TestTrue(TEXT("Displace Spear to bag by selecting Maul"), SetWeapon(ArmoryState, ECalyxWeapon::Maul, true, Err));
+		const FCalItemRow* BagSpear = FindByKind(ArmoryState, ECalItem::ArcSpear, true);
+		if (TestNotNull(TEXT("Displaced Spear is in bag"), BagSpear))
+		{
+			const FGuid BagSpearId = BagSpear->Id;
+			const FCalProgress BeforeBagEquip = ArmoryState;
+			TestFalse(TEXT("Equip rejects bagged weapon directly"), Equip(ArmoryState, BagSpearId, true, Err));
+			TestFalse(TEXT("Helpful error returned for bagged weapon Equip"), Err.IsEmpty());
+			TestTrue(TEXT("State untouched when Equip rejects bagged weapon"), ArmoryState == BeforeBagEquip);
+		}
 	}
 
 	// Duplicate unequip (item already in bag) rejected without mutating state.
@@ -621,10 +756,10 @@ bool FCalyxGearBossDropAndSocketingTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("BullGauntlets lowers DamageTaken"), AfterWear.DamageTaken < BeforeWear.DamageTaken);
 	TestTrue(TEXT("BullGauntlets raises ThreatScale (Heavy)"), AfterWear.ThreatScale > BeforeWear.ThreatScale);
 
-	// Usable boss coil MUST be socketable into ANY starter weapon (Spear or Bow) or starter chest (WeaverCoat).
+	// Usable boss coil MUST be socketable into ANY starter weapon (Primary or Secondary) or starter chest (WeaverCoat).
 	{
 		FCalProgress SpearCopy = State;
-		const FCalItemRow* SpearRow = Worn(SpearCopy, ECalSlot::Spear);
+		const FCalItemRow* SpearRow = Worn(SpearCopy, ECalSlot::Primary);
 		if (TestNotNull(TEXT("Starter ArcSpear worn"), SpearRow))
 		{
 			const FGuid SpearId = SpearRow->Id;
@@ -655,7 +790,7 @@ bool FCalyxGearBossDropAndSocketingTest::RunTest(const FString& Parameters)
 			if (TestNotNull(TEXT("Recovered coil can be moved"), Recovered))
 			{
 				const FGuid LooseId = Recovered->Id;
-				const FGuid NewHost = Worn(SpearCopy, ECalSlot::Bow)->Id;
+				const FGuid NewHost = Worn(SpearCopy, ECalSlot::Secondary)->Id;
 				TestTrue(TEXT("Reinstall on bow"), Socket(SpearCopy, NewHost, LooseId, Err));
 				TestTrue(TEXT("Active bow gains the benefit"), Stats(SpearCopy, true).WeakScale > BowBefore.WeakScale);
 			}
@@ -663,7 +798,7 @@ bool FCalyxGearBossDropAndSocketingTest::RunTest(const FString& Parameters)
 	}
 	{
 		FCalProgress BowCopy = State;
-		const FCalItemRow* BowRow = Worn(BowCopy, ECalSlot::Bow);
+		const FCalItemRow* BowRow = Worn(BowCopy, ECalSlot::Secondary);
 		if (TestNotNull(TEXT("Starter HunterBow worn"), BowRow))
 		{
 			const FGuid BowId = BowRow->Id;
@@ -694,7 +829,7 @@ bool FCalyxGearBossDropAndSocketingTest::RunTest(const FString& Parameters)
 		TestFalse(TEXT("Error explains no sockets"), Err.IsEmpty());
 		TestTrue(TEXT("State untouched on 0-socket rejection"), State == Before);
 	}
-	const FCalItemRow* WornSpear = Worn(State, ECalSlot::Spear);
+	const FCalItemRow* WornSpear = Worn(State, ECalSlot::Primary);
 	const FCalItemRow* BagSalve = FindByKind(State, ECalItem::HealingSalve, true);
 	if (!TestNotNull(TEXT("Worn Spear present"), WornSpear) || !TestNotNull(TEXT("Bag salve present"), BagSalve))
 	{
@@ -945,6 +1080,415 @@ bool FCalyxGearWeightsAndStatsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Higher level+mastery increases HitScale"), MaxStats.HitScale > HeavyStats.HitScale);
 	TestTrue(TEXT("Higher mastery lowers CooldownScale"), MaxStats.CooldownScale < HeavyStats.CooldownScale);
 	TestTrue(TEXT("DamageTaken stays bounded in [0.35, 1.0]"), MaxStats.DamageTaken >= 0.35f && MaxStats.DamageTaken <= 1.0f);
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCalyxGearArmoryPairsAndReuseTest,
+	"Calyx.Gear.ArmoryPairsAndReuse",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxGearArmoryPairsAndReuseTest::RunTest(const FString& Parameters)
+{
+	using namespace CalyxGear;
+	using namespace CalyxGearTestHelpers;
+
+	FCalProgress State = Starter(TEXT("Dara"), FCalLook());
+	FString Err;
+
+	const FCalItemRow* InitialSpear = Worn(State, ECalSlot::Primary);
+	const FCalItemRow* InitialBow = Worn(State, ECalSlot::Secondary);
+	if (!TestNotNull(TEXT("Starter Primary present"), InitialSpear) || !TestNotNull(TEXT("Starter Secondary present"), InitialBow))
+	{
+		return false;
+	}
+	const FGuid SpearId = InitialSpear->Id;
+	const FGuid BowId = InitialBow->Id;
+	const int32 InitialBag = BagCount(State);
+
+	// 1. Swap via Primary: puts Bow first (Primary = Bow, Secondary = Spear) without altering bag or UUIDs.
+	TestTrue(TEXT("Set Bow as Primary swaps with Spear"), SetWeapon(State, ECalyxWeapon::Bow, false, Err));
+	TestTrue(TEXT("State valid with Bow in Primary"), IsValid(State));
+	TestEqual(TEXT("Primary is Bow"), WeaponAt(State, false), ECalyxWeapon::Bow);
+	TestEqual(TEXT("Secondary is Spear"), WeaponAt(State, true), ECalyxWeapon::Spear);
+	TestEqual(TEXT("Outfit Primary is Bow"), Outfit(State).Primary, ECalyxWeapon::Bow);
+	TestEqual(TEXT("Outfit Secondary is Spear"), Outfit(State).Secondary, ECalyxWeapon::Spear);
+	TestTrue(TEXT("Bow kept exact UUID on swap"), Worn(State, ECalSlot::Primary) && Worn(State, ECalSlot::Primary)->Id == BowId);
+	TestTrue(TEXT("Spear kept exact UUID on swap"), Worn(State, ECalSlot::Secondary) && Worn(State, ECalSlot::Secondary)->Id == SpearId);
+	TestEqual(TEXT("Swap does not change bag count"), BagCount(State), InitialBag);
+
+	// 2. Swap back via Secondary: puts Bow back in Secondary without altering bag or UUIDs.
+	TestTrue(TEXT("Set Bow as Secondary swaps back"), SetWeapon(State, ECalyxWeapon::Bow, true, Err));
+	TestEqual(TEXT("Primary restored to Spear"), WeaponAt(State, false), ECalyxWeapon::Spear);
+	TestEqual(TEXT("Secondary restored to Bow"), WeaponAt(State, true), ECalyxWeapon::Bow);
+	TestEqual(TEXT("Bag count unchanged after second swap"), BagCount(State), InitialBag);
+
+	// 3. Replace Primary with new weapon (Maul): issues one Maul, moves Spear to bag.
+	TestTrue(TEXT("Replace Primary with Shock-Maul"), SetWeapon(State, ECalyxWeapon::Maul, false, Err));
+	TestEqual(TEXT("Primary is Maul"), WeaponAt(State, false), ECalyxWeapon::Maul);
+	TestEqual(TEXT("Secondary stays Bow"), WeaponAt(State, true), ECalyxWeapon::Bow);
+	TestEqual(TEXT("Exactly one Maul issued"), CountKind(State, ECalItem::ShockMaul), 1);
+	TestEqual(TEXT("Displaced Spear still owned in bag"), CountKind(State, ECalItem::ArcSpear), 1);
+	const FCalItemRow* DisplacedSpear = FindByKind(State, ECalItem::ArcSpear, true);
+	TestTrue(TEXT("Displaced Spear kept exact UUID in bag"), DisplacedSpear && DisplacedSpear->Id == SpearId);
+	TestEqual(TEXT("Bag count increased by 1"), BagCount(State), InitialBag + 1);
+	const FCalItemRow* WornMaul = Worn(State, ECalSlot::Primary);
+	if (!TestNotNull(TEXT("Issued Maul worn in Primary"), WornMaul))
+	{
+		return false;
+	}
+	const FGuid MaulId = WornMaul->Id;
+
+	// 4. Replace Secondary with new weapon (Pulse): issues one Pulse, moves Bow to bag.
+	TestTrue(TEXT("Replace Secondary with Pulse Staff"), SetWeapon(State, ECalyxWeapon::Pulse, true, Err));
+	TestEqual(TEXT("Primary stays Maul"), WeaponAt(State, false), ECalyxWeapon::Maul);
+	TestEqual(TEXT("Secondary is Pulse"), WeaponAt(State, true), ECalyxWeapon::Pulse);
+	TestEqual(TEXT("Exactly one Pulse issued"), CountKind(State, ECalItem::PulseStaff), 1);
+	const FCalItemRow* DisplacedBow = FindByKind(State, ECalItem::HunterBow, true);
+	TestTrue(TEXT("Displaced Bow kept exact UUID in bag"), DisplacedBow && DisplacedBow->Id == BowId);
+	TestEqual(TEXT("Bag count increased by 2"), BagCount(State), InitialBag + 2);
+	const FCalItemRow* WornPulse = Worn(State, ECalSlot::Secondary);
+	if (!TestNotNull(TEXT("Issued Pulse worn in Secondary"), WornPulse))
+	{
+		return false;
+	}
+	const FGuid PulseId = WornPulse->Id;
+
+	// 5. Replace Primary with already-owned bag weapon (Bow -> Primary): reuses Bow UUID, moves Maul to bag, net 0 bag change.
+	const int32 BagBeforeReuse = BagCount(State);
+	TestTrue(TEXT("Equip owned Bow into Primary"), SetWeapon(State, ECalyxWeapon::Bow, false, Err));
+	TestEqual(TEXT("Primary is Bow"), WeaponAt(State, false), ECalyxWeapon::Bow);
+	TestEqual(TEXT("Secondary stays Pulse"), WeaponAt(State, true), ECalyxWeapon::Pulse);
+	TestTrue(TEXT("Reused exact Bow UUID"), Worn(State, ECalSlot::Primary) && Worn(State, ECalSlot::Primary)->Id == BowId);
+	TestEqual(TEXT("No duplicate Bow created"), CountKind(State, ECalItem::HunterBow), 1);
+	const FCalItemRow* DisplacedMaul = FindByKind(State, ECalItem::ShockMaul, true);
+	TestTrue(TEXT("Displaced Maul in bag with exact UUID"), DisplacedMaul && DisplacedMaul->Id == MaulId);
+	TestEqual(TEXT("Reusing bag weapon keeps net bag count unchanged"), BagCount(State), BagBeforeReuse);
+
+	// 6. Replace Secondary with already-owned bag weapon (Maul -> Secondary): reuses Maul UUID, moves Pulse to bag.
+	TestTrue(TEXT("Equip owned Maul into Secondary"), SetWeapon(State, ECalyxWeapon::Maul, true, Err));
+	TestEqual(TEXT("Primary stays Bow"), WeaponAt(State, false), ECalyxWeapon::Bow);
+	TestEqual(TEXT("Secondary is Maul"), WeaponAt(State, true), ECalyxWeapon::Maul);
+	TestTrue(TEXT("Reused exact Maul UUID"), Worn(State, ECalSlot::Secondary) && Worn(State, ECalSlot::Secondary)->Id == MaulId);
+	TestEqual(TEXT("No duplicate Maul created"), CountKind(State, ECalItem::ShockMaul), 1);
+	const FCalItemRow* DisplacedPulse = FindByKind(State, ECalItem::PulseStaff, true);
+	TestTrue(TEXT("Displaced Pulse in bag with exact UUID"), DisplacedPulse && DisplacedPulse->Id == PulseId);
+	TestEqual(TEXT("Net bag count unchanged"), BagCount(State), BagBeforeReuse);
+
+	// 7. Issue Mender once into Secondary, then exhaustively traverse all 20 ordered pairs (A != B).
+	TestTrue(TEXT("Issue Mender's Staff into Secondary"), SetWeapon(State, ECalyxWeapon::Mender, true, Err));
+	const FCalItemRow* WornMender = Worn(State, ECalSlot::Secondary);
+	if (!TestNotNull(TEXT("Issued Mender worn in Secondary"), WornMender))
+	{
+		return false;
+	}
+	const FGuid MenderId = WornMender->Id;
+	const FGuid ExpectedIds[CalyxRoster::WeaponCount] = { SpearId, BowId, MaulId, PulseId, MenderId };
+	const ECalyxWeapon AllWeapons[CalyxRoster::WeaponCount] =
+	{
+		ECalyxWeapon::Spear,
+		ECalyxWeapon::Bow,
+		ECalyxWeapon::Maul,
+		ECalyxWeapon::Pulse,
+		ECalyxWeapon::Mender,
+	};
+
+	int32 PairsChecked = 0;
+	for (const ECalyxWeapon First : AllWeapons)
+	{
+		for (const ECalyxWeapon Second : AllWeapons)
+		{
+			if (First == Second)
+			{
+				continue;
+			}
+			TestTrue(TEXT("Set ordered weapon pair"), SetWeaponPair(State, First, Second, Err));
+			TestTrue(TEXT("Ordered pair state is valid"), IsValid(State));
+			TestEqual(TEXT("Primary matches ordered pair"), WeaponAt(State, false), First);
+			TestEqual(TEXT("Secondary matches ordered pair"), WeaponAt(State, true), Second);
+			const FCalOutfit Pub = Outfit(State);
+			TestEqual(TEXT("Outfit Primary matches"), Pub.Primary, First);
+			TestEqual(TEXT("Outfit Secondary matches"), Pub.Secondary, Second);
+
+			// Every weapon exists exactly once with its original UUID.
+			for (int32 i = 0; i < CalyxRoster::WeaponCount; ++i)
+			{
+				const ECalItem Kind = WeaponKind(AllWeapons[i]);
+				TestEqual(TEXT("Exactly one copy of each weapon"), CountKind(State, Kind), 1);
+				const FCalItemRow* Found = FindByKind(State, Kind, false);
+				TestTrue(TEXT("Weapon UUID preserved across all pairs"), Found && Found->Id == ExpectedIds[i]);
+			}
+			++PairsChecked;
+		}
+	}
+	TestEqual(TEXT("Verified all 20 ordered distinct weapon pairs"), PairsChecked, 20);
+
+	// 8. Duplicate slot selection and invalid enum / invalid state rejections leave state untouched.
+	{
+		const ECalyxWeapon CurPrimary = WeaponAt(State, false);
+		const ECalyxWeapon CurSecondary = WeaponAt(State, true);
+		const FCalProgress Before = State;
+
+		TestFalse(TEXT("Duplicate Primary selection rejected"), SetWeapon(State, CurPrimary, false, Err));
+		TestFalse(TEXT("Duplicate Primary returns error"), Err.IsEmpty());
+		TestTrue(TEXT("State untouched on duplicate Primary"), State == Before);
+
+		TestFalse(TEXT("Duplicate Secondary selection rejected"), SetWeapon(State, CurSecondary, true, Err));
+		TestFalse(TEXT("Duplicate Secondary returns error"), Err.IsEmpty());
+		TestTrue(TEXT("State untouched on duplicate Secondary"), State == Before);
+
+		TestFalse(TEXT("Out-of-range weapon (5) rejected for Primary"), SetWeapon(State, static_cast<ECalyxWeapon>(5), false, Err));
+		TestFalse(TEXT("Out-of-range weapon returns error"), Err.IsEmpty());
+		TestTrue(TEXT("State untouched on invalid weapon (5)"), State == Before);
+
+		TestFalse(TEXT("Out-of-range weapon (255) rejected for Secondary"), SetWeapon(State, static_cast<ECalyxWeapon>(255), true, Err));
+		TestTrue(TEXT("State untouched on invalid weapon (255)"), State == Before);
+
+		FCalProgress Broken = State;
+		Broken.Revision = 0;
+		const FCalProgress BrokenBefore = Broken;
+		TestFalse(TEXT("Invalid state rejected by SetWeapon"), SetWeapon(Broken, CurSecondary, false, Err));
+		TestTrue(TEXT("Invalid state untouched by SetWeapon"), Broken == BrokenBefore);
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCalyxGearArmoryCoilsStatsAndFullBagTest,
+	"Calyx.Gear.ArmoryCoilsStatsAndFullBag",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxGearArmoryCoilsStatsAndFullBagTest::RunTest(const FString& Parameters)
+{
+	using namespace CalyxGear;
+	using namespace CalyxGearTestHelpers;
+
+	// 1. Coil and stat preservation across slot swap, displacement to bag, and re-equip into opposite slot.
+	FCalProgress State = Starter(TEXT("Kira"), FCalLook());
+	State.XP = LevelXP(3);
+	FString Err;
+
+	const FCalItemRow* SpearRow = Worn(State, ECalSlot::Primary);
+	const FCalItemRow* BowRow = Worn(State, ECalSlot::Secondary);
+	if (!TestNotNull(TEXT("Has Primary Spear"), SpearRow) || !TestNotNull(TEXT("Has Secondary Bow"), BowRow))
+	{
+		return false;
+	}
+	const FGuid SpearId = SpearRow->Id;
+	const FGuid BowId = BowRow->Id;
+	const FGuid FocusId = AddItemRow(State, ECalItem::FocusCoil);
+	const FGuid TearId = AddItemRow(State, ECalItem::TearCoil);
+	const FGuid FrostId = AddItemRow(State, ECalItem::FrostCoil);
+
+	const FCalGearStats SpearBase = Stats(State, ECalyxWeapon::Spear);
+	const FCalGearStats BowBase = Stats(State, ECalyxWeapon::Bow);
+
+	TestTrue(TEXT("Socket FocusCoil into Spear"), Socket(State, SpearId, FocusId, Err));
+	TestTrue(TEXT("Socket TearCoil into Bow"), Socket(State, BowId, TearId, Err));
+
+	const FCalGearStats SpearCoiled = Stats(State, ECalyxWeapon::Spear);
+	const FCalGearStats BowCoiled = Stats(State, ECalyxWeapon::Bow);
+	TestTrue(TEXT("Spear gains FocusCoil WeakScale"), SpearCoiled.WeakScale > SpearBase.WeakScale + 0.14f);
+	TestEqual(TEXT("Spear does not gain Bow's TearCoil"), SpearCoiled.TearScale, SpearBase.TearScale, 1e-5f);
+	TestTrue(TEXT("Bow gains TearCoil TearScale"), BowCoiled.TearScale > BowBase.TearScale + 0.11f);
+	TestEqual(TEXT("Bow does not gain Spear's FocusCoil"), BowCoiled.WeakScale, BowBase.WeakScale, 1e-5f);
+
+	// Swap to (Primary = Bow, Secondary = Spear): coils and legacy bool Stats overloads must stay exact!
+	TestTrue(TEXT("Swap Bow into Primary"), SetWeapon(State, ECalyxWeapon::Bow, false, Err));
+	const FCalGearStats BowInPrimary = Stats(State, ECalyxWeapon::Bow);
+	const FCalGearStats SpearInSecondary = Stats(State, ECalyxWeapon::Spear);
+	const FCalGearStats LegacyBow = Stats(State, true);
+	const FCalGearStats LegacySpear = Stats(State, false);
+	TestEqual(TEXT("Bow WeakScale preserved in Primary"), BowInPrimary.WeakScale, BowCoiled.WeakScale, 1e-5f);
+	TestEqual(TEXT("Bow TearScale preserved in Primary"), BowInPrimary.TearScale, BowCoiled.TearScale, 1e-5f);
+	TestEqual(TEXT("Bow Power preserved in Primary"), BowInPrimary.Power, BowCoiled.Power);
+	TestEqual(TEXT("Spear WeakScale preserved in Secondary"), SpearInSecondary.WeakScale, SpearCoiled.WeakScale, 1e-5f);
+	TestEqual(TEXT("Spear Armor preserved in Secondary"), SpearInSecondary.Armor, SpearCoiled.Armor);
+	TestEqual(TEXT("Legacy Stats(true) equals Bow even when Bow is Primary"), LegacyBow.Power, BowInPrimary.Power);
+	TestEqual(TEXT("Legacy Stats(true) TearScale equals Bow"), LegacyBow.TearScale, BowInPrimary.TearScale, 1e-5f);
+	TestEqual(TEXT("Legacy Stats(false) equals Spear even when Spear is Secondary"), LegacySpear.Armor, SpearInSecondary.Armor);
+	TestEqual(TEXT("Legacy Stats(false) WeakScale equals Spear"), LegacySpear.WeakScale, SpearInSecondary.WeakScale, 1e-5f);
+
+	// Equip Maul into Primary (displacing Bow + TearCoil to bag) and socket FrostCoil into Maul.
+	TestTrue(TEXT("Select Maul into Primary"), SetWeapon(State, ECalyxWeapon::Maul, false, Err));
+	const FCalItemRow* BagBow = FindByKind(State, ECalItem::HunterBow, true);
+	TestTrue(TEXT("Displaced Bow keeps TearCoil in bag"), BagBow && BagBow->Coils.Num() == 1 && BagBow->Coils[0] == ECalItem::TearCoil);
+
+	const FCalItemRow* WornMaulRow = Worn(State, ECalSlot::Primary);
+	if (!TestNotNull(TEXT("Maul worn in Primary"), WornMaulRow))
+	{
+		return false;
+	}
+	const FGuid MaulId = WornMaulRow->Id;
+	const FCalGearStats MaulBeforeCoil = Stats(State, ECalyxWeapon::Maul);
+	TestTrue(TEXT("Socket FrostCoil into Shock-Maul"), Socket(State, MaulId, FrostId, Err));
+	const FCalGearStats MaulCoiled = Stats(State, ECalyxWeapon::Maul);
+	TestTrue(TEXT("Maul gains FrostCoil FrostScale"), MaulCoiled.FrostScale > MaulBeforeCoil.FrostScale + 0.19f);
+	TestEqual(TEXT("Maul gains FrostCoil Power"), MaulCoiled.Power, MaulBeforeCoil.Power + Info(ECalItem::FrostCoil).Power);
+
+	// Displace coiled Maul to bag by selecting Pulse in Primary.
+	TestTrue(TEXT("Select Pulse into Primary"), SetWeapon(State, ECalyxWeapon::Pulse, false, Err));
+	const FCalItemRow* BagMaul = FindByKind(State, ECalItem::ShockMaul, true);
+	TestTrue(TEXT("Bagged Maul preserves UUID and FrostCoil"),
+		BagMaul && BagMaul->Id == MaulId && BagMaul->Coils.Num() == 1 && BagMaul->Coils[0] == ECalItem::FrostCoil);
+	TestEqual(TEXT("Bagged Maul coil does not leak into Pulse FrostScale"),
+		Stats(State, ECalyxWeapon::Pulse).FrostScale, MaulBeforeCoil.FrostScale, 1e-5f);
+	TestEqual(TEXT("Bagged Maul coil does not count while Maul is unequipped"),
+		Stats(State, ECalyxWeapon::Maul).FrostScale, MaulBeforeCoil.FrostScale, 1e-5f);
+
+	// Re-equip coiled Maul into Secondary (opposite slot): preserves UUID, coil, and restores full stats.
+	TestTrue(TEXT("Re-equip Maul into Secondary"), SetWeapon(State, ECalyxWeapon::Maul, true, Err));
+	const FCalItemRow* ReequippedMaul = Worn(State, ECalSlot::Secondary);
+	TestTrue(TEXT("Re-equipped Maul keeps UUID and FrostCoil"),
+		ReequippedMaul && ReequippedMaul->Id == MaulId && ReequippedMaul->Coils.Num() == 1 && ReequippedMaul->Coils[0] == ECalItem::FrostCoil);
+	TestEqual(TEXT("Re-equipped Maul restores FrostScale"), Stats(State, ECalyxWeapon::Maul).FrostScale, MaulCoiled.FrostScale, 1e-5f);
+	TestEqual(TEXT("Re-equipped Maul restores Power"), Stats(State, ECalyxWeapon::Maul).Power, MaulCoiled.Power);
+
+	// Unsocket works on new weapons and returns coil cleanly to bag.
+	TestTrue(TEXT("Unsocket FrostCoil from Maul"), Unsocket(State, MaulId, 0, Err));
+	TestEqual(TEXT("Maul FrostScale reverts after Unsocket"), Stats(State, ECalyxWeapon::Maul).FrostScale, MaulBeforeCoil.FrostScale, 1e-5f);
+	TestNotNull(TEXT("FrostCoil returned to bag"), FindByKind(State, ECalItem::FrostCoil, true));
+
+	// 2. Full inventory behavior for SetWeapon: new issuance fails atomically; swap & owned replacement succeed.
+	FCalProgress FullState = Starter(TEXT("Bram"), FCalLook());
+	// Issue Maul once then displace it to the bag so Bram owns Maul in bag, and does NOT own Pulse or Mender.
+	TestTrue(TEXT("Issue Maul once"), SetWeapon(FullState, ECalyxWeapon::Maul, false, Err));
+	TestTrue(TEXT("Return Spear to Primary leaving Maul in bag"), SetWeapon(FullState, ECalyxWeapon::Spear, false, Err));
+	const FCalItemRow* OwnedMaulRow = FindByKind(FullState, ECalItem::ShockMaul, true);
+	if (!TestNotNull(TEXT("Owned Maul in bag"), OwnedMaulRow))
+	{
+		return false;
+	}
+	const FGuid OwnedMaulId = OwnedMaulRow->Id;
+
+	// Fill to BagSize - 1 first: issuing one new weapon (Pulse) succeeds and fills the final bag slot.
+	while (BagCount(FullState) < BagSize - 1)
+	{
+		AddItemRow(FullState, ECalItem::HealingSalve, 10);
+	}
+	TestEqual(TEXT("One free bag slot left"), BagCount(FullState), BagSize - 1);
+	TestTrue(TEXT("Issuing Pulse with 1 free bag slot succeeds"), SetWeapon(FullState, ECalyxWeapon::Pulse, true, Err));
+	TestEqual(TEXT("Bag is now full (24/24)"), BagCount(FullState), BagSize);
+	TestEqual(TEXT("Secondary is Pulse"), WeaponAt(FullState, true), ECalyxWeapon::Pulse);
+	TestNotNull(TEXT("Displaced Bow occupies final bag slot"), FindByKind(FullState, ECalItem::HunterBow, true));
+
+	// Now bag is full (24/24) and Mender is NOT owned: issuing Mender into either slot MUST fail atomically.
+	{
+		const FCalProgress Before = FullState;
+		TestFalse(TEXT("Issuing new Mender into Primary fails at full bag"), SetWeapon(FullState, ECalyxWeapon::Mender, false, Err));
+		TestFalse(TEXT("Full bag Primary error non-empty"), Err.IsEmpty());
+		TestTrue(TEXT("State untouched on full-bag Primary issuance"), FullState == Before);
+		TestEqual(TEXT("Mender was not issued"), CountKind(FullState, ECalItem::MenderStaff), 0);
+
+		TestFalse(TEXT("Issuing new Mender into Secondary fails at full bag"), SetWeapon(FullState, ECalyxWeapon::Mender, true, Err));
+		TestFalse(TEXT("Full bag Secondary error non-empty"), Err.IsEmpty());
+		TestTrue(TEXT("State untouched on full-bag Secondary issuance"), FullState == Before);
+	}
+
+	// Swapping Primary <-> Secondary succeeds even at full bag (net 0 bag change).
+	TestTrue(TEXT("Swap slots succeeds at full bag"), SetWeapon(FullState, ECalyxWeapon::Pulse, false, Err));
+	TestEqual(TEXT("Primary is now Pulse"), WeaponAt(FullState, false), ECalyxWeapon::Pulse);
+	TestEqual(TEXT("Secondary is now Spear"), WeaponAt(FullState, true), ECalyxWeapon::Spear);
+	TestEqual(TEXT("Bag stays at BagSize after swap"), BagCount(FullState), BagSize);
+
+	// Replacing Primary or Secondary with an ALREADY-OWNED bagged weapon succeeds even at full bag (net 0 bag change).
+	TestTrue(TEXT("Replace Primary with owned Maul succeeds at full bag"), SetWeapon(FullState, ECalyxWeapon::Maul, false, Err));
+	TestTrue(TEXT("Primary is owned Maul"), Worn(FullState, ECalSlot::Primary) && Worn(FullState, ECalSlot::Primary)->Id == OwnedMaulId);
+	TestEqual(TEXT("Bag stays at BagSize after Primary bag swap"), BagCount(FullState), BagSize);
+
+	TestTrue(TEXT("Replace Secondary with owned Bow succeeds at full bag"), SetWeapon(FullState, ECalyxWeapon::Bow, true, Err));
+	TestEqual(TEXT("Secondary is owned Bow"), WeaponAt(FullState, true), ECalyxWeapon::Bow);
+	TestEqual(TEXT("Bag stays at BagSize after Secondary bag swap"), BagCount(FullState), BagSize);
+	TestTrue(TEXT("Full bag state remains valid"), IsValid(FullState));
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCalyxGearWeaponMasteryAndDropsTest,
+	"Calyx.Gear.WeaponMasteryAndDrops",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxGearWeaponMasteryAndDropsTest::RunTest(const FString& Parameters)
+{
+	using namespace CalyxGear;
+	using namespace CalyxGearTestHelpers;
+
+	FCalProgress State = Starter(TEXT("Tarin"), FCalLook());
+	FString Err;
+
+	// Equip (Primary = Maul, Secondary = Mender) and verify independent mastery XP and normal encounter drops.
+	TestTrue(TEXT("Select Maul in Primary"), SetWeapon(State, ECalyxWeapon::Maul, false, Err));
+	TestTrue(TEXT("Select Mender in Secondary"), SetWeapon(State, ECalyxWeapon::Mender, true, Err));
+
+	// Hound + Sower with Maul -> unlocks Mastery 2 (slot 3) on Maul ONLY, drops HoundMantle + FurnaceGreaves.
+	TestTrue(TEXT("Hound award with Maul"), Award(State, TEXT("hound"), 0x01u, ECalyxWeapon::Maul, Err));
+	TestTrue(TEXT("Sower award with Maul"), Award(State, TEXT("sower"), 0x00u, ECalyxWeapon::Maul, Err));
+	TestTrue(TEXT("MaulXP increased"), WeaponXP(State, ECalyxWeapon::Maul) > 0);
+	TestEqual(TEXT("MaulXP field matches WeaponXP"), State.MaulXP, WeaponXP(State, ECalyxWeapon::Maul));
+	TestTrue(TEXT("Maul slot 3 unlocked on first visit"), SkillUnlocked(WeaponXP(State, ECalyxWeapon::Maul), 3));
+	TestEqual(TEXT("SpearXP untouched"), WeaponXP(State, ECalyxWeapon::Spear), 0);
+	TestEqual(TEXT("BowXP untouched"), WeaponXP(State, ECalyxWeapon::Bow), 0);
+	TestEqual(TEXT("PulseXP untouched"), WeaponXP(State, ECalyxWeapon::Pulse), 0);
+	TestEqual(TEXT("MenderXP untouched"), WeaponXP(State, ECalyxWeapon::Mender), 0);
+	TestFalse(TEXT("Mender slot 3 still locked"), SkillUnlocked(WeaponXP(State, ECalyxWeapon::Mender), 3));
+	TestNotNull(TEXT("Hound still dropped HoundMantle"), FindByKind(State, ECalItem::HoundMantle, true));
+	TestNotNull(TEXT("Sower still dropped FurnaceGreaves"), FindByKind(State, ECalItem::FurnaceGreaves, true));
+	TestEqual(TEXT("Awards never issue unrequested PulseStaff"), CountKind(State, ECalItem::PulseStaff), 0);
+
+	// Boss kill with Mender -> unlocks Mastery 2 on Mender, drops BullGauntlets + FocusCoil, FocusCoil sockets into MenderStaff!
+	TestTrue(TEXT("Bellow-Bull award with Mender"), Award(State, TEXT("bellow_bull"), 0x03u, ECalyxWeapon::Mender, Err));
+	TestTrue(TEXT("Mender slot 3 unlocked by boss kill"), SkillUnlocked(WeaponXP(State, ECalyxWeapon::Mender), 3));
+	TestEqual(TEXT("PulseXP still 0"), WeaponXP(State, ECalyxWeapon::Pulse), 0);
+	const FCalItemRow* FocusCoil = FindByKind(State, ECalItem::FocusCoil, true);
+	const FCalItemRow* WornMenderRow = Worn(State, ECalSlot::Secondary);
+	if (TestNotNull(TEXT("Boss dropped FocusCoil for Mender run"), FocusCoil)
+		&& TestNotNull(TEXT("Mender's Staff worn in Secondary"), WornMenderRow))
+	{
+		const FGuid MenderId = WornMenderRow->Id;
+		const FCalGearStats BeforeCoil = Stats(State, ECalyxWeapon::Mender);
+		TestTrue(TEXT("Boss FocusCoil sockets into Mender's Staff"), Socket(State, MenderId, FocusCoil->Id, Err));
+		TestTrue(TEXT("Mender WeakScale boosted by FocusCoil"), Stats(State, ECalyxWeapon::Mender).WeakScale > BeforeCoil.WeakScale + 0.14f);
+	}
+
+	// Fanear kill with Pulse -> credits PulseXP ONLY and drops ForgeVisor.
+	TestTrue(TEXT("Fanear award with Pulse"), Award(State, TEXT("fanear"), 0x02u, ECalyxWeapon::Pulse, Err));
+	TestTrue(TEXT("PulseXP increased"), WeaponXP(State, ECalyxWeapon::Pulse) > 0);
+	TestEqual(TEXT("SpearXP still 0"), WeaponXP(State, ECalyxWeapon::Spear), 0);
+	TestEqual(TEXT("BowXP still 0"), WeaponXP(State, ECalyxWeapon::Bow), 0);
+	TestNotNull(TEXT("Fanear dropped ForgeVisor"), FindByKind(State, ECalItem::ForgeVisor, true));
+
+	// Higher mastery on Maul raises Maul's Power and lowers Maul's CooldownScale independently of Mender.
+	const FCalGearStats MaulBeforeMastery = Stats(State, ECalyxWeapon::Maul);
+	const FCalGearStats MenderBeforeMastery = Stats(State, ECalyxWeapon::Mender);
+	State.MaulXP = MasteryXP(MaxLevel);
+	const FCalGearStats MaulMaxed = Stats(State, ECalyxWeapon::Maul);
+	const FCalGearStats MenderAfterMaulMastery = Stats(State, ECalyxWeapon::Mender);
+	TestTrue(TEXT("Max Maul mastery increases Maul Power"), MaulMaxed.Power > MaulBeforeMastery.Power);
+	TestTrue(TEXT("Max Maul mastery lowers Maul CooldownScale"), MaulMaxed.CooldownScale < MaulBeforeMastery.CooldownScale);
+	TestEqual(TEXT("Maul mastery does not alter Mender Power"), MenderAfterMaulMastery.Power, MenderBeforeMastery.Power);
+	TestEqual(TEXT("Maul mastery does not alter Mender CooldownScale"), MenderAfterMaulMastery.CooldownScale, MenderBeforeMastery.CooldownScale, 1e-5f);
+
+	// Cap test on MaulXP via Award at MaxLevel.
+	TestTrue(TEXT("Award succeeds with Maul at MaxLevel mastery"), Award(State, TEXT("hound"), 0x01u, ECalyxWeapon::Maul, Err));
+	TestEqual(TEXT("MaulXP stays capped at MasteryXP(MaxLevel)"), State.MaulXP, MasteryXP(MaxLevel));
+
+	// Legacy bool Award overloads credit Bow (true) and Spear (false) regardless of current equipped pair.
+	TestTrue(TEXT("Legacy bool Award(true) credits BowXP"), Award(State, TEXT("sower"), 0x00u, true, Err));
+	TestTrue(TEXT("BowXP gained from legacy true overload"), State.BowXP > 0);
+	TestEqual(TEXT("SpearXP still 0"), State.SpearXP, 0);
+	TestTrue(TEXT("Legacy bool Award(false) credits SpearXP"), Award(State, TEXT("sower"), 0x00u, false, Err));
+	TestTrue(TEXT("SpearXP gained from legacy false overload"), State.SpearXP > 0);
+
+	// Invalid ECalyxWeapon rejected atomically by Award.
+	{
+		const FCalProgress Before = State;
+		TestFalse(TEXT("Invalid weapon enum rejected by Award"), Award(State, TEXT("hound"), 0x00u, static_cast<ECalyxWeapon>(99), Err));
+		TestFalse(TEXT("Invalid weapon Award returns error"), Err.IsEmpty());
+		TestTrue(TEXT("State untouched on invalid weapon Award"), State == Before);
+	}
 
 	return true;
 }

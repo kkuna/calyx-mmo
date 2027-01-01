@@ -4,6 +4,7 @@
 #include "Calyx.h"
 #include "CalyxCharacter.h"
 #include "CalyxCombatComponent.h"
+#include "CalyxSupportComponent.h"
 #include "CalyxPassage.h"
 #include "CalyxProfileStore.h"
 #include "CalyxRescue.h"
@@ -202,6 +203,42 @@ float ComputeCloseRetryDelaySec(int32 FailedAttempts)
 	const int32 Shift = FMath::Clamp(FailedAttempts - 1, 0, 4);
 	return FMath::Min(MaxCloseRetryDelaySec, InitialCloseRetryDelaySec * static_cast<float>(1 << Shift));
 }
+
+bool IsSecondarySlotActive(ECalyxWeapon Held, const FCalProgress& InState)
+{
+	const ECalyxWeapon Primary = CalyxGear::WeaponAt(InState, false);
+	const ECalyxWeapon Secondary = CalyxGear::WeaponAt(InState, true);
+	return CalyxRoster::Valid(Held) && Held == Secondary && Primary != Secondary;
+}
+
+ECalyxWeapon ResolveActiveWeapon(ECalyxWeapon Held, const FCalProgress& InState)
+{
+	const ECalyxWeapon Primary = CalyxGear::WeaponAt(InState, false);
+	const ECalyxWeapon Secondary = CalyxGear::WeaponAt(InState, true);
+	if (CalyxRoster::Valid(Held) && (Held == Primary || Held == Secondary))
+	{
+		return Held;
+	}
+	return CalyxRoster::Valid(Primary) ? Primary : ECalyxWeapon::Spear;
+}
+
+#if WITH_EDITOR
+bool IsIsolatedProfileTestMode()
+{
+	const TCHAR* CmdLine = FCommandLine::Get();
+	if (!HasCommandLineTokenPrefix(CmdLine, TEXT("-CalyxProfileTest")))
+	{
+		return false;
+	}
+	FString TestId;
+	if (!FParse::Value(CmdLine, TEXT("CalyxProfileTest="), TestId))
+	{
+		return false;
+	}
+	TestId.TrimStartAndEndInline();
+	return IsValidTestIdentifier(TestId);
+}
+#endif
 } // namespace
 
 // ============================================================================
@@ -1160,6 +1197,7 @@ void UCalyxProfileComponent::BeginPlay()
 			State = FCalProgress();
 			Outfit = FCalOutfit();
 			bPending = false;
+			bPendingWeaponChange = false;
 			bSigningOut = false;
 			bSignOutCheckpointConfirmed = false;
 			Session.Invalidate();
@@ -1261,17 +1299,26 @@ bool UCalyxProfileComponent::AtCamp() const
 	return FVector::DistSquared(Feet, Loom) <= CampRangeCm * CampRangeCm;
 }
 
-FCalGearStats UCalyxProfileComponent::Stats(bool bBow) const
+FCalGearStats UCalyxProfileComponent::Stats(ECalyxWeapon Weapon) const
 {
-	if (!Playing())
+	if (!Playing() || !CalyxRoster::Valid(Weapon))
 	{
 		return FCalGearStats();
 	}
-	return CalyxGear::Stats(State, bBow);
+	return CalyxGear::Stats(State, Weapon);
 }
 
-bool UCalyxProfileComponent::AllowsSkill(bool bBow, int32 SkillIndex) const
+FCalGearStats UCalyxProfileComponent::Stats(bool bBow) const
 {
+	return Stats(bBow ? ECalyxWeapon::Bow : ECalyxWeapon::Spear);
+}
+
+bool UCalyxProfileComponent::AllowsSkill(ECalyxWeapon Weapon, int32 SkillIndex) const
+{
+	if (!CalyxRoster::Valid(Weapon))
+	{
+		return false;
+	}
 	if (!Enabled())
 	{
 		return true;
@@ -1280,7 +1327,12 @@ bool UCalyxProfileComponent::AllowsSkill(bool bBow, int32 SkillIndex) const
 	{
 		return false;
 	}
-	return CalyxGear::SkillUnlocked(bBow ? State.BowXP : State.SpearXP, SkillIndex);
+	return CalyxGear::SkillUnlocked(CalyxGear::WeaponXP(State, Weapon), SkillIndex);
+}
+
+bool UCalyxProfileComponent::AllowsSkill(bool bBow, int32 SkillIndex) const
+{
+	return AllowsSkill(bBow ? ECalyxWeapon::Bow : ECalyxWeapon::Spear, SkillIndex);
 }
 
 void UCalyxProfileComponent::Preview(const FCalOutfit& Draft)
@@ -1300,6 +1352,17 @@ void UCalyxProfileComponent::Preview(const FCalOutfit& Draft)
 	}
 	FCalOutfit CleanDraft = Draft;
 	CleanDraft.bActive = true;
+	if (!CalyxRoster::Valid(CleanDraft.Primary))
+	{
+		CleanDraft.Primary = (Outfit.bActive && CalyxRoster::Valid(Outfit.Primary)) ? Outfit.Primary : ECalyxWeapon::Spear;
+	}
+	if (!CalyxRoster::Valid(CleanDraft.Secondary) || CleanDraft.Secondary == CleanDraft.Primary)
+	{
+		CleanDraft.Secondary = (Outfit.bActive && CalyxRoster::Valid(Outfit.Secondary) && Outfit.Secondary != CleanDraft.Primary)
+			? Outfit.Secondary
+			: (CleanDraft.Primary == ECalyxWeapon::Spear ? ECalyxWeapon::Bow : ECalyxWeapon::Spear);
+	}
+	PreviewOutfit = CleanDraft;
 	bPreview = true;
 	ApplyAppearance(CleanDraft);
 }
@@ -1347,7 +1410,8 @@ void UCalyxProfileComponent::HandleControllerChanged(APawn* /*Pawn*/, AControlle
 
 // ---- Authority Non-RPC Actions ----
 
-bool UCalyxProfileComponent::ServerAward(const FString& Key, const FString& Kind, uint8 Parts, TFunction<void(bool)> Finished)
+bool UCalyxProfileComponent::ServerAward(const FString& Key, const FString& Kind, uint8 Parts, TFunction<void(bool)> Finished,
+	TOptional<ECalyxWeapon> EarnedWith)
 {
 	if (!HasOwnerAuthority() || !Playing() || Busy())
 	{
@@ -1387,9 +1451,9 @@ bool UCalyxProfileComponent::ServerAward(const FString& Key, const FString& Kind
 	}
 
 	FCalProgress Candidate = State;
-	const bool bBow = (OwnerChar->Weapon == ECalyxWeapon::Bow);
+	const ECalyxWeapon ActiveWeapon = EarnedWith.Get(ResolveActiveWeapon(OwnerChar->Weapon, State));
 	FString AwardError;
-	if (!CalyxGear::Award(Candidate, Kind, Parts, bBow, AwardError))
+	if (!CalyxGear::Award(Candidate, Kind, Parts, ActiveWeapon, AwardError))
 	{
 		Feedback = AwardError.IsEmpty() ? TEXT("Could not claim reward.") : AwardError;
 		ForceOwnerNetUpdate();
@@ -1431,6 +1495,7 @@ bool UCalyxProfileComponent::ServerAward(const FString& Key, const FString& Kind
 			}
 
 			Self->bPending = false;
+			Self->bPendingWeaponChange = false;
 			if (Result.bOk && CalyxGear::IsValid(Result.State))
 			{
 				// Update committed Progress() first; integration owner reads Progress().Salvage in Finished(true).
@@ -1497,6 +1562,69 @@ void UCalyxProfileComponent::ServerClose()
 	}
 	CloseActiveSession(true);
 }
+
+#if WITH_EDITOR
+bool UCalyxProfileComponent::ServerSetMasteryForTest(ECalyxWeapon Weapon, int32 WeaponXP, TFunction<void(bool)> Finished)
+{
+	if (!HasOwnerAuthority() || !Playing() || Busy())
+	{
+		return false;
+	}
+	if (!IsIsolatedProfileTestMode())
+	{
+		return false;
+	}
+	if (!CalyxRoster::Valid(Weapon) || WeaponXP < 0)
+	{
+		return false;
+	}
+	if (Slot < MinProfileSlot || Slot > MaxProfileSlot || !Session.IsValid())
+	{
+		return false;
+	}
+	const ACalyxCharacter* OwnerChar = GetOwnerCharacter();
+	if (!IsValid(OwnerChar) || OwnerChar->IsActorBeingDestroyed())
+	{
+		return false;
+	}
+	UCalyxProfileWorldSubsystem* Sub = GetProfileSubsystem();
+	FString StoreError;
+	FCalyxProfileStore* Store = Sub ? Sub->GetStore(StoreError) : nullptr;
+	if (!Sub || !Store || !Sub->IsProfileModeEnabled() || Sub->IsShuttingDown() || !Sub->OwnsSlot(Slot, this))
+	{
+		return false;
+	}
+
+	const int32 ClampedXP = FMath::Clamp(WeaponXP, 0, CalyxGear::MasteryXP(CalyxGear::MaxLevel));
+	if (CalyxGear::WeaponXP(State, Weapon) == ClampedXP)
+	{
+		if (Finished)
+		{
+			Finished(true);
+		}
+		return true;
+	}
+
+	FCalProgress Candidate = State;
+	switch (Weapon)
+	{
+	case ECalyxWeapon::Spear:  Candidate.SpearXP = ClampedXP;  break;
+	case ECalyxWeapon::Bow:    Candidate.BowXP = ClampedXP;    break;
+	case ECalyxWeapon::Maul:   Candidate.MaulXP = ClampedXP;   break;
+	case ECalyxWeapon::Pulse:  Candidate.PulseXP = ClampedXP;  break;
+	case ECalyxWeapon::Mender: Candidate.MenderXP = ClampedXP; break;
+	default: return false;
+	}
+
+	if (!CalyxGear::IsValid(Candidate))
+	{
+		return false;
+	}
+
+	CommitCandidate(Candidate, TEXT("test_mastery"), FString(), MoveTemp(Finished));
+	return true;
+}
+#endif
 
 // ---- Server RPCs ----
 
@@ -1626,6 +1754,11 @@ void UCalyxProfileComponent::BeginOpenSlot(int32 Number)
 	Session = NewSession;
 	State = FCalProgress();
 	Outfit = FCalOutfit();
+	bPendingWeaponChange = false;
+	if (ACalyxCharacter* OwnerChar = GetOwnerCharacter(); IsValid(OwnerChar))
+	{
+		OwnerChar->Weapon = ECalyxWeapon::Spear;
+	}
 	ApplyConfirmedOutfit();
 	Phase = ECalProfileStep::Loading;
 	bPending = true;
@@ -1924,6 +2057,22 @@ void UCalyxProfileComponent::ServerEquip_Implementation(FGuid Item, bool bWear)
 		return;
 	}
 
+	if (const FCalItemRow* TargetRow = CalyxGear::Find(State, Item); TargetRow && CalyxGear::IsWeapon(TargetRow->Kind))
+	{
+		if (!bWear)
+		{
+			Feedback = TEXT("Keep two weapons equipped. Visit the Sunreach camp armory to change weapons.");
+			ForceOwnerNetUpdate();
+			return;
+		}
+		if (!AtCamp())
+		{
+			Feedback = TEXT("Visit the Sunreach camp armory to change weapons.");
+			ForceOwnerNetUpdate();
+			return;
+		}
+	}
+
 	FCalProgress Candidate = State;
 	FString GearError;
 	if (!CalyxGear::Equip(Candidate, Item, bWear, GearError))
@@ -1939,28 +2088,97 @@ void UCalyxProfileComponent::ServerEquip_Implementation(FGuid Item, bool bWear)
 		return;
 	}
 
+	const ECalyxWeapon OldPrimary = CalyxGear::WeaponAt(State, false);
+	const ECalyxWeapon OldSecondary = CalyxGear::WeaponAt(State, true);
 	TWeakObjectPtr<UCalyxProfileComponent> WeakSelf(this);
 	CommitCandidate(Candidate, bWear ? TEXT("equip") : TEXT("unequip"), FString(),
-		[WeakSelf](bool bCommitted)
+		[WeakSelf, OldPrimary, OldSecondary](bool bCommitted)
 		{
 			UCalyxProfileComponent* Self = WeakSelf.Get();
 			if (!bCommitted || !Self)
 			{
 				return;
 			}
-			if (ACalyxCharacter* Char = Self->GetOwnerCharacter())
+			Self->SyncActiveWeaponAfterCommit(OldPrimary, OldSecondary);
+		});
+}
+
+void UCalyxProfileComponent::ServerSetWeaponSlot_Implementation(ECalyxWeapon Weapon, bool bSecondary)
+{
+	FString BaseError;
+	if (!ValidateServerRpc(BaseError))
+	{
+		return;
+	}
+	if (Busy() || Phase != ECalProfileStep::Playing)
+	{
+		return;
+	}
+	ACalyxCharacter* OwnerChar = GetOwnerCharacter();
+	if (!IsValid(OwnerChar) || (OwnerChar->Hunt && OwnerChar->Hunt->IsDefeated()))
+	{
+		Feedback = TEXT("Cannot change weapons while defeated.");
+		ForceOwnerNetUpdate();
+		return;
+	}
+	if (!CalyxRoster::Valid(Weapon))
+	{
+		Feedback = TEXT("Invalid weapon choice.");
+		ForceOwnerNetUpdate();
+		return;
+	}
+	if (!AtCamp())
+	{
+		Feedback = TEXT("Visit the Sunreach camp armory to change weapons.");
+		ForceOwnerNetUpdate();
+		return;
+	}
+	if (IsInCombat())
+	{
+		Feedback = TEXT("Cannot change weapons during combat.");
+		ForceOwnerNetUpdate();
+		return;
+	}
+	if (CalyxGear::WeaponAt(State, bSecondary) == Weapon)
+	{
+		Feedback.Reset();
+		ForceOwnerNetUpdate();
+		return;
+	}
+
+	FCalProgress Candidate = State;
+	FString GearError;
+	if (!CalyxGear::SetWeapon(Candidate, Weapon, bSecondary, GearError))
+	{
+		Feedback = GearError.IsEmpty() ? TEXT("Cannot equip that weapon.") : GearError;
+		ForceOwnerNetUpdate();
+		return;
+	}
+	if (!CalyxGear::IsValid(Candidate))
+	{
+		Feedback = TEXT("Weapon armory validation failed.");
+		ForceOwnerNetUpdate();
+		return;
+	}
+
+	const ECalyxWeapon OldPrimary = CalyxGear::WeaponAt(State, false);
+	const ECalyxWeapon OldSecondary = CalyxGear::WeaponAt(State, true);
+	bPendingWeaponChange = true;
+	TWeakObjectPtr<UCalyxProfileComponent> WeakSelf(this);
+	CommitCandidate(Candidate, TEXT("armory"), FString(),
+		[WeakSelf, OldPrimary, OldSecondary](bool bCommitted)
+		{
+			UCalyxProfileComponent* Self = WeakSelf.Get();
+			if (!bCommitted || !Self)
 			{
-				if (Char->Weapon == ECalyxWeapon::Bow && !CalyxGear::Worn(Self->State, ECalSlot::Bow)
-					&& CalyxGear::Worn(Self->State, ECalSlot::Spear))
-				{
-					Char->Weapon = ECalyxWeapon::Spear;
-				}
-				else if (Char->Weapon == ECalyxWeapon::Spear && !CalyxGear::Worn(Self->State, ECalSlot::Spear)
-					&& CalyxGear::Worn(Self->State, ECalSlot::Bow))
-				{
-					Char->Weapon = ECalyxWeapon::Bow;
-				}
+				return;
 			}
+			Self->SyncActiveWeaponAfterCommit(OldPrimary, OldSecondary);
+			const ACalyxCharacter* Char = Self->GetOwnerCharacter();
+			const ECalyxWeapon ActiveWeapon = Char ? ResolveActiveWeapon(Char->Weapon, Self->State) : Self->Outfit.Primary;
+			UE_LOG(LogCalyx, Display, TEXT("CalyxProfile: slot %d armory paired %s/%s (active=%s)"),
+				Self->Slot, CalyxRoster::Label(Self->Outfit.Primary), CalyxRoster::Label(Self->Outfit.Secondary),
+				CalyxRoster::Label(ActiveWeapon));
 		});
 }
 
@@ -2123,8 +2341,8 @@ void UCalyxProfileComponent::ServerUseSalve_Implementation()
 			{
 				return;
 			}
-			const bool bBow = (Char->Weapon == ECalyxWeapon::Bow);
-			const FCalGearStats GearStats = Self->Stats(bBow);
+			const ECalyxWeapon ActiveWeapon = ResolveActiveWeapon(Char->Weapon, Self->State);
+			const FCalGearStats GearStats = Self->Stats(ActiveWeapon);
 			const int32 HealAmount = CalyxGear::SalveAmount(GearStats);
 			LocalHunt->Hp = FMath::Min(UHuntPlayerComponent::MaxHp, LocalHunt->Hp + HealAmount);
 			Char->ForceNetUpdate();
@@ -2375,6 +2593,7 @@ void UCalyxProfileComponent::FinishSignOutToChoose()
 	bSigningOut = false;
 	bSignOutCheckpointConfirmed = false;
 	bPending = false;
+	bPendingWeaponChange = false;
 	Session.Invalidate();
 
 	Phase = ECalProfileStep::Choose;
@@ -2390,6 +2609,7 @@ void UCalyxProfileComponent::FinishSignOutToChoose()
 	{
 		if (OwnerChar->Hunt)
 		{
+			if (OwnerChar->Support) OwnerChar->Support->ResetState();
 			OwnerChar->Hunt->ServerCancelRescue(TEXT("signout"));
 			OwnerChar->Hunt->Salvage = 0;
 			// Phase is now Choose and Slot is 0, so ServerRefreshRights clears slot-specific rights cleanly.
@@ -2399,6 +2619,7 @@ void UCalyxProfileComponent::FinishSignOutToChoose()
 		{
 			OwnerChar->Combat->ServerResetCombat();
 		}
+		OwnerChar->Weapon = ECalyxWeapon::Spear;
 		if (ACalyxPlayerState* PS = OwnerChar->GetPlayerState<ACalyxPlayerState>())
 		{
 			PS->ServerSetProfileName(FString());
@@ -2701,7 +2922,7 @@ FCalCheckpoint UCalyxProfileComponent::MakeDefaultSafeCheckpoint() const
 	Cp.At = bCapturedDefaultSpawn ? DefaultSafeSpawn : FallbackReachSpawn;
 	Cp.Hp = UHuntPlayerComponent::MaxHp;
 	Cp.Stamina = CalyxCombatConstants::MaxStamina;
-	Cp.bBow = false;
+	Cp.bSecondary = false;
 	Cp.Sequence = CheckpointSequence;
 	return Cp;
 }
@@ -2721,7 +2942,7 @@ FCalCheckpoint UCalyxProfileComponent::SanitizeLoadedCheckpoint(const FCalCheckp
 	Clean.Stamina = (FMath::IsFinite(Loaded.Stamina) && Loaded.Stamina >= 0.0f && Loaded.Stamina <= CalyxCombatConstants::MaxStamina)
 		? Loaded.Stamina
 		: CalyxCombatConstants::MaxStamina;
-	Clean.bBow = Loaded.bBow;
+	Clean.bSecondary = Loaded.bSecondary;
 	Clean.Sequence = FMath::Max<int64>(0, Loaded.Sequence);
 	return Clean;
 }
@@ -2767,12 +2988,12 @@ FCalCheckpoint UCalyxProfileComponent::BuildCheckpointForSave()
 			LastSafeCheckpoint.Stamina = Combat
 				? FMath::Clamp(Combat->Stamina01() * CalyxCombatConstants::MaxStamina, 0.0f, CalyxCombatConstants::MaxStamina)
 				: CalyxCombatConstants::MaxStamina;
-			LastSafeCheckpoint.bBow = (OwnerChar->Weapon == ECalyxWeapon::Bow);
+			LastSafeCheckpoint.bSecondary = IsSecondarySlotActive(OwnerChar->Weapon, State);
 		}
 		else if (bAlive && !CalyxRescue::IsInFoundry(Loc))
 		{
-			// Keep LastSafeCheckpoint.At untouched, only refresh held weapon & positive HP in Reach.
-			LastSafeCheckpoint.bBow = (OwnerChar->Weapon == ECalyxWeapon::Bow);
+			// Keep LastSafeCheckpoint.At untouched, only refresh active weapon slot & positive HP in Reach.
+			LastSafeCheckpoint.bSecondary = IsSecondarySlotActive(OwnerChar->Weapon, State);
 			if (Hunt && Hunt->Hp > 0)
 			{
 				LastSafeCheckpoint.Hp = FMath::Clamp(Hunt->Hp, 1, UHuntPlayerComponent::MaxHp);
@@ -2968,6 +3189,35 @@ void UCalyxProfileComponent::ApplyCommittedState(const FCalProgress& Committed)
 	}
 }
 
+void UCalyxProfileComponent::SyncActiveWeaponAfterCommit(ECalyxWeapon OldPrimary, ECalyxWeapon OldSecondary)
+{
+	ACalyxCharacter* Char = GetOwnerCharacter();
+	if (!IsValid(Char))
+	{
+		return;
+	}
+	const ECalyxWeapon NewPrimary = CalyxGear::WeaponAt(State, false);
+	const ECalyxWeapon NewSecondary = CalyxGear::WeaponAt(State, true);
+
+	// Preserve the active SLOT (Primary vs Secondary), not the displaced weapon identity.
+	const bool bActiveIsSecondary = CalyxRoster::Valid(Char->Weapon)
+		&& Char->Weapon == OldSecondary
+		&& OldPrimary != OldSecondary;
+	const ECalyxWeapon NextWeapon = bActiveIsSecondary ? NewSecondary : NewPrimary;
+
+	if (Char->Weapon != NextWeapon)
+	{
+		// Clear transient held stances/buffers without resetting cooldowns.
+		Char->SetAiming(false);
+		if (Char->Combat)
+		{
+			Char->Combat->CancelInput();
+		}
+		Char->Weapon = CalyxRoster::Valid(NextWeapon) ? NextWeapon : ECalyxWeapon::Spear;
+	}
+	LastSafeCheckpoint.bSecondary = bActiveIsSecondary;
+}
+
 void UCalyxProfileComponent::CommitCandidate(const FCalProgress& Candidate, const FString& Action, const FString& GrantKey, TFunction<void(bool)> OnResolved)
 {
 	UCalyxProfileWorldSubsystem* Sub = GetProfileSubsystem();
@@ -2975,6 +3225,7 @@ void UCalyxProfileComponent::CommitCandidate(const FCalProgress& Candidate, cons
 	FCalyxProfileStore* Store = Sub ? Sub->GetStore(StoreError) : nullptr;
 	if (!Store || !Sub->OwnsSlot(Slot, this) || !Session.IsValid())
 	{
+		bPendingWeaponChange = false;
 		Feedback = StoreError.IsEmpty() ? TEXT("Profile storage is unavailable.") : StoreError;
 		ForceOwnerNetUpdate();
 		if (OnResolved)
@@ -3001,10 +3252,19 @@ void UCalyxProfileComponent::CommitCandidate(const FCalProgress& Candidate, cons
 			UCalyxProfileComponent* Self = WeakSelf.Get();
 			if (!Self || !Self->IsCallbackCurrent(Token, RequestSlot, RequestSession))
 			{
+				if (Self && IsValid(Self->GetOwner()))
+				{
+					const UWorld* World = Self->GetWorld();
+					if (World && !World->bIsTearingDown && CallbackBox && *CallbackBox)
+					{
+						(*CallbackBox)(false);
+					}
+				}
 				return;
 			}
 
 			Self->bPending = false;
+			Self->bPendingWeaponChange = false;
 			if (Result.bOk && CalyxGear::IsValid(Result.State))
 			{
 				Self->ApplyCommittedState(Result.State);
@@ -3052,6 +3312,7 @@ bool UCalyxProfileComponent::BeginPlayingWorld()
 	OwnerChar->StopJumping();
 	if (OwnerChar->Combat)
 	{
+		if (OwnerChar->Support) OwnerChar->Support->ResetState();
 		OwnerChar->Combat->ServerResetCombat(LastSafeCheckpoint.Stamina);
 	}
 	if (OwnerChar->Hunt)
@@ -3068,11 +3329,13 @@ bool UCalyxProfileComponent::BeginPlayingWorld()
 		PC->ClientSetRotation(ViewRot);
 	}
 
-	// Restore active weapon & sensible vitals from the validated checkpoint.
-	const bool bHasBow = (CalyxGear::Worn(State, ECalSlot::Bow) != nullptr);
-	const bool bHasSpear = (CalyxGear::Worn(State, ECalSlot::Spear) != nullptr);
-	const bool bUseBow = LastSafeCheckpoint.bBow ? bHasBow : !bHasSpear && bHasBow;
-	OwnerChar->Weapon = bUseBow ? ECalyxWeapon::Bow : ECalyxWeapon::Spear;
+	// Restore active weapon from the validated equipped pair using the slot-based checkpoint.
+	const bool bHasSecondary = (CalyxGear::Worn(State, ECalSlot::Secondary) != nullptr);
+	const bool bHasPrimary = (CalyxGear::Worn(State, ECalSlot::Primary) != nullptr);
+	const bool bUseSecondary = LastSafeCheckpoint.bSecondary ? bHasSecondary : (!bHasPrimary && bHasSecondary);
+	const ECalyxWeapon RestoredWeapon = CalyxGear::WeaponAt(State, bUseSecondary);
+	OwnerChar->Weapon = CalyxRoster::Valid(RestoredWeapon) ? RestoredWeapon : ECalyxWeapon::Spear;
+	LastSafeCheckpoint.bSecondary = bUseSecondary;
 
 	// Publish Playing before refreshing hunt rights so ACalyxCharacter::HuntGuestId() uses the active slot ID.
 	Phase = ECalProfileStep::Playing;
@@ -3268,6 +3531,7 @@ void UCalyxProfileComponent::CloseActiveSession(bool bSaveFinalCheckpoint)
 	StopCheckpointTimer();
 	++OpGeneration;
 	bPending = false;
+	bPendingWeaponChange = false;
 
 	const int32 ClosingSlot = Slot;
 	const FGuid ClosingSession = Session;
@@ -3310,6 +3574,7 @@ void UCalyxProfileComponent::ServerCloseForWorldShutdown()
 	StopCheckpointTimer();
 	++OpGeneration;
 	bPending = false;
+	bPendingWeaponChange = false;
 
 	const int32 ClosingSlot = Slot;
 	const FGuid ClosingSession = Session;
@@ -3357,6 +3622,7 @@ struct FMockCloseHarness
 	int32 CloseCalls = 0;
 	TArray<int32> ExhaustedSlots;
 	TArray<int64> CheckpointSequences;
+	TArray<bool> CheckpointSecondaries;
 	TArray<FCalSaveResult> CheckpointScript;
 	TArray<FCalSaveResult> CloseScript;
 	bool bDeferCallbacks = false;
@@ -3385,6 +3651,7 @@ struct FMockCloseHarness
 		{
 			++CheckpointCalls;
 			CheckpointSequences.Add(Cp.Sequence);
+			CheckpointSecondaries.Add(Cp.bSecondary);
 			FCalSaveResult Res;
 			if (CheckpointScript.Num() > 0)
 			{
@@ -3505,6 +3772,7 @@ bool FCalyxProfileDetachedCloseRetryTest::RunTest(const FString& Parameters)
 		TSharedPtr<FCalDetachedCloseQueue> Q = H.MakeQueue();
 		FCalCheckpoint Cp;
 		Cp.Sequence = 7;
+		Cp.bSecondary = true;
 		Q->Enqueue(3, FGuid::NewGuid(), true, Cp);
 
 		TestTrue(TEXT("Slot stays locked after failed checkpoint"), Q->IsSlotPending(3));
@@ -3516,6 +3784,8 @@ bool FCalyxProfileDetachedCloseRetryTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Checkpoint retried once"), H.CheckpointCalls, 2);
 		TestTrue(TEXT("Checkpoint retry preserved exact sequence (no bump)"),
 			H.CheckpointSequences.Num() == 2 && H.CheckpointSequences[1] == int64(7));
+		TestTrue(TEXT("Checkpoint retry preserved active weapon slot (bSecondary)"),
+			H.CheckpointSecondaries.Num() == 2 && H.CheckpointSecondaries[0] && H.CheckpointSecondaries[1]);
 		TestEqual(TEXT("Close attempted immediately after checkpoint succeeded"), H.CloseCalls, 1);
 		TestTrue(TEXT("Slot stays locked after failed close"), Q->IsSlotPending(3));
 		TestTrue(TEXT("Retry timer scheduled for close"), H.Timers.Contains(3));
@@ -3637,6 +3907,7 @@ bool FCalyxProfileDetachedCloseRetryTest::RunTest(const FString& Parameters)
 		TSharedPtr<FCalDetachedCloseQueue> Q = H.MakeQueue();
 		FCalCheckpoint Cp;
 		Cp.Sequence = 12;
+		Cp.bSecondary = true;
 		Q->Enqueue(8, FGuid::NewGuid(), true, Cp);
 
 		TestTrue(TEXT("Retry timer scheduled before shutdown"), H.Timers.Contains(8));
@@ -3645,13 +3916,15 @@ bool FCalyxProfileDetachedCloseRetryTest::RunTest(const FString& Parameters)
 		int32 ShutdownCpCount = 0;
 		int32 ShutdownCloseCount = 0;
 		int64 ShutdownCpSeq = 0;
+		bool bShutdownCpSecondary = false;
 		Q->ShutdownAndDrain(
-			[&](int32, const FGuid&, const FCalCheckpoint& OutCp) { ++ShutdownCpCount; ShutdownCpSeq = OutCp.Sequence; },
+			[&](int32, const FGuid&, const FCalCheckpoint& OutCp) { ++ShutdownCpCount; ShutdownCpSeq = OutCp.Sequence; bShutdownCpSecondary = OutCp.bSecondary; },
 			[&](int32, const FGuid&) { ++ShutdownCloseCount; });
 
 		TestFalse(TEXT("Pending retry timer cancelled on shutdown"), H.Timers.Contains(8));
 		TestEqual(TEXT("Waiting checkpoint queued on shutdown"), ShutdownCpCount, 1);
 		TestEqual(TEXT("Shutdown checkpoint kept original sequence"), ShutdownCpSeq, int64(12));
+		TestTrue(TEXT("Shutdown checkpoint kept active weapon slot (bSecondary)"), bShutdownCpSecondary);
 		TestEqual(TEXT("Close queued behind checkpoint on shutdown"), ShutdownCloseCount, 1);
 		TestEqual(TEXT("Pending map empty after shutdown"), Q->NumPending(), 0);
 	}

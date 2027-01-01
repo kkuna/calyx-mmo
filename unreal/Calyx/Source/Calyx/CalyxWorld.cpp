@@ -1,6 +1,7 @@
 #include "CalyxWorld.h"
 #include "CalyxFitting.h"
 #include "CalyxCombatComponent.h"
+#include "CalyxBowView.h"
 #include "CalyxTrainingDummy.h"
 #include "CalyxRouteCheck.h"
 #include "CalyxStrideCheck.h"
@@ -28,6 +29,8 @@
 #include "ReachMachineCheck.h"
 #include "CalyxPartyCheck.h"
 #include "CalyxProfileCheck.h"
+#include "CalyxArmoryCheck.h"
+#include "CalyxRoleCheck.h"
 #include "CalyxHuntSaveCheck.h"
 #include "CalyxBullSaveCheck.h"
 #include "CalyxWardrobeCheck.h"
@@ -308,7 +311,8 @@ void ACalyxGameMode::StartPlay()
 	if (BullCheck::IsServerEnabled()) BullCheck::SpawnTestBoss(GetWorld());
 	else if (ReachMachineCheck::IsServerEnabled()) ReachMachineCheck::SpawnTestMachines(GetWorld());
 	else if (HuntBullPilot::IsEnabled()) HuntBullPilot::SpawnBoss(GetWorld());
-	else if (!bAutomated)
+	else if (CalyxRoleCheck::IsServerEnabled()) CalyxRoleCheck::SpawnTestBoss(GetWorld());
+	else if (!bAutomated && !CalyxArmoryCheck::IsServerEnabled())
 	{
 		SpawnMachine();
 		const FVector Home = BellowBullRules::DefaultArenaCenter() + BellowBullRules::HomeOffset();
@@ -384,6 +388,8 @@ void ACalyxGameMode::Tick(float Dt)
 	ReachMachineCheck::TickServer(GetWorld(), Dt);
 	BullCheck::TickServer(GetWorld(), Dt);
 	CalyxProfileCheck::TickServer(GetWorld(), Dt);
+	CalyxArmoryCheck::TickServer(GetWorld(), Dt);
+	CalyxRoleCheck::TickServer(GetWorld(), Dt);
 #endif
 	if (!bAutomated) return;
 	ACalyxGameState* G = GetGameState<ACalyxGameState>();
@@ -456,8 +462,8 @@ void ACalyxController::BeginPlay()
 	Super::BeginPlay();
 	if (!IsLocalController()) return;
 	SetInputMode(FInputModeGameOnly());
-	PlayerCameraManager->ViewPitchMin = -55.f;
-	PlayerCameraManager->ViewPitchMax = 40.f;
+	PlayerCameraManager->ViewPitchMin = CalyxBowView::MinPitch;
+	PlayerCameraManager->ViewPitchMax = CalyxBowView::MaxPitch;
 	bHuntTest = FParse::Param(FCommandLine::Get(), TEXT("HuntTest"));
 	FParse::Value(FCommandLine::Get(), TEXT("HuntShots="), CaptureDir);
 	if (!bHuntTest && !FParse::Param(FCommandLine::Get(), TEXT("CalyxPilot")))
@@ -520,6 +526,16 @@ void ACalyxController::PreProcessInput(const float Dt, const bool bPaused)
 	if (CalyxHuntSaveCheck::IsClientEnabled())
 	{
 		CalyxHuntSaveCheck::TickClient(*this, Dt);
+		return;
+	}
+	if (CalyxArmoryCheck::IsClientEnabled())
+	{
+		CalyxArmoryCheck::TickClient(*this, Dt);
+		return;
+	}
+	if (CalyxRoleCheck::IsClientEnabled())
+	{
+		CalyxRoleCheck::TickClient(*this, Dt);
 		return;
 	}
 	if (CalyxProfileCheck::IsClientEnabled())
@@ -726,7 +742,8 @@ void ACalyxController::PostProcessInput(const float Dt, const bool bPaused)
 #if WITH_EDITOR
 	// A scripted client supplied its input in PreProcessInput. A physical mouse
 	// button release from an empty viewport would undo its bow zoom here.
-	if (CalyxHuntSaveCheck::IsClientEnabled() || CalyxProfileCheck::IsClientEnabled() || BullCheck::IsClientEnabled() || ReachMachineCheck::IsClientEnabled() || CalyxPartyCheck::IsClientEnabled()) return;
+	if (CalyxHuntSaveCheck::IsClientEnabled() || CalyxProfileCheck::IsClientEnabled() || CalyxArmoryCheck::IsClientEnabled()
+		|| BullCheck::IsClientEnabled() || ReachMachineCheck::IsClientEnabled() || CalyxPartyCheck::IsClientEnabled()) return;
 	if (C && StrideCheck)
 	{
 		StrideCheck->Step(*this, *C, Dt);

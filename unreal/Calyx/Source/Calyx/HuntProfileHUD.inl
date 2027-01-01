@@ -13,7 +13,7 @@
 		bool bSkillUnlock = false;
 		ECalAction UnlockedAction = ECalAction::None;
 		int32 MasteryLevel = 0;
-		bool bBowMastery = false;
+		ECalyxWeapon MasteryWeapon = ECalyxWeapon::Spear;
 		float SpawnTime = -1000.f;
 	};
 
@@ -26,24 +26,25 @@
 		int32 LastSlot = 0;
 		int32 LastRevision = -1;
 		int32 LastXP = 0;
-		int32 LastSpearXP = 0;
-		int32 LastBowXP = 0;
+		int32 LastWeaponXP[CalyxRoster::WeaponCount] = {};
 		int32 LastShards = 0;
 		int32 LastSalvage = 0;
 		int32 LastLevel = 1;
-		int32 LastSpearMastery = 1;
-		int32 LastBowMastery = 1;
+		int32 LastWeaponMastery[CalyxRoster::WeaponCount] = { 1, 1, 1, 1, 1 };
 		int32 LastSalveCount = 0;
 		int32 PrevPlayerMaxHp = UHuntPlayerComponent::MaxHp;
 		FString LastNotice;
 		TSet<FGuid> KnownItemIds;
 
 		float ShownXpFrac = 0.f;
-		float ShownMasteryFrac[2] = { 0.f, 0.f };
+		float ShownMasteryFrac[CalyxRoster::WeaponCount] = {};
 		float XpGainTime = -1000.f;
-		float MasteryGainTime[2] = { -1000.f, -1000.f };
+		float MasteryGainTime[CalyxRoster::WeaponCount] = { -1000.f, -1000.f, -1000.f, -1000.f, -1000.f };
 		float SalveUseTime = -1000.f;
-		float SkillUnlockTime[2][CalyxWeapons::SkillSlotCount] = {
+		float SkillUnlockTime[CalyxRoster::WeaponCount][CalyxWeapons::SkillSlotCount] = {
+			{ -1000.f, -1000.f, -1000.f, -1000.f },
+			{ -1000.f, -1000.f, -1000.f, -1000.f },
+			{ -1000.f, -1000.f, -1000.f, -1000.f },
 			{ -1000.f, -1000.f, -1000.f, -1000.f },
 			{ -1000.f, -1000.f, -1000.f, -1000.f }
 		};
@@ -52,11 +53,10 @@
 		int32 LevelUpValue = 0;
 		float LevelUpTime = -1000.f;
 
-		// Batched progression / reward toast (XP, mastery, shards, salvage, salves)
+		// Batched progression / reward toast (XP, 5-weapon mastery, shards, salvage, salves)
 		float RewardToastTime = -1000.f;
 		int32 RewardXP = 0;
-		int32 RewardSpearXP = 0;
-		int32 RewardBowXP = 0;
+		int32 RewardWeaponXP[CalyxRoster::WeaponCount] = {};
 		int32 RewardShards = 0;
 		int32 RewardSalvage = 0;
 		int32 RewardSalves = 0;
@@ -143,15 +143,20 @@
 	{
 		switch (Slot)
 		{
-		case ECalSlot::Spear:  return TEXT("Spear");
-		case ECalSlot::Bow:    return TEXT("Bow");
-		case ECalSlot::Head:   return TEXT("Head");
-		case ECalSlot::Chest:  return TEXT("Chest");
-		case ECalSlot::Gloves: return TEXT("Gloves");
-		case ECalSlot::Legs:   return TEXT("Legs");
-		case ECalSlot::Back:   return TEXT("Back");
-		default:               return TEXT("Gear");
+		case ECalSlot::Primary:   return TEXT("Primary");
+		case ECalSlot::Secondary: return TEXT("Secondary");
+		case ECalSlot::Head:      return TEXT("Head");
+		case ECalSlot::Chest:     return TEXT("Chest");
+		case ECalSlot::Gloves:    return TEXT("Gloves");
+		case ECalSlot::Legs:      return TEXT("Legs");
+		case ECalSlot::Back:      return TEXT("Back");
+		default:                  return TEXT("Gear");
 		}
+	}
+
+	static int32 ResolveProfileSalveAmount(const FCalGearStats& GearStats)
+	{
+		return FMath::Max(1, FMath::RoundToInt(static_cast<float>(CalyxGear::SalveHeal) * FMath::Max(0.1f, GearStats.HealingScale)));
 	}
 
 	static const TCHAR* GearWeightLabel(ECalWeight Weight)
@@ -369,14 +374,25 @@
 			B.AddDiamond(C, R * 0.24f, Accent);
 			return;
 		}
+		if (CalyxGear::IsWeapon(Kind))
+		{
+			switch (Kind)
+			{
+			case ECalItem::HunterBow:   DrawWeaponGlyph(B, ECalyxWeapon::Bow, C, R, Ink, Accent); return;
+			case ECalItem::ShockMaul:   DrawWeaponGlyph(B, ECalyxWeapon::Maul, C, R, Ink, Accent); return;
+			case ECalItem::PulseStaff:  DrawWeaponGlyph(B, ECalyxWeapon::Pulse, C, R, Ink, Accent); return;
+			case ECalItem::MenderStaff: DrawWeaponGlyph(B, ECalyxWeapon::Mender, C, R, Ink, Accent); return;
+			default:                    DrawWeaponGlyph(B, ECalyxWeapon::Spear, C, R, Ink, Accent); return;
+			}
+		}
 		const FCalItemInfo& Info = CalyxGear::Info(Kind);
 		switch (Info.Slot)
 		{
-		case ECalSlot::Spear:
-			DrawSpearGlyph(B, C, R, Ink, Accent);
+		case ECalSlot::Primary:
+			DrawWeaponGlyph(B, ECalyxWeapon::Spear, C, R, Ink, Accent);
 			break;
-		case ECalSlot::Bow:
-			DrawBowGlyph(B, C, R, Ink, Accent);
+		case ECalSlot::Secondary:
+			DrawWeaponGlyph(B, ECalyxWeapon::Bow, C, R, Ink, Accent);
 			break;
 		case ECalSlot::Back:
 			DrawMantleGlyph(B, C, R, Ink, Accent);
@@ -425,14 +441,20 @@
 		}
 
 		const int32 CurLevel = CalyxGear::Level(Prog.XP);
-		const int32 CurSpearM = CalyxGear::Mastery(Prog.SpearXP);
-		const int32 CurBowM = CalyxGear::Mastery(Prog.BowXP);
 		const int32 CurSalves = CountProfileSalves(Prog);
+		int32 CurWeaponXP[CalyxRoster::WeaponCount] = {};
+		int32 CurWeaponM[CalyxRoster::WeaponCount] = {};
+		float TargetMasteryFrac[CalyxRoster::WeaponCount] = {};
 
 		int32 UnusedInto = 0, UnusedSpan = 0;
 		const float TargetXpFrac = ComputeCurveProgress01(Prog.XP, CurLevel, CalyxGear::MaxLevel, &CalyxGear::LevelXP, UnusedInto, UnusedSpan);
-		const float TargetSpearFrac = ComputeCurveProgress01(Prog.SpearXP, CurSpearM, CalyxGear::MaxLevel, &CalyxGear::MasteryXP, UnusedInto, UnusedSpan);
-		const float TargetBowFrac = ComputeCurveProgress01(Prog.BowXP, CurBowM, CalyxGear::MaxLevel, &CalyxGear::MasteryXP, UnusedInto, UnusedSpan);
+		for (int32 WIdx = 0; WIdx < CalyxRoster::WeaponCount; ++WIdx)
+		{
+			const ECalyxWeapon Weapon = static_cast<ECalyxWeapon>(WIdx);
+			CurWeaponXP[WIdx] = CalyxGear::WeaponXP(Prog, Weapon);
+			CurWeaponM[WIdx] = CalyxGear::Mastery(CurWeaponXP[WIdx]);
+			TargetMasteryFrac[WIdx] = ComputeCurveProgress01(CurWeaponXP[WIdx], CurWeaponM[WIdx], CalyxGear::MaxLevel, &CalyxGear::MasteryXP, UnusedInto, UnusedSpan);
+		}
 
 		if (!PState.bInit || PState.LastSlot != Slot)
 		{
@@ -442,18 +464,18 @@
 			PState.LastSlot = Slot;
 			PState.LastRevision = Prog.Revision;
 			PState.LastXP = Prog.XP;
-			PState.LastSpearXP = Prog.SpearXP;
-			PState.LastBowXP = Prog.BowXP;
 			PState.LastShards = Prog.Shards;
 			PState.LastSalvage = Prog.Salvage;
 			PState.LastLevel = CurLevel;
-			PState.LastSpearMastery = CurSpearM;
-			PState.LastBowMastery = CurBowM;
 			PState.LastSalveCount = CurSalves;
 			PState.LastNotice = Profile->Notice();
 			PState.ShownXpFrac = TargetXpFrac;
-			PState.ShownMasteryFrac[0] = TargetSpearFrac;
-			PState.ShownMasteryFrac[1] = TargetBowFrac;
+			for (int32 WIdx = 0; WIdx < CalyxRoster::WeaponCount; ++WIdx)
+			{
+				PState.LastWeaponXP[WIdx] = CurWeaponXP[WIdx];
+				PState.LastWeaponMastery[WIdx] = CurWeaponM[WIdx];
+				PState.ShownMasteryFrac[WIdx] = TargetMasteryFrac[WIdx];
+			}
 			for (const FCalItemRow& Row : Prog.Items)
 			{
 				if (Row.Id.IsValid())
@@ -469,17 +491,15 @@
 		{
 			PState.ShownXpFrac = 0.f;
 		}
-		if (CurSpearM > PState.LastSpearMastery)
-		{
-			PState.ShownMasteryFrac[0] = 0.f;
-		}
-		if (CurBowM > PState.LastBowMastery)
-		{
-			PState.ShownMasteryFrac[1] = 0.f;
-		}
 		PState.ShownXpFrac = FMath::FInterpTo(PState.ShownXpFrac, TargetXpFrac, Dt, 8.f);
-		PState.ShownMasteryFrac[0] = FMath::FInterpTo(PState.ShownMasteryFrac[0], TargetSpearFrac, Dt, 8.f);
-		PState.ShownMasteryFrac[1] = FMath::FInterpTo(PState.ShownMasteryFrac[1], TargetBowFrac, Dt, 8.f);
+		for (int32 WIdx = 0; WIdx < CalyxRoster::WeaponCount; ++WIdx)
+		{
+			if (CurWeaponM[WIdx] > PState.LastWeaponMastery[WIdx])
+			{
+				PState.ShownMasteryFrac[WIdx] = 0.f;
+			}
+			PState.ShownMasteryFrac[WIdx] = FMath::FInterpTo(PState.ShownMasteryFrac[WIdx], TargetMasteryFrac[WIdx], Dt, 8.f);
+		}
 
 		// Track UCalyxProfileComponent feedback whispers (e.g., salve rejected, bag full)
 		const FString& CurNotice = Profile->Notice();
@@ -506,12 +526,21 @@
 			PState.LevelUpTime = Now;
 		}
 
-		// Detect weapon mastery level-ups & newly unlocked skill slots
-		auto CheckMasteryUnlock = [&](bool bBow, int32 PrevXP, int32 NewXP, int32 PrevM, int32 NewM)
+		// Detect weapon mastery level-ups & newly unlocked skill slots across all 5 weapons
+		int32 DeltaWeaponXP[CalyxRoster::WeaponCount] = {};
+		bool bAnyWeaponXPDelta = false;
+		for (int32 WIdx = 0; WIdx < CalyxRoster::WeaponCount; ++WIdx)
 		{
-			const int32 WIdx = bBow ? 1 : 0;
-			if (NewXP > PrevXP)
+			const ECalyxWeapon Weapon = static_cast<ECalyxWeapon>(WIdx);
+			const int32 PrevXP = PState.LastWeaponXP[WIdx];
+			const int32 NewXP = CurWeaponXP[WIdx];
+			const int32 PrevM = PState.LastWeaponMastery[WIdx];
+			const int32 NewM = CurWeaponM[WIdx];
+
+			DeltaWeaponXP[WIdx] = FMath::Max(0, NewXP - PrevXP);
+			if (DeltaWeaponXP[WIdx] > 0)
 			{
+				bAnyWeaponXPDelta = true;
 				PState.MasteryGainTime[WIdx] = Now;
 			}
 			if (NewM > PrevM)
@@ -525,9 +554,9 @@
 						PState.SkillUnlockTime[WIdx][SlotIdx] = Now;
 						FProfileGearNotice N;
 						N.bSkillUnlock = true;
-						N.UnlockedAction = CalyxWeapons::Skill(bBow, SlotIdx);
+						N.UnlockedAction = CalyxWeapons::Skill(Weapon, SlotIdx);
 						N.MasteryLevel = NewM;
-						N.bBowMastery = bBow;
+						N.MasteryWeapon = Weapon;
 						N.SpawnTime = Now;
 						if (PState.Notices.Num() >= 6)
 						{
@@ -542,7 +571,7 @@
 					N.bSkillUnlock = true;
 					N.UnlockedAction = ECalAction::None;
 					N.MasteryLevel = NewM;
-					N.bBowMastery = bBow;
+					N.MasteryWeapon = Weapon;
 					N.SpawnTime = Now;
 					if (PState.Notices.Num() >= 6)
 					{
@@ -551,14 +580,10 @@
 					PState.Notices.Add(N);
 				}
 			}
-		};
-		CheckMasteryUnlock(false, PState.LastSpearXP, Prog.SpearXP, PState.LastSpearMastery, CurSpearM);
-		CheckMasteryUnlock(true, PState.LastBowXP, Prog.BowXP, PState.LastBowMastery, CurBowM);
+		}
 
-		// Batch XP, mastery XP, shards, salvage, and salve gains into one clean progression toast
+		// Batch XP, 5-weapon mastery XP, shards, salvage, and salve gains into one clean progression toast
 		const int32 DeltaXP = FMath::Max(0, Prog.XP - PState.LastXP);
-		const int32 DeltaSpear = FMath::Max(0, Prog.SpearXP - PState.LastSpearXP);
-		const int32 DeltaBow = FMath::Max(0, Prog.BowXP - PState.LastBowXP);
 		const int32 DeltaShards = FMath::Max(0, Prog.Shards - PState.LastShards);
 		const int32 DeltaSalvage = FMath::Max(0, Prog.Salvage - PState.LastSalvage);
 		const int32 DeltaSalves = FMath::Max(0, CurSalves - PState.LastSalveCount);
@@ -567,21 +592,25 @@
 		{
 			PState.XpGainTime = Now;
 		}
-		if (DeltaXP > 0 || DeltaSpear > 0 || DeltaBow > 0 || DeltaShards > 0 || DeltaSalvage > 0 || DeltaSalves > 0)
+		if (DeltaXP > 0 || bAnyWeaponXPDelta || DeltaShards > 0 || DeltaSalvage > 0 || DeltaSalves > 0)
 		{
 			const bool bFreshBatch = (Now - PState.RewardToastTime) >= 0.f && (Now - PState.RewardToastTime) < 2.2f;
 			if (!bFreshBatch)
 			{
 				PState.RewardXP = 0;
-				PState.RewardSpearXP = 0;
-				PState.RewardBowXP = 0;
+				for (int32 WIdx = 0; WIdx < CalyxRoster::WeaponCount; ++WIdx)
+				{
+					PState.RewardWeaponXP[WIdx] = 0;
+				}
 				PState.RewardShards = 0;
 				PState.RewardSalvage = 0;
 				PState.RewardSalves = 0;
 			}
 			PState.RewardXP += DeltaXP;
-			PState.RewardSpearXP += DeltaSpear;
-			PState.RewardBowXP += DeltaBow;
+			for (int32 WIdx = 0; WIdx < CalyxRoster::WeaponCount; ++WIdx)
+			{
+				PState.RewardWeaponXP[WIdx] += DeltaWeaponXP[WIdx];
+			}
 			PState.RewardShards += DeltaShards;
 			PState.RewardSalvage += DeltaSalvage;
 			PState.RewardSalves += DeltaSalves;
@@ -635,13 +664,14 @@
 		}
 
 		PState.LastXP = Prog.XP;
-		PState.LastSpearXP = Prog.SpearXP;
-		PState.LastBowXP = Prog.BowXP;
 		PState.LastShards = Prog.Shards;
 		PState.LastSalvage = Prog.Salvage;
 		PState.LastLevel = CurLevel;
-		PState.LastSpearMastery = CurSpearM;
-		PState.LastBowMastery = CurBowM;
+		for (int32 WIdx = 0; WIdx < CalyxRoster::WeaponCount; ++WIdx)
+		{
+			PState.LastWeaponXP[WIdx] = CurWeaponXP[WIdx];
+			PState.LastWeaponMastery[WIdx] = CurWeaponM[WIdx];
+		}
 		PState.LastSalveCount = CurSalves;
 	}
 
@@ -661,19 +691,23 @@
 		float PadX, float BottomAnchorY, float S, float Now,
 		int32 Hp, int32 MaxHp, bool bDodging, bool bInvulnerable,
 		float Stamina01, bool bExhausted, float StaminaAlpha, bool bGuarding, float ShieldLeft, bool bInDome,
-		bool bDowned = false, bool bBeingRevived = false, bool bRescuing = false, float RescueTimeLeft = 0.f)
+		bool bDowned = false, bool bBeingRevived = false, bool bRescuing = false, float RescueTimeLeft = 0.f,
+		const UCalyxSupportComponent* Support = nullptr)
 	{
 		const FPalette& P = Colors();
 		const FCalProgress& Prog = Profile->Progress();
 		const int32 SafeMaxHp = FMath::Max(1, MaxHp);
 		const int32 Level = CalyxGear::Level(Prog.XP);
 		const bool bMaxLevel = (Level >= CalyxGear::MaxLevel);
+		const int32 SupportShield = Support ? FMath::Max(0, Support->Shield()) : 0;
+		const float SupportShieldRem = Support ? FMath::Max(0.f, Support->ShieldRemaining()) : 0.f;
+		const float BeaconRem = Support ? FMath::Max(0.f, Support->BeaconRemaining()) : 0.f;
 
 		int32 XpInto = 0, XpSpan = 1;
 		ComputeCurveProgress01(Prog.XP, Level, CalyxGear::MaxLevel, &CalyxGear::LevelXP, XpInto, XpSpan);
 
 		const bool bShowStamina = (StaminaAlpha > 0.03f);
-		const bool bProtected = bInvulnerable || bInDome || (ShieldLeft > 0.05f);
+		const bool bProtected = bInvulnerable || bInDome || (ShieldLeft > 0.05f) || (SupportShield > 0);
 
 		// Subtle gear-responsive bar width (grows modestly with high MaxHp or heavy armor while staying compact at 720p)
 		const float GearBonusW = FMath::Clamp(
@@ -769,6 +803,15 @@
 				WithAlpha(P.AmberBright, 0.58f));
 		}
 
+		// Timed absorb Shield overlay along upper half of HP track (Mender Revive Beacon shield)
+		if (SupportShield > 0 && !bDead)
+		{
+			const float ShieldFrac = FMath::Clamp(static_cast<float>(SupportShield) / static_cast<float>(SafeMaxHp), 0.08f, 1.f);
+			const float ShieldH = FMath::Max(2.2f, BarH * 0.44f);
+			B.AddRectGradH(BarX, BarY, BarW * ShieldFrac, ShieldH, WithAlpha(P.Teal, 0.88f), WithAlpha(P.TealBright, 0.96f));
+			B.AddRect(BarX + BarW * ShieldFrac - FMath::Max(1.2f, 1.4f * S), BarY, FMath::Max(1.2f, 1.4f * S), ShieldH, WithAlpha(P.Ivory, 0.90f));
+		}
+
 		for (int32 Q = 1; Q <= 3; ++Q)
 		{
 			B.AddRect(BarX + BarW * (Q * 0.25f), BarY, FMath::Max(1.f, 1.0f * S), BarH, WithAlpha(P.Well, 0.55f));
@@ -836,8 +879,16 @@
 		}
 		else if (bDowned)
 		{
-			StatusText = FString::Printf(TEXT("DOWNED %.0fs"), FMath::CeilToFloat(RescueTimeLeft));
-			StatusCol = P.EmberBright;
+			if (BeaconRem > 0.05f)
+			{
+				StatusText = FString::Printf(TEXT("BEACON %.1fs"), BeaconRem);
+				StatusCol = P.TealBright;
+			}
+			else
+			{
+				StatusText = FString::Printf(TEXT("DOWNED %.0fs"), FMath::CeilToFloat(RescueTimeLeft));
+				StatusCol = P.EmberBright;
+			}
 		}
 		else if (bDead)
 		{
@@ -869,6 +920,11 @@
 			StatusText = TEXT("AEGIS DOME");
 			StatusCol = P.TealBright;
 		}
+		else if (SupportShield > 0 && SupportShieldRem > 0.05f)
+		{
+			StatusText = FString::Printf(TEXT("SHIELD %.1fs"), SupportShieldRem);
+			StatusCol = P.TealBright;
+		}
 		else if (ShieldLeft > 0.05f)
 		{
 			StatusText = FString::Printf(TEXT("SHIELD %.1fs"), ShieldLeft);
@@ -887,7 +943,7 @@
 			StatusCol, EWeight::Bold, 0.f, 0.5f, 0.85f * S, 0.78f);
 
 		// Quiet armor stat cue next to VITALITY when calm & wearing armor
-		if (GearStats.Armor > 0 && !bDead && !bDowned && !bBeingRevived && !bRescuing && !bExhausted && ShieldLeft <= 0.05f)
+		if (GearStats.Armor > 0 && !bDead && !bDowned && !bBeingRevived && !bRescuing && !bExhausted && ShieldLeft <= 0.05f && SupportShield <= 0)
 		{
 			const FString ArmTag = FString::Printf(TEXT("\u00B7 %d ARM"), GearStats.Armor);
 			Text.Draw(ArmTag, BarX + static_cast<float>(StatusSz.X) + 5.f * S, TopRowY, FMath::Max(7.4f, 8.0f * S),
@@ -899,8 +955,13 @@
 			? FString::Printf(TEXT("%d/%d"), ClampedHp, SafeMaxHp)
 			: FString::Printf(TEXT("%d"), ClampedHp);
 		const FLinearColor NumCol = bDead ? P.Ember : (bLow ? P.EmberBright : P.Ivory);
-		Text.Draw(HpNum, BarX + BarW, TopRowY - 0.5f * S, FMath::Max(10.5f, (SafeMaxHp != UHuntPlayerComponent::MaxHp ? 11.2f : 12.6f) * S),
+		const FVector2D HpSz = Text.Draw(HpNum, BarX + BarW, TopRowY - 0.5f * S, FMath::Max(10.5f, (SafeMaxHp != UHuntPlayerComponent::MaxHp ? 11.2f : 12.6f) * S),
 			NumCol, EWeight::Bold, 1.f, 0.5f, 0.35f * S, 0.80f);
+		if (SupportShield > 0 && !bDead)
+		{
+			Text.Draw(FString::Printf(TEXT("+%d"), SupportShield), BarX + BarW - static_cast<float>(HpSz.X) - 5.f * S, TopRowY - 0.5f * S,
+				FMath::Max(8.6f, 9.6f * S), P.TealBright, EWeight::Bold, 1.f, 0.5f, 0.25f * S, 0.80f);
+		}
 
 		// Quiet XP readout above XP hairline when XP recently ticked or exploring calmly
 		const float XpTextAlpha = FMath::Max(XpShimmer, (1.f - State.CombatDockAlpha) * 0.72f);
@@ -913,6 +974,12 @@
 			Text.Draw(XpStr, BarX + BarW, XpLabelY, FMath::Max(7.0f, 7.5f * S),
 				WithAlpha(XpShimmer > 0.1f ? P.AmberBright : P.IvoryMuted, XpTextAlpha),
 				EWeight::Bold, 1.f, 0.5f, 0.3f * S, 0.72f);
+		}
+
+		// Compact player ailment chips tucked directly above the vitals housing (only when afflicted)
+		if (Support && Support->HasAnyAilment() && !bDead)
+		{
+			DrawPlayerAilmentStrip(B, Text, Support, X, Y - 6.f * S, S, Now);
 		}
 	}
 
@@ -929,16 +996,21 @@
 		const ACalyxCharacter* Me, const UCalyxCombatComponent* Combat,
 		const UCalyxProfileComponent* Profile, const FProfileHudState& PState, const FHudKeyLabels& Keys,
 		int32 PlayerHp, int32 PlayerMaxHp,
-		float RightAnchorX, float BottomAnchorY, float S, float Now, float ActiveAlpha)
+		float RightAnchorX, float BottomAnchorY, float S, float Now, float ActiveAlpha,
+		const UCalyxSupportComponent* Support = nullptr)
 	{
 		const FPalette& P = Colors();
 		const FCalProgress& Prog = Profile->Progress();
-		const ECalyxWeapon Weapon = Combat ? Combat->CurrentWeapon() : Me->Weapon;
+		const ECalyxWeapon Weapon = ResolveHeldWeapon(Me, Combat);
+		const ECalyxWeapon Stowed = ResolveStowedWeapon(Me, Combat, Profile);
 		const bool bSpear = (Weapon == ECalyxWeapon::Spear);
-		const bool bBow = !bSpear;
-		const int32 WIdx = bBow ? 1 : 0;
+		const bool bBow = (Weapon == ECalyxWeapon::Bow);
+		const bool bMaul = (Weapon == ECalyxWeapon::Maul);
+		const bool bPulse = (Weapon == ECalyxWeapon::Pulse);
+		const bool bMender = (Weapon == ECalyxWeapon::Mender);
+		const int32 WIdx = FMath::Clamp(static_cast<int32>(Weapon), 0, CalyxRoster::WeaponCount - 1);
 
-		const int32 WeaponXP = bBow ? Prog.BowXP : Prog.SpearXP;
+		const int32 WeaponXP = CalyxGear::WeaponXP(Prog, Weapon);
 		const int32 WeaponMastery = CalyxGear::Mastery(WeaponXP);
 		const bool bMaxMastery = (WeaponMastery >= CalyxGear::MaxLevel);
 		const float MasteryGainGlow = FMath::Clamp(1.f - (Now - PState.MasteryGainTime[WIdx]) / 1.4f, 0.f, 1.f);
@@ -953,25 +1025,39 @@
 		const float DrawFrac = Combat ? Combat->Draw01() : (bBow ? FMath::Clamp(Me->PoseInput.Draw, 0.f, 1.f) : 0.f);
 		const bool bZoomAim = Combat ? Combat->IsZoomAiming() : (bBow && Me->bAiming);
 		const bool bGuarding = Combat ? Combat->IsGuarding() : false;
+		const bool bSecCharging = Combat ? Combat->IsSecondaryCharging() : false;
+		const float SecCharge01 = Combat ? Combat->SecondaryCharge01() : 0.f;
+		const bool bOverdrive = Combat ? Combat->IsOverdriveActive() : false;
+		const float OverdriveLeft = Combat ? Combat->OverdriveTimeLeft() : 0.f;
 		const int32 ChargeVal = Combat ? FMath::Clamp(Combat->Charge(), 0, CalyxWeapons::MaxCharge) : 0;
 		const float ChargeFrac = Combat ? Combat->Charge01() : 0.f;
 		const int32 EmpowerCost = CalyxWeapons::Get(ECalAction::Slam).EmpoweredChargeCost;
 		const bool bEmpowered = bSpear && ChargeVal >= EmpowerCost;
 		const ECalAction ActiveAct = Combat ? Combat->Action() : ECalAction::None;
+		const bool bChanneling = Combat ? Combat->IsChanneling() : false;
+		const float ActProgress01 = Combat ? Combat->ActionProgress01() : 0.f;
+		const float ActRemSec = Combat ? FMath::Max(0.f, Combat->ActionDuration() - Combat->ActionAge()) : 0.f;
 		const int32 ComboStep = Combat ? Combat->ComboIndex() : 0;
 		const float DomeLeft = Combat ? Combat->DomeTimeLeft() : 0.f;
 		const float ShieldLeft = Combat ? Combat->ShieldTimeLeft() : 0.f;
+		const bool bCircleActive = Support && Support->HasActiveCircle();
+		const float CircleLeft = bCircleActive ? Support->CircleRemaining() : 0.f;
+		const bool bBeamConnected = Support && Support->IsBeamConnected();
 
 		const float Vis = FMath::Lerp(0.76f, 1.00f, FMath::Max(ActiveAlpha, bLowHp ? 0.85f : 0.f));
-		const bool bShowResourceBar = (ActiveAlpha > 0.12f) || (ChargeVal > 0) || (DrawFrac > 0.02f)
-			|| bZoomAim || bGuarding || (DomeLeft > 0.05f) || (ShieldLeft > 0.05f);
+		const bool bShowResourceBar =
+			(bSpear && ((ActiveAlpha > 0.12f) || (ChargeVal > 0) || bGuarding || (DomeLeft > 0.05f) || (ShieldLeft > 0.05f)))
+			|| (bBow && ((ActiveAlpha > 0.12f) || (DrawFrac > 0.02f) || bZoomAim))
+			|| (bMaul && (bSecCharging || bOverdrive || (bChanneling && ActiveAct == ECalAction::Whirlwind)))
+			|| (bPulse && (bSecCharging || (bChanneling && ActiveAct == ECalAction::Beam)))
+			|| (bMender && ((bChanneling && ActiveAct == ECalAction::HealBeam) || bCircleActive));
 
 		const float TileSize = 44.f * S;
 		const float TileGap = 4.5f * S;
 		const float SkillsW = TileSize * 4.f + TileGap * 3.f;
 		const float SalveGap = 6.f * S;
 		const float SalveW = 40.f * S;
-		const float CrestW = 138.f * S;
+		const float CrestW = 148.f * S;
 		const float DividerGap = 7.f * S;
 		const float Pad = 6.f * S;
 		const float ResourceH = bShowResourceBar ? (16.f * S) : 0.f;
@@ -982,21 +1068,43 @@
 		const float X = RightAnchorX - PanelW;
 		const float Y = BottomAnchorY - PanelH;
 
-		const FLinearColor ActiveAccent = bSpear
-			? (bGuarding ? P.TealBright : (bEmpowered ? P.AmberBright : P.Amber))
-			: (DrawFrac >= 0.96f ? P.TealBright : (bZoomAim ? P.AmberBright : P.Amber));
+		FLinearColor ActiveAccent = P.Amber;
+		if (bSpear)
+		{
+			ActiveAccent = bGuarding ? P.TealBright : (bEmpowered ? P.AmberBright : P.Amber);
+		}
+		else if (bBow)
+		{
+			ActiveAccent = DrawFrac >= 0.96f ? P.TealBright : (bZoomAim ? P.AmberBright : P.Amber);
+		}
+		else if (bMaul)
+		{
+			ActiveAccent = bOverdrive ? P.TealBright : (bSecCharging && SecCharge01 >= 0.96f ? P.AmberBright : P.Amber);
+		}
+		else if (bPulse)
+		{
+			ActiveAccent = (bChanneling && ActiveAct == ECalAction::Beam) ? P.TealBright : (bSecCharging ? P.EmberBright : P.Frost);
+		}
+		else if (bMender)
+		{
+			ActiveAccent = (bBeamConnected || bCircleActive || ActiveAct == ECalAction::HealBeam) ? P.TealBright : P.Teal;
+		}
 
 		// Unified bottom-right chamfered slate-pine housing
+		const bool bAccentBorder = bSwapping || bGuarding || bOverdrive || bSecCharging || bChanneling;
 		B.AddChamferPanel(X, Y, PanelW, PanelH, 6.f * S, 8.f * S, 3.f * S, 8.f * S,
 			WithAlpha(P.ScrimSoft, Vis * 0.90f), WithAlpha(P.ScrimDark, Vis * 0.94f),
-			WithAlpha(bSwapping ? P.AmberBright : (bGuarding ? P.TealBright : P.Hairline), Vis * (bSwapping || bGuarding ? 0.78f : 0.85f)),
+			WithAlpha(bSwapping ? P.AmberBright : (bAccentBorder ? ActiveAccent : P.Hairline), Vis * (bAccentBorder ? 0.78f : 0.85f)),
 			FMath::Max(1.f, 1.05f * S));
 		B.AddRect(X + PanelW - 34.f * S, Y, 24.f * S, FMath::Max(1.5f, 1.8f * S), WithAlpha(ActiveAccent, Vis));
 
 		const float SkillsX = X + Pad;
 		const float RowY = Y + Pad + ResourceH + ResourceGap;
 
-		// Resource strip (Spear Kinetic Charge / Bow Draw-Zoom)
+		// Top weapon-specific resource / charge / channel / buff strip
+		FString ResLeftLabel;
+		FString ResRightLabel;
+		FLinearColor ResTextCol = P.IvorySoft;
 		if (bShowResourceBar)
 		{
 			const float ResY = Y + Pad;
@@ -1022,7 +1130,7 @@
 				B.AddRect(NotchX, BarY - 1.2f * S, FMath::Max(1.2f, 1.4f * S), BarH + 2.4f * S,
 					WithAlpha(bEmpowered ? P.Ivory : P.AmberBright, Vis * 0.90f));
 			}
-			else
+			else if (bBow)
 			{
 				const float LabelSlotW = 58.f * S;
 				const float RightSlotW = 46.f * S;
@@ -1037,6 +1145,99 @@
 					B.AddRectGradH(BarX, BarY, BarW * Fill, BarH,
 						WithAlpha(bFull ? P.Teal : P.Copper, Vis),
 						WithAlpha(bFull ? P.TealBright : P.AmberBright, Vis));
+				}
+			}
+			else
+			{
+				float Fill = 0.f;
+				FLinearColor FillL = P.Copper;
+				FLinearColor FillR = P.AmberBright;
+
+				if (bMaul)
+				{
+					if (bSecCharging)
+					{
+						const bool bFull = SecCharge01 >= 0.96f;
+						ResLeftLabel = bFull ? TEXT("FULL SMASH") : TEXT("SMASH");
+						ResRightLabel = FString::Printf(TEXT("%d%%"), FMath::RoundToInt(SecCharge01 * 100.f));
+						ResTextCol = bFull ? P.TealBright : P.AmberBright;
+						Fill = SecCharge01;
+						FillL = bFull ? P.Teal : P.Copper;
+						FillR = bFull ? P.TealBright : P.AmberBright;
+					}
+					else if (bChanneling && ActiveAct == ECalAction::Whirlwind)
+					{
+						ResLeftLabel = TEXT("WHIRLWIND");
+						ResRightLabel = FString::Printf(TEXT("%.1fs"), ActRemSec);
+						ResTextCol = P.AmberBright;
+						Fill = FMath::Clamp(1.f - ActProgress01, 0.f, 1.f);
+						FillL = P.Copper;
+						FillR = P.AmberBright;
+					}
+					else if (bOverdrive)
+					{
+						const float MaxOd = FMath::Max(0.1f, CalyxWeapons::Maul().Overdrive.DurationSec);
+						ResLeftLabel = TEXT("OVERDRIVE");
+						ResRightLabel = FString::Printf(TEXT("%.1fs"), OverdriveLeft);
+						ResTextCol = P.TealBright;
+						Fill = FMath::Clamp(OverdriveLeft / MaxOd, 0.f, 1.f);
+						FillL = P.TealDeep;
+						FillR = P.TealBright;
+					}
+				}
+				else if (bPulse)
+				{
+					if (bSecCharging)
+					{
+						const bool bFull = SecCharge01 >= 0.96f;
+						ResLeftLabel = bFull ? TEXT("FULL LOB") : TEXT("PULSE LOB");
+						ResRightLabel = FString::Printf(TEXT("%d%%"), FMath::RoundToInt(SecCharge01 * 100.f));
+						ResTextCol = bFull ? P.AmberBright : P.EmberBright;
+						Fill = SecCharge01;
+						FillL = P.EmberDeep;
+						FillR = bFull ? P.AmberBright : P.EmberBright;
+					}
+					else if (bChanneling && ActiveAct == ECalAction::Beam)
+					{
+						ResLeftLabel = TEXT("OVERLOAD");
+						ResRightLabel = FString::Printf(TEXT("%.1fs"), ActRemSec);
+						ResTextCol = P.TealBright;
+						Fill = FMath::Clamp(1.f - ActProgress01, 0.f, 1.f);
+						FillL = P.TealDeep;
+						FillR = P.TealBright;
+					}
+				}
+				else if (bMender)
+				{
+					if (bChanneling && ActiveAct == ECalAction::HealBeam)
+					{
+						ResLeftLabel = bBeamConnected ? TEXT("HEALING") : TEXT("HEAL BEAM");
+						ResRightLabel = FString::Printf(TEXT("%.1fs"), ActRemSec);
+						ResTextCol = P.TealBright;
+						Fill = FMath::Clamp(1.f - ActProgress01, 0.f, 1.f);
+						FillL = P.TealDeep;
+						FillR = P.TealBright;
+					}
+					else if (bCircleActive)
+					{
+						const float MaxCir = FMath::Max(0.1f, CalyxWeapons::Mender().Circle.DurationSec);
+						ResLeftLabel = TEXT("CIRCLE");
+						ResRightLabel = FString::Printf(TEXT("%.1fs"), CircleLeft);
+						ResTextCol = P.TealBright;
+						Fill = FMath::Clamp(CircleLeft / MaxCir, 0.f, 1.f);
+						FillL = P.TealDeep;
+						FillR = P.TealBright;
+					}
+				}
+
+				const float LabelSlotW = 64.f * S;
+				const float RightSlotW = 38.f * S;
+				const float BarX = SkillsX + LabelSlotW;
+				const float BarW = FMath::Max(48.f * S, ResW - LabelSlotW - RightSlotW);
+				B.AddRect(BarX, BarY, BarW, BarH, WithAlpha(P.Well, Vis));
+				if (Fill > 0.004f)
+				{
+					B.AddRectGradH(BarX, BarY, BarW * Fill, BarH, WithAlpha(FillL, Vis), WithAlpha(FillR, Vis));
 				}
 			}
 		}
@@ -1059,13 +1260,17 @@
 		for (int32 Slot = 0; Slot < CalyxWeapons::SkillSlotCount; ++Slot)
 		{
 			FProfileSkillTile& T = Tiles[Slot];
-			T.Action = CalyxWeapons::Skill(bBow, Slot);
+			T.Action = CalyxWeapons::Skill(Weapon, Slot);
 			T.X = SkillsX + Slot * (TileSize + TileGap);
-			T.bUnlocked = Profile->AllowsSkill(bBow, Slot);
+			T.bUnlocked = Profile->AllowsSkill(Weapon, Slot);
 			T.ReqMastery = T.bUnlocked ? 1 : RequiredMasteryForSlot(Slot);
 			T.CdLeft = (T.bUnlocked && Combat) ? Combat->CooldownLeftForSlot(Slot) : 0.f;
 			T.CdFrac = (T.bUnlocked && Combat) ? Combat->CooldownFractionForSlot(Slot) : 0.f;
-			T.bActive = T.bUnlocked && (ActiveAct != ECalAction::None && ActiveAct == T.Action);
+			T.bActive = T.bUnlocked && (
+				(ActiveAct != ECalAction::None && ActiveAct == T.Action)
+				|| (T.Action == ECalAction::Overdrive && bOverdrive)
+				|| (T.Action == ECalAction::Circle && bCircleActive)
+				|| (T.Action == ECalAction::Dome && DomeLeft > 0.05f));
 			T.bEmpReady = T.bUnlocked && (T.Action == ECalAction::Slam && bEmpowered && T.CdLeft <= 0.05f);
 			T.UnlockGlow = FMath::Clamp(1.f - (Now - PState.SkillUnlockTime[WIdx][Slot]) / 2.2f, 0.f, 1.f);
 
@@ -1185,14 +1390,7 @@
 		}
 
 		const FVector2D IconC(IconBoxX + IconBoxSize * 0.5f, RowY + IconBoxSize * 0.46f);
-		if (bSpear)
-		{
-			DrawSpearGlyph(B, IconC, IconBoxSize * 0.33f, WithAlpha(P.Ivory, Vis), WithAlpha(P.Copper, Vis));
-		}
-		else
-		{
-			DrawBowGlyph(B, IconC, IconBoxSize * 0.33f, WithAlpha(P.Ivory, Vis), WithAlpha(P.Amber, Vis));
-		}
+		DrawWeaponGlyph(B, Weapon, IconC, IconBoxSize * 0.33f, WithAlpha(P.Ivory, Vis), WithAlpha(ActiveAccent, Vis));
 
 		const float LabelRightX = IconBoxX - 8.f * S;
 		if (bSpear && (ComboStep > 0 || ActiveAct == ECalAction::Thrust1 || ActiveAct == ECalAction::Thrust2 || ActiveAct == ECalAction::Thrust3))
@@ -1236,7 +1434,7 @@
 					WithAlpha(DomeLeft > 0.05f ? P.TealBright : (bEmpowered ? P.AmberBright : P.IvorySoft), Vis),
 					EWeight::Bold, 1.f, 0.5f, 0.25f * S, 0.75f);
 			}
-			else
+			else if (bBow)
 			{
 				const TCHAR* BowState = (DrawFrac >= 0.96f) ? TEXT("FULL DRAW")
 					: (DrawFrac > 0.04f ? TEXT("DRAW") : (bZoomAim ? TEXT("ZOOM 2\u00D7") : TEXT("FOCUS")));
@@ -1251,6 +1449,14 @@
 				else if (bZoomAim)
 				{
 					Text.Draw(TEXT("WEAK+"), ResRightX, ResMidY, 8.2f * S, WithAlpha(P.AmberBright, Vis), EWeight::Bold, 1.f, 0.5f, 0.5f * S, 0.72f);
+				}
+			}
+			else if (!ResLeftLabel.IsEmpty())
+			{
+				Text.Draw(ResLeftLabel, SkillsX, ResMidY, 8.4f * S, WithAlpha(ResTextCol, Vis), EWeight::Bold, 0.f, 0.5f, 0.70f * S, 0.72f);
+				if (!ResRightLabel.IsEmpty())
+				{
+					Text.Draw(ResRightLabel, ResRightX, ResMidY, 8.8f * S, WithAlpha(ResTextCol, Vis), EWeight::Bold, 1.f, 0.5f, 0.2f * S, 0.72f);
 				}
 			}
 		}
@@ -1298,23 +1504,24 @@
 			WithAlpha(bHasSalve ? (bLowHp ? P.TealBright : P.Ivory) : P.IvoryMuted, Vis),
 			EWeight::Bold, 1.f, 0.5f, 0.15f * S, 0.88f);
 
-		// Weapon name + Mastery tag + Swap hint
+		// Weapon name + Mastery tag + Swap hint (dynamic via Worn())
 		const FString MasteryTag = FString::Printf(TEXT("M%d"), WeaponMastery);
-		const FVector2D WeaponSz = Text.Draw(bSpear ? TEXT("SPEAR") : TEXT("BOW"), LabelRightX, RowY + 11.5f * S,
-			11.8f * S, WithAlpha(P.Ivory, Vis), EWeight::Bold, 1.f, 0.5f, 1.1f * S, 0.82f);
-		Text.Draw(MasteryTag, LabelRightX - static_cast<float>(WeaponSz.X) - 6.f * S, RowY + 11.5f * S,
-			FMath::Max(7.6f, 8.2f * S),
+		const FVector2D WeaponSz = Text.Draw(WeaponShortUpperName(Weapon), LabelRightX, RowY + 11.5f * S,
+			11.4f * S, WithAlpha(P.Ivory, Vis), EWeight::Bold, 1.f, 0.5f, 0.95f * S, 0.82f);
+		Text.Draw(MasteryTag, LabelRightX - static_cast<float>(WeaponSz.X) - 5.f * S, RowY + 11.5f * S,
+			FMath::Max(7.4f, 8.0f * S),
 			WithAlpha(MasteryGainGlow > 0.08f || bMaxMastery ? P.AmberBright : P.TealBright, Vis),
-			EWeight::Bold, 1.f, 0.5f, 0.35f * S, 0.78f);
+			EWeight::Bold, 1.f, 0.5f, 0.30f * S, 0.78f);
 
-		const TCHAR* AltName = bSpear ? TEXT("BOW") : TEXT("SPEAR");
-		const float AltPt = 9.0f * S;
-		const FVector2D AltSz = Text.Measure(AltName, AltPt, EWeight::Regular, 0.55f * S);
+		const TCHAR* AltName = WeaponShortUpperName(Stowed);
+		const float AltPt = 8.8f * S;
+		const FVector2D AltSz = Text.Measure(AltName, AltPt, EWeight::Regular, 0.45f * S);
 		const float AltY = RowY + 32.5f * S;
-		Text.Draw(AltName, LabelRightX, AltY, AltPt, WithAlpha(P.IvorySoft, Vis), EWeight::Regular, 1.f, 0.5f, 0.55f * S, 0.78f);
+		Text.Draw(AltName, LabelRightX, AltY, AltPt, WithAlpha(P.IvorySoft, Vis), EWeight::Regular, 1.f, 0.5f, 0.45f * S, 0.78f);
 		const FStringView SwapKey = Keys.Get(ECalBind::Swap);
 		const float SwapKeyW = MeasureKeycapWidth(Text, SwapKey, S * 0.86f);
-		DrawKeycap(B, Text, SwapKey, LabelRightX - static_cast<float>(AltSz.X) - SwapKeyW - 6.f * S, AltY, S * 0.86f,
+		const float SwapKeyX = FMath::Max(DivX + 4.f * S, LabelRightX - static_cast<float>(AltSz.X) - SwapKeyW - 6.f * S);
+		DrawKeycap(B, Text, SwapKey, SwapKeyX, AltY, S * 0.86f,
 			P.HairlineHi, P.Ivory, Vis * 0.94f);
 		return Y;
 	}
@@ -1578,13 +1785,13 @@
 		{
 			Segs.Add({ FString::Printf(TEXT("+%d XP"), PState.RewardXP), P.AmberBright });
 		}
-		if (PState.RewardSpearXP > 0)
+		for (int32 WIdx = 0; WIdx < CalyxRoster::WeaponCount; ++WIdx)
 		{
-			Segs.Add({ FString::Printf(TEXT("+%d Spear"), PState.RewardSpearXP), P.TealBright });
-		}
-		if (PState.RewardBowXP > 0)
-		{
-			Segs.Add({ FString::Printf(TEXT("+%d Bow"), PState.RewardBowXP), P.TealBright });
+			if (PState.RewardWeaponXP[WIdx] > 0)
+			{
+				const ECalyxWeapon Weapon = static_cast<ECalyxWeapon>(WIdx);
+				Segs.Add({ FString::Printf(TEXT("+%d %s"), PState.RewardWeaponXP[WIdx], WeaponShortTitleName(Weapon)), P.TealBright });
+			}
 		}
 		if (PState.RewardShards > 0)
 		{
@@ -1717,7 +1924,7 @@
 			{
 				Accent = (N.UnlockedAction != ECalAction::None) ? SkillAccentColor(N.UnlockedAction) : P.TealBright;
 				Secondary = P.AmberBright;
-				Header = FString::Printf(TEXT("%s MASTERY %d"), N.bBowMastery ? TEXT("BOW") : TEXT("SPEAR"), N.MasteryLevel);
+				Header = FString::Printf(TEXT("%s MASTERY %d"), WeaponShortUpperName(N.MasteryWeapon), N.MasteryLevel);
 				if (N.UnlockedAction != ECalAction::None)
 				{
 					const FCalMove& Move = CalyxWeapons::Get(N.UnlockedAction);
@@ -1775,13 +1982,9 @@
 				{
 					DrawSkillGlyph(B, N.UnlockedAction, IconC, IconSize * 0.34f, WithAlpha(P.Ivory, Alpha), WithAlpha(Accent, Alpha));
 				}
-				else if (N.bBowMastery)
-				{
-					DrawBowGlyph(B, IconC, IconSize * 0.34f, WithAlpha(P.Ivory, Alpha), WithAlpha(Accent, Alpha));
-				}
 				else
 				{
-					DrawSpearGlyph(B, IconC, IconSize * 0.34f, WithAlpha(P.Ivory, Alpha), WithAlpha(Accent, Alpha));
+					DrawWeaponGlyph(B, N.MasteryWeapon, IconC, IconSize * 0.34f, WithAlpha(P.Ivory, Alpha), WithAlpha(Accent, Alpha));
 				}
 			}
 			else
@@ -1999,6 +2202,9 @@
 			return;
 		}
 
+		const ECalyxWeapon Weapon = ResolveHeldWeapon(Me, Combat);
+		const ECalyxWeapon Stowed = ResolveStowedWeapon(Me, Combat, Profile);
+
 		struct FRow { FStringView Key; const TCHAR* Action; };
 		const FRow MoveRows[] = {
 			{ Keys.Move,                    TEXT("Move")   },
@@ -2009,12 +2215,12 @@
 			{ Keys.Get(ECalBind::Dodge),    TEXT("Dodge")  }
 		};
 		const FRow CombatRows[] = {
-			{ Keys.Get(ECalBind::Primary),  TEXT("Strike / Hold bow") },
-			{ Keys.Get(ECalBind::Aim),      TEXT("Guard / Bow zoom")  },
-			{ Keys.Get(ECalBind::Swap),     TEXT("Swap weapon")       },
-			{ Keys.SkillsRange,             TEXT("Weapon skills")     },
-			{ Keys.Get(ECalBind::Salve),    TEXT("Healing salve")     },
-			{ Keys.Get(ECalBind::Interact), TEXT("Interact / Salvage") }
+			{ Keys.Get(ECalBind::Primary),  WeaponPrimaryHelpText(Weapon)   },
+			{ Keys.Get(ECalBind::Aim),      WeaponSecondaryHelpText(Weapon) },
+			{ Keys.Get(ECalBind::Swap),     TEXT("Swap weapon")             },
+			{ Keys.SkillsRange,             TEXT("Weapon skills")           },
+			{ Keys.Get(ECalBind::Salve),    TEXT("Healing salve")           },
+			{ Keys.Get(ECalBind::Interact), TEXT("Interact / Salvage")      }
 		};
 		const FRow WorldRows[] = {
 			{ Keys.Get(ECalBind::Character), TEXT("Sheet / Loom style") },
@@ -2078,7 +2284,7 @@
 		const float HeaderMidY = Y + Pad + HeaderH * 0.46f;
 		Text.Draw(TEXT("CONTROLS & ABILITIES"), X + Pad, HeaderMidY, 11.0f * FS, WithAlpha(P.Ivory, Alpha), EWeight::Bold, 0.f, 0.5f, 1.2f * FS, 0.80f);
 		const int32 Salves = CountProfileSalves(Profile->Progress());
-		const int32 SalveAmt = CalyxGear::SalveAmount(GearStats);
+		const int32 SalveAmt = ResolveProfileSalveAmount(GearStats);
 		const FStringView SalveKey = Keys.Get(ECalBind::Salve);
 		const FString RightInfo = FString::Printf(TEXT("[%.*s] Salve \u00D7%d (+%d HP)  \u00B7  Hold F1"),
 			SalveKey.Len(), SalveKey.GetData(), Salves, SalveAmt);
@@ -2101,13 +2307,12 @@
 		DrawColumn(1, TEXT("COMBAT"), CombatRows, UE_ARRAY_COUNT(CombatRows));
 		DrawColumn(2, TEXT("CHARACTER & SOCIAL"), WorldRows, UE_ARRAY_COUNT(WorldRows));
 
-		// Profile-aware skill reference grid with mastery lock indicators
-		const ECalyxWeapon Weapon = Combat ? Combat->CurrentWeapon() : Me->Weapon;
-		const bool bBow = (Weapon == ECalyxWeapon::Bow);
+		// Profile-aware skill reference grid with mastery lock indicators (all 5 weapons)
+		const bool bSpear = (Weapon == ECalyxWeapon::Spear);
 		const int32 ChargeVal = Combat ? Combat->Charge() : 0;
 		const int32 EmpowerCost = CalyxWeapons::Get(ECalAction::Slam).EmpoweredChargeCost;
-		const bool bEmpowered = !bBow && ChargeVal >= EmpowerCost;
-		const int32 WMastery = CalyxGear::Mastery(bBow ? Profile->Progress().BowXP : Profile->Progress().SpearXP);
+		const bool bEmpowered = bSpear && ChargeVal >= EmpowerCost;
+		const int32 WMastery = CalyxGear::Mastery(CalyxGear::WeaponXP(Profile->Progress(), Weapon));
 
 		const float SkillX = X + Pad;
 		const float SkillY = SkillDivY + 6.f * FS;
@@ -2134,10 +2339,10 @@
 		for (int32 Slot = 0; Slot < CalyxWeapons::SkillSlotCount; ++Slot)
 		{
 			FProfileF1Cell& C = Cells[Slot];
-			C.Action = CalyxWeapons::Skill(bBow, Slot);
+			C.Action = CalyxWeapons::Skill(Weapon, Slot);
 			C.CX = SkillX + (Slot % 2) * (CellW + CellGapX);
 			C.CY = GridY + (Slot / 2) * (CellH + CellGapY);
-			C.bUnlocked = Profile->AllowsSkill(bBow, Slot);
+			C.bUnlocked = Profile->AllowsSkill(Weapon, Slot);
 			C.ReqMastery = C.bUnlocked ? 1 : RequiredMasteryForSlot(Slot);
 			C.CdLeft = (C.bUnlocked && Combat) ? Combat->CooldownLeftForSlot(Slot) : 0.f;
 			C.bEmp = C.bUnlocked && (C.Action == ECalAction::Slam && bEmpowered && C.CdLeft <= 0.05f);
@@ -2168,11 +2373,11 @@
 
 		B.Flush(Text.Canvas);
 
-		const FString KitHeading = bBow
-			? FString::Printf(TEXT("%s  \u00B7  %s  \u00B7  Mastery %d"), CalyxWeapons::Bow().Name, CalyxWeapons::Bow().Role, WMastery)
-			: FString::Printf(TEXT("%s  \u00B7  %s  \u00B7  Mastery %d"), CalyxWeapons::Spear().Name, CalyxWeapons::Spear().Role, WMastery);
+		const FCalWeaponInfo& WInfo = CalyxWeapons::WeaponInfo(Weapon);
+		const FString KitHeading = FString::Printf(TEXT("%s  \u00B7  %s  \u00B7  Mastery %d"), WInfo.Name, WInfo.Role, WMastery);
 		const FStringView SwapKey = Keys.Get(ECalBind::Swap);
-		const FString SwapPrompt = FString::Printf(TEXT("Press %.*s to swap kit"), SwapKey.Len(), SwapKey.GetData());
+		const FString SwapPrompt = FString::Printf(TEXT("Press %.*s for %s"),
+			SwapKey.Len(), SwapKey.GetData(), CalyxRoster::Label(Stowed));
 		Text.Draw(KitHeading, SkillX, SkillY + SubHeaderH * 0.5f, 9.0f * FS, WithAlpha(P.AmberBright, Alpha), EWeight::Bold, 0.f, 0.5f, 0.75f * FS, 0.72f);
 		Text.Draw(SwapPrompt, SkillX + SkillW, SkillY + SubHeaderH * 0.5f, 8.6f * FS, WithAlpha(P.IvoryMuted, Alpha), EWeight::Regular, 1.f, 0.5f, 0.2f * FS, 0.68f);
 
@@ -2180,6 +2385,8 @@
 		{
 			const FProfileF1Cell& C = Cells[Slot];
 			const FCalMove& Move = CalyxWeapons::Get(C.Action);
+			const float ScaledCd = CalyxCombatQuery::ScaledCooldownSec(C.Action, GearStats.CooldownScale);
+			const float DisplayCd = (ScaledCd > 0.05f) ? ScaledCd : Move.CooldownSec;
 			const float MidY = C.CY + CellH * 0.5f;
 
 			DrawKeycap(B, Text, Keys.Skill(Slot), C.CX + 6.f * FS, MidY, FS * 0.82f,
@@ -2200,8 +2407,8 @@
 			else
 			{
 				const FString AvailStr = (C.CdLeft > 0.05f)
-					? FString::Printf(TEXT("%.1fs / %.0fs"), C.CdLeft, Move.CooldownSec)
-					: (C.bEmp ? TEXT("Empowered") : FString::Printf(TEXT("Ready \u00B7 %.0fs"), Move.CooldownSec));
+					? FString::Printf(TEXT("%.1fs / %.1fs"), C.CdLeft, DisplayCd)
+					: (C.bEmp ? TEXT("Empowered") : FString::Printf(TEXT("Ready \u00B7 %.1fs"), DisplayCd));
 				const FLinearColor AvailCol = (C.CdLeft > 0.05f) ? P.IvoryMuted : (C.bEmp ? P.AmberBright : P.TealBright);
 				Text.Draw(AvailStr, C.CX + CellW - 7.f * FS, C.CY + 12.f * FS, 8.2f * FS,
 					WithAlpha(AvailCol, Alpha), EWeight::Bold, 1.f, 0.5f, 0.2f * FS, 0.72f);

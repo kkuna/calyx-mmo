@@ -219,7 +219,7 @@ bool TickClientPreGo(ACalyxController& PC, float /*Dt*/)
 				World,
 				TEXT("profile_ready"),
 				FString::Printf(
-					TEXT("\"me\":\"%s\",\"seat\":%d,\"slot\":%d,\"name\":\"%s\",\"rev\":%d,\"xp\":%d,\"bowXp\":%d,\"spearXp\":%d,\"shards\":%d,\"salvage\":%d,\"items\":%d"),
+					TEXT("\"me\":\"%s\",\"seat\":%d,\"slot\":%d,\"name\":\"%s\",\"rev\":%d,\"xp\":%d,\"bowXp\":%d,\"spearXp\":%d,\"maulXp\":%d,\"pulseXp\":%d,\"menderXp\":%d,\"shards\":%d,\"salvage\":%d,\"items\":%d"),
 					*EscapeJson(Me->SeatName()),
 					Seat,
 					Profile.LocalSlot(),
@@ -228,6 +228,7 @@ bool TickClientPreGo(ACalyxController& PC, float /*Dt*/)
 					P.XP,
 					P.BowXP,
 					P.SpearXP,
+					P.MaulXP, P.PulseXP, P.MenderXP,
 					P.Shards,
 					P.Salvage,
 					P.Items.Num()));
@@ -457,6 +458,9 @@ void EmitClientProfileProgress(const UWorld* World, const ACalyxCharacter* Me, c
 			|| OProg.XP != 0
 			|| OProg.BowXP != 0
 			|| OProg.SpearXP != 0
+			|| OProg.MaulXP != 0
+			|| OProg.PulseXP != 0
+			|| OProg.MenderXP != 0
 			|| OProg.Shards != 0
 			|| OProg.Salvage != 0)
 		{
@@ -468,7 +472,7 @@ void EmitClientProfileProgress(const UWorld* World, const ACalyxCharacter* Me, c
 		World,
 		TEXT("profile_progress"),
 		FString::Printf(
-			TEXT("\"me\":\"%s\",\"seat\":%d,\"stage\":\"%s\",\"step\":\"%s\",\"busy\":%d,\"slot\":%d,\"name\":\"%s\",\"rev\":%d,\"xp\":%d,\"level\":%d,\"bowXp\":%d,\"bowMastery\":%d,\"spearXp\":%d,\"spearMastery\":%d,\"shards\":%d,\"salvage\":%d,\"itemCount\":%d,\"bagCount\":%d,\"hasBullGauntlets\":%d,\"hasFocusCoil\":%d,\"activeOutfit\":%d,\"remotePawns\":%d,\"remoteOutfitsSeen\":%d,\"remotePrivateLeak\":%d"),
+			TEXT("\"me\":\"%s\",\"seat\":%d,\"stage\":\"%s\",\"step\":\"%s\",\"busy\":%d,\"slot\":%d,\"name\":\"%s\",\"rev\":%d,\"xp\":%d,\"level\":%d,\"bowXp\":%d,\"bowMastery\":%d,\"spearXp\":%d,\"spearMastery\":%d,\"maulXp\":%d,\"maulMastery\":%d,\"pulseXp\":%d,\"pulseMastery\":%d,\"menderXp\":%d,\"menderMastery\":%d,\"shards\":%d,\"salvage\":%d,\"itemCount\":%d,\"bagCount\":%d,\"hasBullGauntlets\":%d,\"hasFocusCoil\":%d,\"activeOutfit\":%d,\"remotePawns\":%d,\"remoteOutfitsSeen\":%d,\"remotePrivateLeak\":%d"),
 			*EscapeJson(Me->SeatName()),
 			static_cast<int32>(Me->Seat),
 			StageTag ? StageTag : TEXT("post_claim"),
@@ -483,6 +487,9 @@ void EmitClientProfileProgress(const UWorld* World, const ACalyxCharacter* Me, c
 			BowMastery,
 			P.SpearXP,
 			SpearMastery,
+			P.MaulXP, CalyxGear::Mastery(P.MaulXP),
+			P.PulseXP, CalyxGear::Mastery(P.PulseXP),
+			P.MenderXP, CalyxGear::Mastery(P.MenderXP),
 			P.Shards,
 			P.Salvage,
 			P.Items.Num(),

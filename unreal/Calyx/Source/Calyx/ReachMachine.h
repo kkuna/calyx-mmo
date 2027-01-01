@@ -3,10 +3,10 @@
 #include "CoreMinimal.h"
 #include "Engine/NetSerialization.h"
 #include "GameFramework/Actor.h"
-#include "UObject/ObjectKey.h"
 #include "CalyxElements.h"
 #include "CalyxHuntCredit.h"
 #include "CalyxMachineData.h"
+#include "CalyxThreat.h"
 #include "CalyxWeaponData.h"
 #include "ReachNavigation.h"
 #include "ReachMachine.generated.h"
@@ -127,7 +127,22 @@ public:
 		int32 PartIndex = INDEX_NONE,
 		ECalAction Action = ECalAction::None,
 		float Critical = 0.f,
-		bool bEmpowered = false);
+		bool bEmpowered = false,
+		ECalAction SourceAction = ECalAction::None);
+
+	/** Authority-only Hunter's Mark: applies a synced 8s weakpoint mark for caster and eligible allies. */
+	bool ServerMark(ACalyxCharacter* Caster);
+	bool MarkedFor(const ACalyxCharacter* Seeker) const;
+	float MarkRemainingSec(const ACalyxCharacter* Seeker) const;
+	double TetherRemaining() const { return IsDead() || RootedUntil <= 0.0 ? 0.0 : FMath::Max(0.0, RootedUntil - GetSyncedTimeSeconds()); }
+
+	/** Replicated threat and aggro cues for HUD (server + client + late-join safe). */
+	bool HasAggroOn(const ACalyxCharacter* Player) const;
+	float ThreatRatio(const ACalyxCharacter* Player) const;
+
+	/** Authority healing-threat and support-credit hooks invoked by CalyxThreat::RecordHealing. */
+	bool HasRecentCombatContribution(const FString& GuestId, double Now) const;
+	bool ServerRecordHealingThreat(ACalyxCharacter& Healer, ACalyxCharacter& Patient, int32 Restored, float ThreatGain, double Now);
 
 	/** Server-side loot participation check & one-time claim per participant within 420 cm. */
 	bool EarnedSalvage(const ACalyxCharacter* Player) const;
@@ -305,6 +320,7 @@ private:
 	int32 ApplyFuelBlastDamage(ACalyxCharacter* Igniter, const FString& IgniterGuestId, int32 BlastDamage, const FVector& Origin, bool bIsSelf);
 
 	// ---- Shared utilities ----
+	void SyncThreatCue(const ACalyxCharacter* ResolvedAggroTarget = nullptr);
 	double GetSyncedTimeSeconds() const;
 	void RecordHitFeedback(
 		int32 AppliedDamage,
@@ -315,6 +331,7 @@ private:
 		const FVector& HitDir,
 		double Now);
 	void UpdateKinematicsFeedback(float Dt);
+	static FString ResolveGuestId(const ACalyxCharacter* Player);
 	static FString PlayerTag(const ACalyxCharacter* Player);
 
 	// ---- Components & external rig handle ----
@@ -379,6 +396,12 @@ private:
 	UPROPERTY(Replicated)
 	double FuelBurstTime = -100.0;
 
+	UPROPERTY(Replicated)
+	FCalyxThreatCueRep ThreatCue;
+
+	UPROPERTY(Replicated)
+	TArray<FCalyxMarkRep> ActiveMarks;
+
 	// ---- Server-only encounter & AI state ----
 	FReachPath NavPath;
 	FVector HomeLocation = FVector::ZeroVector;
@@ -404,14 +427,17 @@ private:
 	float ScalingCheckCooldown = 0.f;
 	float DisengageElapsed = 0.f;
 	double TauntedUntil = 0.0;
+	UPROPERTY(Replicated) double RootedUntil = 0.0;
 
-	TWeakObjectPtr<ACalyxCharacter> Taunter;
+	FString TauntedGuestId;
+	FString CurrentTargetGuestId;
 	TWeakObjectPtr<ACalyxCharacter> CurrentTarget;
 	TWeakObjectPtr<ACalyxCharacter> FuelIgniter;
 	FString FuelIgniterGuestId;
 
-	TMap<FObjectKey, float> ThreatMap;
+	FCalyxThreatTable ThreatTable;
 	FCalyxHuntCredit Participants;
+	TArray<TWeakObjectPtr<ACalyxCharacter>> MarkCasters;
 	TArray<TWeakObjectPtr<ACalyxCharacter>> CachedPlayers;
 	TArray<TWeakObjectPtr<ACalyxCharacter>> AttackHitPlayers;
 

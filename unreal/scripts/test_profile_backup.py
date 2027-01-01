@@ -15,131 +15,140 @@ import unittest
 import profile_backup as pb
 
 
-# Exact CalyxProfileStore.cpp::InitializeSchema DDL (no network, no real credentials).
-CALYX_SCHEMA_STATEMENTS: tuple[str, ...] = (
-    (
-        "CREATE TABLE IF NOT EXISTS accounts ("
-        "id TEXT PRIMARY KEY CHECK (length(id) > 0), "
-        "local_slot INTEGER NOT NULL UNIQUE CHECK (local_slot >= 1 AND local_slot <= 20), "
-        "discord_id TEXT UNIQUE, "
-        "display_name TEXT NOT NULL DEFAULT '', "
-        "avatar_url TEXT NOT NULL DEFAULT '', "
-        "role TEXT NOT NULL DEFAULT 'player' CHECK (role IN ('player', 'gm')), "
-        "allowlisted INTEGER NOT NULL DEFAULT 1 CHECK (allowlisted IN (0, 1)), "
-        "preferences_json TEXT NOT NULL DEFAULT '{}', "
-        "created_utc TEXT NOT NULL CHECK (length(created_utc) > 0), "
-        "updated_utc TEXT NOT NULL CHECK (length(updated_utc) > 0)"
-        ");"
-    ),
-    (
-        "CREATE TABLE IF NOT EXISTS sessions ("
-        "token_digest TEXT PRIMARY KEY CHECK (length(token_digest) = 64), "
-        "account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, "
-        "issued_at TEXT NOT NULL CHECK (length(issued_at) > 0), "
-        "expires_at TEXT NOT NULL CHECK (length(expires_at) > 0), "
-        "revoked_at TEXT"
-        ");"
-    ),
-    (
-        "CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_active_account "
-        "ON sessions(account_id) WHERE revoked_at IS NULL;"
-    ),
-    (
-        "CREATE TABLE IF NOT EXISTS characters ("
-        "id TEXT PRIMARY KEY CHECK (length(id) > 0), "
-        "account_id TEXT NOT NULL UNIQUE REFERENCES accounts(id) ON DELETE CASCADE, "
-        "name TEXT NOT NULL CHECK (length(name) > 0), "
-        "name_key TEXT NOT NULL UNIQUE CHECK (length(name_key) > 0), "
-        "appearance_version INTEGER NOT NULL DEFAULT 1 CHECK (appearance_version >= 1), "
-        "appearance_json TEXT NOT NULL CHECK (length(appearance_json) > 0), "
-        "level INTEGER NOT NULL DEFAULT 1 CHECK (level >= 1 AND level <= 20), "
-        "xp INTEGER NOT NULL DEFAULT 0 CHECK (xp >= 0), "
-        "shards INTEGER NOT NULL DEFAULT 0 CHECK (shards >= 0), "
-        "salvage INTEGER NOT NULL DEFAULT 0 CHECK (salvage >= 0), "
-        "revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1), "
-        "hp INTEGER NOT NULL DEFAULT 100 CHECK (hp >= 0), "
-        "stamina REAL NOT NULL DEFAULT 100.0 CHECK (stamina >= 0.0), "
-        "active_weapon INTEGER NOT NULL DEFAULT 0 CHECK (active_weapon IN (0, 1)), "
-        "zone_id TEXT NOT NULL DEFAULT 'emerald_reach' CHECK (length(zone_id) > 0), "
-        "pos_x REAL NOT NULL DEFAULT -950.0, "
-        "pos_y REAL NOT NULL DEFAULT 0.0, "
-        "pos_z REAL NOT NULL DEFAULT 95.0, "
-        "safe_zone TEXT NOT NULL DEFAULT 'emerald_reach' CHECK (length(safe_zone) > 0), "
-        "safe_pos_x REAL NOT NULL DEFAULT -950.0, "
-        "safe_pos_y REAL NOT NULL DEFAULT 0.0, "
-        "safe_pos_z REAL NOT NULL DEFAULT 95.0, "
-        "checkpoint_revision INTEGER NOT NULL DEFAULT 0 CHECK (checkpoint_revision >= 0), "
-        "primary_weapon_uid TEXT NOT NULL DEFAULT '', "
-        "secondary_weapon_uid TEXT NOT NULL DEFAULT '', "
-        "armor_slots_json TEXT NOT NULL DEFAULT '{}', "
-        "created_utc TEXT NOT NULL CHECK (length(created_utc) > 0), "
-        "updated_utc TEXT NOT NULL CHECK (length(updated_utc) > 0)"
-        ");"
-    ),
-    (
-        "CREATE TABLE IF NOT EXISTS weapon_mastery ("
-        "character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE, "
-        "weapon_type TEXT NOT NULL CHECK (weapon_type IN ('spear', 'bow')), "
-        "level INTEGER NOT NULL DEFAULT 1 CHECK (level >= 1 AND level <= 20), "
-        "xp INTEGER NOT NULL DEFAULT 0 CHECK (xp >= 0), "
-        "PRIMARY KEY (character_id, weapon_type)"
-        ");"
-    ),
-    (
-        "CREATE TABLE IF NOT EXISTS professions ("
-        "character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE, "
-        "profession_type TEXT NOT NULL CHECK (length(profession_type) > 0), "
-        "level INTEGER NOT NULL DEFAULT 1 CHECK (level >= 1 AND level <= 20), "
-        "xp INTEGER NOT NULL DEFAULT 0 CHECK (xp >= 0), "
-        "PRIMARY KEY (character_id, profession_type)"
-        ");"
-    ),
-    (
-        "CREATE TABLE IF NOT EXISTS items ("
-        "uid TEXT PRIMARY KEY CHECK (length(uid) > 0), "
-        "owner_type TEXT NOT NULL CHECK (owner_type IN ('inventory', 'equipped', 'guild_vault')), "
-        "owner_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE, "
-        "template_id INTEGER NOT NULL CHECK (template_id > 0), "
-        "rarity INTEGER NOT NULL DEFAULT 0 CHECK (rarity >= 0 AND rarity <= 2), "
-        "quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1), "
-        "coils_json TEXT NOT NULL DEFAULT '[]', "
-        "equipped_slot INTEGER NOT NULL DEFAULT 0 CHECK (equipped_slot >= 0 AND equipped_slot <= 7), "
-        "slot_index INTEGER NOT NULL DEFAULT 0 CHECK (slot_index >= 0), "
-        "CHECK ((owner_type = 'equipped' AND equipped_slot > 0) OR (owner_type != 'equipped' AND equipped_slot = 0))"
-        ");"
-    ),
-    "CREATE INDEX IF NOT EXISTS idx_items_owner ON items(owner_id, slot_index);",
-    (
-        "CREATE UNIQUE INDEX IF NOT EXISTS idx_items_equipped_slot "
-        "ON items(owner_id, equipped_slot) WHERE owner_type = 'equipped' AND equipped_slot > 0;"
-    ),
-    (
-        "CREATE TABLE IF NOT EXISTS grant_receipts ("
-        "character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE, "
-        "grant_key TEXT NOT NULL CHECK (length(grant_key) > 0), "
-        "action TEXT NOT NULL CHECK (length(action) > 0), "
-        "revision INTEGER NOT NULL CHECK (revision >= 1), "
-        "created_utc TEXT NOT NULL CHECK (length(created_utc) > 0), "
-        "PRIMARY KEY (character_id, grant_key)"
-        ");"
-    ),
-    (
-        "CREATE TABLE IF NOT EXISTS audit_log ("
-        "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-        "created_utc TEXT NOT NULL CHECK (length(created_utc) > 0), "
-        "account_id TEXT NOT NULL CHECK (length(account_id) > 0), "
-        "character_id TEXT NOT NULL CHECK (length(character_id) > 0), "
-        "action TEXT NOT NULL CHECK (length(action) > 0), "
-        "grant_key TEXT NOT NULL DEFAULT '', "
-        "revision INTEGER NOT NULL CHECK (revision >= 1), "
-        "xp INTEGER NOT NULL CHECK (xp >= 0), "
-        "shards INTEGER NOT NULL CHECK (shards >= 0), "
-        "salvage INTEGER NOT NULL CHECK (salvage >= 0), "
-        "item_count INTEGER NOT NULL CHECK (item_count >= 0), "
-        "summary TEXT NOT NULL DEFAULT ''"
-        ");"
-    ),
-)
+def _schema_statements(five_tracks: bool = True) -> tuple[str, ...]:
+    weapon_check = (
+        "weapon_type TEXT NOT NULL CHECK (weapon_type IN ('spear', 'bow', 'maul', 'pulse', 'mender')), "
+        if five_tracks
+        else "weapon_type TEXT NOT NULL CHECK (weapon_type IN ('spear', 'bow')), "
+    )
+    return (
+        (
+            "CREATE TABLE IF NOT EXISTS accounts ("
+            "id TEXT PRIMARY KEY CHECK (length(id) > 0), "
+            "local_slot INTEGER NOT NULL UNIQUE CHECK (local_slot >= 1 AND local_slot <= 20), "
+            "discord_id TEXT UNIQUE, "
+            "display_name TEXT NOT NULL DEFAULT '', "
+            "avatar_url TEXT NOT NULL DEFAULT '', "
+            "role TEXT NOT NULL DEFAULT 'player' CHECK (role IN ('player', 'gm')), "
+            "allowlisted INTEGER NOT NULL DEFAULT 1 CHECK (allowlisted IN (0, 1)), "
+            "preferences_json TEXT NOT NULL DEFAULT '{}', "
+            "created_utc TEXT NOT NULL CHECK (length(created_utc) > 0), "
+            "updated_utc TEXT NOT NULL CHECK (length(updated_utc) > 0)"
+            ");"
+        ),
+        (
+            "CREATE TABLE IF NOT EXISTS sessions ("
+            "token_digest TEXT PRIMARY KEY CHECK (length(token_digest) = 64), "
+            "account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, "
+            "issued_at TEXT NOT NULL CHECK (length(issued_at) > 0), "
+            "expires_at TEXT NOT NULL CHECK (length(expires_at) > 0), "
+            "revoked_at TEXT"
+            ");"
+        ),
+        (
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_active_account "
+            "ON sessions(account_id) WHERE revoked_at IS NULL;"
+        ),
+        (
+            "CREATE TABLE IF NOT EXISTS characters ("
+            "id TEXT PRIMARY KEY CHECK (length(id) > 0), "
+            "account_id TEXT NOT NULL UNIQUE REFERENCES accounts(id) ON DELETE CASCADE, "
+            "name TEXT NOT NULL CHECK (length(name) > 0), "
+            "name_key TEXT NOT NULL UNIQUE CHECK (length(name_key) > 0), "
+            "appearance_version INTEGER NOT NULL DEFAULT 1 CHECK (appearance_version >= 1), "
+            "appearance_json TEXT NOT NULL CHECK (length(appearance_json) > 0), "
+            "level INTEGER NOT NULL DEFAULT 1 CHECK (level >= 1 AND level <= 20), "
+            "xp INTEGER NOT NULL DEFAULT 0 CHECK (xp >= 0), "
+            "shards INTEGER NOT NULL DEFAULT 0 CHECK (shards >= 0), "
+            "salvage INTEGER NOT NULL DEFAULT 0 CHECK (salvage >= 0), "
+            "revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1), "
+            "hp INTEGER NOT NULL DEFAULT 100 CHECK (hp >= 0), "
+            "stamina REAL NOT NULL DEFAULT 100.0 CHECK (stamina >= 0.0), "
+            "active_weapon INTEGER NOT NULL DEFAULT 0 CHECK (active_weapon IN (0, 1)), "
+            "zone_id TEXT NOT NULL DEFAULT 'emerald_reach' CHECK (length(zone_id) > 0), "
+            "pos_x REAL NOT NULL DEFAULT -950.0, "
+            "pos_y REAL NOT NULL DEFAULT 0.0, "
+            "pos_z REAL NOT NULL DEFAULT 95.0, "
+            "safe_zone TEXT NOT NULL DEFAULT 'emerald_reach' CHECK (length(safe_zone) > 0), "
+            "safe_pos_x REAL NOT NULL DEFAULT -950.0, "
+            "safe_pos_y REAL NOT NULL DEFAULT 0.0, "
+            "safe_pos_z REAL NOT NULL DEFAULT 95.0, "
+            "checkpoint_revision INTEGER NOT NULL DEFAULT 0 CHECK (checkpoint_revision >= 0), "
+            "primary_weapon_uid TEXT NOT NULL DEFAULT '', "
+            "secondary_weapon_uid TEXT NOT NULL DEFAULT '', "
+            "armor_slots_json TEXT NOT NULL DEFAULT '{}', "
+            "created_utc TEXT NOT NULL CHECK (length(created_utc) > 0), "
+            "updated_utc TEXT NOT NULL CHECK (length(updated_utc) > 0)"
+            ");"
+        ),
+        (
+            "CREATE TABLE IF NOT EXISTS weapon_mastery ("
+            "character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE, "
+            + weapon_check +
+            "level INTEGER NOT NULL DEFAULT 1 CHECK (level >= 1 AND level <= 20), "
+            "xp INTEGER NOT NULL DEFAULT 0 CHECK (xp >= 0), "
+            "PRIMARY KEY (character_id, weapon_type)"
+            ");"
+        ),
+        (
+            "CREATE TABLE IF NOT EXISTS professions ("
+            "character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE, "
+            "profession_type TEXT NOT NULL CHECK (length(profession_type) > 0), "
+            "level INTEGER NOT NULL DEFAULT 1 CHECK (level >= 1 AND level <= 20), "
+            "xp INTEGER NOT NULL DEFAULT 0 CHECK (xp >= 0), "
+            "PRIMARY KEY (character_id, profession_type)"
+            ");"
+        ),
+        (
+            "CREATE TABLE IF NOT EXISTS items ("
+            "uid TEXT PRIMARY KEY CHECK (length(uid) > 0), "
+            "owner_type TEXT NOT NULL CHECK (owner_type IN ('inventory', 'equipped', 'guild_vault')), "
+            "owner_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE, "
+            "template_id INTEGER NOT NULL CHECK (template_id > 0), "
+            "rarity INTEGER NOT NULL DEFAULT 0 CHECK (rarity >= 0 AND rarity <= 2), "
+            "quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1), "
+            "coils_json TEXT NOT NULL DEFAULT '[]', "
+            "equipped_slot INTEGER NOT NULL DEFAULT 0 CHECK (equipped_slot >= 0 AND equipped_slot <= 7), "
+            "slot_index INTEGER NOT NULL DEFAULT 0 CHECK (slot_index >= 0), "
+            "CHECK ((owner_type = 'equipped' AND equipped_slot > 0) OR (owner_type != 'equipped' AND equipped_slot = 0))"
+            ");"
+        ),
+        "CREATE INDEX IF NOT EXISTS idx_items_owner ON items(owner_id, slot_index);",
+        (
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_items_equipped_slot "
+            "ON items(owner_id, equipped_slot) WHERE owner_type = 'equipped' AND equipped_slot > 0;"
+        ),
+        (
+            "CREATE TABLE IF NOT EXISTS grant_receipts ("
+            "character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE, "
+            "grant_key TEXT NOT NULL CHECK (length(grant_key) > 0), "
+            "action TEXT NOT NULL CHECK (length(action) > 0), "
+            "revision INTEGER NOT NULL CHECK (revision >= 1), "
+            "created_utc TEXT NOT NULL CHECK (length(created_utc) > 0), "
+            "PRIMARY KEY (character_id, grant_key)"
+            ");"
+        ),
+        (
+            "CREATE TABLE IF NOT EXISTS audit_log ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "created_utc TEXT NOT NULL CHECK (length(created_utc) > 0), "
+            "account_id TEXT NOT NULL CHECK (length(account_id) > 0), "
+            "character_id TEXT NOT NULL CHECK (length(character_id) > 0), "
+            "action TEXT NOT NULL CHECK (length(action) > 0), "
+            "grant_key TEXT NOT NULL DEFAULT '', "
+            "revision INTEGER NOT NULL CHECK (revision >= 1), "
+            "xp INTEGER NOT NULL CHECK (xp >= 0), "
+            "shards INTEGER NOT NULL CHECK (shards >= 0), "
+            "salvage INTEGER NOT NULL CHECK (salvage >= 0), "
+            "item_count INTEGER NOT NULL CHECK (item_count >= 0), "
+            "summary TEXT NOT NULL DEFAULT ''"
+            ");"
+        ),
+    )
+
+
+CALYX_SCHEMA_STATEMENTS: tuple[str, ...] = _schema_statements(five_tracks=True)
+CALYX_V1_SCHEMA_STATEMENTS: tuple[str, ...] = _schema_statements(five_tracks=False)
 
 # Synthetic non-real canary strings to prove privacy redaction across all outputs and errors.
 CANARY_SESSION_DIGEST_1 = "a1b2c3d4" * 8
@@ -170,15 +179,17 @@ def _armor_json(
     )
 
 
-def _init_calyx_schema(conn: sqlite3.Connection, *, wal: bool = True) -> None:
+def _init_calyx_schema(conn: sqlite3.Connection, *, wal: bool = True, five_tracks: bool = True) -> None:
     conn.execute("PRAGMA foreign_keys = ON;")
     if wal:
         jm = conn.execute("PRAGMA journal_mode = WAL;").fetchone()
         assert jm and jm[0].lower() == "wal"
         conn.execute("PRAGMA wal_autocheckpoint = 0;")
     conn.execute("BEGIN IMMEDIATE;")
-    for stmt in CALYX_SCHEMA_STATEMENTS:
+    for stmt in (CALYX_SCHEMA_STATEMENTS if five_tracks else CALYX_V1_SCHEMA_STATEMENTS):
         conn.execute(stmt)
+    if five_tracks:
+        conn.execute("PRAGMA user_version = 2;")
     conn.execute("COMMIT;")
 
 
@@ -198,11 +209,15 @@ def _seed_slot(
     grant_key: str | None = None,
     audit_summary: str = "seeded",
     in_transaction: bool = False,
+    five_tracks: bool = True,
+    primary_template_id: int = 1,
+    secondary_template_id: int = 2,
+    active_weapon: int = 0,
 ) -> dict[str, str]:
     acct_id = f"local_slot_{slot:02d}"
     char_id = f"local_char_{slot:02d}"
-    spear_uid = f"00000000-0000-4000-8000-{slot:012d}"
-    bow_uid = f"00000000-0000-4000-8001-{slot:012d}"
+    primary_uid = f"00000000-0000-4000-8000-{slot:012d}"
+    secondary_uid = f"00000000-0000-4000-8001-{slot:012d}"
     head_uid = f"00000000-0000-4000-8002-{slot:012d}"
     bag_uid = f"00000000-0000-4000-8003-{slot:012d}"
     now = "2027-01-01T07:00:00Z"
@@ -227,7 +242,7 @@ def _seed_slot(
         "level, xp, shards, salvage, revision, hp, stamina, active_weapon, zone_id, "
         "pos_x, pos_y, pos_z, safe_zone, safe_pos_x, safe_pos_y, safe_pos_z, checkpoint_revision, "
         "primary_weapon_uid, secondary_weapon_uid, armor_slots_json, created_utc, updated_utc) "
-        "VALUES (?, ?, ?, ?, 1, '{\"build\":1,\"face\":3}', 3, ?, ?, ?, ?, 100, 95.5, 0, "
+        "VALUES (?, ?, ?, ?, 1, '{\"build\":1,\"face\":3}', 3, ?, ?, ?, ?, 100, 95.5, ?, "
         "'emerald_reach', -950.0, 12.0, 95.0, 'emerald_reach', -950.0, 12.0, 95.0, 2, ?, ?, ?, ?, ?);",
         (
             char_id,
@@ -238,8 +253,9 @@ def _seed_slot(
             shards,
             salvage,
             revision,
-            spear_uid,
-            bow_uid,
+            active_weapon,
+            primary_uid,
+            secondary_uid,
             _armor_json(head=head_uid),
             now,
             now,
@@ -253,19 +269,32 @@ def _seed_slot(
         "INSERT INTO weapon_mastery (character_id, weapon_type, level, xp) VALUES (?, 'bow', 1, 25);",
         (char_id,),
     )
+    if five_tracks:
+        conn.execute(
+            "INSERT INTO weapon_mastery (character_id, weapon_type, level, xp) VALUES (?, 'maul', 1, 45);",
+            (char_id,),
+        )
+        conn.execute(
+            "INSERT INTO weapon_mastery (character_id, weapon_type, level, xp) VALUES (?, 'pulse', 1, 15);",
+            (char_id,),
+        )
+        conn.execute(
+            "INSERT INTO weapon_mastery (character_id, weapon_type, level, xp) VALUES (?, 'mender', 2, 130);",
+            (char_id,),
+        )
     conn.execute(
         "INSERT INTO professions (character_id, profession_type, level, xp) VALUES (?, 'weaver', 1, 15);",
         (char_id,),
     )
     conn.execute(
         "INSERT INTO items (uid, owner_type, owner_id, template_id, rarity, quantity, coils_json, equipped_slot, slot_index) "
-        "VALUES (?, 'equipped', ?, 1, 1, 1, '[13]', 1, 0);",
-        (spear_uid, char_id),
+        "VALUES (?, 'equipped', ?, ?, 1, 1, '[13]', 1, 0);",
+        (primary_uid, char_id, primary_template_id),
     )
     conn.execute(
         "INSERT INTO items (uid, owner_type, owner_id, template_id, rarity, quantity, coils_json, equipped_slot, slot_index) "
-        "VALUES (?, 'equipped', ?, 2, 0, 1, '[]', 2, 1);",
-        (bow_uid, char_id),
+        "VALUES (?, 'equipped', ?, ?, 0, 1, '[]', 2, 1);",
+        (secondary_uid, char_id, secondary_template_id),
     )
     conn.execute(
         "INSERT INTO items (uid, owner_type, owner_id, template_id, rarity, quantity, coils_json, equipped_slot, slot_index) "
@@ -306,8 +335,8 @@ def _seed_slot(
     return {
         "account_id": acct_id,
         "character_id": char_id,
-        "spear_uid": spear_uid,
-        "bow_uid": bow_uid,
+        "spear_uid": primary_uid,
+        "bow_uid": secondary_uid,
         "head_uid": head_uid,
         "bag_uid": bag_uid,
     }
@@ -340,7 +369,8 @@ class TestProfileBackup(unittest.TestCase):
                 # Checkpoint slot 1 into main DB so main DB alone has only slot 1.
                 writer.execute("PRAGMA wal_checkpoint(TRUNCATE);")
 
-                # Commit slot 2 ONLY into the active WAL (wal_autocheckpoint=0 keeps it uncheckpointed).
+                # Commit slot 2 ONLY into the active WAL (wal_autocheckpoint=0 keeps it uncheckpointed),
+                # using two Part 8 weapons (ShockMaul=18, MenderStaff=20) with active_weapon=1.
                 _seed_slot(
                     writer,
                     slot=2,
@@ -352,6 +382,9 @@ class TestProfileBackup(unittest.TestCase):
                     revision=4,
                     grant_key="canary:grant:slot2:wal_only",
                     audit_summary="wal_only_commit",
+                    primary_template_id=18,
+                    secondary_template_id=20,
+                    active_weapon=1,
                 )
 
                 # Open an outstanding UNCOMMITTED transaction (slot 3) that must NOT appear in backup.
@@ -398,7 +431,7 @@ class TestProfileBackup(unittest.TestCase):
             self.assertEqual(report.verification.counts.accounts, 2)
             self.assertEqual(report.verification.counts.sessions, 2)
             self.assertEqual(report.verification.counts.characters, 2)
-            self.assertEqual(report.verification.counts.weapon_mastery, 4)
+            self.assertEqual(report.verification.counts.weapon_mastery, 10)
             self.assertEqual(report.verification.counts.professions, 2)
             self.assertEqual(report.verification.counts.items, 8)
             self.assertEqual(report.verification.counts.grant_receipts, 2)
@@ -416,6 +449,28 @@ class TestProfileBackup(unittest.TestCase):
             with closing(sqlite3.connect(bak.resolve().as_uri() + "?mode=ro", uri=True)) as check_conn:
                 char_ids = [r[0] for r in check_conn.execute("SELECT id FROM characters ORDER BY id;").fetchall()]
                 self.assertEqual(char_ids, ["local_char_01", "local_char_02"])
+
+    def test_v1_pre_migration_backup_and_restore_still_verify_cleanly(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            v1_src = root / "legacy_v1.sqlite"
+            v1_bak = root / "legacy_v1.bak.sqlite"
+            v1_rest = root / "legacy_v1.restored.sqlite"
+
+            with closing(sqlite3.connect(str(v1_src), isolation_level=None)) as writer:
+                _init_calyx_schema(writer, wal=True, five_tracks=False)
+                _seed_slot(
+                    writer,
+                    slot=1,
+                    char_name=CANARY_CHAR_NAME_1,
+                    session_digest=CANARY_SESSION_DIGEST_1,
+                    five_tracks=False,
+                )
+
+            b_rep = pb.backup_database(v1_src, v1_bak)
+            self.assertEqual(b_rep.verification.counts.weapon_mastery, 2)
+            r_rep = pb.restore_database(v1_bak, v1_rest)
+            self.assertTrue(r_rep.parity_verified)
 
     def test_restore_rehearsal_to_new_db_verifies_parity_and_preserves_backup(self):
         with tempfile.TemporaryDirectory() as td:
@@ -436,6 +491,9 @@ class TestProfileBackup(unittest.TestCase):
                     salvage=9,
                     revision=5,
                     grant_key=CANARY_GRANT_KEY,
+                    primary_template_id=19,
+                    secondary_template_id=20,
+                    active_weapon=1,
                 )
                 pb.backup_database(src, bak)
 
@@ -461,9 +519,9 @@ class TestProfileBackup(unittest.TestCase):
             # Confirm restored database opens cleanly and has expected committed state.
             with closing(sqlite3.connect(restored.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
                 row = conn.execute(
-                    "SELECT xp, shards, salvage, revision FROM characters WHERE id = 'local_char_01';"
+                    "SELECT xp, shards, salvage, revision, active_weapon FROM characters WHERE id = 'local_char_01';"
                 ).fetchone()
-                self.assertEqual(row, (400, 180, 9, 5))
+                self.assertEqual(row, (400, 180, 9, 5, 1))
                 receipt_count = conn.execute("SELECT COUNT(*) FROM grant_receipts;").fetchone()[0]
                 self.assertEqual(receipt_count, 1)
 
@@ -674,16 +732,40 @@ class TestProfileBackup(unittest.TestCase):
             self.assertNotIn(CANARY_CHAR_NAME_1, str(ctx.exception))
             self.assertFalse(out_eq.exists())
 
-            # 2. Missing required weapon_mastery ('bow')
+            # 2. Missing required weapon_mastery ('mender') on a v2 database
             mastery_bad = root / "mastery_bad.sqlite"
             with closing(sqlite3.connect(str(mastery_bad), isolation_level=None)) as conn:
                 _init_calyx_schema(conn, wal=False)
                 _seed_slot(conn, slot=1, char_name=CANARY_CHAR_NAME_1, session_digest=CANARY_SESSION_DIGEST_1)
-                conn.execute("DELETE FROM weapon_mastery WHERE weapon_type = 'bow';")
+                conn.execute("DELETE FROM weapon_mastery WHERE weapon_type = 'mender';")
             with self.assertRaises(pb.DatabaseValidationError):
                 pb.verify_database(mastery_bad)
 
-            # 3. Malformed coils_json
+            # 3. Half-migrated mismatch: user_version=2 on a v1 spear+bow CHECK table
+            version_mismatch = root / "version_mismatch.sqlite"
+            with closing(sqlite3.connect(str(version_mismatch), isolation_level=None)) as conn:
+                _init_calyx_schema(conn, wal=False, five_tracks=False)
+                _seed_slot(conn, slot=1, char_name=CANARY_CHAR_NAME_1, session_digest=CANARY_SESSION_DIGEST_1, five_tracks=False)
+                conn.execute("PRAGMA user_version = 2;")
+            with self.assertRaises(pb.DatabaseValidationError):
+                pb.verify_database(version_mismatch)
+
+            # 4. Duplicate weapon template equipped in both Primary and Secondary slots
+            dup_weapon = root / "dup_weapon.sqlite"
+            with closing(sqlite3.connect(str(dup_weapon), isolation_level=None)) as conn:
+                _init_calyx_schema(conn, wal=False)
+                _seed_slot(
+                    conn,
+                    slot=1,
+                    char_name=CANARY_CHAR_NAME_1,
+                    session_digest=CANARY_SESSION_DIGEST_1,
+                    primary_template_id=18,
+                    secondary_template_id=18,
+                )
+            with self.assertRaises(pb.DatabaseValidationError):
+                pb.verify_database(dup_weapon)
+
+            # 5. Malformed coils_json
             coils_bad = root / "coils_bad.sqlite"
             with closing(sqlite3.connect(str(coils_bad), isolation_level=None)) as conn:
                 _init_calyx_schema(conn, wal=False)

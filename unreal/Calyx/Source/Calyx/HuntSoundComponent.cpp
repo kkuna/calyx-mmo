@@ -5,6 +5,7 @@
 #include "CalyxCombatComponent.h"
 #include "CalyxFooting.h"
 #include "CalyxPreferences.h"
+#include "CalyxSupportComponent.h"
 #include "CalyxTrainingDummy.h"
 #include "CalyxWorld.h"
 #include "HuntPlayerComponent.h"
@@ -77,6 +78,8 @@ namespace
 	constexpr float AmbienceCalmVol = 0.14f;
 	constexpr float AmbienceCombatVol = 0.068f;
 	constexpr float BowDrawBaseVol = 0.21f;
+	constexpr float MaulChargeBaseVol = 0.18f;
+	constexpr float PulseChargeBaseVol = 0.17f;
 	constexpr float MinAudibleGain = 0.001f;
 	constexpr float MinActiveAmbienceVol = 0.0002f;
 	constexpr int32 MaxAmbienceAttempts = 3;
@@ -86,6 +89,27 @@ namespace
 	float ClampUnitGain(float Value)
 	{
 		return FMath::IsFinite(Value) ? FMath::Clamp(Value, 0.f, 1.f) : 1.f;
+	}
+
+	bool IsChannelHitAction(ECalAction Action)
+	{
+		return Action == ECalAction::Whirlwind || Action == ECalAction::Beam;
+	}
+
+	bool IsTrackedLocalChannel(ECalAction Action)
+	{
+		return Action == ECalAction::Whirlwind || Action == ECalAction::Beam || Action == ECalAction::HealBeam;
+	}
+
+	bool IsBlazePoolTickHit(ECalAction Action, bool bWeak, int32 Damage)
+	{
+		// Blaze impact is 24 base damage; persistent ground pool ticks are 14 base damage and non-weak.
+		return Action == ECalAction::Blaze && !bWeak && Damage <= 22;
+	}
+
+	bool IsRemoteSupportDeployAction(ECalAction Action)
+	{
+		return Action == ECalAction::Circle || Action == ECalAction::Purge || Action == ECalAction::Beacon;
 	}
 
 	constexpr float MaxHoundAudibleDistSq = 3000.f * 3000.f;
@@ -104,6 +128,8 @@ namespace
 	constexpr float MaxPostAudibleDistSq = 2400.f * 2400.f;
 	constexpr float MaxRemoteAttackDistSq = 1200.f * 1200.f;
 	constexpr float MaxYardRemoteAttackDistSq = 800.f * 800.f;
+	constexpr float MaxRemoteSupportDistSq = 1400.f * 1400.f;
+	constexpr float MaxYardRemoteSupportDistSq = 1100.f * 1100.f;
 	constexpr float MaxFreshEventAgeSec = 0.55f;
 }
 
@@ -205,7 +231,7 @@ void UHuntSoundComponent::LoadAssetsAndMix()
 		UE_LOG(LogCalyx, Warning, TEXT("HuntSoundComponent: no SoundWave assets found under /Game/Hunt/Sound/. Run scripts/sound_import.py."));
 	}
 
-	// Natural 3D falloff with gentle high-frequency air absorption for distant cues.
+	// Natural 3D falloff with gentle high-frequency air absorption and wall occlusion for world/remote cues.
 	WorldAttenuation = NewObject<USoundAttenuation>(this);
 	WorldAttenuation->Attenuation.bAttenuate = true;
 	WorldAttenuation->Attenuation.bSpatialize = true;
@@ -217,9 +243,15 @@ void UHuntSoundComponent::LoadAssetsAndMix()
 	WorldAttenuation->Attenuation.LPFRadiusMax = 2600.f;
 	WorldAttenuation->Attenuation.LPFFrequencyAtMin = 18000.f;
 	WorldAttenuation->Attenuation.LPFFrequencyAtMax = 1400.f;
+	WorldAttenuation->Attenuation.bEnableOcclusion = true;
+	WorldAttenuation->Attenuation.bUseComplexCollisionForOcclusion = false;
+	WorldAttenuation->Attenuation.OcclusionTraceChannel = ECC_Visibility;
+	WorldAttenuation->Attenuation.OcclusionLowPassFilterFrequency = 2200.f;
+	WorldAttenuation->Attenuation.OcclusionVolumeAttenuation = 0.65f;
+	WorldAttenuation->Attenuation.OcclusionInterpolationTime = 0.12f;
 
 	// Wider yard-scale 3D falloff for the Foundry mini-boss so warnings stay readable
-	// across the 29 m-radius court while remaining completely silent outside the yard.
+	// across the 29 m-radius court (with light pillar softening) while remaining silent outside the yard.
 	BossAttenuation = NewObject<USoundAttenuation>(this);
 	BossAttenuation->Attenuation.bAttenuate = true;
 	BossAttenuation->Attenuation.bSpatialize = true;
@@ -231,6 +263,12 @@ void UHuntSoundComponent::LoadAssetsAndMix()
 	BossAttenuation->Attenuation.LPFRadiusMax = 4600.f;
 	BossAttenuation->Attenuation.LPFFrequencyAtMin = 18000.f;
 	BossAttenuation->Attenuation.LPFFrequencyAtMax = 2200.f;
+	BossAttenuation->Attenuation.bEnableOcclusion = true;
+	BossAttenuation->Attenuation.bUseComplexCollisionForOcclusion = false;
+	BossAttenuation->Attenuation.OcclusionTraceChannel = ECC_Visibility;
+	BossAttenuation->Attenuation.OcclusionLowPassFilterFrequency = 4800.f;
+	BossAttenuation->Attenuation.OcclusionVolumeAttenuation = 0.85f;
+	BossAttenuation->Attenuation.OcclusionInterpolationTime = 0.12f;
 
 	// Hard voice caps prevent rapid footstep drumming or crowded combat audio.
 	FootstepConcurrency = NewObject<USoundConcurrency>(this);
@@ -270,7 +308,10 @@ void UHuntSoundComponent::EnterSuspend(UWorld* World)
 {
 	bWasSuspended = true;
 	StopBowDrawAudio(0.f);
+	StopSecondaryChargeAudio(0.f);
 	StopAmbience(/*bResetRetryTimer=*/false);
+	ActiveChannelAction = ECalAction::None;
+	bChannelMidCuePlayed = false;
 
 	if (!World) return;
 	if (FAudioDeviceHandle AudioDevice = World->GetAudioDevice())
@@ -457,29 +498,98 @@ void UHuntSoundComponent::StopBowDrawAudio(float FadeSec)
 	LastAppliedBowDrawVol = -1.f;
 }
 
+void UHuntSoundComponent::StartSecondaryChargeAudio(UWorld* World, ECalyxWeapon Weapon)
+{
+	StopSecondaryChargeAudio(0.03f);
+	if (!World || !BowDraw || bWasSuspended) return;
+	const bool bIsMaul = (Weapon == ECalyxWeapon::Maul);
+	const float BaseVol = bIsMaul ? MaulChargeBaseVol : PulseChargeBaseVol;
+	const float ScaledVol = BaseVol * CachedEffectsGain;
+	if (ScaledVol <= MinAudibleGain) return;
+	// Maul: deep weighty leather/haft gather; Pulse: crisp airy high focus draw.
+	const float Pitch = bIsMaul ? Rng.FRandRange(0.72f, 0.78f) : Rng.FRandRange(1.26f, 1.34f);
+	UAudioComponent* Comp = UGameplayStatics::SpawnSound2D(World, BowDraw, ScaledVol, Pitch, 0.f, LocalCombatConcurrency, false, true);
+	if (Comp)
+	{
+		Comp->bIsUISound = false;
+	}
+	ActiveSecondaryChargeAudio = Comp;
+	ActiveSecondaryChargeBaseVol = BaseVol;
+	LastAppliedSecondaryChargeVol = ScaledVol;
+}
+
+void UHuntSoundComponent::StopSecondaryChargeAudio(float FadeSec)
+{
+	if (UAudioComponent* Comp = Cast<UAudioComponent>(ActiveSecondaryChargeAudio.Get()))
+	{
+		if (Comp->IsPlaying())
+		{
+			if (FadeSec > 0.f)
+			{
+				Comp->FadeOut(FadeSec, 0.f);
+			}
+			else
+			{
+				Comp->Stop();
+			}
+		}
+	}
+	ActiveSecondaryChargeAudio.Reset();
+	LastAppliedSecondaryChargeVol = -1.f;
+}
+
 void UHuntSoundComponent::UpdateActiveEffects()
 {
-	UAudioComponent* Comp = Cast<UAudioComponent>(ActiveBowDrawAudio.Get());
-	if (!Comp)
+	if (UAudioComponent* Comp = Cast<UAudioComponent>(ActiveBowDrawAudio.Get()))
+	{
+		if (!Comp->IsPlaying())
+		{
+			ActiveBowDrawAudio.Reset();
+			LastAppliedBowDrawVol = -1.f;
+		}
+		else
+		{
+			const float ScaledVol = BowDrawBaseVol * CachedEffectsGain;
+			if (ScaledVol <= MinAudibleGain)
+			{
+				StopBowDrawAudio(0.f);
+			}
+			else if (!FMath::IsNearlyEqual(LastAppliedBowDrawVol, ScaledVol, 0.0005f))
+			{
+				Comp->SetVolumeMultiplier(ScaledVol);
+				LastAppliedBowDrawVol = ScaledVol;
+			}
+		}
+	}
+	else
 	{
 		LastAppliedBowDrawVol = -1.f;
-		return;
 	}
-	if (!Comp->IsPlaying())
+
+	if (UAudioComponent* ChargeComp = Cast<UAudioComponent>(ActiveSecondaryChargeAudio.Get()))
 	{
-		ActiveBowDrawAudio.Reset();
-		LastAppliedBowDrawVol = -1.f;
-		return;
+		if (!ChargeComp->IsPlaying())
+		{
+			ActiveSecondaryChargeAudio.Reset();
+			LastAppliedSecondaryChargeVol = -1.f;
+		}
+		else
+		{
+			const float ScaledVol = ActiveSecondaryChargeBaseVol * CachedEffectsGain;
+			if (ScaledVol <= MinAudibleGain)
+			{
+				StopSecondaryChargeAudio(0.f);
+			}
+			else if (!FMath::IsNearlyEqual(LastAppliedSecondaryChargeVol, ScaledVol, 0.0005f))
+			{
+				ChargeComp->SetVolumeMultiplier(ScaledVol);
+				LastAppliedSecondaryChargeVol = ScaledVol;
+			}
+		}
 	}
-	const float ScaledVol = BowDrawBaseVol * CachedEffectsGain;
-	if (ScaledVol <= MinAudibleGain)
+	else
 	{
-		StopBowDrawAudio(0.f);
-	}
-	else if (!FMath::IsNearlyEqual(LastAppliedBowDrawVol, ScaledVol, 0.0005f))
-	{
-		Comp->SetVolumeMultiplier(ScaledVol);
-		LastAppliedBowDrawVol = ScaledVol;
+		LastAppliedSecondaryChargeVol = -1.f;
 	}
 }
 
@@ -496,15 +606,23 @@ void UHuntSoundComponent::ResetSessionState()
 	}
 	StopAmbience(/*bResetRetryTimer=*/true);
 	StopBowDrawAudio(0.f);
+	StopSecondaryChargeAudio(0.f);
 	RestoreAudioDeviceVolume(World);
 	bWasSuspended = false;
 	bWasLocallyControlled = false;
 	bInitialized = false;
 	bPlayerCompSeeded = false;
+	bSupportCompSeeded = false;
 	AmbienceDuckUntil = -10.f;
 	bPrevBowDraw = false;
 	bFullDrawCued = false;
 	PeakDrawAlpha = 0.f;
+	bPrevSecondaryCharge = false;
+	PeakSecondaryCharge = 0.f;
+	SecondaryChargeWeapon = ECalyxWeapon::Maul;
+	ActiveChannelAction = ECalAction::None;
+	ActiveChannelStartTime = -10.f;
+	bChannelMidCuePlayed = false;
 	bPrevGuarding = false;
 	PrevCombatCharge = 0;
 	bPendingPilotBowRelease = false;
@@ -515,8 +633,14 @@ void UHuntSoundComponent::ResetSessionState()
 	bPrevRescuing = false;
 	bPrevInRescueChannel = false;
 	PrevPassageTime = -1000.0;
+	PrevSupportShield = 0;
+	bPrevSupportBeacon = false;
+	PrevCleanseSerial = 0;
+	PrevShieldAbsorbSerial = 0;
+	PrevSupportReceiptSerial = 0;
 	PrevRescueTarget.Reset();
 	CachedPlayerComp.Reset();
+	CachedSupportComp.Reset();
 	TrackedHounds.Reset();
 	TrackedMachines.Reset();
 	TrackedBulls.Reset();
@@ -738,12 +862,18 @@ void UHuntSoundComponent::SeedInitialState(UWorld* World, ACalyxCharacter* Owner
 	PrevLocalAttackSerial = OwnerChar->LastAttack.Serial;
 	PrevAttackTime = OwnerChar->PoseInput.AttackTime;
 	bPendingPilotBowRelease = false;
+	ActiveChannelAction = ECalAction::None;
+	ActiveChannelStartTime = -10.f;
+	bChannelMidCuePlayed = false;
 
 	if (!OwnerChar->IsPracticePilot() && OwnerChar->Combat)
 	{
 		bPrevBowDraw = OwnerChar->Combat->IsDrawing();
 		PeakDrawAlpha = bPrevBowDraw ? OwnerChar->Combat->Draw01() : 0.f;
 		bFullDrawCued = PeakDrawAlpha >= 0.98f;
+		bPrevSecondaryCharge = OwnerChar->Combat->IsSecondaryCharging();
+		PeakSecondaryCharge = bPrevSecondaryCharge ? OwnerChar->Combat->SecondaryCharge01() : 0.f;
+		SecondaryChargeWeapon = OwnerChar->Weapon;
 		bPrevGuarding = OwnerChar->Combat->IsGuarding();
 		PrevCombatCharge = OwnerChar->Combat->Charge();
 	}
@@ -752,6 +882,9 @@ void UHuntSoundComponent::SeedInitialState(UWorld* World, ACalyxCharacter* Owner
 		bPrevBowDraw = (OwnerChar->Weapon == ECalyxWeapon::Bow) && (OwnerChar->bAiming || OwnerChar->PoseInput.Draw > 0.25f);
 		PeakDrawAlpha = 0.f;
 		bFullDrawCued = false;
+		bPrevSecondaryCharge = false;
+		PeakSecondaryCharge = 0.f;
+		SecondaryChargeWeapon = ECalyxWeapon::Maul;
 		bPrevGuarding = false;
 		PrevCombatCharge = 0;
 	}
@@ -772,6 +905,22 @@ void UHuntSoundComponent::SeedInitialState(UWorld* World, ACalyxCharacter* Owner
 		PrevRescueTarget = bPrevRescuing ? PlayerComp->GetRescueTarget() : nullptr;
 		PrevPassageTime = PlayerComp->Passage.LastPassageTime;
 		bPlayerCompSeeded = true;
+	}
+
+	bSupportCompSeeded = false;
+	CachedSupportComp.Reset();
+	if (UCalyxSupportComponent* SupportComp = OwnerChar->Support
+		? OwnerChar->Support.Get()
+		: OwnerChar->FindComponentByClass<UCalyxSupportComponent>())
+	{
+		CachedSupportComp = SupportComp;
+		PrevSupportShield = SupportComp->Shield();
+		bPrevSupportBeacon = SupportComp->HasBeacon();
+		PrevCleanseSerial = SupportComp->CleanseCueSerial();
+		PrevShieldAbsorbSerial = SupportComp->ShieldAbsorbCueSerial();
+		const TArray<FCalyxSupportReceipt>& Receipts = SupportComp->RecentReceipts();
+		PrevSupportReceiptSerial = Receipts.Num() > 0 ? Receipts.Last().Serial : 0u;
+		bSupportCompSeeded = true;
 	}
 
 	TrackedHounds.Reset();
@@ -852,7 +1001,14 @@ void UHuntSoundComponent::SeedInitialState(UWorld* World, ACalyxCharacter* Owner
 	{
 		ACalyxCharacter* Other = *It;
 		if (!Other || Other == OwnerChar) continue;
-		TrackedRemotes.FindOrAdd(Other).AttackSerial = Other->LastAttack.Serial;
+		FRemoteAudioState& S = TrackedRemotes.FindOrAdd(Other);
+		S.AttackSerial = Other->LastAttack.Serial;
+		if (const UCalyxSupportComponent* RemoteSupport = Other->Support)
+		{
+			S.CircleSerial = RemoteSupport->CircleSerial();
+			S.PurgeSerial = RemoteSupport->PurgeCueSerial();
+			S.BeaconSerial = RemoteSupport->BeaconCueSerial();
+		}
 	}
 }
 
@@ -938,6 +1094,7 @@ void UHuntSoundComponent::TickComponent(float Dt, ELevelTick TickType, FActorCom
 	TickLocalLocomotion(World, OwnerChar, Dt, Now);
 	TickLocalWeapons(World, OwnerChar, Now);
 	TickPlayerComponent(World, OwnerChar, Now);
+	TickSupportComponent(World, OwnerChar, Now);
 	TickScrapHounds(World, OwnerChar, ListenerLoc, Now);
 	TickReachMachines(World, OwnerChar, ListenerLoc, Now);
 	TickBellowBulls(World, OwnerChar, ListenerLoc, Now);
@@ -1041,6 +1198,7 @@ void UHuntSoundComponent::PlayLocalCombatAction(UWorld* World, ECalAction Action
 {
 	switch (Action)
 	{
+	// ---- Arc-Spear & Kinetic Shield (Vanguard) ----
 	case ECalAction::Thrust1:
 		if (SpearAttacks.Num() > 0)
 		{
@@ -1104,6 +1262,7 @@ void UHuntSoundComponent::PlayLocalCombatAction(UWorld* World, ECalAction Action
 		}
 		break;
 
+	// ---- Hunter Bow (Precision) ----
 	case ECalAction::Arrow:
 		if (BowReleases.Num() > 0)
 		{
@@ -1153,6 +1312,185 @@ void UHuntSoundComponent::PlayLocalCombatAction(UWorld* World, ECalAction Action
 		}
 		break;
 
+	// ---- Shock-Maul (Bruiser): deep weighty arcs, restrained Overdrive spark ----
+	case ECalAction::MaulSwing:
+		if (SpearAttacks.Num() > 0)
+		{
+			USoundWave* Wave = SpearAttacks[SpearBag.Next(SpearAttacks.Num(), Rng)];
+			const float Vol = bEmpowered ? 0.36f : 0.33f;
+			const float Pitch = bEmpowered ? Rng.FRandRange(0.72f, 0.78f) : Rng.FRandRange(0.68f, 0.74f);
+			Play2DCue(World, Wave, Vol, Pitch, LocalCombatConcurrency);
+			DuckAmbience(Now, 0.95f);
+		}
+		break;
+
+	case ECalAction::MaulSmash:
+		if (SpearAttacks.Num() > 0)
+		{
+			const float T = FMath::Clamp(DrawAlpha, 0.f, 1.f);
+			const float Vol = FMath::Min(0.43f, FMath::Lerp(0.34f, 0.42f, T) + (bEmpowered ? 0.02f : 0.f));
+			const float Pitch = FMath::Lerp(0.66f, 0.58f, T) * Rng.FRandRange(0.97f, 1.03f);
+			USoundWave* Wave = SpearAttacks[SpearBag.Next(SpearAttacks.Num(), Rng)];
+			Play2DCue(World, Wave, Vol, Pitch, LocalCombatConcurrency);
+			DuckAmbience(Now, 1.15f);
+		}
+		break;
+
+	case ECalAction::Cleave:
+		if (SpearAttacks.Num() > 0)
+		{
+			USoundWave* Wave = SpearAttacks[SpearBag.Next(SpearAttacks.Num(), Rng)];
+			const float Vol = bEmpowered ? 0.40f : 0.38f;
+			const float Pitch = bEmpowered ? Rng.FRandRange(0.65f, 0.71f) : Rng.FRandRange(0.60f, 0.66f);
+			Play2DCue(World, Wave, Vol, Pitch, LocalCombatConcurrency);
+			DuckAmbience(Now, 1.15f);
+		}
+		break;
+
+	case ECalAction::Whirlwind:
+		if (SpearAttacks.Num() > 0)
+		{
+			// Single opening spin whoosh; TickLocalWeapons adds at most one softer mid-spin breath.
+			USoundWave* Wave = SpearAttacks[SpearBag.Next(SpearAttacks.Num(), Rng)];
+			const float Vol = bEmpowered ? 0.36f : 0.34f;
+			const float Pitch = bEmpowered ? Rng.FRandRange(0.76f, 0.82f) : Rng.FRandRange(0.72f, 0.78f);
+			Play2DCue(World, Wave, Vol, Pitch, LocalCombatConcurrency);
+			DuckAmbience(Now, 1.35f);
+		}
+		break;
+
+	case ECalAction::Leap:
+		if (SpearAttacks.Num() > 0)
+		{
+			USoundWave* Wave = SpearAttacks[SpearBag.Next(SpearAttacks.Num(), Rng)];
+			const float Vol = bEmpowered ? 0.39f : 0.36f;
+			Play2DCue(World, Wave, Vol, Rng.FRandRange(0.78f, 0.84f), LocalCombatConcurrency);
+			DuckAmbience(Now, 1.20f);
+		}
+		break;
+
+	case ECalAction::Overdrive:
+		if (HoundJawHit)
+		{
+			// Crisp high-voltage activation spark only (zero 6 s background drone, never HoundTelegraph).
+			Play2DCue(World, HoundJawHit, 0.28f, Rng.FRandRange(1.22f, 1.28f), LocalCombatConcurrency);
+			DuckAmbience(Now, 1.00f);
+		}
+		break;
+
+	// ---- Pulse Staff (Control): crisp mid-high energy snaps, calm elemental separation ----
+	case ECalAction::PulseBolt:
+		if (BowReleases.Num() > 0)
+		{
+			USoundWave* Wave = BowReleases[BowBag.Next(BowReleases.Num(), Rng)];
+			Play2DCue(World, Wave, 0.26f, Rng.FRandRange(1.26f, 1.34f), LocalCombatConcurrency);
+			DuckAmbience(Now, 0.75f);
+		}
+		break;
+
+	case ECalAction::PulseLob:
+		if (BowReleases.Num() > 0)
+		{
+			const float T = FMath::Clamp(DrawAlpha, 0.f, 1.f);
+			const float Vol = FMath::Lerp(0.28f, 0.36f, T);
+			const float Pitch = FMath::Lerp(1.22f, 1.08f, T) * Rng.FRandRange(0.97f, 1.03f);
+			USoundWave* Wave = BowReleases[BowBag.Next(BowReleases.Num(), Rng)];
+			Play2DCue(World, Wave, Vol, Pitch, LocalCombatConcurrency);
+			DuckAmbience(Now, 0.95f);
+		}
+		break;
+
+	case ECalAction::Blaze:
+		if (BowReleases.Num() > 0)
+		{
+			USoundWave* Wave = BowReleases[BowBag.Next(BowReleases.Num(), Rng)];
+			Play2DCue(World, Wave, 0.34f, Rng.FRandRange(0.82f, 0.88f), LocalCombatConcurrency);
+			DuckAmbience(Now, 1.00f);
+		}
+		break;
+
+	case ECalAction::Tether:
+		if (HoundJawHit)
+		{
+			// Taut electric bind snap without mimicking enemy servo warnings.
+			Play2DCue(World, HoundJawHit, 0.30f, Rng.FRandRange(1.16f, 1.22f), LocalCombatConcurrency);
+			DuckAmbience(Now, 1.00f);
+		}
+		break;
+
+	case ECalAction::Nova:
+		if (MantleDrop)
+		{
+			// Bright crystalline frost burst distinct from Dome (0.81) and Circle (0.93).
+			Play2DCue(World, MantleDrop, 0.34f, Rng.FRandRange(1.28f, 1.34f), LocalCombatConcurrency);
+			DuckAmbience(Now, 1.10f);
+		}
+		break;
+
+	case ECalAction::Beam:
+		if (BowReleases.Num() > 0)
+		{
+			// Single crisp focus release at beam start; never ticks per frame or per 0.2 s damage pulse.
+			USoundWave* Wave = BowReleases[BowBag.Next(BowReleases.Num(), Rng)];
+			Play2DCue(World, Wave, 0.32f, Rng.FRandRange(1.32f, 1.38f), LocalCombatConcurrency);
+			DuckAmbience(Now, 1.40f);
+		}
+		break;
+
+	// ---- Mender's Staff (Support): warm organic clasps and soft unobtrusive chimes ----
+	case ECalAction::MenderBolt:
+		if (BowReleases.Num() > 0)
+		{
+			USoundWave* Wave = BowReleases[BowBag.Next(BowReleases.Num(), Rng)];
+			Play2DCue(World, Wave, 0.24f, Rng.FRandRange(1.12f, 1.18f), LocalCombatConcurrency);
+			DuckAmbience(Now, 0.65f);
+		}
+		break;
+
+	case ECalAction::HealBeam:
+		if (MantleEquip)
+		{
+			// Single warm channel onset; never ticks per 0.25 s heal pulse.
+			Play2DCue(World, MantleEquip, 0.24f, Rng.FRandRange(1.12f, 1.18f), LocalCombatConcurrency);
+			DuckAmbience(Now, 0.85f);
+		}
+		break;
+
+	case ECalAction::Circle:
+		if (MantleDrop)
+		{
+			// Grounded restorative zone chime on deploy only (zero per-pulse ticks).
+			Play2DCue(World, MantleDrop, 0.30f, Rng.FRandRange(0.90f, 0.96f), LocalCombatConcurrency);
+			DuckAmbience(Now, 0.90f);
+		}
+		break;
+
+	case ECalAction::Purge:
+		if (MantleDrop)
+		{
+			Play2DCue(World, MantleDrop, 0.34f, Rng.FRandRange(1.12f, 1.18f), LocalCombatConcurrency);
+			DuckAmbience(Now, 1.00f);
+		}
+		break;
+
+	case ECalAction::Mark:
+		if (WeaponSwap)
+		{
+			// Delicate crisp targeting clasp (zero damage, zero spam).
+			Play2DCue(World, WeaponSwap, 0.26f, Rng.FRandRange(1.32f, 1.38f), LocalCombatConcurrency);
+			DuckAmbience(Now, 0.70f);
+		}
+		break;
+
+	case ECalAction::Beacon:
+		if (MantleDrop)
+		{
+			// Warm resonant ward/beacon chime.
+			Play2DCue(World, MantleDrop, 0.34f, Rng.FRandRange(1.04f, 1.10f), LocalCombatConcurrency);
+			DuckAmbience(Now, 1.05f);
+		}
+		break;
+
 	default:
 		break;
 	}
@@ -1169,23 +1507,40 @@ void UHuntSoundComponent::TickLocalWeapons(UWorld* World, ACalyxCharacter* Owner
 	const UCalyxCombatComponent* Combat = OwnerChar->Combat;
 	const bool bInGrace = (Now < LocalControlGraceUntil);
 
-	// 1. Weapon swap
+	// 1. Weapon swap (subtle role weight pitch while keeping Spear/Bow exact).
 	bool bSwappedThisTick = false;
 	if (OwnerChar->Weapon != PrevWeapon)
 	{
 		PrevWeapon = OwnerChar->Weapon;
 		bSwappedThisTick = true;
 		StopBowDrawAudio(0.04f);
+		StopSecondaryChargeAudio(0.04f);
 		PeakDrawAlpha = 0.f;
 		bFullDrawCued = false;
+		PeakSecondaryCharge = 0.f;
+		ActiveChannelAction = ECalAction::None;
+		bChannelMidCuePlayed = false;
 		if (!bInGrace && (Now - LastSwapTime) >= 0.25f)
 		{
 			LastSwapTime = Now;
-			Play2DCue(World, WeaponSwap, 0.24f, Rng.FRandRange(0.97f, 1.04f), LocalCombatConcurrency);
+			float SwapPitch = Rng.FRandRange(0.97f, 1.04f);
+			if (OwnerChar->Weapon == ECalyxWeapon::Maul)
+			{
+				SwapPitch = Rng.FRandRange(0.84f, 0.90f);
+			}
+			else if (OwnerChar->Weapon == ECalyxWeapon::Pulse)
+			{
+				SwapPitch = Rng.FRandRange(1.05f, 1.11f);
+			}
+			else if (OwnerChar->Weapon == ECalyxWeapon::Mender)
+			{
+				SwapPitch = Rng.FRandRange(1.09f, 1.15f);
+			}
+			Play2DCue(World, WeaponSwap, 0.24f, SwapPitch, LocalCombatConcurrency);
 		}
 	}
 
-	// 2. Real bow draw start and quiet single full-draw settle (never repeats while held).
+	// 2a. Real bow draw start and quiet single full-draw settle (never repeats while held).
 	const bool bDrawing = Combat->IsDrawing();
 	const float CurDraw = bDrawing ? Combat->Draw01() : 0.f;
 	if (bDrawing && !bPrevBowDraw)
@@ -1208,10 +1563,28 @@ void UHuntSoundComponent::TickLocalWeapons(UWorld* World, ACalyxCharacter* Owner
 		}
 	}
 
+	// 2b. Secondary press-hold-release charge for Shock-Maul Smash and Pulse Staff Lob.
+	const bool bCharging = Combat->IsSecondaryCharging();
+	const float CurCharge = bCharging ? Combat->SecondaryCharge01() : 0.f;
+	if (bCharging && !bPrevSecondaryCharge)
+	{
+		PeakSecondaryCharge = CurCharge;
+		SecondaryChargeWeapon = OwnerChar->Weapon;
+		if ((Now - LastSecondaryChargeTime) >= 0.30f)
+		{
+			LastSecondaryChargeTime = Now;
+			StartSecondaryChargeAudio(World, OwnerChar->Weapon);
+		}
+	}
+	else if (bCharging && bPrevSecondaryCharge)
+	{
+		PeakSecondaryCharge = FMath::Max(PeakSecondaryCharge, CurCharge);
+	}
+
 	// 3. Authoritative local combat moves:
-	//    UCalyxCombatComponent invokes ACalyxCharacter::CombatPose once per move on authority
-	//    and once via OnRep_ActionState on clients, incrementing LastAttack.Serial exactly once.
-	//    Observing LastAttack.Serial directly avoids any delayed timer or AttackTime wrap double-firing.
+	//    UCalyxCombatComponent invokes ACalyxCharacter::CombatPose once per move (and once at channel start)
+	//    on authority and via OnRep_ActionState on clients, incrementing LastAttack.Serial exactly once.
+	//    Observing LastAttack.Serial directly avoids any delayed timer or per-tick channel double-firing.
 	bool bActionFiredThisTick = false;
 	const uint8 CurSerial = OwnerChar->LastAttack.Serial;
 	const bool bSerialChanged = (CurSerial != PrevLocalAttackSerial);
@@ -1223,9 +1596,27 @@ void UHuntSoundComponent::TickLocalWeapons(UWorld* World, ACalyxCharacter* Owner
 		ECalAction Action = Combat->Action();
 		if (Action == ECalAction::None)
 		{
-			Action = (OwnerChar->LastAttack.Weapon == ECalyxWeapon::Bow) ? ECalAction::Arrow : ECalAction::Thrust1;
+			const ECalyxWeapon FallbackWep = CalyxRoster::Valid(OwnerChar->Weapon)
+				? OwnerChar->Weapon
+				: OwnerChar->LastAttack.Weapon;
+			Action = CalyxWeapons::Primary(FallbackWep);
+			if (Action == ECalAction::None)
+			{
+				Action = (OwnerChar->LastAttack.Weapon == ECalyxWeapon::Bow) ? ECalAction::Arrow : ECalAction::Thrust1;
+			}
 		}
-		const float ReleaseDraw = FMath::Max(PeakDrawAlpha, CalyxWeapons::Draw().MinTapDraw);
+
+		float ReleaseAlpha = 0.f;
+		if (Action == ECalAction::Arrow)
+		{
+			ReleaseAlpha = FMath::Max(PeakDrawAlpha, CalyxWeapons::Draw().MinTapDraw);
+		}
+		else if (Action == ECalAction::MaulSmash || Action == ECalAction::PulseLob)
+		{
+			const ECalyxWeapon ChargeWep = (Action == ECalAction::MaulSmash) ? ECalyxWeapon::Maul : ECalyxWeapon::Pulse;
+			ReleaseAlpha = FMath::Max(PeakSecondaryCharge, CalyxCombatQuery::SecondaryChargeMinTap(ChargeWep));
+		}
+
 		const bool bEmpowered = Combat->IsActionEmpowered();
 
 		if (CalyxWeapons::IsBow(Action))
@@ -1234,15 +1625,77 @@ void UHuntSoundComponent::TickLocalWeapons(UWorld* World, ACalyxCharacter* Owner
 			PeakDrawAlpha = 0.f;
 			bFullDrawCued = false;
 		}
+		if (Action == ECalAction::MaulSmash || Action == ECalAction::PulseLob)
+		{
+			StopSecondaryChargeAudio(0.03f);
+			PeakSecondaryCharge = 0.f;
+		}
+
+		// Record self-cast support timestamps so TickSupportComponent suppresses duplicate self-cleanse/shield echoes.
+		if (Action == ECalAction::Purge)
+		{
+			LastLocalPurgeTime = Now;
+		}
+		else if (Action == ECalAction::Beacon)
+		{
+			LastLocalBeaconTime = Now;
+		}
+
+		if (IsTrackedLocalChannel(Action))
+		{
+			ActiveChannelAction = Action;
+			ActiveChannelStartTime = Now;
+			bChannelMidCuePlayed = false;
+		}
+		else
+		{
+			ActiveChannelAction = ECalAction::None;
+			bChannelMidCuePlayed = false;
+		}
 
 		if ((Now - LastLocalAttackCueTime) >= 0.16f)
 		{
 			LastLocalAttackCueTime = Now;
-			PlayLocalCombatAction(World, Action, ReleaseDraw, bEmpowered, Now);
+			PlayLocalCombatAction(World, Action, ReleaseAlpha, bEmpowered, Now);
 		}
 	}
 
-	// 4. Bow draw cancel: quiet string let-down when leaving draw without shooting, swapping, or dodging.
+	// 3b. Bounded single mid-channel breath for Whirlwind / Overload Beam / connected HealBeam (strictly <= 1 per cast).
+	if (ActiveChannelAction != ECalAction::None)
+	{
+		if (Combat->Action() != ActiveChannelAction || OwnerChar->IsDodging() || bSwappedThisTick)
+		{
+			ActiveChannelAction = ECalAction::None;
+			bChannelMidCuePlayed = false;
+		}
+		else if (!bChannelMidCuePlayed)
+		{
+			const float ChannelAge = Now - ActiveChannelStartTime;
+			if (ActiveChannelAction == ECalAction::Whirlwind && ChannelAge >= 0.56f && SpearAttacks.Num() > 0)
+			{
+				bChannelMidCuePlayed = true;
+				USoundWave* Wave = SpearAttacks[SpearBag.Next(SpearAttacks.Num(), Rng)];
+				Play2DCue(World, Wave, 0.22f, Rng.FRandRange(0.76f, 0.82f), LocalCombatConcurrency);
+			}
+			else if (ActiveChannelAction == ECalAction::Beam && ChannelAge >= 0.85f && BowDraw)
+			{
+				bChannelMidCuePlayed = true;
+				Play2DCue(World, BowDraw, 0.14f, Rng.FRandRange(1.34f, 1.40f), LocalCombatConcurrency);
+			}
+			else if (ActiveChannelAction == ECalAction::HealBeam && ChannelAge >= 1.25f && MantleEquip)
+			{
+				const UCalyxSupportComponent* SupportComp = Cast<UCalyxSupportComponent>(CachedSupportComp.Get());
+				if (!SupportComp) SupportComp = OwnerChar->Support.Get();
+				if (SupportComp && SupportComp->IsBeamConnected())
+				{
+					bChannelMidCuePlayed = true;
+					Play2DCue(World, MantleEquip, 0.13f, Rng.FRandRange(1.16f, 1.20f), LocalCombatConcurrency);
+				}
+			}
+		}
+	}
+
+	// 4a. Bow draw cancel: quiet string let-down when leaving draw without shooting, swapping, or dodging.
 	if (!bDrawing && bPrevBowDraw)
 	{
 		StopBowDrawAudio(0.05f);
@@ -1257,22 +1710,39 @@ void UHuntSoundComponent::TickLocalWeapons(UWorld* World, ACalyxCharacter* Owner
 	}
 	bPrevBowDraw = bDrawing;
 
+	// 4b. Secondary charge cancel: quiet settle when leaving MaulSmash / PulseLob charge without releasing.
+	if (!bCharging && bPrevSecondaryCharge)
+	{
+		StopSecondaryChargeAudio(0.05f);
+		const bool bEndedByOtherMove = bActionFiredThisTick || bSwappedThisTick || Combat->IsSwapping() || OwnerChar->IsDodging();
+		if (!bEndedByOtherMove && PeakSecondaryCharge >= 0.15f && (Now - LastSecondaryCancelTime) >= 0.30f)
+		{
+			LastSecondaryCancelTime = Now;
+			const float Pitch = (SecondaryChargeWeapon == ECalyxWeapon::Maul)
+				? Rng.FRandRange(0.66f, 0.72f)
+				: Rng.FRandRange(1.04f, 1.10f);
+			Play2DCue(World, BowDraw, 0.12f, Pitch, LocalCombatConcurrency);
+		}
+		PeakSecondaryCharge = 0.f;
+	}
+	bPrevSecondaryCharge = bCharging;
+
 	// 5. Spear Kinetic Guard raise and blocked-hit catch.
 	const bool bGuarding = Combat->IsGuarding();
-	const int32 CurCharge = Combat->Charge();
+	const int32 CurCombatCharge = Combat->Charge();
 	if (bGuarding && !bPrevGuarding && (Now - LastGuardCueTime) >= 0.30f)
 	{
 		LastGuardCueTime = Now;
 		Play2DCue(World, WeaponSwap, 0.20f, Rng.FRandRange(0.84f, 0.90f), LocalCombatConcurrency);
 	}
-	if (bGuarding && (CurCharge - PrevCombatCharge) >= 20 && (Now - LastBlockCueTime) >= 0.20f)
+	if (bGuarding && (CurCombatCharge - PrevCombatCharge) >= 20 && (Now - LastBlockCueTime) >= 0.20f)
 	{
 		LastBlockCueTime = Now;
 		Play2DCue(World, HoundJawHit, 0.32f, Rng.FRandRange(0.74f, 0.80f), LocalCombatConcurrency);
 		DuckAmbience(Now, 0.9f);
 	}
 	bPrevGuarding = bGuarding;
-	PrevCombatCharge = CurCharge;
+	PrevCombatCharge = CurCombatCharge;
 	PrevAttackTime = OwnerChar->PoseInput.AttackTime;
 }
 
@@ -1380,13 +1850,34 @@ void UHuntSoundComponent::TickPlayerComponent(UWorld* World, ACalyxCharacter* Ow
 
 	const bool bInGrace = (Now < LocalControlGraceUntil);
 
-	// 1. Player took damage (during possession grace, only play if a live MulticastDamaged hit just arrived).
+	// 1. Player took damage: separate real hits from bounded 2-7 HP Burn/Shock/Corrupt ailment DoT ticks
+	//    so ailment ticks never spam full-volume PlayerHurt every second.
 	const bool bFreshHitEvent = (Now - PlayerComp->LastHitTime) < 0.25f;
-	if (PlayerComp->Hp < PrevPlayerHp && (!bInGrace || bFreshHitEvent) && (Now - LastHurtTime) >= 0.25f)
+	if (PlayerComp->Hp < PrevPlayerHp && (!bInGrace || bFreshHitEvent))
 	{
-		LastHurtTime = Now;
-		Play2DCue(World, PlayerHurt, 0.38f, Rng.FRandRange(0.94f, 1.04f), LocalCombatConcurrency);
-		DuckAmbience(Now, 1.3f);
+		const int32 HpDrop = PrevPlayerHp - PlayerComp->Hp;
+		const UCalyxSupportComponent* SupportComp = Cast<UCalyxSupportComponent>(CachedSupportComp.Get());
+		if (!SupportComp) SupportComp = OwnerChar->Support.Get();
+		const bool bAilmentDotTick = !bFreshHitEvent && SupportComp && SupportComp->HasAnyAilment() && HpDrop <= 7;
+
+		if (bAilmentDotTick)
+		{
+			if (!bInGrace && (Now - LastHurtTime) >= 0.80f && (Now - LastAilmentTickCueTime) >= 1.80f && StepTrail.Num() > 0)
+			{
+				LastAilmentTickCueTime = Now;
+				USoundWave* Wave = StepTrail[TrailBag.Next(StepTrail.Num(), Rng)];
+				const float Pitch = (SupportComp->Burning() || SupportComp->Shocked())
+					? Rng.FRandRange(1.22f, 1.30f)
+					: Rng.FRandRange(0.84f, 0.90f);
+				Play2DCue(World, Wave, 0.10f, Pitch, LocalCombatConcurrency);
+			}
+		}
+		else if ((Now - LastHurtTime) >= 0.25f)
+		{
+			LastHurtTime = Now;
+			Play2DCue(World, PlayerHurt, 0.38f, Rng.FRandRange(0.94f, 1.04f), LocalCombatConcurrency);
+			DuckAmbience(Now, 1.3f);
+		}
 	}
 
 	// 2. Mantle drop acquired (first Scrap-Hound kill). Suppresses separate salvage cue on the same tick.
@@ -1475,6 +1966,135 @@ void UHuntSoundComponent::TickPlayerComponent(UWorld* World, ACalyxCharacter* Ow
 	bPrevInRescueChannel = bCurInRescueChannel;
 	PrevRescueTarget = bCurRescuing ? PlayerComp->GetRescueTarget() : nullptr;
 	PrevPassageTime = CurPassageTime;
+}
+
+void UHuntSoundComponent::TickSupportComponent(UWorld* World, ACalyxCharacter* OwnerChar, float Now)
+{
+	UCalyxSupportComponent* SupportComp = Cast<UCalyxSupportComponent>(CachedSupportComp.Get());
+	if (!SupportComp)
+	{
+		SupportComp = OwnerChar->Support
+			? OwnerChar->Support.Get()
+			: OwnerChar->FindComponentByClass<UCalyxSupportComponent>();
+		if (!SupportComp) return;
+		CachedSupportComp = SupportComp;
+	}
+
+	const int32 CurShield = SupportComp->Shield();
+	const bool bCurBeacon = SupportComp->HasBeacon();
+	const uint8 CurCleanseSerial = SupportComp->CleanseCueSerial();
+	const uint8 CurAbsorbSerial = SupportComp->ShieldAbsorbCueSerial();
+	const TArray<FCalyxSupportReceipt>& Receipts = SupportComp->RecentReceipts();
+
+	if (!bSupportCompSeeded)
+	{
+		PrevSupportShield = CurShield;
+		bPrevSupportBeacon = bCurBeacon;
+		PrevCleanseSerial = CurCleanseSerial;
+		PrevShieldAbsorbSerial = CurAbsorbSerial;
+		PrevSupportReceiptSerial = Receipts.Num() > 0 ? Receipts.Last().Serial : 0u;
+		bSupportCompSeeded = true;
+		return;
+	}
+
+	bool bReceiptAbsorbed = false;
+	bool bReceiptCleansed = false;
+	bool bReceiptShielded = false;
+	bool bReceiptIncomingHeal = false;
+
+	const bool bInsideOwnCircle = SupportComp->HasActiveCircle()
+		&& FVector::DistSquared2D(OwnerChar->GetActorLocation(), SupportComp->CircleCenter())
+			<= FMath::Square(SupportComp->CircleRadiusCm() + 60.f);
+
+	for (const FCalyxSupportReceipt& Receipt : Receipts)
+	{
+		if (Receipt.Serial <= PrevSupportReceiptSerial) continue;
+		PrevSupportReceiptSerial = Receipt.Serial;
+		if ((Now - Receipt.When) > 0.45f) continue;
+
+		if (Receipt.IsIncoming())
+		{
+			if (Receipt.DidAbsorb())
+			{
+				bReceiptAbsorbed = true;
+			}
+			if (Receipt.DidCleanse())
+			{
+				bReceiptCleansed = true;
+			}
+			if (Receipt.DidShield())
+			{
+				bReceiptShielded = true;
+			}
+			if (Receipt.Amount > 0 && !Receipt.DidShield() && !Receipt.DidAbsorb())
+			{
+				// Avoid chiming on every tick of the Mender's own deployed Circle.
+				const bool bOwnCircleTick = (Receipt.Action == ECalAction::Circle && bInsideOwnCircle);
+				if (!bOwnCircleTick)
+				{
+					bReceiptIncomingHeal = true;
+				}
+			}
+		}
+	}
+
+	const bool bInGrace = (Now < LocalControlGraceUntil);
+	const bool bAbsorbSerialChanged = (CurAbsorbSerial != PrevShieldAbsorbSerial);
+	const float AbsorbAge = SupportComp->ShieldAbsorbCueAge();
+	const bool bAbsorbFresh = (AbsorbAge >= 0.f && AbsorbAge < MaxFreshEventAgeSec);
+	const int32 ShieldDrop = PrevSupportShield - CurShield;
+
+	const bool bCleanseSerialChanged = (CurCleanseSerial != PrevCleanseSerial);
+	const float CleanseAge = SupportComp->CleanseCueAge();
+	const bool bCleanseFresh = (CleanseAge >= 0.f && CleanseAge < MaxFreshEventAgeSec);
+
+	// Strict single-cue priority per tick: Shield Absorb > Cleanse > Downed Beacon > Ally Shield > Ally Heal.
+	if (!bInGrace)
+	{
+		// Real hit absorbed by Beacon shield (ignore 2-7 HP Burn/Shock/Corrupt ticks absorbed silently).
+		if ((bReceiptAbsorbed || (bAbsorbSerialChanged && bAbsorbFresh && ShieldDrop > 7))
+			&& (Now - LastSupportAbsorbCueTime) >= 0.35f)
+		{
+			LastSupportAbsorbCueTime = Now;
+			Play2DCue(World, HoundJawHit, 0.26f, Rng.FRandRange(1.08f, 1.14f), LocalCombatConcurrency);
+			DuckAmbience(Now, 0.75f);
+		}
+		else if (((bCleanseSerialChanged && bCleanseFresh) || bReceiptCleansed)
+			&& (Now - LastLocalPurgeTime) >= 0.40f
+			&& (Now - LastSupportCueTime) >= 0.45f)
+		{
+			LastSupportCueTime = Now;
+			LastIncomingHealCueTime = Now;
+			Play2DCue(World, MantleDrop, 0.26f, Rng.FRandRange(1.18f, 1.24f), LocalCombatConcurrency);
+		}
+		else if (!bPrevSupportBeacon && bCurBeacon && (Now - LastSupportCueTime) >= 0.50f)
+		{
+			// Downed player received a Mender's Revive Beacon speedup.
+			LastSupportCueTime = Now;
+			Play2DCue(World, MantleEquip, 0.26f, Rng.FRandRange(1.16f, 1.22f), LocalCombatConcurrency);
+		}
+		else if ((bReceiptShielded || CurShield > PrevSupportShield)
+			&& (Now - LastLocalBeaconTime) >= 0.40f
+			&& (Now - LastSupportCueTime) >= 0.50f)
+		{
+			LastSupportCueTime = Now;
+			Play2DCue(World, MantleEquip, 0.22f, Rng.FRandRange(1.08f, 1.14f), LocalCombatConcurrency);
+		}
+		else if (bReceiptIncomingHeal
+			&& (Now - LastLocalPurgeTime) >= 0.40f
+			&& (Now - LastSupportCueTime) >= 0.45f
+			&& (Now - LastIncomingHealCueTime) >= 1.50f)
+		{
+			// Single restrained confirmation when an ally begins healing you; never ticks per beam/circle pulse.
+			LastIncomingHealCueTime = Now;
+			Play2DCue(World, MantleEquip, 0.16f, Rng.FRandRange(1.18f, 1.24f), LocalCombatConcurrency);
+		}
+	}
+
+	PrevSupportShield = CurShield;
+	bPrevSupportBeacon = bCurBeacon;
+	PrevCleanseSerial = CurCleanseSerial;
+	PrevShieldAbsorbSerial = CurAbsorbSerial;
 }
 
 void UHuntSoundComponent::TickScrapHounds(UWorld* World, const ACalyxCharacter* OwnerChar, const FVector& ListenerLoc, float Now)
@@ -1739,39 +2359,52 @@ void UHuntSoundComponent::TickReachMachines(UWorld* World, const ACalyxCharacter
 			{
 				const FVector HitLoc = Hit.HitLocation.IsNearlyZero() ? CenterLoc : FVector(Hit.HitLocation);
 				const float Overlap = ComputeWorldOverlapScale(Now);
-				const bool bBurnTick = (Hit.Action == ECalAction::None && !Hit.IsWeak() && !Hit.WasFuelBlast() && Hit.Damage <= 15);
+				const bool bChannelHit = IsChannelHitAction(Hit.Action);
+				const bool bBurnTick = ((Hit.Action == ECalAction::None && !Hit.IsWeak() && !Hit.WasFuelBlast() && Hit.Damage <= 15)
+					|| IsBlazePoolTickHit(Hit.Action, Hit.IsWeak(), Hit.Damage));
 
 				if (Hit.IsWeak())
 				{
-					if ((Now - State.LastHitTime) >= 0.09f)
+					const float WeakGap = bChannelHit ? 0.22f : 0.09f;
+					if ((Now - State.LastHitTime) >= WeakGap)
 					{
 						State.LastHitTime = Now;
 						LastWorldCombatCueTime = Now;
 						LastWorldHitCueTime = Now;
+						const float Vol = (bChannelHit ? 0.34f : 0.40f) * Overlap;
 						const float Pitch = bIsSower ? Rng.FRandRange(0.88f, 0.95f) : Rng.FRandRange(1.04f, 1.12f);
-						PlaySpatialCue(World, HoundJawHit, HitLoc, 0.40f * Overlap, Pitch, CombatConcurrency);
+						PlaySpatialCue(World, HoundJawHit, HitLoc, Vol, Pitch, CombatConcurrency);
 						DuckAmbience(Now, 1.0f);
 					}
 				}
 				else if (bBurnTick)
 				{
-					if ((Now - State.LastBurnTickTime) >= 0.45f && (Now - State.LastHitTime) >= 0.20f && StepTrail.Num() > 0)
+					if ((Now - State.LastBurnTickTime) >= 0.45f
+						&& (Now - LastWorldBurnCueTime) >= 0.40f
+						&& (Now - State.LastHitTime) >= 0.20f
+						&& StepTrail.Num() > 0)
 					{
 						State.LastBurnTickTime = Now;
+						LastWorldBurnCueTime = Now;
 						USoundWave* Wave = StepTrail[TrailBag.Next(StepTrail.Num(), Rng)];
 						PlaySpatialCue(World, Wave, HitLoc, 0.14f * Overlap, Rng.FRandRange(1.15f, 1.25f), CombatConcurrency);
 					}
 				}
-				else if ((Now - State.LastHitTime) >= 0.13f && (Now - LastWorldHitCueTime) >= 0.10f && HoundHits.Num() > 0)
+				else
 				{
-					State.LastHitTime = Now;
-					LastWorldCombatCueTime = Now;
-					LastWorldHitCueTime = Now;
-					const float BaseVol = bIsSower ? 0.36f : 0.34f;
-					const float Pitch = bIsSower ? Rng.FRandRange(0.82f, 0.90f) : Rng.FRandRange(1.00f, 1.08f);
-					USoundWave* Wave = HoundHits[HoundHitBag.Next(HoundHits.Num(), Rng)];
-					PlaySpatialCue(World, Wave, HitLoc, BaseVol * Overlap, Pitch, CombatConcurrency);
-					DuckAmbience(Now, 0.95f);
+					const float MachineHitGap = bChannelHit ? 0.28f : 0.13f;
+					const float GlobalHitGap = bChannelHit ? 0.20f : 0.10f;
+					if ((Now - State.LastHitTime) >= MachineHitGap && (Now - LastWorldHitCueTime) >= GlobalHitGap && HoundHits.Num() > 0)
+					{
+						State.LastHitTime = Now;
+						LastWorldCombatCueTime = Now;
+						LastWorldHitCueTime = Now;
+						const float BaseVol = (bIsSower ? 0.36f : 0.34f) * (bChannelHit ? 0.82f : 1.0f);
+						const float Pitch = bIsSower ? Rng.FRandRange(0.82f, 0.90f) : Rng.FRandRange(1.00f, 1.08f);
+						USoundWave* Wave = HoundHits[HoundHitBag.Next(HoundHits.Num(), Rng)];
+						PlaySpatialCue(World, Wave, HitLoc, BaseVol * Overlap, Pitch, CombatConcurrency);
+						DuckAmbience(Now, 0.95f);
+					}
 				}
 			}
 		}
@@ -1920,37 +2553,50 @@ void UHuntSoundComponent::TickBellowBulls(UWorld* World, const ACalyxCharacter* 
 			const FVector HitLoc = Hit.HitLocation.IsNearlyZero() ? CenterLoc : FVector(Hit.HitLocation);
 			const bool bLocalHit = HasRecentLocalImpactOn(OwnerChar, Bull, Now);
 			const float Overlap = ComputeWorldOverlapScale(Now);
-			const bool bBurnTick = (Hit.Action == ECalAction::None && !Hit.IsWeak() && Hit.Damage <= 15);
+			const bool bChannelHit = IsChannelHitAction(Hit.Action);
+			const bool bBurnTick = ((Hit.Action == ECalAction::None && !Hit.IsWeak() && Hit.Damage <= 15)
+				|| IsBlazePoolTickHit(Hit.Action, Hit.IsWeak(), Hit.Damage));
 
 			if (Hit.IsWeak())
 			{
-				const float WeakGap = bLocalHit ? 0.10f : 0.16f;
+				const float WeakGap = bChannelHit ? 0.24f : (bLocalHit ? 0.10f : 0.16f);
 				if ((Now - State.LastHitTime) >= WeakGap)
 				{
 					State.LastHitTime = Now;
 					LastWorldCombatCueTime = Now;
 					LastWorldHitCueTime = Now;
-					PlayBossCue(World, HoundJawHit, HitLoc, 0.38f * Overlap, Rng.FRandRange(0.78f, 0.86f));
+					const float Vol = (bChannelHit ? 0.32f : 0.38f) * Overlap;
+					PlayBossCue(World, HoundJawHit, HitLoc, Vol, Rng.FRandRange(0.78f, 0.86f));
 					DuckAmbience(Now, 1.0f);
 				}
 			}
 			else if (bBurnTick)
 			{
-				if ((Now - State.LastBurnTickTime) >= 0.50f && (Now - State.LastHitTime) >= 0.22f && StepTrail.Num() > 0)
+				if ((Now - State.LastBurnTickTime) >= 0.50f
+					&& (Now - LastWorldBurnCueTime) >= 0.45f
+					&& (Now - State.LastHitTime) >= 0.22f
+					&& StepTrail.Num() > 0)
 				{
 					State.LastBurnTickTime = Now;
+					LastWorldBurnCueTime = Now;
 					USoundWave* Wave = StepTrail[TrailBag.Next(StepTrail.Num(), Rng)];
 					PlayBossCue(World, Wave, HitLoc, 0.13f * Overlap, Rng.FRandRange(1.15f, 1.25f));
 				}
 			}
-			else if ((Now - State.LastHitTime) >= 0.18f && (Now - LastWorldHitCueTime) >= 0.12f && HoundHits.Num() > 0)
+			else
 			{
-				State.LastHitTime = Now;
-				LastWorldCombatCueTime = Now;
-				LastWorldHitCueTime = Now;
-				USoundWave* Wave = HoundHits[HoundHitBag.Next(HoundHits.Num(), Rng)];
-				PlayBossCue(World, Wave, HitLoc, 0.32f * Overlap, Rng.FRandRange(0.74f, 0.82f));
-				DuckAmbience(Now, 0.9f);
+				const float BossHitGap = bChannelHit ? 0.30f : 0.18f;
+				const float GlobalHitGap = bChannelHit ? 0.20f : 0.12f;
+				if ((Now - State.LastHitTime) >= BossHitGap && (Now - LastWorldHitCueTime) >= GlobalHitGap && HoundHits.Num() > 0)
+				{
+					State.LastHitTime = Now;
+					LastWorldCombatCueTime = Now;
+					LastWorldHitCueTime = Now;
+					const float BaseVol = bChannelHit ? 0.26f : 0.32f;
+					USoundWave* Wave = HoundHits[HoundHitBag.Next(HoundHits.Num(), Rng)];
+					PlayBossCue(World, Wave, HitLoc, BaseVol * Overlap, Rng.FRandRange(0.74f, 0.82f));
+					DuckAmbience(Now, 0.9f);
+				}
 			}
 		}
 
@@ -2044,20 +2690,26 @@ void UHuntSoundComponent::TickTrainingDummies(UWorld* World, const ACalyxCharact
 				const FTrainingHitFeedback& Hit = Dummy->GetLastHit();
 				const FVector HitLoc = Hit.HitLocation.IsNearlyZero() ? (BaseLoc + FVector(0.f, 0.f, 116.f)) : FVector(Hit.HitLocation);
 				const float Overlap = ComputeWorldOverlapScale(Now);
-				const bool bBurnTick = (Hit.Action == ECalAction::None && !Hit.IsWeak() && Hit.Damage <= 18);
+				const bool bChannelHit = IsChannelHitAction(Hit.Action);
+				const bool bBurnTick = ((Hit.Action == ECalAction::None && !Hit.IsWeak() && Hit.Damage <= 18)
+					|| IsBlazePoolTickHit(Hit.Action, Hit.IsWeak(), Hit.Damage));
 
 				if (Hit.IsWeak())
 				{
-					if ((Now - Existing->LastHitTime) >= 0.09f)
+					const float WeakGap = bChannelHit ? 0.22f : 0.09f;
+					if ((Now - Existing->LastHitTime) >= WeakGap)
 					{
 						Existing->LastHitTime = Now;
 						LastWorldCombatCueTime = Now;
 						LastWorldHitCueTime = Now;
-						PlaySpatialCue(World, HoundJawHit, HitLoc, 0.42f * Overlap, Rng.FRandRange(0.94f, 1.02f), CombatConcurrency);
+						const float Vol = (bChannelHit ? 0.34f : 0.42f) * Overlap;
+						PlaySpatialCue(World, HoundJawHit, HitLoc, Vol, Rng.FRandRange(0.94f, 1.02f), CombatConcurrency);
 						DuckAmbience(Now, 0.95f);
 					}
 				}
-				else if (Hit.Action == ECalAction::Tear || (Hit.Action == ECalAction::Slam && Hit.IsEmpowered()))
+				else if (Hit.Action == ECalAction::Tear
+					|| Hit.Action == ECalAction::Leap
+					|| (Hit.Action == ECalAction::Slam && Hit.IsEmpowered()))
 				{
 					if ((Now - Existing->LastHitTime) >= 0.10f)
 					{
@@ -2070,22 +2722,31 @@ void UHuntSoundComponent::TickTrainingDummies(UWorld* World, const ACalyxCharact
 				}
 				else if (bBurnTick)
 				{
-					// Quiet ember tick with wide spacing so Fire Arrow DoT never pounds rhythmically.
-					if ((Now - Existing->LastBurnTickTime) >= 0.45f && (Now - Existing->LastHitTime) >= 0.20f && StepTrail.Num() > 0)
+					// Quiet ember tick with wide spacing so Fire Arrow / Blaze pool DoT never pounds rhythmically.
+					if ((Now - Existing->LastBurnTickTime) >= 0.45f
+						&& (Now - LastWorldBurnCueTime) >= 0.40f
+						&& (Now - Existing->LastHitTime) >= 0.20f
+						&& StepTrail.Num() > 0)
 					{
 						Existing->LastBurnTickTime = Now;
+						LastWorldBurnCueTime = Now;
 						USoundWave* Wave = StepTrail[TrailBag.Next(StepTrail.Num(), Rng)];
 						PlaySpatialCue(World, Wave, HitLoc, 0.15f * Overlap, Rng.FRandRange(1.15f, 1.25f), CombatConcurrency);
 					}
 				}
-				else if ((Now - Existing->LastHitTime) >= 0.13f && (Now - LastWorldHitCueTime) >= 0.10f && HoundHits.Num() > 0)
+				else
 				{
-					Existing->LastHitTime = Now;
-					LastWorldCombatCueTime = Now;
-					LastWorldHitCueTime = Now;
-					const float BaseVol = Hit.IsExposed() ? 0.36f : 0.32f;
-					USoundWave* Wave = HoundHits[HoundHitBag.Next(HoundHits.Num(), Rng)];
-					PlaySpatialCue(World, Wave, HitLoc, BaseVol * Overlap, Rng.FRandRange(0.86f, 0.95f), CombatConcurrency);
+					const float DummyHitGap = bChannelHit ? 0.28f : 0.13f;
+					const float GlobalHitGap = bChannelHit ? 0.20f : 0.10f;
+					if ((Now - Existing->LastHitTime) >= DummyHitGap && (Now - LastWorldHitCueTime) >= GlobalHitGap && HoundHits.Num() > 0)
+					{
+						Existing->LastHitTime = Now;
+						LastWorldCombatCueTime = Now;
+						LastWorldHitCueTime = Now;
+						const float BaseVol = (Hit.IsExposed() ? 0.36f : 0.32f) * (bChannelHit ? 0.82f : 1.0f);
+						USoundWave* Wave = HoundHits[HoundHitBag.Next(HoundHits.Num(), Rng)];
+						PlaySpatialCue(World, Wave, HitLoc, BaseVol * Overlap, Rng.FRandRange(0.86f, 0.95f), CombatConcurrency);
+					}
 				}
 			}
 		}
@@ -2135,15 +2796,24 @@ void UHuntSoundComponent::TickPracticePosts(UWorld* World, const FVector& Listen
 void UHuntSoundComponent::TickRemotePlayers(UWorld* World, ACalyxCharacter* OwnerChar, const FVector& ListenerLoc, float Now)
 {
 	// In the Foundry yard where up to 20 crew are co-located around the boss, tighten distance,
-	// spacing, and gain so teammate weapon swings never form a distracting background chorus.
+	// spacing, and gain so teammate weapon swings and support casts never form a distracting chorus.
 	const bool bInYard = IsInRedrockCourt(ListenerLoc);
 	const float MaxDistSq = bInYard ? MaxYardRemoteAttackDistSq : MaxRemoteAttackDistSq;
 	const float MinGlobalGap = bInYard ? 0.95f : 0.42f;
 	const float RemoteVol = bInYard ? 0.12f : 0.18f;
 
+	const float MaxSupportDistSq = bInYard ? MaxYardRemoteSupportDistSq : MaxRemoteSupportDistSq;
+	const float MinSupportGap = bInYard ? 1.60f : 1.10f;
+	const float RemoteSupportVol = bInYard ? 0.14f : 0.18f;
+
 	ACalyxCharacter* ClosestActor = nullptr;
 	ECalyxWeapon ClosestWeapon = ECalyxWeapon::Spear;
 	float BestDistSq = MaxDistSq;
+
+	bool bHasRemoteSupport = false;
+	ECalAction ClosestSupportAction = ECalAction::None;
+	FVector ClosestSupportLoc = FVector::ZeroVector;
+	float BestSupportDistSq = MaxSupportDistSq;
 
 	for (TActorIterator<ACalyxCharacter> It(World); It; ++It)
 	{
@@ -2153,40 +2823,169 @@ void UHuntSoundComponent::TickRemotePlayers(UWorld* World, ACalyxCharacter* Owne
 		FRemoteAudioState* Existing = TrackedRemotes.Find(Other);
 		if (!Existing)
 		{
-			TrackedRemotes.Add(Other).AttackSerial = Other->LastAttack.Serial;
+			FRemoteAudioState& Fresh = TrackedRemotes.Add(Other);
+			Fresh.AttackSerial = Other->LastAttack.Serial;
+			if (const UCalyxSupportComponent* RemoteSupport = Other->Support)
+			{
+				Fresh.CircleSerial = RemoteSupport->CircleSerial();
+				Fresh.PurgeSerial = RemoteSupport->PurgeCueSerial();
+				Fresh.BeaconSerial = RemoteSupport->BeaconCueSerial();
+			}
 			continue;
 		}
 
+		// 1. Track high-value remote Mender deployments (Purge, Beacon, Circle) with freshness checks.
+		if (const UCalyxSupportComponent* RemoteSupport = Other->Support)
+		{
+			const uint8 CurPurge = RemoteSupport->PurgeCueSerial();
+			const uint8 CurBeacon = RemoteSupport->BeaconCueSerial();
+			const uint8 CurCircle = RemoteSupport->CircleSerial();
+
+			if (CurPurge != Existing->PurgeSerial)
+			{
+				Existing->PurgeSerial = CurPurge;
+				const float Age = RemoteSupport->PurgeCueAge();
+				if (Age >= 0.f && Age < MaxFreshEventAgeSec)
+				{
+					const FVector Loc = RemoteSupport->PurgeCueOrigin();
+					const float DistSq = FVector::DistSquared(ListenerLoc, Loc);
+					if (DistSq < BestSupportDistSq)
+					{
+						BestSupportDistSq = DistSq;
+						ClosestSupportAction = ECalAction::Purge;
+						ClosestSupportLoc = Loc;
+						bHasRemoteSupport = true;
+					}
+				}
+			}
+
+			if (CurBeacon != Existing->BeaconSerial)
+			{
+				Existing->BeaconSerial = CurBeacon;
+				const float Age = RemoteSupport->BeaconCueAge();
+				if (Age >= 0.f && Age < MaxFreshEventAgeSec)
+				{
+					const FVector Loc = RemoteSupport->BeaconCueTarget();
+					const float DistSq = FVector::DistSquared(ListenerLoc, Loc);
+					if (DistSq < BestSupportDistSq)
+					{
+						BestSupportDistSq = DistSq;
+						ClosestSupportAction = ECalAction::Beacon;
+						ClosestSupportLoc = Loc;
+						bHasRemoteSupport = true;
+					}
+				}
+			}
+
+			if (CurCircle != Existing->CircleSerial)
+			{
+				Existing->CircleSerial = CurCircle;
+				if (RemoteSupport->HasActiveCircle() && RemoteSupport->CircleProgress01() < 0.20f)
+				{
+					const FVector Loc = RemoteSupport->CircleCenter();
+					const float DistSq = FVector::DistSquared(ListenerLoc, Loc);
+					if (DistSq < BestSupportDistSq)
+					{
+						BestSupportDistSq = DistSq;
+						ClosestSupportAction = ECalAction::Circle;
+						ClosestSupportLoc = Loc;
+						bHasRemoteSupport = true;
+					}
+				}
+			}
+		}
+
+		// 2. Track closest remote weapon cast (once per authoritative action serial; zero channel spam).
 		if (Other->LastAttack.Serial != Existing->AttackSerial)
 		{
 			Existing->AttackSerial = Other->LastAttack.Serial;
-			const float DistSq = FVector::DistSquared(ListenerLoc, Other->GetActorLocation());
-			if (DistSq < BestDistSq)
+			const ECalAction RemoteAction = Other->Combat ? Other->Combat->Action() : ECalAction::None;
+			if (!IsRemoteSupportDeployAction(RemoteAction))
 			{
-				BestDistSq = DistSq;
-				ClosestActor = Other;
-				ClosestWeapon = Other->LastAttack.Weapon;
+				const float DistSq = FVector::DistSquared(ListenerLoc, Other->GetActorLocation());
+				if (DistSq < BestDistSq)
+				{
+					BestDistSq = DistSq;
+					ClosestActor = Other;
+					ClosestWeapon = (RemoteAction != ECalAction::None)
+						? CalyxWeapons::WeaponFor(RemoteAction)
+						: (CalyxRoster::Valid(Other->Weapon) ? Other->Weapon : Other->LastAttack.Weapon);
+				}
 			}
 		}
 	}
 
 	// Keep local foreground and active boss warnings clear.
-	if (!ClosestActor || (Now - LastRemoteAttackTime) < MinGlobalGap || (Now - LastLocalAttackCueTime) < 0.25f) return;
+	if ((Now - LastLocalAttackCueTime) < 0.25f) return;
 	if (bInYard && (Now - LastBullWarningTime) < 0.75f) return;
+
+	// Prefer at most one nearby remote support deployment over a generic teammate swing.
+	if (bHasRemoteSupport && MantleDrop && (Now - LastRemoteSupportTime) >= MinSupportGap)
+	{
+		LastRemoteSupportTime = Now;
+		LastRemoteAttackTime = Now;
+		float Pitch = Rng.FRandRange(0.90f, 0.96f);
+		if (ClosestSupportAction == ECalAction::Purge)
+		{
+			Pitch = Rng.FRandRange(1.12f, 1.18f);
+		}
+		else if (ClosestSupportAction == ECalAction::Beacon)
+		{
+			Pitch = Rng.FRandRange(1.04f, 1.10f);
+		}
+		PlaySpatialCue(World, MantleDrop, ClosestSupportLoc, RemoteSupportVol, Pitch, CombatConcurrency);
+		return;
+	}
+
+	if (!ClosestActor || (Now - LastRemoteAttackTime) < MinGlobalGap) return;
 	LastRemoteAttackTime = Now;
 
 	USoundWave* Wave = nullptr;
-	if (ClosestWeapon == ECalyxWeapon::Spear && SpearAttacks.Num() > 0)
+	float Pitch = Rng.FRandRange(0.95f, 1.05f);
+	switch (ClosestWeapon)
 	{
-		Wave = SpearAttacks[SpearBag.Next(SpearAttacks.Num(), Rng)];
-	}
-	else if (BowReleases.Num() > 0)
-	{
-		Wave = BowReleases[BowBag.Next(BowReleases.Num(), Rng)];
+	case ECalyxWeapon::Spear:
+		if (SpearAttacks.Num() > 0)
+		{
+			Wave = SpearAttacks[SpearBag.Next(SpearAttacks.Num(), Rng)];
+		}
+		break;
+
+	case ECalyxWeapon::Maul:
+		if (SpearAttacks.Num() > 0)
+		{
+			Wave = SpearAttacks[SpearBag.Next(SpearAttacks.Num(), Rng)];
+			Pitch = Rng.FRandRange(0.66f, 0.74f);
+		}
+		break;
+
+	case ECalyxWeapon::Pulse:
+		if (BowReleases.Num() > 0)
+		{
+			Wave = BowReleases[BowBag.Next(BowReleases.Num(), Rng)];
+			Pitch = Rng.FRandRange(1.18f, 1.28f);
+		}
+		break;
+
+	case ECalyxWeapon::Mender:
+		if (MantleEquip)
+		{
+			Wave = MantleEquip;
+			Pitch = Rng.FRandRange(1.08f, 1.16f);
+		}
+		break;
+
+	case ECalyxWeapon::Bow:
+	default:
+		if (BowReleases.Num() > 0)
+		{
+			Wave = BowReleases[BowBag.Next(BowReleases.Num(), Rng)];
+		}
+		break;
 	}
 
 	if (Wave)
 	{
-		PlaySpatialCue(World, Wave, ClosestActor->GetActorLocation(), RemoteVol, Rng.FRandRange(0.95f, 1.05f), CombatConcurrency);
+		PlaySpatialCue(World, Wave, ClosestActor->GetActorLocation(), RemoteVol, Pitch, CombatConcurrency);
 	}
 }

@@ -4,6 +4,7 @@
 #include "Components/ActorComponent.h"
 #include "Subsystems/WorldSubsystem.h"
 #include "TimerManager.h"
+#include "CalyxWeaponKind.h"
 #include "CalyxGear.h"
 #include "CalyxProfileComponent.generated.h"
 
@@ -18,7 +19,7 @@ UENUM()
 enum class ECalProfileStep : uint8 { Guest, Choose, Loading, Create, Ready, Playing, Failed };
 
 // Lives on the persistent pawn, so reconnecting the controller cannot replace the profile.
-// The owner alone receives the inventory. Others see only the committed outfit.
+// The owner alone receives the inventory. Others see only the committed outfit (including the public weapon pair).
 UCLASS()
 class UCalyxProfileComponent : public UActorComponent
 {
@@ -34,24 +35,36 @@ public:
 	bool Playing() const { return Phase == ECalProfileStep::Playing; }
 	bool AllowsPlay() const { return !Enabled() || Playing(); }
 	bool Busy() const { return bPending || Phase == ECalProfileStep::Loading; }
+	bool HasPendingWeaponChange() const { return bPendingWeaponChange; }
 	int32 LocalSlot() const { return Slot; }
 	const FCalProgress& Progress() const { return State; }
 	const FCalOutfit& Worn() const { return Outfit; }
+	// Local wardrobe presentation only. Combat, HUD and saves always read Worn().
+	const FCalOutfit* PreviewForDisplay() const { return bPreview ? &PreviewOutfit : nullptr; }
 	const FString& Notice() const { return Feedback; }
 	bool AtCamp() const;
+	FCalGearStats Stats(ECalyxWeapon Weapon) const;
 	FCalGearStats Stats(bool bBow) const;
+	bool AllowsSkill(ECalyxWeapon Weapon, int32 SkillIndex) const;
 	bool AllowsSkill(bool bBow, int32 SkillIndex) const;
 	void Preview(const FCalOutfit& Draft);
 	void EndPreview();
-	bool ServerAward(const FString& Key, const FString& Kind, uint8 Parts, TFunction<void(bool)> Finished);
+	bool ServerAward(const FString& Key, const FString& Kind, uint8 Parts, TFunction<void(bool)> Finished,
+		TOptional<ECalyxWeapon> EarnedWith = {});
 	void ServerCheckpoint();
 	void ServerClose();
+#if WITH_EDITOR
+	// Server-only, editor-only isolated test helper (never an RPC, never compiled in non-editor/shipping builds).
+	// Requires -CalyxProfileTest=<id> so real player saves can never be modified.
+	bool ServerSetMasteryForTest(ECalyxWeapon Weapon, int32 WeaponXP, TFunction<void(bool)> Finished = {});
+#endif
 
 	UFUNCTION(Server, Reliable) void ServerOpen(int32 Number);
 	UFUNCTION(Server, Reliable) void ServerCreate(const FString& Name, FCalLook Look);
 	UFUNCTION(Server, Reliable) void ServerEnter();
 	UFUNCTION(Server, Reliable) void ServerStyle(FCalLook Look);
 	UFUNCTION(Server, Reliable) void ServerEquip(FGuid Item, bool bWear);
+	UFUNCTION(Server, Reliable) void ServerSetWeaponSlot(ECalyxWeapon Weapon, bool bSecondary);
 	UFUNCTION(Server, Reliable) void ServerSocket(FGuid Host, FGuid Coil);
 	UFUNCTION(Server, Reliable) void ServerUnsocket(FGuid Host, int32 SocketIndex);
 	UFUNCTION(Server, Reliable) void ServerUseSalve();
@@ -69,6 +82,7 @@ private:
 	UFUNCTION() void OnRep_Outfit();
 	UFUNCTION() void HandleControllerChanged(APawn* Pawn, AController* OldController, AController* NewController);
 	bool bPreview = false;
+	FCalOutfit PreviewOutfit;
 
 	bool HasOwnerAuthority() const;
 	ACalyxCharacter* GetOwnerCharacter() const;
@@ -88,6 +102,7 @@ private:
 	void ApplyAppearance(const FCalOutfit& InOutfit);
 	void ApplyConfirmedOutfit();
 	void ApplyCommittedState(const FCalProgress& Committed);
+	void SyncActiveWeaponAfterCommit(ECalyxWeapon OldPrimary, ECalyxWeapon OldSecondary);
 	void CommitCandidate(const FCalProgress& Candidate, const FString& Action, const FString& GrantKey, TFunction<void(bool)> OnResolved = {});
 	void BeginOpenSlot(int32 Number);
 	void BeginConfirmedSessionClose(uint64 Token, int32 RequestSlot, const FGuid& RequestSession, TFunction<void(bool, const FString&)> OnClosed);
@@ -114,6 +129,7 @@ private:
 	bool bCapturedDefaultSpawn = false;
 	bool bHoldingLobbyInvuln = false;
 	bool bHasAppliedProfileOutfit = false;
+	bool bPendingWeaponChange = false;
 	bool bSigningOut = false;
 	bool bSignOutCheckpointConfirmed = false;
 	FTimerHandle CheckpointTimer;

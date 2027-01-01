@@ -42,6 +42,23 @@ In `huntsave-20270101-083643` a connected Seeker broke the Scrap-Hound’s jaw, 
 
 In `profiles-20270101-083549` the [profile test](../unreal/scripts/check_profiles.py) exercised simultaneous slot selection, duplicate name rejection, a cancelled preview, equipping a mantle and gauntlets, socketing a coil and signing back in. For this test, the server granted machine rewards directly. Firing real Fire Arrows at the training target raised weak-point damage from 68 to 78 with gear and then to 91 after socketing the coil. Both Seekers’ saved state matched on restart, including item identifiers, both active weapons and checkpoint positions. A third connection then joined and saw both outfits and live changes. The test ran a headless editor server and independent client worlds in a second process. It checked replicated state. Inspect the rendered outfits separately.
 
+### Mixed weapon groups
+
+The [role check](../unreal/scripts/check_roles.py) runs one local Unreal development server and four or five client worlds inside a second process without graphics. The test creates a separate saved character for each player in one temporary world database. The test grants 120 weapon XP, uses the camp armory and moves the group into the arena. After staging, scripted keyboard and mouse inputs drive the fight. The Bull causes the injuries and burn. The run checks the server events, each player's observations and the resulting database.
+
+| Group | Vanguard | Mender | Result |
+| --- | --- | --- | --- |
+| 4 Seekers · `roles-4p-20270101-095320` | Held attention for 186 of 186 samples and turned a cone away from the group. | Restored 32 HP with Circle, 89 with Beam and 3 with Purge. | All four claimed personal rewards. |
+| 5 Seekers · `roles-5p-20270101-095519` | Held attention for 193 of 193 samples and turned a cone away from the group. | Restored 29 HP with Circle, 54 with Beam and 3 with Purge. | All five claimed personal rewards. Pulse landed all four skills. |
+
+We repeated the five-player fight with 50 ms simulated delay each way (`roles-5p-20270101-095601`). The Vanguard held the Bull’s attention for all 166 samples. The Mender restored 96 HP to allies, including 23 HP from Purge, without dealing damage. All five players received their own reward.
+
+All three runs included a guard and taunt, all four maul skills, a bow swap, marked weakpoint hits, a cleansed burn and an allied shield. The Mender earned a share with zero outgoing damage. The checks require actual allied HP restored by each healing spell and a cone turned away while the tank has aggro. A separate [rules test](../unreal/Calyx/Source/Calyx/CalyxSupportTests.cpp) covers Beacon timing. These short fights do not establish long-term balance or progression speed.
+
+The [armory check](../unreal/scripts/check_armory.py) exercised all ten pairs on a legacy fixture, inspected the pre-upgrade backup and restored a separate five-track snapshot. In `huntsave-20270101-092415`, a Seeker killed the Hound with the bow, held a spear when claiming the wreck and received 100 bow XP and zero spear XP. The Hound Mantle, five mastery tracks and 157 cm of movement survived restore and a fresh server start.
+
+A larger regression (`redrock-saved20-c`) ran on the five-weapon build with the original starter pairs. All 20 clients used bows. They landed 253 hits and defeated one Bull in 11.48 seconds with 60 ms each way and 1% packet loss. The saved profiles contained all five mastery tracks each, with 220 XP in the bow and zero in the other four. Every recipient saw their own claim after the database write. No private progress appeared in the 380 other-player observations. The server averaged 59.64 ticks/s with 99% of intervals at or below 18.2 ms over the short local sample. A 20-person group with mixed weapons remains untested.
+
 ### Earlier comparison
 
 The earlier Unreal trial used one PC, one local server and multiple scripted clients. Some clients ran as separate game worlds in one process. Only one view was rendered in the 1080p run. These numbers describe the original trial build and machine.

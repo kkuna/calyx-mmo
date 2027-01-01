@@ -11,8 +11,10 @@
 #include "CalyxMachineData.h"
 #include "CalyxProfileComponent.h"
 #include "CalyxPreferences.h"
+#include "CalyxSupportComponent.h"
 #include "CalyxTrainingDummy.h"
 #include "CalyxWeaponData.h"
+#include "CalyxWeaponKind.h"
 #include "HuntPlayerComponent.h"
 #include "ReachMachine.h"
 #include "ReachMachineRig.h"
@@ -108,6 +110,7 @@ namespace CalyxHuntHUD
 		bool bExposed = false;
 		bool bEmpowered = false;
 		bool bSecondary = false;
+		bool bHeal = false;
 		bool bEventBanner = false;
 		FString EventLabel;
 		FLinearColor EventColor = FLinearColor::White;
@@ -367,9 +370,12 @@ namespace CalyxHuntHUD
 		int32 CombatLogHead = 0;
 		int32 CombatLogCount = 0;
 
-		// Exact owner impact receipts from ACalyxCharacter::RecentImpacts()
+		// Exact owner impact receipts from ACalyxCharacter::RecentImpacts() & support receipts from UCalyxSupportComponent::RecentReceipts()
 		bool bImpactSerialInit = false;
 		uint32 LastSeenImpactSerial = 0;
+		bool bSupportSerialInit = false;
+		uint32 LastSeenSupportSerial = 0;
+		float LastSupportHealTime = -1000.f;
 		uint32 LocalPopSerial = 0;
 		TArray<FDamagePop, TInlineAllocator<16>> LocalPops;
 
@@ -967,6 +973,274 @@ namespace CalyxHuntHUD
 		B.AddConvexPoly(Tri, 3, Ink);
 	}
 
+	/** Heavy double-faced Shock-Maul glyph inside box centered at C with half-extent R. */
+	static void DrawMaulGlyph(FTriBatch& B, const FVector2D& C, float R, const FLinearColor& Ink, const FLinearColor& Accent)
+	{
+		const FVector2D Dir(0.7071, -0.7071);
+		const FVector2D Perp(-Dir.Y, Dir.X);
+		const FVector2D Butt = C - Dir * (R * 0.86f);
+		const FVector2D Neck = C + Dir * (R * 0.42f);
+		B.AddStroke(Butt, Neck, FMath::Max(1.8f, R * 0.15f), WithAlpha(Ink, 0.92f));
+
+		const FVector2D HeadC = C + Dir * (R * 0.48f);
+		const FVector2D Head[4] = {
+			HeadC - Dir * (R * 0.24f) + Perp * (R * 0.56f),
+			HeadC + Dir * (R * 0.26f) + Perp * (R * 0.46f),
+			HeadC + Dir * (R * 0.26f) - Perp * (R * 0.46f),
+			HeadC - Dir * (R * 0.24f) - Perp * (R * 0.56f)
+		};
+		B.AddConvexPoly(Head, 4, Ink);
+		B.AddStroke(HeadC + Perp * (R * 0.52f), HeadC - Perp * (R * 0.52f), FMath::Max(1.6f, R * 0.14f), Accent);
+	}
+
+	/** Twin-prong elemental Pulse Staff glyph inside box centered at C with half-extent R. */
+	static void DrawPulseStaffGlyph(FTriBatch& B, const FVector2D& C, float R, const FLinearColor& Ink, const FLinearColor& Accent)
+	{
+		const FVector2D Dir(0.7071, -0.7071);
+		const FVector2D Perp(-Dir.Y, Dir.X);
+		const FVector2D Butt = C - Dir * (R * 0.86f);
+		const FVector2D Fork = C + Dir * (R * 0.22f);
+		const FVector2D Core = C + Dir * (R * 0.62f);
+		const float Thick = FMath::Max(1.5f, R * 0.13f);
+		B.AddStroke(Butt, Fork, Thick, WithAlpha(Ink, 0.92f));
+		B.AddStroke(Fork, Core + Perp * (R * 0.34f), Thick * 0.9f, Ink);
+		B.AddStroke(Fork, Core - Perp * (R * 0.34f), Thick * 0.9f, Ink);
+		B.AddStroke(Core + Perp * (R * 0.34f), C + Dir * (R * 0.86f) + Perp * (R * 0.20f), Thick * 0.85f, Ink);
+		B.AddStroke(Core - Perp * (R * 0.34f), C + Dir * (R * 0.86f) - Perp * (R * 0.20f), Thick * 0.85f, Ink);
+		B.AddDiamond(Core, R * 0.26f, Accent);
+	}
+
+	/** Botanical cradle Mender's Staff glyph inside box centered at C with half-extent R. */
+	static void DrawMenderStaffGlyph(FTriBatch& B, const FVector2D& C, float R, const FLinearColor& Ink, const FLinearColor& Accent)
+	{
+		const FVector2D Dir(0.7071, -0.7071);
+		const FVector2D Butt = C - Dir * (R * 0.86f);
+		const FVector2D Cradle = C + Dir * (R * 0.44f);
+		const float Thick = FMath::Max(1.5f, R * 0.13f);
+		B.AddStroke(Butt, Cradle - Dir * (R * 0.22f), Thick, WithAlpha(Ink, 0.92f));
+		B.AddArc(Cradle, R * 0.38f, -150.f, 110.f, 14, Thick, Ink);
+		B.AddStroke(Cradle + FVector2D(-R * 0.22f, 0.0), Cradle + FVector2D(R * 0.22f, 0.0), Thick * 0.95f, Accent);
+		B.AddStroke(Cradle + FVector2D(0.0, -R * 0.22f), Cradle + FVector2D(0.0, R * 0.22f), Thick * 0.95f, Accent);
+	}
+
+	/** Dispatches the geometric emblem for any of the 5 weapon archetypes. */
+	static void DrawWeaponGlyph(FTriBatch& B, ECalyxWeapon Weapon, const FVector2D& C, float R,
+		const FLinearColor& Ink, const FLinearColor& Accent)
+	{
+		switch (Weapon)
+		{
+		case ECalyxWeapon::Bow:    DrawBowGlyph(B, C, R, Ink, Accent); break;
+		case ECalyxWeapon::Maul:   DrawMaulGlyph(B, C, R, Ink, Accent); break;
+		case ECalyxWeapon::Pulse:  DrawPulseStaffGlyph(B, C, R, Ink, Accent); break;
+		case ECalyxWeapon::Mender: DrawMenderStaffGlyph(B, C, R, Ink, Accent); break;
+		default:                   DrawSpearGlyph(B, C, R, Ink, Accent); break;
+		}
+	}
+
+	static ECalyxWeapon ResolveHeldWeapon(const ACalyxCharacter* Me, const UCalyxCombatComponent* Combat)
+	{
+		if (Combat && CalyxRoster::Valid(Combat->CurrentWeapon()))
+		{
+			return Combat->CurrentWeapon();
+		}
+		if (Me && CalyxRoster::Valid(Me->Weapon))
+		{
+			return Me->Weapon;
+		}
+		return ECalyxWeapon::Spear;
+	}
+
+	static ECalyxWeapon ResolveStowedWeapon(const ACalyxCharacter* Me, const UCalyxCombatComponent* Combat, const UCalyxProfileComponent* Profile)
+	{
+		const ECalyxWeapon Held = ResolveHeldWeapon(Me, Combat);
+		if (Profile && Profile->Worn().bActive)
+		{
+			const ECalyxWeapon P = CalyxRoster::Valid(Profile->Worn().Primary) ? Profile->Worn().Primary : ECalyxWeapon::Spear;
+			const ECalyxWeapon S = (CalyxRoster::Valid(Profile->Worn().Secondary) && Profile->Worn().Secondary != P)
+				? Profile->Worn().Secondary
+				: (P == ECalyxWeapon::Spear ? ECalyxWeapon::Bow : ECalyxWeapon::Spear);
+			return CalyxRoster::Alternate(Held, P, S);
+		}
+		if (Combat)
+		{
+			return Combat->StowedWeapon();
+		}
+		return CalyxRoster::Alternate(Held, ECalyxWeapon::Spear, ECalyxWeapon::Bow);
+	}
+
+	static const TCHAR* WeaponShortUpperName(ECalyxWeapon Weapon)
+	{
+		switch (Weapon)
+		{
+		case ECalyxWeapon::Spear:  return TEXT("SPEAR");
+		case ECalyxWeapon::Bow:    return TEXT("BOW");
+		case ECalyxWeapon::Maul:   return TEXT("MAUL");
+		case ECalyxWeapon::Pulse:  return TEXT("PULSE");
+		case ECalyxWeapon::Mender: return TEXT("MENDER");
+		default:                   return TEXT("SPEAR");
+		}
+	}
+
+	static const TCHAR* WeaponShortTitleName(ECalyxWeapon Weapon)
+	{
+		switch (Weapon)
+		{
+		case ECalyxWeapon::Spear:  return TEXT("Spear");
+		case ECalyxWeapon::Bow:    return TEXT("Bow");
+		case ECalyxWeapon::Maul:   return TEXT("Maul");
+		case ECalyxWeapon::Pulse:  return TEXT("Pulse");
+		case ECalyxWeapon::Mender: return TEXT("Mender");
+		default:                   return TEXT("Spear");
+		}
+	}
+
+	static const TCHAR* WeaponPrimaryHelpText(ECalyxWeapon Weapon)
+	{
+		switch (Weapon)
+		{
+		case ECalyxWeapon::Spear:  return TEXT("3-hit thrust");
+		case ECalyxWeapon::Bow:    return TEXT("Hold to draw bow");
+		case ECalyxWeapon::Maul:   return TEXT("Maul Swing");
+		case ECalyxWeapon::Pulse:  return TEXT("Pulse Bolt");
+		case ECalyxWeapon::Mender: return TEXT("Mender Bolt");
+		default:                   return TEXT("Primary attack");
+		}
+	}
+
+	static const TCHAR* WeaponSecondaryHelpText(ECalyxWeapon Weapon)
+	{
+		switch (Weapon)
+		{
+		case ECalyxWeapon::Spear:  return TEXT("Hold Kinetic Guard");
+		case ECalyxWeapon::Bow:    return TEXT("Hold Zoom Aim (2\u00D7)");
+		case ECalyxWeapon::Maul:   return TEXT("Hold Maul Smash");
+		case ECalyxWeapon::Pulse:  return TEXT("Hold Pulse Lob");
+		case ECalyxWeapon::Mender: return TEXT("Hold Heal Beam");
+		default:                   return TEXT("Secondary action");
+		}
+	}
+
+	/** Compact timed ailment pills (Burn, Shock, Corrupt) tucked above local player vitals only when active. */
+	static void DrawPlayerAilmentStrip(FTriBatch& B, const FTextDrawer& Text,
+		const UCalyxSupportComponent* Support, float LeftX, float BottomY, float S, float Now)
+	{
+		if (!Support || !Support->HasAnyAilment())
+		{
+			return;
+		}
+		const FPalette& P = Colors();
+		struct FAilChip
+		{
+			TCHAR Label[24] = {};
+			FLinearColor Accent = FLinearColor::White;
+			FLinearColor Fill = FLinearColor::Black;
+			float Frac = 0.f;
+			int32 Kind = 0; // 0=Burn, 1=Shock, 2=Corrupt
+			float W = 0.f;
+		};
+		TArray<FAilChip, TInlineAllocator<3>> Chips;
+
+		if (Support->Burning())
+		{
+			const float Rem = Support->BurnRemaining();
+			FAilChip& C = Chips.AddDefaulted_GetRef();
+			FCString::Snprintf(C.Label, UE_ARRAY_COUNT(C.Label), TEXT("BURN %.1fs"), Rem);
+			C.Accent = P.EmberBright;
+			C.Fill = SRGB(52, 18, 14, 0.92f);
+			C.Frac = FMath::Clamp(Rem / FMath::Max(0.1f, CalyxSupportRules::BurnDurationSec), 0.f, 1.f);
+			C.Kind = 0;
+		}
+		if (Support->Shocked())
+		{
+			const float Rem = Support->ShockRemaining();
+			FAilChip& C = Chips.AddDefaulted_GetRef();
+			FCString::Snprintf(C.Label, UE_ARRAY_COUNT(C.Label), TEXT("SHOCK %.1fs"), Rem);
+			C.Accent = P.AmberBright;
+			C.Fill = P.AmberTint;
+			C.Frac = FMath::Clamp(Rem / FMath::Max(0.1f, CalyxSupportRules::ShockDurationSec), 0.f, 1.f);
+			C.Kind = 1;
+		}
+		if (Support->Corrupted())
+		{
+			const float Rem = Support->CorruptRemaining();
+			FAilChip& C = Chips.AddDefaulted_GetRef();
+			FCString::Snprintf(C.Label, UE_ARRAY_COUNT(C.Label), TEXT("CORRUPT %.1fs"), Rem);
+			C.Accent = SRGB(216, 132, 244, 1.0f);
+			C.Fill = SRGB(44, 16, 52, 0.92f);
+			C.Frac = FMath::Clamp(Rem / FMath::Max(0.1f, CalyxSupportRules::CorruptDurationSec), 0.f, 1.f);
+			C.Kind = 2;
+		}
+		if (Chips.Num() == 0)
+		{
+			return;
+		}
+
+		const float Pt = FMath::Max(7.2f, 8.0f * S);
+		const float ChipH = 17.5f * S;
+		const float IconSlot = 13.f * S;
+		const float Gap = 4.5f * S;
+		const float TopY = BottomY - ChipH;
+		const float Pulse = 0.80f + 0.20f * FMath::Sin(Now * 8.f);
+
+		float CurX = LeftX;
+		for (FAilChip& C : Chips)
+		{
+			const FVector2D Sz = Text.Measure(FStringView(C.Label), Pt, EWeight::Bold, 0.35f * S);
+			C.W = IconSlot + static_cast<float>(Sz.X) + 8.f * S;
+			B.AddChamferPanel(CurX, TopY, C.W, ChipH, 3.f * S, 3.f * S, 3.f * S, 3.f * S,
+				C.Fill, WithAlpha(P.ScrimDark, 0.92f), WithAlpha(C.Accent, 0.84f * Pulse), FMath::Max(1.f, 1.0f * S));
+
+			const FVector2D IC(CurX + 7.2f * S, TopY + ChipH * 0.45f);
+			const float IR = 3.5f * S;
+			const float Thick = FMath::Max(1.0f, IR * 0.26f);
+			if (C.Kind == 0)
+			{
+				const FVector2D Flame[4] = {
+					IC + FVector2D( 0.0,       -IR * 0.92f),
+					IC + FVector2D( IR * 0.56f, IR * 0.16f),
+					IC + FVector2D( 0.0,        IR * 0.80f),
+					IC + FVector2D(-IR * 0.56f, IR * 0.16f)
+				};
+				B.AddConvexPoly(Flame, 4, C.Accent);
+			}
+			else if (C.Kind == 1)
+			{
+				const FVector2D Bolt[4] = {
+					IC + FVector2D( IR * 0.28f, -IR * 0.90f),
+					IC + FVector2D(-IR * 0.34f,  IR * 0.02f),
+					IC + FVector2D( IR * 0.34f, -IR * 0.02f),
+					IC + FVector2D(-IR * 0.28f,  IR * 0.90f)
+				};
+				B.AddPolyline(Bolt, 4, false, Thick * 1.15f, C.Accent);
+			}
+			else
+			{
+				B.AddDiamondOutline(IC, IR * 0.80f, Thick, C.Accent);
+				B.AddStroke(IC + FVector2D(-IR * 0.40f, -IR * 0.40f), IC + FVector2D(IR * 0.40f, IR * 0.40f), Thick * 0.9f, C.Accent);
+				B.AddStroke(IC + FVector2D(-IR * 0.40f,  IR * 0.40f), IC + FVector2D(IR * 0.40f, -IR * 0.40f), Thick * 0.9f, C.Accent);
+			}
+
+			const float BarW = C.W - 4.f * S;
+			const float BarH = FMath::Max(1.5f, 1.9f * S);
+			const float BarY = TopY + ChipH - BarH - 1.f;
+			B.AddRect(CurX + 2.f * S, BarY, BarW, BarH, WithAlpha(P.Well, 0.92f));
+			if (C.Frac > 0.01f)
+			{
+				B.AddRect(CurX + 2.f * S, BarY, BarW * C.Frac, BarH, C.Accent);
+			}
+			CurX += C.W + Gap;
+		}
+		B.Flush(Text.Canvas);
+
+		CurX = LeftX;
+		for (const FAilChip& C : Chips)
+		{
+			Text.Draw(FStringView(C.Label), CurX + IconSlot, TopY + ChipH * 0.45f, Pt,
+				C.Accent, EWeight::Bold, 0.f, 0.5f, 0.35f * S, 0.82f);
+			CurX += C.W + Gap;
+		}
+	}
+
 	/** Calyx mantle clasp glyph (layered shoulder drape + core diamond). */
 	static void DrawMantleGlyph(FTriBatch& B, const FVector2D& C, float R, const FLinearColor& Rim, const FLinearColor& Core)
 	{
@@ -1126,8 +1400,11 @@ namespace CalyxHuntHUD
 		{
 		case ECalAction::Thrust1:
 		case ECalAction::Thrust2:
-		case ECalAction::Thrust3: return TEXT("Spear");
-		case ECalAction::Arrow:   return TEXT("Bow");
+		case ECalAction::Thrust3:    return TEXT("Spear");
+		case ECalAction::Arrow:      return TEXT("Bow");
+		case ECalAction::MaulSwing:  return TEXT("Maul");
+		case ECalAction::PulseBolt:  return TEXT("Pulse");
+		case ECalAction::MenderBolt: return TEXT("Mender");
 		default:
 			if (CalyxWeapons::IsValid(Action))
 			{
@@ -1169,6 +1446,7 @@ namespace CalyxHuntHUD
 
 		static const float Scatter[8] = { -16.f, 18.f, -28.f, 26.f, -9.f, 11.f, -22.f, 22.f };
 		const int32 FireBaseDmg = CalyxWeapons::Get(ECalAction::Fire).Damage;
+		const int32 BlazeBaseDmg = CalyxWeapons::Get(ECalAction::Blaze).Damage;
 
 		for (const FCalyxImpact& Imp : Impacts)
 		{
@@ -1190,6 +1468,7 @@ namespace CalyxHuntHUD
 			const ABellowBull* TargetBull = Cast<ABellowBull>(Target);
 
 			const bool bFireBurn = (Imp.Action == ECalAction::Fire && !Imp.bWeak && Imp.Amount < FireBaseDmg)
+				|| (Imp.Action == ECalAction::Blaze && !Imp.bWeak && Imp.Amount < BlazeBaseDmg)
 				|| (Imp.Action == ECalAction::None && !Imp.bWeak);
 			const bool bExposed = (TargetHound && (TargetHound->IsExposed() || TargetHound->Status().IsBrittle(ServerNow)))
 				|| (TargetMachine && (TargetMachine->IsExposed() || TargetMachine->IsBrittle()))
@@ -1295,6 +1574,165 @@ namespace CalyxHuntHUD
 		}
 	}
 
+	/**
+	 * Consumes owner-only cosmetic support receipts from UCalyxSupportComponent::RecentReceipts() once per Serial.
+	 * Records confirmed heals, cleanses, shields, absorbs, and beacons into the bounded combat log and floating pops.
+	 */
+	static void ConsumeSupportReceipts(const ACalyxCharacter* Me, FHudState& State, float Now, bool bSuppressPopups = false)
+	{
+		const UCalyxSupportComponent* Support = Me ? Me->Support.Get() : nullptr;
+		if (!Support)
+		{
+			return;
+		}
+		const TArray<FCalyxSupportReceipt>& Receipts = Support->RecentReceipts();
+		if (!State.bSupportSerialInit)
+		{
+			State.bSupportSerialInit = true;
+			uint32 InitialSerial = 0;
+			for (const FCalyxSupportReceipt& Rec : Receipts)
+			{
+				if (Now - Rec.When > 0.6f)
+				{
+					InitialSerial = FMath::Max(InitialSerial, Rec.Serial);
+				}
+			}
+			State.LastSeenSupportSerial = InitialSerial;
+		}
+
+		static const float Scatter[6] = { -14.f, 16.f, -24.f, 22.f, -8.f, 10.f };
+		const FPalette& P = Colors();
+
+		for (const FCalyxSupportReceipt& Rec : Receipts)
+		{
+			if (Rec.Serial <= State.LastSeenSupportSerial)
+			{
+				continue;
+			}
+			State.LastSeenSupportSerial = Rec.Serial;
+			if ((Now - Rec.When) > 1.25f)
+			{
+				continue;
+			}
+
+			const FVector Anchor = Rec.At.IsNearlyZero()
+				? (Me->GetActorLocation() + FVector(0.f, 0.f, 112.f))
+				: (Rec.At + FVector(0.f, 0.f, 20.f));
+
+			if (Rec.DidAbsorb())
+			{
+				TCHAR ValBuf[20];
+				if (Rec.Amount > 0)
+				{
+					FCString::Snprintf(ValBuf, UE_ARRAY_COUNT(ValBuf), TEXT("-%d SHD"), Rec.Amount);
+				}
+				else
+				{
+					FCString::Snprintf(ValBuf, UE_ARRAY_COUNT(ValBuf), TEXT("ABSORB"));
+				}
+				State.PushCombatLog(ECombatLogKind::HealOrRevive, Now, TEXT("Beacon Shield"), ValBuf);
+				if (!bSuppressPopups)
+				{
+					++State.LocalPopSerial;
+					FDamagePop Pop;
+					Pop.bEventBanner = true;
+					Pop.EventLabel = TEXT("ABSORBED");
+					Pop.EventColor = P.TealBright;
+					Pop.SpawnTime = Now;
+					Pop.WorldAnchor = Anchor;
+					Pop.DriftX = Scatter[State.LocalPopSerial % UE_ARRAY_COUNT(Scatter)];
+					if (State.LocalPops.Num() >= 14) State.LocalPops.RemoveAt(0);
+					State.LocalPops.Add(Pop);
+				}
+				continue;
+			}
+
+			if (Rec.DidCleanse())
+			{
+				State.PushCombatLog(ECombatLogKind::HealOrRevive, Now, TEXT("Purge \u00B7 Cleansed"), TEXT("CLEAN"));
+				if (!bSuppressPopups)
+				{
+					++State.LocalPopSerial;
+					FDamagePop Pop;
+					Pop.bEventBanner = true;
+					Pop.EventLabel = TEXT("CLEANSED");
+					Pop.EventColor = P.Frost;
+					Pop.SpawnTime = Now;
+					Pop.WorldAnchor = Anchor + FVector(0.f, 0.f, 14.f);
+					Pop.DriftX = Scatter[State.LocalPopSerial % UE_ARRAY_COUNT(Scatter)];
+					if (State.LocalPops.Num() >= 14) State.LocalPops.RemoveAt(0);
+					State.LocalPops.Add(Pop);
+				}
+			}
+
+			if (Rec.DidBeacon())
+			{
+				State.PushCombatLog(ECombatLogKind::HealOrRevive, Now, TEXT("Revive Beacon"), TEXT("ACTIVE"));
+				if (!bSuppressPopups)
+				{
+					++State.LocalPopSerial;
+					FDamagePop Pop;
+					Pop.bEventBanner = true;
+					Pop.EventLabel = TEXT("BEACON");
+					Pop.EventColor = P.TealBright;
+					Pop.SpawnTime = Now;
+					Pop.WorldAnchor = Anchor + FVector(0.f, 0.f, 10.f);
+					Pop.DriftX = Scatter[State.LocalPopSerial % UE_ARRAY_COUNT(Scatter)];
+					if (State.LocalPops.Num() >= 14) State.LocalPops.RemoveAt(0);
+					State.LocalPops.Add(Pop);
+				}
+				continue;
+			}
+
+			if (Rec.DidShield())
+			{
+				TCHAR ValBuf[20];
+				FCString::Snprintf(ValBuf, UE_ARRAY_COUNT(ValBuf), TEXT("+%d SHD"), FMath::Max(0, Rec.Amount));
+				State.PushCombatLog(ECombatLogKind::HealOrRevive, Now, TEXT("Beacon Shield"), ValBuf);
+				if (!bSuppressPopups)
+				{
+					++State.LocalPopSerial;
+					FDamagePop Pop;
+					Pop.bEventBanner = true;
+					Pop.EventLabel = Rec.Amount > 0 ? FString::Printf(TEXT("+%d SHIELD"), Rec.Amount) : FString(TEXT("SHIELDED"));
+					Pop.EventColor = P.TealBright;
+					Pop.SpawnTime = Now;
+					Pop.WorldAnchor = Anchor;
+					Pop.DriftX = Scatter[State.LocalPopSerial % UE_ARRAY_COUNT(Scatter)];
+					if (State.LocalPops.Num() >= 14) State.LocalPops.RemoveAt(0);
+					State.LocalPops.Add(Pop);
+				}
+				continue;
+			}
+
+			if (Rec.Amount > 0)
+			{
+				if (Rec.IsIncoming())
+				{
+					State.LastSupportHealTime = Now;
+				}
+				TCHAR ValBuf[20];
+				FCString::Snprintf(ValBuf, UE_ARRAY_COUNT(ValBuf), TEXT("+%d"), Rec.Amount);
+				const TCHAR* SourceName = (Rec.Action != ECalAction::None)
+					? CombatActionLogName(Rec.Action, false)
+					: TEXT("Mender Heal");
+				State.PushCombatLog(ECombatLogKind::HealOrRevive, Now, SourceName, ValBuf);
+				if (!bSuppressPopups)
+				{
+					++State.LocalPopSerial;
+					FDamagePop Pop;
+					Pop.Amount = Rec.Amount;
+					Pop.bHeal = true;
+					Pop.SpawnTime = Now;
+					Pop.WorldAnchor = Anchor;
+					Pop.DriftX = Scatter[State.LocalPopSerial % UE_ARRAY_COUNT(Scatter)];
+					if (State.LocalPops.Num() >= 14) State.LocalPops.RemoveAt(0);
+					State.LocalPops.Add(Pop);
+				}
+			}
+		}
+	}
+
 	// ------------------------------------------------------------------ HUD sections: exploration trail & workshop guide
 
 	/**
@@ -1331,7 +1769,7 @@ namespace CalyxHuntHUD
 				: (bShowWorkshop
 					? FString::Printf(TEXT("Loom terrace  \u00B7  %d m"), LoomMeters)
 					: (bAnyPost
-						? FString::Printf(TEXT("Ready spear or bow  \u00B7  [%.*s] swap"), SwapKey.Len(), SwapKey.GetData())
+						? FString::Printf(TEXT("Ready weapons  \u00B7  [%.*s] swap"), SwapKey.Len(), SwapKey.GetData())
 						: FString(TEXT("Quiet wilds"))));
 
 			const float TitlePt = 12.2f * S;
@@ -1811,11 +2249,15 @@ namespace CalyxHuntHUD
 		float PadX, float BottomAnchorY, float S, float Now,
 		int32 Hp, bool bHasMantle, bool bEquipped, bool bDodging, bool bInvulnerable,
 		float Stamina01, bool bExhausted, float StaminaAlpha, bool bGuarding, float ShieldLeft, bool bInDome,
-		bool bDowned = false, bool bBeingRevived = false, bool bRescuing = false, float RescueTimeLeft = 0.f)
+		bool bDowned = false, bool bBeingRevived = false, bool bRescuing = false, float RescueTimeLeft = 0.f,
+		const UCalyxSupportComponent* Support = nullptr)
 	{
 		const FPalette& P = Colors();
+		const int32 SupportShield = Support ? FMath::Max(0, Support->Shield()) : 0;
+		const float SupportShieldRem = Support ? FMath::Max(0.f, Support->ShieldRemaining()) : 0.f;
+		const float BeaconRem = Support ? FMath::Max(0.f, Support->BeaconRemaining()) : 0.f;
 		const bool bShowStamina = (StaminaAlpha > 0.03f);
-		const bool bProtected = bInvulnerable || bInDome || (ShieldLeft > 0.05f);
+		const bool bProtected = bInvulnerable || bInDome || (ShieldLeft > 0.05f) || (SupportShield > 0);
 		const float BarW = 198.f * S;
 		const float BarH = 7.2f * S;
 		const float StamH = 3.6f * S;
@@ -1833,6 +2275,7 @@ namespace CalyxHuntHUD
 		const float ExhaustPulse = bExhausted ? (0.55f + 0.45f * FMath::Sin(Now * 7.0f)) : 0.f;
 
 		// Optional Mantle Clasp chip perched cleanly above vitals once claimed (kept well below 124px chat line)
+		float AilmentStartX = X;
 		if (bHasMantle)
 		{
 			const float ChipH = 23.f * S;
@@ -1844,6 +2287,7 @@ namespace CalyxHuntHUD
 			const float KeyW = MeasureKeycapWidth(Text, ActKey, S * 0.90f);
 			const float ChipW = KeyW + 30.f * S + static_cast<float>(LabelSz.X) + 12.f * S;
 			const FLinearColor ChipBorder = bEquipped ? WithAlpha(P.TealBright, 0.68f) : WithAlpha(P.AmberBright, 0.65f);
+			AilmentStartX = X + ChipW + 6.f * S;
 
 			B.AddChamferPanel(X, ChipY, ChipW, ChipH, 5.f * S, 3.f * S, 5.f * S, 3.f * S,
 				P.ScrimDark, WithAlpha(P.ScrimDark, 0.90f), ChipBorder, FMath::Max(1.f, 1.1f * S));
@@ -1903,6 +2347,15 @@ namespace CalyxHuntHUD
 				WithAlpha(P.Ivory, 0.78f));
 		}
 
+		// Timed absorb Shield overlay along upper half of HP track (Mender Revive Beacon shield)
+		if (SupportShield > 0 && !bDead)
+		{
+			const float ShieldFrac = FMath::Clamp(static_cast<float>(SupportShield) / 100.f, 0.08f, 1.f);
+			const float ShieldH = FMath::Max(2.2f, BarH * 0.44f);
+			B.AddRectGradH(BarX, BarY, BarW * ShieldFrac, ShieldH, WithAlpha(P.Teal, 0.88f), WithAlpha(P.TealBright, 0.96f));
+			B.AddRect(BarX + BarW * ShieldFrac - FMath::Max(1.2f, 1.4f * S), BarY, FMath::Max(1.2f, 1.4f * S), ShieldH, WithAlpha(P.Ivory, 0.90f));
+		}
+
 		for (int32 Q = 1; Q <= 3; ++Q)
 		{
 			const float NX = BarX + BarW * (Q * 0.25f);
@@ -1945,8 +2398,16 @@ namespace CalyxHuntHUD
 		}
 		else if (bDowned)
 		{
-			StatusText = FString::Printf(TEXT("DOWNED %.0fs"), FMath::CeilToFloat(RescueTimeLeft));
-			StatusCol = P.EmberBright;
+			if (BeaconRem > 0.05f)
+			{
+				StatusText = FString::Printf(TEXT("BEACON %.1fs"), BeaconRem);
+				StatusCol = P.TealBright;
+			}
+			else
+			{
+				StatusText = FString::Printf(TEXT("DOWNED %.0fs"), FMath::CeilToFloat(RescueTimeLeft));
+				StatusCol = P.EmberBright;
+			}
 		}
 		else if (bDead)
 		{
@@ -1978,6 +2439,11 @@ namespace CalyxHuntHUD
 			StatusText = TEXT("AEGIS DOME");
 			StatusCol = P.TealBright;
 		}
+		else if (SupportShield > 0 && SupportShieldRem > 0.05f)
+		{
+			StatusText = FString::Printf(TEXT("SHIELD %.1fs"), SupportShieldRem);
+			StatusCol = P.TealBright;
+		}
 		else if (ShieldLeft > 0.05f)
 		{
 			StatusText = FString::Printf(TEXT("SHIELD %.1fs"), ShieldLeft);
@@ -1996,7 +2462,17 @@ namespace CalyxHuntHUD
 
 		const FString HpNum = FString::Printf(TEXT("%d"), FMath::Clamp(Hp, 0, 100));
 		const FLinearColor NumCol = bDead ? P.Ember : (bLow ? P.EmberBright : P.Ivory);
-		Text.Draw(HpNum, BarX + BarW, TopRowY - 0.5f * S, 13.2f * S, NumCol, EWeight::Bold, 1.f, 0.5f, 0.4f * S);
+		const FVector2D HpSz = Text.Draw(HpNum, BarX + BarW, TopRowY - 0.5f * S, 13.2f * S, NumCol, EWeight::Bold, 1.f, 0.5f, 0.4f * S);
+		if (SupportShield > 0 && !bDead)
+		{
+			Text.Draw(FString::Printf(TEXT("+%d"), SupportShield), BarX + BarW - static_cast<float>(HpSz.X) - 5.f * S, TopRowY - 0.5f * S,
+				9.8f * S, P.TealBright, EWeight::Bold, 1.f, 0.5f, 0.25f * S, 0.80f);
+		}
+
+		if (Support && Support->HasAnyAilment() && !bDead)
+		{
+			DrawPlayerAilmentStrip(B, Text, Support, AilmentStartX, Y - 6.f * S, S, Now);
+		}
 	}
 
 	/** Directional incoming damage arc + offscreen threat arc (Hound lunge / Automaton pulse / Bull cast) around the reticle. */
@@ -2038,7 +2514,8 @@ namespace CalyxHuntHUD
 
 	static void DrawReticle(FTriBatch& B, const ACalyxCharacter* Me, const UCalyxCombatComponent* Combat, const FHudState& State,
 		float CenterX, float CenterY, float S, float Now,
-		bool bOnEnemy, bool bOnWeakpoint, bool bPlayerDead)
+		bool bOnEnemy, bool bOnWeakpoint, bool bPlayerDead,
+		const UCalyxSupportComponent* Support = nullptr, bool bOnAlly = false, bool bTargetMarked = false)
 	{
 		if (bPlayerDead)
 		{
@@ -2047,12 +2524,22 @@ namespace CalyxHuntHUD
 
 		const FPalette& P = Colors();
 		const FVector2D C(CenterX, CenterY);
-		const ECalyxWeapon Weapon = Combat ? Combat->CurrentWeapon() : Me->Weapon;
+		const ECalyxWeapon Weapon = ResolveHeldWeapon(Me, Combat);
+		const bool bSpear = (Weapon == ECalyxWeapon::Spear);
 		const bool bBow = (Weapon == ECalyxWeapon::Bow);
+		const bool bMaul = (Weapon == ECalyxWeapon::Maul);
+		const bool bPulse = (Weapon == ECalyxWeapon::Pulse);
+		const bool bMender = (Weapon == ECalyxWeapon::Mender);
+
 		const float Aim = State.AimAlpha;
 		const float DrawFrac = Combat ? Combat->Draw01() : (bBow ? FMath::Clamp(Me->PoseInput.Draw, 0.f, 1.f) : 0.f);
 		const bool bZoomAim = Combat ? Combat->IsZoomAiming() : (bBow && Me->bAiming);
-		const float GuardRaise = Combat ? Combat->GuardRaise01() : ((!bBow && Aim > 0.12f) ? Aim : 0.f);
+		const float GuardRaise = Combat ? Combat->GuardRaise01() : ((bSpear && Aim > 0.12f) ? Aim : 0.f);
+		const bool bSecCharging = Combat ? Combat->IsSecondaryCharging() : false;
+		const float SecCharge01 = Combat ? Combat->SecondaryCharge01() : 0.f;
+		const bool bOverdrive = Combat ? Combat->IsOverdriveActive() : false;
+		const ECalAction ActiveAct = Combat ? Combat->Action() : ECalAction::None;
+		const bool bBeamConnected = Support && Support->IsBeamConnected();
 		const bool bFullDraw = bBow && DrawFrac >= 0.96f;
 		const float Dodge = State.DodgeAlpha;
 		const float Vis = FMath::Lerp(1.f, 0.45f, Dodge);
@@ -2067,17 +2554,36 @@ namespace CalyxHuntHUD
 		{
 			StrokeCol = FMath::Lerp(P.Ivory, P.AmberBright, 0.55f);
 		}
-		else if (bFullDraw || GuardRaise > 0.25f)
+		else if (bMender && (bOnAlly || ActiveAct == ECalAction::HealBeam))
 		{
 			StrokeCol = P.TealBright;
 		}
-		StrokeCol = WithAlpha(StrokeCol, FMath::Lerp(0.68f, 0.98f, FMath::Max(Aim, bOnEnemy ? 1.f : 0.f)) * Vis);
+		else if (bFullDraw || GuardRaise > 0.25f || (bSecCharging && SecCharge01 >= 0.96f) || ActiveAct == ECalAction::Beam)
+		{
+			StrokeCol = P.TealBright;
+		}
+		StrokeCol = WithAlpha(StrokeCol, FMath::Lerp(0.68f, 0.98f, FMath::Max(Aim, (bOnEnemy || bOnAlly) ? 1.f : 0.f)) * Vis);
 
-		const float BaseGap = bBow
-			? FMath::Lerp(8.5f, 5.0f, Aim) - DrawFrac * 2.2f
-			: FMath::Lerp(7.2f, 5.8f, Aim);
+		float BaseGap = FMath::Lerp(7.2f, 5.8f, Aim);
+		if (bBow)
+		{
+			BaseGap = FMath::Lerp(8.5f, 5.0f, Aim) - DrawFrac * 2.2f;
+		}
+		else if (bMaul)
+		{
+			BaseGap = FMath::Lerp(8.6f, 6.0f, SecCharge01);
+		}
+		else if (bPulse)
+		{
+			BaseGap = FMath::Lerp(7.8f, 5.2f, FMath::Max(SecCharge01, Aim * 0.5f));
+		}
+		else if (bMender)
+		{
+			BaseGap = bOnAlly ? 5.6f : 7.0f;
+		}
+
 		const float Gap = FMath::Max(3.6f, (BaseGap - (bOnEnemy ? 1.1f : 0.f)) * S);
-		const float Len = FMath::Lerp(3.0f, bBow ? 5.6f : 4.2f, Aim) * S;
+		const float Len = FMath::Lerp(3.0f, (bBow || bPulse) ? 5.6f : 4.2f, FMath::Max(Aim, SecCharge01)) * S;
 		const float Thick = FMath::Max(1.25f, 1.45f * S);
 
 		B.AddBackedStroke(C + FVector2D(0.0, -Gap - Len), C + FVector2D(0.0, -Gap), Thick, StrokeCol, Back);
@@ -2105,7 +2611,7 @@ namespace CalyxHuntHUD
 		}
 
 		// Spear Kinetic Guard twin shield arcs + lower guard chevron
-		if (!bBow && GuardRaise > 0.06f)
+		if (bSpear && GuardRaise > 0.06f)
 		{
 			const float GuardR = FMath::Lerp(20.f, 14.5f, GuardRaise) * S;
 			const float GuardSpan = FMath::Lerp(20.f, 54.f, GuardRaise);
@@ -2119,10 +2625,68 @@ namespace CalyxHuntHUD
 			B.AddBackedStroke(C + FVector2D( CW, CY), C + FVector2D(0.0, CY + CD), Thick, GuardCol, WithAlpha(Back, GuardRaise));
 		}
 
+		// Shock-Maul charged Smash arcs, Whirlwind spin arcs, and subtle Overdrive ticks
+		if (bMaul)
+		{
+			if (bSecCharging && SecCharge01 > 0.02f)
+			{
+				const float ChargeR = FMath::Lerp(18.f, 12.5f, SecCharge01) * S;
+				const float Span = FMath::Lerp(18.f, 68.f, SecCharge01);
+				const FLinearColor ChargeCol = WithAlpha(SecCharge01 >= 0.96f ? P.TealBright : P.AmberBright, 0.92f * Vis);
+				B.AddArc(C, ChargeR, -90.f - Span, -90.f + Span, 12, FMath::Max(1.5f, 1.8f * S), ChargeCol);
+				B.AddArc(C, ChargeR,  90.f - Span,  90.f + Span, 12, FMath::Max(1.5f, 1.8f * S), ChargeCol);
+			}
+			else if (ActiveAct == ECalAction::Whirlwind)
+			{
+				const float SpinDeg = FMath::Fmod(Now * 320.f, 360.f);
+				const FLinearColor SpinCol = WithAlpha(P.AmberBright, 0.85f * Vis);
+				B.AddArc(C, 14.5f * S, SpinDeg, SpinDeg + 75.f, 8, FMath::Max(1.4f, 1.7f * S), SpinCol);
+				B.AddArc(C, 14.5f * S, SpinDeg + 180.f, SpinDeg + 255.f, 8, FMath::Max(1.4f, 1.7f * S), SpinCol);
+			}
+			if (bOverdrive)
+			{
+				const float Pulse = 0.65f + 0.35f * FMath::Sin(Now * 9.f);
+				const float OR = 16.f * S;
+				const FLinearColor OdCol = WithAlpha(P.TealBright, 0.72f * Pulse * Vis);
+				B.AddArc(C, OR, -142.f, -128.f, 4, FMath::Max(1.1f, 1.3f * S), OdCol);
+				B.AddArc(C, OR,  -52.f,  -38.f, 4, FMath::Max(1.1f, 1.3f * S), OdCol);
+				B.AddArc(C, OR,   38.f,   52.f, 4, FMath::Max(1.1f, 1.3f * S), OdCol);
+				B.AddArc(C, OR,  128.f,  142.f, 4, FMath::Max(1.1f, 1.3f * S), OdCol);
+			}
+		}
+
+		// Pulse Staff charged Lob arcs & Overload Beam focus ring
+		if (bPulse)
+		{
+			if (bSecCharging && SecCharge01 > 0.02f)
+			{
+				const float LobR = FMath::Lerp(17.5f, 11.5f, SecCharge01) * S;
+				const float Span = FMath::Lerp(16.f, 54.f, SecCharge01);
+				const FLinearColor LobCol = WithAlpha(SecCharge01 >= 0.96f ? P.AmberBright : P.EmberBright, 0.92f * Vis);
+				B.AddArc(C, LobR, -Span, Span, 10, FMath::Max(1.4f, 1.65f * S), LobCol);
+				B.AddArc(C, LobR, 180.f - Span, 180.f + Span, 10, FMath::Max(1.4f, 1.65f * S), LobCol);
+			}
+			else if (ActiveAct == ECalAction::Beam)
+			{
+				B.AddArc(C, 12.5f * S, 0.f, 360.f, 20, FMath::Max(1.4f, 1.65f * S), WithAlpha(P.TealBright, 0.88f * Vis));
+			}
+		}
+
+		// Mender's Staff Heal Beam ring (brightens when locked onto an ally)
+		if (bMender && ActiveAct == ECalAction::HealBeam)
+		{
+			const float RingAlpha = (bBeamConnected ? 0.94f : 0.56f) * Vis;
+			B.AddArc(C, 13.f * S, 0.f, 360.f, 20, FMath::Max(1.3f, 1.55f * S), WithAlpha(P.TealBright, RingAlpha));
+		}
+
 		if (bOnWeakpoint)
 		{
 			const float DR = 9.5f * S;
 			B.AddBackedDiamondOutline(C, DR, FMath::Max(1.2f, 1.35f * S), WithAlpha(P.AmberBright, 0.95f * Vis), Back);
+			if (bTargetMarked)
+			{
+				B.AddDiamondOutline(C, DR + 3.2f * S, FMath::Max(1.0f, 1.15f * S), WithAlpha(P.AmberBright, 0.78f * Vis));
+			}
 		}
 
 		if (Dodge > 0.04f)
@@ -2221,6 +2785,18 @@ namespace CalyxHuntHUD
 				Text.Draw(Pop.bExposed ? TEXT("WEAK \u00B7 EXPOSED") : TEXT("WEAK"), PX, PY + 13.f * S, 8.2f * S,
 					WithAlpha(Pop.bExposed ? P.Frost : P.Amber, Fade * 0.95f), EWeight::Bold, 0.5f, 0.5f, 1.2f * S, 0.82f);
 			}
+			else if (Pop.bHeal)
+			{
+				const FString Num = FString::Printf(TEXT("+%d"), Pop.Amount);
+				const float Pt = 13.8f * S * PopPunch;
+				const FLinearColor HealCol = WithAlpha(P.TealBright, Fade);
+				const FVector2D Sz = Text.Measure(Num, Pt, EWeight::Bold, 0.25f * S);
+				const FVector2D CrossC(PX - static_cast<float>(Sz.X) * 0.5f - 6.5f * S, PY);
+				B.AddStroke(CrossC + FVector2D(-2.6f * S, 0.0), CrossC + FVector2D(2.6f * S, 0.0), FMath::Max(1.2f, 1.4f * S), HealCol);
+				B.AddStroke(CrossC + FVector2D(0.0, -2.6f * S), CrossC + FVector2D(0.0, 2.6f * S), FMath::Max(1.2f, 1.4f * S), HealCol);
+				B.Flush(Text.Canvas);
+				Text.Draw(Num, PX + 2.f * S, PY, Pt, HealCol, EWeight::Bold, 0.5f, 0.5f, 0.25f * S, 0.84f);
+			}
 			else if (Pop.bDot)
 			{
 				const FString Num = FString::Printf(TEXT("%d"), Pop.Amount);
@@ -2273,6 +2849,9 @@ namespace CalyxHuntHUD
 		const bool bHoundShocked = !bDead && HoundElem.IsShocked(ServerNow);
 		const bool bHoundBrittle = !bDead && HoundElem.IsBrittle(ServerNow);
 		const bool bHoundBurning = !bDead && HoundElem.IsBurning(ServerNow);
+		const bool bHoundMarked = !bDead && Me && Hound->MarkedFor(Me);
+		const bool bHoundAggro = !bDead && Me && Hound->HasAggroOn(Me);
+		const float HoundThreat = (!bDead && Me) ? FMath::Clamp(Hound->ThreatRatio(Me), 0.f, 1.f) : 0.f;
 		const bool bEngaged = (!bDead && Hound->GetPhase() != EScrapHoundPhase::Patrol);
 		const bool bDamaged = (!bDead && Hound->Hp < MaxHp);
 		const bool bRecentlyHit = (Now - Track.LastSeenHitTime) <= 5.0f;
@@ -2281,8 +2860,8 @@ namespace CalyxHuntHUD
 		const FVector JawW = HoundJawWorld(Hound);
 		const float PlayerDist = static_cast<float>(FVector::Dist(PlayerLoc, TorsoW));
 
-		// Stay quiet on peaceful distant spawn; reveal cleanly when close, aimed at, damaged, or engaged
-		const bool bCombatRelevant = bFocused || bEngaged || bDamaged || bRecentlyHit || Windup > 0.05f || PlayerDist < 1050.f;
+		// Stay quiet on peaceful distant spawn; reveal cleanly when close, aimed at, damaged, marked, aggroed, or engaged
+		const bool bCombatRelevant = bFocused || bEngaged || bDamaged || bRecentlyHit || bHoundMarked || bHoundAggro || Windup > 0.05f || PlayerDist < 1050.f;
 		const float DistAlpha = 1.f - FMath::SmoothStep(3200.f, 4200.f, PlayerDist);
 		const bool bOccluded = (bCombatRelevant || bDead) && DistAlpha > 0.02f
 			&& IsTargetOccluded(World, PC, Me, Hound, CamLoc, JawW, TorsoW);
@@ -2306,6 +2885,10 @@ namespace CalyxHuntHUD
 
 				B.AddBackedDiamondOutline(JawPr.Pos, R, FMath::Max(1.1f, 1.35f * S), WithAlpha(JawCol, JawFade), JawBack);
 				B.AddDiamond(JawPr.Pos, 1.9f * S, WithAlpha(bOnWeakpoint ? P.Ivory : JawCol, JawFade));
+				if (bHoundMarked)
+				{
+					B.AddDiamondOutline(JawPr.Pos, R + 3.4f * S, FMath::Max(1.0f, 1.15f * S), WithAlpha(P.AmberBright, JawFade * 0.80f));
+				}
 
 				if (JawFrac < 0.99f)
 				{
@@ -2359,10 +2942,20 @@ namespace CalyxHuntHUD
 					? FMath::Lerp(P.Amber, P.EmberBright, Windup)
 					: (bHoundShocked ? P.AmberBright : ((bExposed || bHoundBrittle) ? P.Frost : (bOnWeakpoint ? P.AmberBright : P.Hairline)));
 				const float FrameTopY = PY - LabelBandH - 2.f * S;
-				B.AddChamferPanel(LeftX - FramePadX, FrameTopY, BW + FramePadX * 2.f, LabelBandH + BH + FramePadB + 2.f * S,
+				const float FrameH = LabelBandH + BH + FramePadB + 2.f * S;
+				B.AddChamferPanel(LeftX - FramePadX, FrameTopY, BW + FramePadX * 2.f, FrameH,
 					4.f * S, 4.f * S, 3.f * S, 3.f * S,
 					WithAlpha(P.ScrimDark, PlateAlpha * 0.92f), WithAlpha(P.ScrimSoft, PlateAlpha * 0.92f),
-					WithAlpha(FrameBorder, PlateAlpha * (Windup > 0.12f || bExposed || bHoundBrittle || bHoundShocked ? 0.92f : 0.65f)), FMath::Max(1.f, 1.0f * S));
+					WithAlpha(FrameBorder, PlateAlpha * (Windup > 0.12f || bExposed || bHoundBrittle || bHoundShocked || bHoundMarked ? 0.92f : 0.65f)), FMath::Max(1.f, 1.0f * S));
+				if (bHoundAggro)
+				{
+					B.AddRect(LeftX - FramePadX, FrameTopY + 3.f * S, 2.4f * S, FrameH - 6.f * S, WithAlpha(P.EmberBright, PlateAlpha));
+				}
+				else if (HoundThreat >= 0.65f)
+				{
+					const float RailH = (FrameH - 6.f * S) * HoundThreat;
+					B.AddRect(LeftX - FramePadX, FrameTopY + FrameH - 3.f * S - RailH, 2.0f * S, RailH, WithAlpha(P.AmberBright, PlateAlpha * 0.88f));
+				}
 
 				B.AddRect(LeftX, PY, BW, BH, WithAlpha(P.Well, PlateAlpha * 0.95f));
 
@@ -2420,14 +3013,16 @@ namespace CalyxHuntHUD
 						EWeight::Bold, 1.f, 0.5f, 0.8f * S, 0.85f);
 				}
 
-				// Shared elemental status & buildup chips above Scrap-Hound plate (Shock Stun, Brittle, Exposed, Burn)
-				if (!bDead && (bExposed || bHoundShocked || bHoundBrittle || bHoundBurning
+				// Shared elemental, Mark, and Threat chips above Scrap-Hound plate
+				if (!bDead && (bHoundMarked || bHoundAggro || (bFocused && HoundThreat >= 0.75f)
+					|| bExposed || bHoundShocked || bHoundBrittle || bHoundBurning
 					|| HoundElem.ShockBuildup01(ServerNow) > 0.04f
 					|| HoundElem.FrostBuildup01(ServerNow) > 0.04f
 					|| HoundElem.FireBuildup01(ServerNow) > 0.04f))
 				{
 					DrawElementalStatusChips(B, Text, HoundElem, ServerNow, bExposed, 0.f,
-						PX, FrameTopY - 3.5f * S, BW + 44.f * S, S, PlateAlpha, Now);
+						PX, FrameTopY - 3.5f * S, BW + 44.f * S, S, PlateAlpha, Now,
+						bHoundMarked, bHoundAggro, bFocused ? HoundThreat : 0.f);
 				}
 			}
 		}
@@ -3111,6 +3706,7 @@ namespace CalyxHuntHUD
 			return;
 		}
 
+		const ECalyxWeapon ActiveW = ResolveHeldWeapon(Me, Combat);
 		struct FRow { FStringView Key; const TCHAR* Action; };
 		const FRow MoveRows[] = {
 			{ Keys.Move,                    TEXT("Move")   },
@@ -3121,12 +3717,12 @@ namespace CalyxHuntHUD
 			{ Keys.Get(ECalBind::Dodge),    TEXT("Dodge")  }
 		};
 		const FRow CombatRows[] = {
-			{ Keys.Get(ECalBind::Primary),  TEXT("Strike / Hold bow") },
-			{ Keys.Get(ECalBind::Aim),      TEXT("Guard / Bow zoom")  },
-			{ Keys.Get(ECalBind::Swap),     TEXT("Swap weapon")       },
-			{ Keys.SkillsRange,             TEXT("Weapon skills")     },
-			{ Keys.Get(ECalBind::Interact), TEXT("Interact / Revive")  },
-			{ Keys.Get(ECalBind::Character), TEXT("Loom (at workshop)") }
+			{ Keys.Get(ECalBind::Primary),  WeaponPrimaryHelpText(ActiveW)   },
+			{ Keys.Get(ECalBind::Aim),      WeaponSecondaryHelpText(ActiveW) },
+			{ Keys.Get(ECalBind::Swap),     TEXT("Swap weapon")              },
+			{ Keys.SkillsRange,             TEXT("Weapon skills")            },
+			{ Keys.Get(ECalBind::Interact), TEXT("Interact / Revive")        },
+			{ Keys.Get(ECalBind::Character), TEXT("Loom (at workshop)")      }
 		};
 		const FRow WorldRows[] = {
 			{ TEXT("Enter"),                TEXT("Chat")           },
@@ -3245,6 +3841,50 @@ namespace CalyxHuntHUD
 
 		Text.Draw(Msg, X + 18.f * S, Y + PillH * 0.5f, Pt, WithAlpha(P.IvorySoft, Alpha), EWeight::Regular, 0.f, 0.5f, 0.25f * S, 0.72f);
 	}
+
+	/** Compact teal Beacon badge tucked cleanly below Foundry downed-ally rings when Mender Revive Beacon is active. */
+	static void DrawSupportBeaconWorldTags(FTriBatch& B, const FTextDrawer& Text, const ACalyxHUD* Hud,
+		const ACalyxCharacter* Me, TConstArrayView<const ACalyxCharacter*> LiveChars,
+		const FVector& CamLoc, const FVector& CamFwd, float ViewW, float ViewH, float S)
+	{
+		const FPalette& P = Colors();
+		for (const ACalyxCharacter* Ally : LiveChars)
+		{
+			if (!IsValid(Ally) || Ally == Me || Ally->IsActorBeingDestroyed() || Ally->IsHidden())
+			{
+				continue;
+			}
+			const UHuntPlayerComponent* AllyHunt = Ally->Hunt.Get();
+			const UCalyxSupportComponent* AllySup = Ally->Support.Get();
+			if (!AllyHunt || !AllySup || !AllyHunt->IsDowned() || !AllyHunt->IsInFoundry())
+			{
+				continue;
+			}
+			const float BeaconRem = AllySup->BeaconRemaining();
+			if (BeaconRem <= 0.05f)
+			{
+				continue;
+			}
+			FVector2D ScreenPos = FVector2D::ZeroVector;
+			if (!IsWorldPointOnScreen(Hud, CamLoc, CamFwd, Ally->GetActorLocation() + FVector(0.f, 0.f, 96.f), ViewW, ViewH, 28.f * S, ScreenPos))
+			{
+				continue;
+			}
+			const float PX = FMath::Clamp(static_cast<float>(ScreenPos.X), 70.f * S, ViewW - 70.f * S);
+			const float PY = FMath::Clamp(static_cast<float>(ScreenPos.Y), 104.f * S, ViewH - 118.f * S) + 22.f * S;
+			TCHAR LabelBuf[24];
+			FCString::Snprintf(LabelBuf, UE_ARRAY_COUNT(LabelBuf), TEXT("BEACON %.1fs"), BeaconRem);
+			const float Pt = FMath::Max(7.4f, 8.2f * S);
+			const FVector2D Sz = Text.Measure(FStringView(LabelBuf), Pt, EWeight::Bold, 0.35f * S);
+			const float PillW = static_cast<float>(Sz.X) + 14.f * S;
+			const float PillH = 15.5f * S;
+
+			B.AddChamferPanel(PX - PillW * 0.5f, PY - PillH * 0.5f, PillW, PillH, 3.f * S, 3.f * S, 3.f * S, 3.f * S,
+				WithAlpha(P.TealTint, 0.94f), WithAlpha(P.ScrimDark, 0.90f), WithAlpha(P.TealBright, 0.88f), FMath::Max(1.f, 1.0f * S));
+			B.Flush(Text.Canvas);
+			Text.Draw(FStringView(LabelBuf), PX, PY, Pt, P.TealBright, EWeight::Bold, 0.5f, 0.5f, 0.35f * S, 0.82f);
+		}
+	}
 }
 
 void ACalyxHUD::DrawHUD()
@@ -3335,6 +3975,7 @@ void ACalyxHUD::DrawHUD()
 				? World->GetGameState()->GetServerWorldTimeSeconds()
 				: static_cast<double>(Now);
 			ConsumeLocalImpacts(Me, State, Now, SyncedNow, /*bSuppressPopups=*/true);
+			ConsumeSupportReceipts(Me, State, Now, /*bSuppressPopups=*/true);
 		}
 		return;
 	}
@@ -3360,6 +4001,7 @@ void ACalyxHUD::DrawHUD()
 	// ------------------------------------------------------------------ gather local player, combat, controller & trail state
 
 	const UCalyxCombatComponent* Combat = Me->Combat.Get();
+	const UCalyxSupportComponent* Support = Me->Support.Get();
 	const bool bShowNames = Prefs.bNameplates && (Guest ? Guest->bShowNames : true);
 	if (!State.bShowNamesInit)
 	{
@@ -3375,8 +4017,8 @@ void ACalyxHUD::DrawHUD()
 	const bool bHoldF1 = !bSocialOpen && PC->IsInputKeyDown(EKeys::F1);
 	State.HelpOverlayAlpha = FMath::FInterpTo(State.HelpOverlayAlpha, bHoldF1 ? 1.f : 0.f, Dt, bHoldF1 ? 18.f : 14.f);
 
-	const bool bActiveBow = (Combat ? Combat->CurrentWeapon() : Me->Weapon) == ECalyxWeapon::Bow;
-	const FCalGearStats ProfileStats = bProfileMode ? Profile->Stats(bActiveBow) : FCalGearStats();
+	const ECalyxWeapon ActiveWeapon = ResolveHeldWeapon(Me, Combat);
+	const FCalGearStats ProfileStats = bProfileMode ? Profile->Stats(ActiveWeapon) : FCalGearStats();
 	const int32 PlayerMaxHp = bProfileMode ? ResolveProfileMaxHp(HuntComp, ProfileStats) : UHuntPlayerComponent::MaxHp;
 	const int32 PlayerHp = HuntComp ? FMath::Clamp(HuntComp->Hp, 0, PlayerMaxHp) : PlayerMaxHp;
 	const bool bHasMantle = HuntComp ? HuntComp->bHasMantle : false;
@@ -3405,9 +4047,11 @@ void ACalyxHUD::DrawHUD()
 	const bool bAnySkillCooldown = Combat && (
 		Combat->CooldownLeftForSlot(0) > 0.05f || Combat->CooldownLeftForSlot(1) > 0.05f
 		|| Combat->CooldownLeftForSlot(2) > 0.05f || Combat->CooldownLeftForSlot(3) > 0.05f);
-	const bool bCombatKitBusy = Combat && (
+	const bool bCombatKitBusy = (Combat && (
 		Combat->Action() != ECalAction::None || Combat->IsDrawing() || bGuarding || Combat->IsSwapping()
-		|| Combat->Charge() > 0 || bAnySkillCooldown || ShieldLeft > 0.05f || Combat->DomeTimeLeft() > 0.05f);
+		|| Combat->IsSecondaryCharging() || Combat->IsChanneling() || Combat->IsOverdriveActive()
+		|| Combat->Charge() > 0 || bAnySkillCooldown || ShieldLeft > 0.05f || Combat->DomeTimeLeft() > 0.05f))
+		|| (Support && (Support->HasActiveCircle() || Support->HasActiveBeam()));
 
 	if (!State.bPlayerInit)
 	{
@@ -3439,7 +4083,8 @@ void ACalyxHUD::DrawHUD()
 		else if (PlayerHp > State.PrevPlayerHp && !State.bPrevPlayerDead && !State.bPrevPlayerDowned)
 		{
 			const int32 HealDelta = PlayerHp - State.PrevPlayerHp;
-			if (HealDelta >= 5)
+			const bool bFromSupport = (Now - State.LastSupportHealTime) >= 0.f && (Now - State.LastSupportHealTime) < 0.45f;
+			if (HealDelta >= 5 && !bFromSupport)
 			{
 				TCHAR ValBuf[20];
 				FCString::Snprintf(ValBuf, UE_ARRAY_COUNT(ValBuf), TEXT("+%d"), HealDelta);
@@ -3501,6 +4146,7 @@ void ACalyxHUD::DrawHUD()
 		? World->GetGameState()->GetServerWorldTimeSeconds()
 		: static_cast<double>(Now);
 	ConsumeLocalImpacts(Me, State, Now, SyncedServerNow);
+	ConsumeSupportReceipts(Me, State, Now);
 
 	// Query relay trail state (suppressed inside Redrock Foundry yard)
 	FCalyxTrailView TrailView;
@@ -4506,6 +5152,7 @@ void ACalyxHUD::DrawHUD()
 		}
 		DrawFoundryDownedAllies(Batch, Text, this, World, Me, RevivePromptTarget,
 			CamLoc, CamFwd, PlayerLoc, W, H, PadX, PadY, S, Now);
+		DrawSupportBeaconWorldTags(Batch, Text, this, Me, LiveChars, CamLoc, CamFwd, W, H, S);
 	}
 	else if (bHasTrail && !bPlayerDead)
 	{
@@ -4619,7 +5266,27 @@ void ACalyxHUD::DrawHUD()
 		DrawBattleSafetyArcs(Batch, HuntComp, CamFwd, PlayerLoc, CenterX, CenterY, S, Now,
 			bHasOffscreenWindup, OffscreenThreatLoc, BestOffscreenWindup, bOffscreenWindupGold);
 	}
-	DrawReticle(Batch, Me, Combat, State, CenterX, CenterY, S, Now, bReticleOnEnemy, bReticleOnWeak, bPlayerDead);
+	bool bReticleOnAlly = false;
+	if (ActiveWeapon == ECalyxWeapon::Mender && !bReticleOnEnemy)
+	{
+		if (const ACalyxCharacter* HitChar = Cast<ACalyxCharacter>(HitActor); HitChar && HitChar != Me)
+		{
+			const ACalyxPlayerState* OtherPS = HitChar->GetPlayerState<ACalyxPlayerState>();
+			const UHuntPlayerComponent* OtherHunt = HitChar->Hunt.Get();
+			const bool bStandingOrDowned = !OtherHunt || !OtherHunt->IsDefeated() || OtherHunt->IsDowned();
+			const bool bPresent = !OtherPS || (!OtherPS->IsAway() && !OtherPS->IsInactive());
+			const bool bClientAlly = (SelfPS && SelfPS->IsInInvitedParty())
+				? (OtherPS && SelfPS->IsInSameParty(OtherPS))
+				: (!OtherPS || !OtherPS->IsInInvitedParty());
+			bReticleOnAlly = bStandingOrDowned && bPresent && bClientAlly;
+		}
+	}
+	const bool bReticleTargetMarked =
+		(ReticleBull && !ReticleBull->IsDead() && ReticleBull->MarkedFor(Me))
+		|| (ReticleMachine && !ReticleMachine->IsDead() && ReticleMachine->MarkedFor(Me))
+		|| (ReticleHound && !ReticleHound->IsDead() && ReticleHound->MarkedFor(Me));
+	DrawReticle(Batch, Me, Combat, State, CenterX, CenterY, S, Now, bReticleOnEnemy, bReticleOnWeak, bPlayerDead,
+		Support, bReticleOnAlly, bReticleTargetMarked);
 	if (!bPlayerDead && ReticleBull && !ReticleBull->IsDead())
 	{
 		DrawBullReticlePartScan(Batch, Text, ReticleBull, ReticleBullPart, CenterX, CenterY, W, H, S, bCombatAiming);
@@ -4649,11 +5316,20 @@ void ACalyxHUD::DrawHUD()
 				bHasAnyFPrompt = true;
 				bDrewTallFPrompt = true;
 				const UHuntPlayerComponent* TargetHunt = RevivePromptTarget->Hunt.Get();
+				const UCalyxSupportComponent* TargetSup = RevivePromptTarget->Support.Get();
 				const float TargetDownLeft = TargetHunt ? TargetHunt->DownSecondsLeft() : 0.f;
+				const float TargetBeaconRem = TargetSup ? TargetSup->BeaconRemaining() : 0.f;
+				const float ChanSec = TargetSup
+					? TargetSup->RescueDuration(CalyxRescue::ReviveChannelDurationSec)
+					: CalyxRescue::ReviveChannelDurationSec;
 				const FString TargetName = TeammateDisplayName(RevivePromptTarget);
 				const FString ActionText = FString::Printf(TEXT("Revive %s"), TargetName.IsEmpty() ? TEXT("ally") : *TargetName);
-				const FString SubText = FString::Printf(TEXT("Downed \u00B7 %.0fs left \u00B7 3s channel"), FMath::CeilToFloat(TargetDownLeft));
-				const FLinearColor RevAccent = (TargetDownLeft <= 6.f) ? Colors().EmberBright : Colors().TealBright;
+				const FString SubText = (TargetBeaconRem > 0.05f)
+					? FString::Printf(TEXT("Beacon %.1fs \u00B7 %.0fs left \u00B7 %.1fs channel"), TargetBeaconRem, FMath::CeilToFloat(TargetDownLeft), ChanSec)
+					: FString::Printf(TEXT("Downed \u00B7 %.0fs left \u00B7 %.0fs channel"), FMath::CeilToFloat(TargetDownLeft), ChanSec);
+				const FLinearColor RevAccent = (TargetBeaconRem > 0.05f)
+					? Colors().TealBright
+					: ((TargetDownLeft <= 6.f) ? Colors().EmberBright : Colors().TealBright);
 				DrawFoundryContextPrompt(Batch, Text, InteractKeyView, ActionText, SubText,
 					CenterX, PromptBaseY, S, Now, RevAccent, false, true);
 			}
@@ -4716,7 +5392,7 @@ void ACalyxHUD::DrawHUD()
 			const float BossTopY = bCursor ? (82.f * S) : PadY;
 			const bool bBullSalvageFPromptActive = bCanSalvageBull && !bPlayerDead && !bPlayerRescuing && !RevivePromptTarget && !bCanLeaveFoundry;
 			DrawDesktopFoundryBossBar(Batch, Text, PrimaryBull, *BullTrack, State.Keys, W, BossTopY, S, Now,
-				GoldRingSoakers, bMeInGoldRing, CamFwd, bBullSalvageWaiting, bBullSalvageFPromptActive);
+				GoldRingSoakers, bMeInGoldRing, CamFwd, bBullSalvageWaiting, bBullSalvageFPromptActive, Me);
 		}
 	}
 
@@ -4823,19 +5499,19 @@ void ACalyxHUD::DrawHUD()
 			PadX, BottomBaselineY, S, Now,
 			PlayerHp, PlayerMaxHp, bDodging, bInvulnerable,
 			Stamina01, bExhausted, State.StaminaAlpha, bGuarding, ShieldLeft, bInDome,
-			bPlayerDowned, bPlayerBeingRevived, bPlayerRescuing, PlayerRescueTimeLeft);
+			bPlayerDowned, bPlayerBeingRevived, bPlayerRescuing, PlayerRescueTimeLeft, Support);
 
 		CombatDockTopY = DrawProfileCombatDock(Batch, Text, Me, Combat, Profile, ProfileState, State.Keys,
-			PlayerHp, PlayerMaxHp, W - PadX, BottomBaselineY, S, Now, State.CombatDockAlpha);
+			PlayerHp, PlayerMaxHp, W - PadX, BottomBaselineY, S, Now, State.CombatDockAlpha, Support);
 	}
 	else
 	{
 		DrawPlayerVitals(Batch, Text, State, PadX, BottomBaselineY, S, Now,
 			PlayerHp, bHasMantle && !bInFoundry, bEquipped, bDodging, bInvulnerable,
 			Stamina01, bExhausted, State.StaminaAlpha, bGuarding, ShieldLeft, bInDome,
-			bPlayerDowned, bPlayerBeingRevived, bPlayerRescuing, PlayerRescueTimeLeft);
+			bPlayerDowned, bPlayerBeingRevived, bPlayerRescuing, PlayerRescueTimeLeft, Support);
 
-		CombatDockTopY = DrawCombatDock(Batch, Text, Me, Combat, State.Keys, W - PadX, BottomBaselineY, S, Now, State.CombatDockAlpha);
+		CombatDockTopY = DrawCombatDock(Batch, Text, Me, Combat, State.Keys, W - PadX, BottomBaselineY, S, Now, State.CombatDockAlpha, Support);
 	}
 
 	// Optional Recent Combat Log (toggled by Prefs.bLog; stacks cleanly between Combat Dock and Minimap)

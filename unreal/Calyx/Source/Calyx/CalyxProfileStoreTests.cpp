@@ -27,9 +27,21 @@ struct FTempProfileDb
 
 	~FTempProfileDb()
 	{
-		IFileManager::Get().Delete(*Path, false, true, true);
-		IFileManager::Get().Delete(*(Path + TEXT("-wal")), false, true, true);
-		IFileManager::Get().Delete(*(Path + TEXT("-shm")), false, true, true);
+		IFileManager& Fm = IFileManager::Get();
+		Fm.Delete(*Path, false, true, true);
+		Fm.Delete(*(Path + TEXT("-wal")), false, true, true);
+		Fm.Delete(*(Path + TEXT("-shm")), false, true, true);
+		Fm.Delete(*(Path + TEXT("-journal")), false, true, true);
+
+		// Clean up any pre-migration backup snapshots created alongside this temporary DB.
+		const FString Dir = FPaths::GetPath(Path);
+		const FString Pattern = FPaths::GetCleanFilename(Path) + TEXT(".pre-v2.bak*");
+		TArray<FString> Backups;
+		Fm.FindFiles(Backups, *FPaths::Combine(Dir, Pattern), true, false);
+		for (const FString& Name : Backups)
+		{
+			Fm.Delete(*FPaths::Combine(Dir, Name), false, true, true);
+		}
 	}
 };
 
@@ -103,6 +115,330 @@ FString QueryScalarString(const FString& DbPath, const TCHAR* Sql)
 	}
 	Db.Close();
 	return Value;
+}
+
+struct FV1SeededIds
+{
+	FGuid SpearId;
+	FGuid BowId;
+	FGuid HeadId;
+	FGuid ChestId;
+	FGuid GlovesId;
+	FGuid LegsId;
+	FGuid BackId;
+	FGuid SalveId;
+};
+
+// Creates an authentic Part 6 v1 SQLite database on disk (user_version = 0, spear+bow only CHECK constraint)
+// with one rich character, coils, equipment, XP, checkpoint, grant_receipt, audit_log, and lingering session.
+bool CreateRealV1ProfileDatabase(
+	const FString& DbPath,
+	const FString& CharName,
+	const FString& NameKey,
+	int32 Xp,
+	int32 SpearXp,
+	int32 BowXp,
+	int32 Shards,
+	int32 Salvage,
+	int32 Revision,
+	int32 ActiveWeaponSlot,
+	int64 CheckpointSeq,
+	const FVector& CheckpointPos,
+	int32 CheckpointHp,
+	float CheckpointStamina,
+	FV1SeededIds& OutIds)
+{
+	FCalSqlDatabase Db;
+	if (!Db.Open(*DbPath, ECalSqlOpenMode::ReadWriteCreate))
+	{
+		return false;
+	}
+
+	static const TCHAR* V1SchemaStatements[] = {
+		TEXT("CREATE TABLE IF NOT EXISTS accounts (")
+		TEXT("id TEXT PRIMARY KEY CHECK (length(id) > 0), ")
+		TEXT("local_slot INTEGER NOT NULL UNIQUE CHECK (local_slot >= 1 AND local_slot <= 20), ")
+		TEXT("discord_id TEXT UNIQUE, ")
+		TEXT("display_name TEXT NOT NULL DEFAULT '', ")
+		TEXT("avatar_url TEXT NOT NULL DEFAULT '', ")
+		TEXT("role TEXT NOT NULL DEFAULT 'player' CHECK (role IN ('player', 'gm')), ")
+		TEXT("allowlisted INTEGER NOT NULL DEFAULT 1 CHECK (allowlisted IN (0, 1)), ")
+		TEXT("preferences_json TEXT NOT NULL DEFAULT '{}', ")
+		TEXT("created_utc TEXT NOT NULL CHECK (length(created_utc) > 0), ")
+		TEXT("updated_utc TEXT NOT NULL CHECK (length(updated_utc) > 0)")
+		TEXT(");"),
+
+		TEXT("CREATE TABLE IF NOT EXISTS sessions (")
+		TEXT("token_digest TEXT PRIMARY KEY CHECK (length(token_digest) = 64), ")
+		TEXT("account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, ")
+		TEXT("issued_at TEXT NOT NULL CHECK (length(issued_at) > 0), ")
+		TEXT("expires_at TEXT NOT NULL CHECK (length(expires_at) > 0), ")
+		TEXT("revoked_at TEXT")
+		TEXT(");"),
+
+		TEXT("CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_active_account ")
+		TEXT("ON sessions(account_id) WHERE revoked_at IS NULL;"),
+
+		TEXT("CREATE TABLE IF NOT EXISTS characters (")
+		TEXT("id TEXT PRIMARY KEY CHECK (length(id) > 0), ")
+		TEXT("account_id TEXT NOT NULL UNIQUE REFERENCES accounts(id) ON DELETE CASCADE, ")
+		TEXT("name TEXT NOT NULL CHECK (length(name) > 0), ")
+		TEXT("name_key TEXT NOT NULL UNIQUE CHECK (length(name_key) > 0), ")
+		TEXT("appearance_version INTEGER NOT NULL DEFAULT 1 CHECK (appearance_version >= 1), ")
+		TEXT("appearance_json TEXT NOT NULL CHECK (length(appearance_json) > 0), ")
+		TEXT("level INTEGER NOT NULL DEFAULT 1 CHECK (level >= 1 AND level <= 20), ")
+		TEXT("xp INTEGER NOT NULL DEFAULT 0 CHECK (xp >= 0), ")
+		TEXT("shards INTEGER NOT NULL DEFAULT 0 CHECK (shards >= 0), ")
+		TEXT("salvage INTEGER NOT NULL DEFAULT 0 CHECK (salvage >= 0), ")
+		TEXT("revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1), ")
+		TEXT("hp INTEGER NOT NULL DEFAULT 100 CHECK (hp >= 0), ")
+		TEXT("stamina REAL NOT NULL DEFAULT 100.0 CHECK (stamina >= 0.0), ")
+		TEXT("active_weapon INTEGER NOT NULL DEFAULT 0 CHECK (active_weapon IN (0, 1)), ")
+		TEXT("zone_id TEXT NOT NULL DEFAULT 'emerald_reach' CHECK (length(zone_id) > 0), ")
+		TEXT("pos_x REAL NOT NULL DEFAULT -950.0, ")
+		TEXT("pos_y REAL NOT NULL DEFAULT 0.0, ")
+		TEXT("pos_z REAL NOT NULL DEFAULT 95.0, ")
+		TEXT("safe_zone TEXT NOT NULL DEFAULT 'emerald_reach' CHECK (length(safe_zone) > 0), ")
+		TEXT("safe_pos_x REAL NOT NULL DEFAULT -950.0, ")
+		TEXT("safe_pos_y REAL NOT NULL DEFAULT 0.0, ")
+		TEXT("safe_pos_z REAL NOT NULL DEFAULT 95.0, ")
+		TEXT("checkpoint_revision INTEGER NOT NULL DEFAULT 0 CHECK (checkpoint_revision >= 0), ")
+		TEXT("primary_weapon_uid TEXT NOT NULL DEFAULT '', ")
+		TEXT("secondary_weapon_uid TEXT NOT NULL DEFAULT '', ")
+		TEXT("armor_slots_json TEXT NOT NULL DEFAULT '{}', ")
+		TEXT("created_utc TEXT NOT NULL CHECK (length(created_utc) > 0), ")
+		TEXT("updated_utc TEXT NOT NULL CHECK (length(updated_utc) > 0)")
+		TEXT(");"),
+
+		TEXT("CREATE TABLE IF NOT EXISTS weapon_mastery (")
+		TEXT("character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE, ")
+		TEXT("weapon_type TEXT NOT NULL CHECK (weapon_type IN ('spear', 'bow')), ")
+		TEXT("level INTEGER NOT NULL DEFAULT 1 CHECK (level >= 1 AND level <= 20), ")
+		TEXT("xp INTEGER NOT NULL DEFAULT 0 CHECK (xp >= 0), ")
+		TEXT("PRIMARY KEY (character_id, weapon_type)")
+		TEXT(");"),
+
+		TEXT("CREATE TABLE IF NOT EXISTS professions (")
+		TEXT("character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE, ")
+		TEXT("profession_type TEXT NOT NULL CHECK (length(profession_type) > 0), ")
+		TEXT("level INTEGER NOT NULL DEFAULT 1 CHECK (level >= 1 AND level <= 20), ")
+		TEXT("xp INTEGER NOT NULL DEFAULT 0 CHECK (xp >= 0), ")
+		TEXT("PRIMARY KEY (character_id, profession_type)")
+		TEXT(");"),
+
+		TEXT("CREATE TABLE IF NOT EXISTS items (")
+		TEXT("uid TEXT PRIMARY KEY CHECK (length(uid) > 0), ")
+		TEXT("owner_type TEXT NOT NULL CHECK (owner_type IN ('inventory', 'equipped', 'guild_vault')), ")
+		TEXT("owner_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE, ")
+		TEXT("template_id INTEGER NOT NULL CHECK (template_id > 0), ")
+		TEXT("rarity INTEGER NOT NULL DEFAULT 0 CHECK (rarity >= 0 AND rarity <= 2), ")
+		TEXT("quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1), ")
+		TEXT("coils_json TEXT NOT NULL DEFAULT '[]', ")
+		TEXT("equipped_slot INTEGER NOT NULL DEFAULT 0 CHECK (equipped_slot >= 0 AND equipped_slot <= 7), ")
+		TEXT("slot_index INTEGER NOT NULL DEFAULT 0 CHECK (slot_index >= 0), ")
+		TEXT("CHECK ((owner_type = 'equipped' AND equipped_slot > 0) OR (owner_type != 'equipped' AND equipped_slot = 0))")
+		TEXT(");"),
+
+		TEXT("CREATE INDEX IF NOT EXISTS idx_items_owner ON items(owner_id, slot_index);"),
+
+		TEXT("CREATE UNIQUE INDEX IF NOT EXISTS idx_items_equipped_slot ")
+		TEXT("ON items(owner_id, equipped_slot) WHERE owner_type = 'equipped' AND equipped_slot > 0;"),
+
+		TEXT("CREATE TABLE IF NOT EXISTS grant_receipts (")
+		TEXT("character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE, ")
+		TEXT("grant_key TEXT NOT NULL CHECK (length(grant_key) > 0), ")
+		TEXT("action TEXT NOT NULL CHECK (length(action) > 0), ")
+		TEXT("revision INTEGER NOT NULL CHECK (revision >= 1), ")
+		TEXT("created_utc TEXT NOT NULL CHECK (length(created_utc) > 0), ")
+		TEXT("PRIMARY KEY (character_id, grant_key)")
+		TEXT(");"),
+
+		TEXT("CREATE TABLE IF NOT EXISTS audit_log (")
+		TEXT("id INTEGER PRIMARY KEY AUTOINCREMENT, ")
+		TEXT("created_utc TEXT NOT NULL CHECK (length(created_utc) > 0), ")
+		TEXT("account_id TEXT NOT NULL CHECK (length(account_id) > 0), ")
+		TEXT("character_id TEXT NOT NULL CHECK (length(character_id) > 0), ")
+		TEXT("action TEXT NOT NULL CHECK (length(action) > 0), ")
+		TEXT("grant_key TEXT NOT NULL DEFAULT '', ")
+		TEXT("revision INTEGER NOT NULL CHECK (revision >= 1), ")
+		TEXT("xp INTEGER NOT NULL CHECK (xp >= 0), ")
+		TEXT("shards INTEGER NOT NULL CHECK (shards >= 0), ")
+		TEXT("salvage INTEGER NOT NULL CHECK (salvage >= 0), ")
+		TEXT("item_count INTEGER NOT NULL CHECK (item_count >= 0), ")
+		TEXT("summary TEXT NOT NULL DEFAULT ''")
+		TEXT(");"),
+	};
+
+	OutIds.SpearId = FGuid::NewGuid();
+	OutIds.BowId = FGuid::NewGuid();
+	OutIds.HeadId = FGuid::NewGuid();
+	OutIds.ChestId = FGuid::NewGuid();
+	OutIds.GlovesId = FGuid::NewGuid();
+	OutIds.LegsId = FGuid::NewGuid();
+	OutIds.BackId = FGuid::NewGuid();
+	OutIds.SalveId = FGuid::NewGuid();
+
+	const FString SpearUid = OutIds.SpearId.ToString(EGuidFormats::DigitsWithHyphensLower);
+	const FString BowUid = OutIds.BowId.ToString(EGuidFormats::DigitsWithHyphensLower);
+	const FString HeadUid = OutIds.HeadId.ToString(EGuidFormats::DigitsWithHyphensLower);
+	const FString ChestUid = OutIds.ChestId.ToString(EGuidFormats::DigitsWithHyphensLower);
+	const FString GlovesUid = OutIds.GlovesId.ToString(EGuidFormats::DigitsWithHyphensLower);
+	const FString LegsUid = OutIds.LegsId.ToString(EGuidFormats::DigitsWithHyphensLower);
+	const FString BackUid = OutIds.BackId.ToString(EGuidFormats::DigitsWithHyphensLower);
+	const FString SalveUid = OutIds.SalveId.ToString(EGuidFormats::DigitsWithHyphensLower);
+	const FString ArmorJson = FString::Printf(
+		TEXT("{\"head\":\"%s\",\"chest\":\"%s\",\"gloves\":\"%s\",\"legs\":\"%s\",\"back\":\"%s\"}"),
+		*HeadUid, *ChestUid, *GlovesUid, *LegsUid, *BackUid);
+
+	const FString NowUtc = TEXT("2027-01-01T06:00:00.000Z");
+	const FString ExpUtc = TEXT("2027-01-08T06:00:00.000Z");
+	const FString LookJson = TEXT("{\"build\":2,\"face\":1,\"tone\":5,\"style\":2,\"hair\":7,\"iris\":4,\"freckles\":2,\"mark\":1,\"pigment\":3,\"dye\":6,\"hideHelmet\":true}");
+	const FString LingeringDigest = TEXT("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+
+	bool bOk = ExecRawSql(Db, TEXT("PRAGMA foreign_keys = ON;"))
+		&& ExecRawSql(Db, TEXT("PRAGMA journal_mode = WAL;"))
+		&& ExecRawSql(Db, TEXT("BEGIN IMMEDIATE;"));
+
+	for (const TCHAR* Sql : V1SchemaStatements)
+	{
+		bOk = bOk && ExecRawSql(Db, Sql);
+	}
+
+	if (bOk)
+	{
+		FCalSqlStatement AccStmt = Db.PrepareStatement(
+			TEXT("INSERT INTO accounts (id, local_slot, display_name, role, allowlisted, preferences_json, created_utc, updated_utc) ")
+			TEXT("VALUES ('local_slot_01', 1, 'Local Slot 1', 'player', 1, '{}', ?1, ?1);"));
+		bOk = AccStmt.IsValid() && AccStmt.SetBindingValueByIndex(1, NowUtc) && AccStmt.Step() == ECalSqlStepResult::Done;
+	}
+
+	if (bOk)
+	{
+		FCalSqlStatement SessStmt = Db.PrepareStatement(
+			TEXT("INSERT INTO sessions (token_digest, account_id, issued_at, expires_at, revoked_at) ")
+			TEXT("VALUES (?1, 'local_slot_01', ?2, ?3, NULL);"));
+		bOk = SessStmt.IsValid()
+			&& SessStmt.SetBindingValueByIndex(1, LingeringDigest)
+			&& SessStmt.SetBindingValueByIndex(2, NowUtc)
+			&& SessStmt.SetBindingValueByIndex(3, ExpUtc)
+			&& SessStmt.Step() == ECalSqlStepResult::Done;
+	}
+
+	if (bOk)
+	{
+		const int32 CharLevel = FMath::Clamp(CalyxGear::Level(Xp), 1, CalyxGear::MaxLevel);
+		FCalSqlStatement CharStmt = Db.PrepareStatement(
+			TEXT("INSERT INTO characters (")
+			TEXT("id, account_id, name, name_key, appearance_version, appearance_json, ")
+			TEXT("level, xp, shards, salvage, revision, ")
+			TEXT("hp, stamina, active_weapon, zone_id, pos_x, pos_y, pos_z, ")
+			TEXT("safe_zone, safe_pos_x, safe_pos_y, safe_pos_z, checkpoint_revision, ")
+			TEXT("primary_weapon_uid, secondary_weapon_uid, armor_slots_json, created_utc, updated_utc) ")
+			TEXT("VALUES ('local_char_01', 'local_slot_01', ?1, ?2, 1, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ")
+			TEXT("'emerald_reach', ?12, ?13, ?14, 'emerald_reach', ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?19);"));
+		bOk = CharStmt.IsValid()
+			&& CharStmt.SetBindingValueByIndex(1, CharName)
+			&& CharStmt.SetBindingValueByIndex(2, NameKey)
+			&& CharStmt.SetBindingValueByIndex(3, LookJson)
+			&& CharStmt.SetBindingValueByIndex(4, CharLevel)
+			&& CharStmt.SetBindingValueByIndex(5, Xp)
+			&& CharStmt.SetBindingValueByIndex(6, Shards)
+			&& CharStmt.SetBindingValueByIndex(7, Salvage)
+			&& CharStmt.SetBindingValueByIndex(8, Revision)
+			&& CharStmt.SetBindingValueByIndex(9, CheckpointHp)
+			&& CharStmt.SetBindingValueByIndex(10, static_cast<double>(CheckpointStamina))
+			&& CharStmt.SetBindingValueByIndex(11, ActiveWeaponSlot)
+			&& CharStmt.SetBindingValueByIndex(12, CheckpointPos.X)
+			&& CharStmt.SetBindingValueByIndex(13, CheckpointPos.Y)
+			&& CharStmt.SetBindingValueByIndex(14, CheckpointPos.Z)
+			&& CharStmt.SetBindingValueByIndex(15, CheckpointSeq)
+			&& CharStmt.SetBindingValueByIndex(16, SpearUid)
+			&& CharStmt.SetBindingValueByIndex(17, BowUid)
+			&& CharStmt.SetBindingValueByIndex(18, ArmorJson)
+			&& CharStmt.SetBindingValueByIndex(19, NowUtc)
+			&& CharStmt.Step() == ECalSqlStepResult::Done;
+	}
+
+	auto InsertMastery = [&](const TCHAR* WeaponKey, int32 Wxp) -> bool
+	{
+		FCalSqlStatement Stmt = Db.PrepareStatement(
+			TEXT("INSERT INTO weapon_mastery (character_id, weapon_type, level, xp) VALUES ('local_char_01', ?1, ?2, ?3);"));
+		return Stmt.IsValid()
+			&& Stmt.SetBindingValueByIndex(1, WeaponKey)
+			&& Stmt.SetBindingValueByIndex(2, FMath::Clamp(CalyxGear::Mastery(Wxp), 1, CalyxGear::MaxLevel))
+			&& Stmt.SetBindingValueByIndex(3, Wxp)
+			&& Stmt.Step() == ECalSqlStepResult::Done;
+	};
+	bOk = bOk && InsertMastery(TEXT("spear"), SpearXp) && InsertMastery(TEXT("bow"), BowXp);
+
+	static const TCHAR* Profs[] = { TEXT("salvaging"), TEXT("foraging"), TEXT("relic_forging"), TEXT("brewing") };
+	for (const TCHAR* Prof : Profs)
+	{
+		if (!bOk) break;
+		FCalSqlStatement PStmt = Db.PrepareStatement(
+			TEXT("INSERT INTO professions (character_id, profession_type, level, xp) VALUES ('local_char_01', ?1, 1, 0);"));
+		bOk = PStmt.IsValid() && PStmt.SetBindingValueByIndex(1, Prof) && PStmt.Step() == ECalSqlStepResult::Done;
+	}
+
+	auto InsertItem = [&](const FString& Uid, const TCHAR* OwnerType, ECalItem Kind, int32 Qty, const TCHAR* Coils, int32 SlotNum, int32 SlotIdx) -> bool
+	{
+		FCalSqlStatement Stmt = Db.PrepareStatement(
+			TEXT("INSERT INTO items (uid, owner_type, owner_id, template_id, rarity, quantity, coils_json, equipped_slot, slot_index) ")
+			TEXT("VALUES (?1, ?2, 'local_char_01', ?3, ?4, ?5, ?6, ?7, ?8);"));
+		return Stmt.IsValid()
+			&& Stmt.SetBindingValueByIndex(1, Uid)
+			&& Stmt.SetBindingValueByIndex(2, OwnerType)
+			&& Stmt.SetBindingValueByIndex(3, static_cast<int32>(Kind))
+			&& Stmt.SetBindingValueByIndex(4, static_cast<int32>(CalyxGear::Info(Kind).Rarity))
+			&& Stmt.SetBindingValueByIndex(5, Qty)
+			&& Stmt.SetBindingValueByIndex(6, Coils)
+			&& Stmt.SetBindingValueByIndex(7, SlotNum)
+			&& Stmt.SetBindingValueByIndex(8, SlotIdx)
+			&& Stmt.Step() == ECalSqlStepResult::Done;
+	};
+
+	bOk = bOk
+		&& InsertItem(SpearUid, TEXT("equipped"), ECalItem::ArcSpear, 1, TEXT("[13]"), 1, 0)
+		&& InsertItem(BowUid, TEXT("equipped"), ECalItem::HunterBow, 1, TEXT("[15]"), 2, 1)
+		&& InsertItem(HeadUid, TEXT("equipped"), ECalItem::ForgeVisor, 1, TEXT("[]"), 3, 2)
+		&& InsertItem(ChestUid, TEXT("equipped"), ECalItem::WeaverCoat, 1, TEXT("[13]"), 4, 3)
+		&& InsertItem(GlovesUid, TEXT("equipped"), ECalItem::BullGauntlets, 1, TEXT("[]"), 5, 4)
+		&& InsertItem(LegsUid, TEXT("equipped"), ECalItem::ReedGaiters, 1, TEXT("[]"), 6, 5)
+		&& InsertItem(BackUid, TEXT("equipped"), ECalItem::HoundMantle, 1, TEXT("[]"), 7, 6)
+		&& InsertItem(SalveUid, TEXT("inventory"), ECalItem::HealingSalve, 3, TEXT("[]"), 0, 7);
+
+	if (bOk)
+	{
+		FCalSqlStatement GrantStmt = Db.PrepareStatement(
+			TEXT("INSERT INTO grant_receipts (character_id, grant_key, action, revision, created_utc) ")
+			TEXT("VALUES ('local_char_01', 'v1_bull:run1', 'award', ?1, ?2);"));
+		bOk = GrantStmt.IsValid()
+			&& GrantStmt.SetBindingValueByIndex(1, Revision)
+			&& GrantStmt.SetBindingValueByIndex(2, NowUtc)
+			&& GrantStmt.Step() == ECalSqlStepResult::Done;
+	}
+
+	if (bOk)
+	{
+		FCalSqlStatement AuditStmt = Db.PrepareStatement(
+			TEXT("INSERT INTO audit_log (created_utc, account_id, character_id, action, grant_key, revision, xp, shards, salvage, item_count, summary) ")
+			TEXT("VALUES (?1, 'local_slot_01', 'local_char_01', 'award', 'v1_bull:run1', ?2, ?3, ?4, ?5, 8, 'v1_seed');"));
+		bOk = AuditStmt.IsValid()
+			&& AuditStmt.SetBindingValueByIndex(1, NowUtc)
+			&& AuditStmt.SetBindingValueByIndex(2, Revision)
+			&& AuditStmt.SetBindingValueByIndex(3, Xp)
+			&& AuditStmt.SetBindingValueByIndex(4, Shards)
+			&& AuditStmt.SetBindingValueByIndex(5, Salvage)
+			&& AuditStmt.Step() == ECalSqlStepResult::Done;
+	}
+
+	bOk = bOk && ExecRawSql(Db, TEXT("COMMIT;"));
+	if (!bOk)
+	{
+		ExecRawSql(Db, TEXT("ROLLBACK;"));
+	}
+	Db.Close();
+	return bOk;
 }
 
 bool AddValidEquipAndCoilMutation(FCalProgress& State)
@@ -217,8 +553,9 @@ bool FCalyxProfileStoreLifecycleTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Open empty slot succeeded"), OpenRes.bOk);
 		TestFalse(TEXT("Empty slot reports bExists=false"), OpenRes.bExists);
 
-		// Verify WAL mode, normalized tables, and hashed session token (raw Guid never persisted).
+		// Verify WAL mode, schema version 2, normalized tables, and hashed session token (raw Guid never persisted).
 		TestEqual(TEXT("SQLite journal_mode is WAL"), QueryScalarString(TempDb.Path, TEXT("PRAGMA journal_mode;")).ToLower(), FString(TEXT("wal")));
+		TestEqual(TEXT("Fresh DB schema user_version is 2"), QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(2));
 		static const TCHAR* RequiredTables[] = {
 			TEXT("accounts"), TEXT("sessions"), TEXT("characters"),
 			TEXT("weapon_mastery"), TEXT("professions"), TEXT("items"),
@@ -233,7 +570,7 @@ bool FCalyxProfileStoreLifecycleTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Session digest is 64-char BLAKE3 hex"), StoredDigest.Len(), 64);
 		TestFalse(TEXT("Raw session Guid is never stored in sessions"), StoredDigest.Contains(Session1.ToString(EGuidFormats::Digits)));
 
-		// 2. Create character on slot 1.
+		// 2. Create fresh character on slot 1: must store 5 mastery tracks and ONLY the 2 starter weapons.
 		const FCalProgress Initial = CalyxGear::Starter(TEXT("Rowan"), MakeDistinctLook());
 		FCalSaveResult CreateRes;
 		Store.Create(1, Session1, Initial, [&](FCalSaveResult Res) { CreateRes = MoveTemp(Res); });
@@ -244,6 +581,15 @@ bool FCalyxProfileStoreLifecycleTest::RunTest(const FString& Parameters)
 		TestFalse(TEXT("Create sets bDuplicate=false"), CreateRes.bDuplicate);
 		TestEqual(TEXT("Created revision is 1"), CreateRes.State.Revision, 1);
 		TestTrue(TEXT("Created state matches starter"), CreateRes.State == Initial);
+		TestEqual(TEXT("Fresh character has all 5 mastery rows"),
+			QueryScalarInt(TempDb.Path, TEXT("SELECT COUNT(*) FROM weapon_mastery WHERE character_id = 'local_char_01';")),
+			static_cast<int64>(5));
+		TestEqual(TEXT("Fresh character has only 2 weapon items until armory selection"),
+			QueryScalarInt(TempDb.Path, TEXT("SELECT COUNT(*) FROM items WHERE owner_id = 'local_char_01' AND template_id IN (1, 2, 18, 19, 20);")),
+			static_cast<int64>(2));
+		TestEqual(TEXT("Fresh character has zero Part 8 weapon items before selection"),
+			QueryScalarInt(TempDb.Path, TEXT("SELECT COUNT(*) FROM items WHERE owner_id = 'local_char_01' AND template_id IN (18, 19, 20);")),
+			static_cast<int64>(0));
 
 		// 3. Duplicate create on the same slot fails with bDuplicate=true.
 		FCalSaveResult DupSlotCreate;
@@ -278,7 +624,7 @@ bool FCalyxProfileStoreLifecycleTest::RunTest(const FString& Parameters)
 		SavedCheckpoint.At = FVector(-620.5, 140.25, 112.75);
 		SavedCheckpoint.Hp = 88;
 		SavedCheckpoint.Stamina = 64.5f;
-		SavedCheckpoint.bBow = true;
+		SavedCheckpoint.bSecondary = true;
 		SavedCheckpoint.Sequence = 1;
 
 		FCalSaveResult CpRes;
@@ -311,7 +657,7 @@ bool FCalyxProfileStoreLifecycleTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Reopened checkpoint position matches"), ReopenRes.Checkpoint.At.Equals(SavedCheckpoint.At, 1e-4));
 		TestEqual(TEXT("Reopened checkpoint HP matches"), ReopenRes.Checkpoint.Hp, SavedCheckpoint.Hp);
 		TestEqual(TEXT("Reopened checkpoint stamina matches"), ReopenRes.Checkpoint.Stamina, SavedCheckpoint.Stamina, 1e-4f);
-		TestEqual(TEXT("Reopened checkpoint active weapon matches"), ReopenRes.Checkpoint.bBow, SavedCheckpoint.bBow);
+		TestEqual(TEXT("Reopened checkpoint active slot matches"), ReopenRes.Checkpoint.bSecondary, SavedCheckpoint.bSecondary);
 		TestEqual(TEXT("Reopened checkpoint sequence matches"), ReopenRes.Checkpoint.Sequence, SavedCheckpoint.Sequence);
 		TestEqual(TEXT("Audit log has create + commit rows"), QueryScalarInt(TempDb.Path, TEXT("SELECT COUNT(*) FROM audit_log;")), static_cast<int64>(2));
 	}
@@ -483,7 +829,7 @@ bool FCalyxProfileStoreLanesRestartAndSessionTest::RunTest(const FString& Parame
 		Cp1.At = FVector(-700.0, 50.0, 100.0);
 		Cp1.Hp = 90;
 		Cp1.Stamina = 80.0f;
-		Cp1.bBow = true;
+		Cp1.bSecondary = true;
 		Cp1.Sequence = 1;
 
 		FCalSaveResult Cp1Res;
@@ -660,6 +1006,9 @@ bool FCalyxProfileStoreSlotSeparationAndValidationTest::RunTest(const FString& P
 	};
 
 	TestRejectState(TEXT("Negative XP rejected"), [](FCalProgress& S) { S.XP = -5; });
+	TestRejectState(TEXT("Negative MaulXP rejected"), [](FCalProgress& S) { S.MaulXP = -1; });
+	TestRejectState(TEXT("Negative PulseXP rejected"), [](FCalProgress& S) { S.PulseXP = -1; });
+	TestRejectState(TEXT("Negative MenderXP rejected"), [](FCalProgress& S) { S.MenderXP = -1; });
 	TestRejectState(TEXT("Negative Shards rejected"), [](FCalProgress& S) { S.Shards = -1; });
 	TestRejectState(TEXT("Invalid Look build rejected"), [](FCalProgress& S) { S.Look.Build = 99; });
 	TestRejectState(TEXT("Empty Name rejected"), [](FCalProgress& S) { S.Name.Empty(); });
@@ -670,6 +1019,36 @@ bool FCalyxProfileStoreSlotSeparationAndValidationTest::RunTest(const FString& P
 		BadRow.Kind = ECalItem::ReedCrown;
 		BadRow.Equipped = ECalSlot::Chest; // ReedCrown is Head, not Chest
 		S.Items.Add(BadRow);
+	});
+	TestRejectState(TEXT("Weapon equipped in armor slot rejected"), [](FCalProgress& S)
+	{
+		FCalItemRow BadWeapon;
+		BadWeapon.Id = FGuid::NewGuid();
+		BadWeapon.Kind = ECalItem::ShockMaul;
+		BadWeapon.Equipped = ECalSlot::Head;
+		S.Items.Add(BadWeapon);
+	});
+	TestRejectState(TEXT("Non-weapon equipped in Primary weapon slot rejected"), [](FCalProgress& S)
+	{
+		for (FCalItemRow& Row : S.Items)
+		{
+			if (Row.Equipped == ECalSlot::Primary)
+			{
+				Row.Kind = ECalItem::ReedCrown;
+				break;
+			}
+		}
+	});
+	TestRejectState(TEXT("Duplicate weapon kind in Primary and Secondary rejected"), [](FCalProgress& S)
+	{
+		for (FCalItemRow& Row : S.Items)
+		{
+			if (Row.Equipped == ECalSlot::Secondary)
+			{
+				Row.Kind = ECalItem::ArcSpear;
+				break;
+			}
+		}
 	});
 	TestRejectState(TEXT("Duplicate equipped slot rejected"), [](FCalProgress& S)
 	{
@@ -1255,6 +1634,440 @@ bool FCalyxProfileStoreDurableCloseAfterBusyTest::RunTest(const FString& Paramet
 	TestEqual(TEXT("SessionA durably revoked while SessionB is active"),
 		QueryScalarInt(TempDb.Path, TEXT("SELECT COUNT(*) FROM sessions WHERE account_id = 'local_slot_01' AND revoked_at IS NOT NULL;")),
 		static_cast<int64>(1));
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCalyxProfileStoreV1MigrationAndFiveTrackRoundTripTest,
+	"Calyx.ProfileStore.V1MigrationAndFiveTrackRoundTrip",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxProfileStoreV1MigrationAndFiveTrackRoundTripTest::RunTest(const FString& Parameters)
+{
+	FTempProfileDb TempDb;
+	FV1SeededIds V1Ids;
+	const FVector V1CheckpointPos(-510.5, 225.25, 102.5);
+
+	if (!TestTrue(
+		TEXT("Seeded authentic Part 6 v1 DB with spear+bow only CHECK constraint"),
+		CreateRealV1ProfileDatabase(
+			TempDb.Path,
+			TEXT("Vesper"),
+			TEXT("vesper"),
+			900,
+			360,
+			140,
+			145,
+			6,
+			5,
+			1, // Secondary slot active
+			4,
+			V1CheckpointPos,
+			77,
+			58.25f,
+			V1Ids)))
+	{
+		return false;
+	}
+
+	// Confirm the seeded DB genuinely enforces the old spear+bow CHECK constraint before migration.
+	TestEqual(TEXT("Pre-migration v1 user_version is 0"), QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(0));
+	{
+		FCalSqlDatabase ProbeDb;
+		TestTrue(TEXT("Opened v1 DB for pre-migration CHECK probe"), ProbeDb.Open(*TempDb.Path, ECalSqlOpenMode::ReadWrite));
+		TestFalse(TEXT("Old v1 CHECK constraint rejects 'maul' prior to migration"),
+			ExecRawSql(ProbeDb, TEXT("INSERT INTO weapon_mastery (character_id, weapon_type, level, xp) VALUES ('local_char_01', 'maul', 1, 0);")));
+		ProbeDb.Close();
+	}
+
+	const FString ExpectedBackupPath = TempDb.Path + TEXT(".pre-v2.bak.sqlite");
+	FCalProgress RoundTripSaved;
+	FCalCheckpoint RoundTripCheckpoint;
+
+	// 1. Open v1 DB via FCalyxProfileStore -> creates recoverable backup, migrates atomically to v2,
+	//    preserves old equipment/coils/XP/checkpoint/indexes/grants, and adds no new weapon items.
+	{
+		FCalyxProfileStore Store(TempDb.Path);
+		const FGuid Session1 = FGuid::NewGuid();
+		FCalSaveResult OpenRes;
+		Store.Open(1, Session1, [&](FCalSaveResult Res) { OpenRes = MoveTemp(Res); });
+		Store.Flush();
+
+		if (!TestTrue(TEXT("v1 migration Open succeeded"), OpenRes.bOk && OpenRes.bExists))
+		{
+			return false;
+		}
+
+		// Verify recoverable pre-migration backup on disk still holds intact v1 schema & data.
+		TestTrue(TEXT("Recoverable pre-migration backup exists on disk"), IFileManager::Get().FileExists(*ExpectedBackupPath));
+		TestEqual(TEXT("Pre-migration backup passes integrity_check"),
+			QueryScalarString(ExpectedBackupPath, TEXT("PRAGMA integrity_check;")), FString(TEXT("ok")));
+		TestEqual(TEXT("Pre-migration backup retains v1 user_version=0"),
+			QueryScalarInt(ExpectedBackupPath, TEXT("PRAGMA user_version;")), static_cast<int64>(0));
+		TestEqual(TEXT("Pre-migration backup retains original 2 mastery rows"),
+			QueryScalarInt(ExpectedBackupPath, TEXT("SELECT COUNT(*) FROM weapon_mastery;")), static_cast<int64>(2));
+		TestFalse(TEXT("Pre-migration backup still has old v1 CHECK constraint"),
+			QueryScalarString(ExpectedBackupPath, TEXT("SELECT sql FROM sqlite_master WHERE type='table' AND name='weapon_mastery';"))
+				.Contains(TEXT("'maul'"), ESearchCase::CaseSensitive));
+
+		// Verify migrated live DB schema, version, and indexes.
+		TestEqual(TEXT("Migrated DB user_version is 2"), QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(2));
+		const FString MigratedMasterySql = QueryScalarString(TempDb.Path, TEXT("SELECT sql FROM sqlite_master WHERE type='table' AND name='weapon_mastery';"));
+		TestTrue(TEXT("Migrated weapon_mastery CHECK allows maul/pulse/mender"),
+			MigratedMasterySql.Contains(TEXT("'maul'"), ESearchCase::CaseSensitive)
+			&& MigratedMasterySql.Contains(TEXT("'pulse'"), ESearchCase::CaseSensitive)
+			&& MigratedMasterySql.Contains(TEXT("'mender'"), ESearchCase::CaseSensitive));
+		TestEqual(TEXT("idx_sessions_active_account preserved"),
+			QueryScalarInt(TempDb.Path, TEXT("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_sessions_active_account';")), static_cast<int64>(1));
+		TestEqual(TEXT("idx_items_owner preserved"),
+			QueryScalarInt(TempDb.Path, TEXT("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_items_owner';")), static_cast<int64>(1));
+		TestEqual(TEXT("idx_items_equipped_slot preserved"),
+			QueryScalarInt(TempDb.Path, TEXT("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_items_equipped_slot';")), static_cast<int64>(1));
+
+		// Verify old progress, equipment, coils, XP, checkpoint, and zero synthesized weapon items.
+		TestEqual(TEXT("Migrated character name preserved"), OpenRes.State.Name, FString(TEXT("Vesper")));
+		TestEqual(TEXT("Migrated XP preserved"), OpenRes.State.XP, 900);
+		TestEqual(TEXT("Migrated SpearXP preserved"), OpenRes.State.SpearXP, 360);
+		TestEqual(TEXT("Migrated BowXP preserved"), OpenRes.State.BowXP, 140);
+		TestEqual(TEXT("Migrated MaulXP initialized to 0"), OpenRes.State.MaulXP, 0);
+		TestEqual(TEXT("Migrated PulseXP initialized to 0"), OpenRes.State.PulseXP, 0);
+		TestEqual(TEXT("Migrated MenderXP initialized to 0"), OpenRes.State.MenderXP, 0);
+		TestEqual(TEXT("Migrated Shards preserved"), OpenRes.State.Shards, 145);
+		TestEqual(TEXT("Migrated Salvage preserved"), OpenRes.State.Salvage, 6);
+		TestEqual(TEXT("Migrated Revision preserved"), OpenRes.State.Revision, 5);
+		TestEqual(TEXT("Migration added no new item rows"), OpenRes.State.Items.Num(), 8);
+		TestEqual(TEXT("Migrated Primary weapon is still Spear"), CalyxGear::WeaponAt(OpenRes.State, false), ECalyxWeapon::Spear);
+		TestEqual(TEXT("Migrated Secondary weapon is still Bow"), CalyxGear::WeaponAt(OpenRes.State, true), ECalyxWeapon::Bow);
+		TestTrue(TEXT("Migrated checkpoint position preserved"), OpenRes.Checkpoint.At.Equals(V1CheckpointPos, 1e-4));
+		TestEqual(TEXT("Migrated checkpoint HP preserved"), OpenRes.Checkpoint.Hp, 77);
+		TestEqual(TEXT("Migrated checkpoint stamina preserved"), OpenRes.Checkpoint.Stamina, 58.25f, 1e-4f);
+		TestEqual(TEXT("Migrated checkpoint active slot preserved as bSecondary=true"), OpenRes.Checkpoint.bSecondary, true);
+		TestEqual(TEXT("Migrated checkpoint sequence preserved"), OpenRes.Checkpoint.Sequence, static_cast<int64>(4));
+
+		// Verify old v1 grant receipt still deduplicates after migration.
+		FCalSaveResult OldGrantReplay;
+		Store.Commit(1, Session1, OpenRes.State, TEXT("award"), TEXT("v1_bull:run1"), [&](FCalSaveResult Res) { OldGrantReplay = MoveTemp(Res); });
+		Store.Flush();
+		TestTrue(TEXT("Old v1 grant_receipt still deduplicates"), OldGrantReplay.bOk && OldGrantReplay.bDuplicate && OldGrantReplay.State.Revision == 5);
+
+		// 2. Equip two other Part 8 weapons (ShockMaul in Primary, MenderStaff in Secondary),
+		//    verify displaced Spear/Bow keep their coils in bag, earn mastery on Maul + Mender + Pulse, and checkpoint.
+		FCalProgress Candidate = OpenRes.State;
+		FString GearErr;
+		TestTrue(TEXT("Select ShockMaul into Primary slot"), CalyxGear::SetWeapon(Candidate, ECalyxWeapon::Maul, false, GearErr));
+		TestTrue(TEXT("Select MenderStaff into Secondary slot"), CalyxGear::SetWeapon(Candidate, ECalyxWeapon::Mender, true, GearErr));
+
+		// Socket a FocusCoil into the newly issued ShockMaul.
+		FGuid MaulId;
+		for (const FCalItemRow& Row : Candidate.Items)
+		{
+			if (Row.Kind == ECalItem::ShockMaul && Row.Equipped == ECalSlot::Primary)
+			{
+				MaulId = Row.Id;
+				break;
+			}
+		}
+		TestTrue(TEXT("Found newly issued equipped ShockMaul"), MaulId.IsValid());
+		FCalItemRow NewCoil;
+		NewCoil.Id = FGuid::NewGuid();
+		NewCoil.Kind = ECalItem::FocusCoil;
+		NewCoil.Equipped = ECalSlot::None;
+		NewCoil.Quantity = 1;
+		Candidate.Items.Add(NewCoil);
+		TestTrue(TEXT("Socketed FocusCoil into ShockMaul"), CalyxGear::Socket(Candidate, MaulId, NewCoil.Id, GearErr));
+
+		TestTrue(TEXT("Award using Maul succeeded"), CalyxGear::Award(Candidate, TEXT("hound"), 1, ECalyxWeapon::Maul, GearErr));
+		TestTrue(TEXT("Award using Mender succeeded"), CalyxGear::Award(Candidate, TEXT("fanear"), 2, ECalyxWeapon::Mender, GearErr));
+		Candidate.PulseXP += 55;
+
+		FCalSaveResult CommitRes;
+		Store.Commit(1, Session1, Candidate, TEXT("award"), TEXT("v2_roles_award:1"), [&](FCalSaveResult Res) { CommitRes = MoveTemp(Res); });
+
+		RoundTripCheckpoint.At = FVector(-412.25, 180.5, 99.0);
+		RoundTripCheckpoint.Hp = 94;
+		RoundTripCheckpoint.Stamina = 76.5f;
+		RoundTripCheckpoint.bSecondary = true; // Active slot 1 = MenderStaff
+		RoundTripCheckpoint.Sequence = 5;
+
+		FCalSaveResult CpRes;
+		Store.Checkpoint(1, Session1, RoundTripCheckpoint, [&](FCalSaveResult Res) { CpRes = MoveTemp(Res); });
+		FCalSaveResult CloseRes;
+		Store.Close(1, Session1, [&](FCalSaveResult Res) { CloseRes = MoveTemp(Res); });
+		Store.Flush();
+
+		TestTrue(TEXT("Commit of Maul+Mender loadout and 5 mastery tracks succeeded"), CommitRes.bOk && !CommitRes.bDuplicate && CommitRes.State.Revision == 6);
+		TestTrue(TEXT("Checkpoint with active Secondary slot succeeded"), CpRes.bOk);
+		TestTrue(TEXT("Close succeeded"), CloseRes.bOk);
+		RoundTripSaved = CommitRes.State;
+	}
+
+	// 3. Reopen on a fresh store instance and verify lossless round-trip of all 5 tracks,
+	//    displaced weapons with coils, new weapons with coils, and active_weapon slot index 0/1.
+	{
+		FCalyxProfileStore Reopened(TempDb.Path);
+		const FGuid Session2 = FGuid::NewGuid();
+		FCalSaveResult ReopenRes;
+		Reopened.Open(1, Session2, [&](FCalSaveResult Res) { ReopenRes = MoveTemp(Res); });
+		Reopened.Flush();
+
+		TestTrue(TEXT("Reopen after v1->v2 migration succeeded"), ReopenRes.bOk && ReopenRes.bExists);
+		TestTrue(TEXT("Reopened 5-track state matches saved state exactly"), ReopenRes.State == RoundTripSaved);
+		TestEqual(TEXT("Reopened Primary weapon is Maul"), CalyxGear::WeaponAt(ReopenRes.State, false), ECalyxWeapon::Maul);
+		TestEqual(TEXT("Reopened Secondary weapon is Mender"), CalyxGear::WeaponAt(ReopenRes.State, true), ECalyxWeapon::Mender);
+		TestEqual(TEXT("Reopened SpearXP intact"), ReopenRes.State.SpearXP, 360);
+		TestEqual(TEXT("Reopened BowXP intact"), ReopenRes.State.BowXP, 140);
+		TestTrue(TEXT("Reopened MaulXP persisted > 0"), ReopenRes.State.MaulXP > 0);
+		TestEqual(TEXT("Reopened PulseXP persisted"), ReopenRes.State.PulseXP, 55);
+		TestTrue(TEXT("Reopened MenderXP persisted > 0"), ReopenRes.State.MenderXP > 0);
+		TestEqual(TEXT("Reopened checkpoint active slot is bSecondary=true"), ReopenRes.Checkpoint.bSecondary, true);
+		TestEqual(TEXT("Reopened checkpoint sequence is 5"), ReopenRes.Checkpoint.Sequence, static_cast<int64>(5));
+		TestEqual(TEXT("SQLite active_weapon remains slot index 1"),
+			QueryScalarInt(TempDb.Path, TEXT("SELECT active_weapon FROM characters WHERE id = 'local_char_01';")),
+			static_cast<int64>(1));
+
+		// Confirm displaced Spear and Bow are preserved in bag with their original coils.
+		const FCalItemRow* BagSpear = CalyxGear::Find(ReopenRes.State, V1Ids.SpearId);
+		const FCalItemRow* BagBow = CalyxGear::Find(ReopenRes.State, V1Ids.BowId);
+		TestTrue(TEXT("Displaced Spear kept original Guid in bag with FocusCoil"),
+			BagSpear != nullptr && BagSpear->Equipped == ECalSlot::None && BagSpear->Coils.Num() == 1 && BagSpear->Coils[0] == ECalItem::FocusCoil);
+		TestTrue(TEXT("Displaced Bow kept original Guid in bag with TearCoil"),
+			BagBow != nullptr && BagBow->Equipped == ECalSlot::None && BagBow->Coils.Num() == 1 && BagBow->Coils[0] == ECalItem::TearCoil);
+
+		// Confirm reopening an already-migrated v2 DB did NOT create a second pre-v2 backup.
+		TestFalse(TEXT("Reopening migrated v2 DB does not create duplicate backup"),
+			IFileManager::Get().FileExists(*(TempDb.Path + TEXT(".pre-v2.bak.2.sqlite"))));
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCalyxProfileStoreFailedMigrationRollbackTest,
+	"Calyx.ProfileStore.FailedMigrationRollbackAndRecovery",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxProfileStoreFailedMigrationRollbackTest::RunTest(const FString& Parameters)
+{
+	// Case A: Mid-transaction abort at the final statement of the v1->v2 migration transaction
+	// (after weapon_mastery rebuild, 3-track backfill, and PRAGMA user_version = 2) must roll back DDL + DML completely.
+	{
+		FTempProfileDb TempDb;
+		FV1SeededIds V1Ids;
+		const FVector CpPos(-600.0, 80.0, 96.0);
+		if (!TestTrue(
+			TEXT("Seeded v1 DB for mid-migration rollback test"),
+			CreateRealV1ProfileDatabase(
+				TempDb.Path, TEXT("Kestrel"), TEXT("kestrel"), 450, 210, 95, 80, 3, 4, 1, 3, CpPos, 85, 70.0f, V1Ids)))
+		{
+			return false;
+		}
+
+		// Inject an abort trigger on the final step (session revocation) inside the migration BEGIN IMMEDIATE tx.
+		{
+			FCalSqlDatabase Db;
+			TestTrue(TEXT("Opened v1 DB to inject migration failure trigger"), Db.Open(*TempDb.Path, ECalSqlOpenMode::ReadWrite));
+			TestTrue(TEXT("Installed migration failure trigger"),
+				ExecRawSql(Db,
+					TEXT("CREATE TRIGGER cal_test_fail_migration BEFORE UPDATE ON sessions ")
+					TEXT("BEGIN SELECT RAISE(ABORT, 'injected_migration_failure'); END;")));
+			Db.Close();
+		}
+
+		{
+			AddExpectedMessage(TEXT("FCalyxProfileStore schema initialization failed: injected_migration_failure"),
+				ELogVerbosity::Error, EAutomationExpectedMessageFlags::Contains, 1, false);
+			FCalyxProfileStore FailingStore(TempDb.Path);
+			FCalSaveResult FailedOpen;
+			FailingStore.Open(1, FGuid::NewGuid(), [&](FCalSaveResult Res) { FailedOpen = MoveTemp(Res); });
+			FailingStore.Flush();
+			TestFalse(TEXT("Open failed closed when migration transaction aborted"), FailedOpen.bOk);
+			TestFalse(TEXT("Failure returned non-empty error"), FailedOpen.Error.IsEmpty());
+		}
+
+		// Verify full atomic rollback of DDL, DML, and user_version.
+		TestEqual(TEXT("Failed migration rolled back user_version to 0"),
+			QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(0));
+		TestEqual(TEXT("Failed migration left no temporary weapon_mastery_v2 table"),
+			QueryScalarInt(TempDb.Path, TEXT("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='weapon_mastery_v2';")), static_cast<int64>(0));
+		const FString RolledBackSql = QueryScalarString(TempDb.Path, TEXT("SELECT sql FROM sqlite_master WHERE type='table' AND name='weapon_mastery';"));
+		TestFalse(TEXT("Failed migration restored original v1 weapon_mastery CHECK constraint"),
+			RolledBackSql.Contains(TEXT("'maul'"), ESearchCase::CaseSensitive));
+		TestEqual(TEXT("Failed migration left exactly original 2 mastery rows"),
+			QueryScalarInt(TempDb.Path, TEXT("SELECT COUNT(*) FROM weapon_mastery;")), static_cast<int64>(2));
+		TestEqual(TEXT("Failed migration preserved SpearXP=210"),
+			QueryScalarInt(TempDb.Path, TEXT("SELECT xp FROM weapon_mastery WHERE weapon_type='spear';")), static_cast<int64>(210));
+		TestEqual(TEXT("Failed migration preserved BowXP=95"),
+			QueryScalarInt(TempDb.Path, TEXT("SELECT xp FROM weapon_mastery WHERE weapon_type='bow';")), static_cast<int64>(95));
+		TestEqual(TEXT("Failed migration rolled back session revocation"),
+			QueryScalarInt(TempDb.Path, TEXT("SELECT COUNT(*) FROM sessions WHERE revoked_at IS NULL;")), static_cast<int64>(1));
+		TestTrue(TEXT("Recoverable pre-migration backup survived failed migration"),
+			IFileManager::Get().FileExists(*(TempDb.Path + TEXT(".pre-v2.bak.sqlite"))));
+
+		// Remove the injected trigger and confirm migration retries cleanly on the rolled-back v1 DB.
+		{
+			FCalSqlDatabase Db;
+			TestTrue(TEXT("Opened DB to drop migration failure trigger"), Db.Open(*TempDb.Path, ECalSqlOpenMode::ReadWrite));
+			TestTrue(TEXT("Dropped migration failure trigger"), ExecRawSql(Db, TEXT("DROP TRIGGER IF EXISTS cal_test_fail_migration;")));
+			Db.Close();
+		}
+
+		{
+			FCalyxProfileStore RecoveredStore(TempDb.Path);
+			FCalSaveResult RetryOpen;
+			RecoveredStore.Open(1, FGuid::NewGuid(), [&](FCalSaveResult Res) { RetryOpen = MoveTemp(Res); });
+			RecoveredStore.Flush();
+			TestTrue(TEXT("Retry migration succeeded cleanly after rollback"), RetryOpen.bOk && RetryOpen.bExists);
+			TestEqual(TEXT("Recovered DB user_version is now 2"),
+				QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(2));
+			TestEqual(TEXT("Recovered SpearXP=210"), RetryOpen.State.SpearXP, 210);
+			TestEqual(TEXT("Recovered BowXP=95"), RetryOpen.State.BowXP, 95);
+			TestEqual(TEXT("Recovered MaulXP=0"), RetryOpen.State.MaulXP, 0);
+			TestEqual(TEXT("Recovered PulseXP=0"), RetryOpen.State.PulseXP, 0);
+			TestEqual(TEXT("Recovered MenderXP=0"), RetryOpen.State.MenderXP, 0);
+			TestEqual(TEXT("Recovered checkpoint bSecondary=true"), RetryOpen.Checkpoint.bSecondary, true);
+			TestTrue(TEXT("Retry allocated non-overwriting second pre-migration backup"),
+				IFileManager::Get().FileExists(*(TempDb.Path + TEXT(".pre-v2.bak.2.sqlite"))));
+		}
+	}
+
+	// Case B: Corrupt v1 DB (character missing required 'bow' row) fails migration cleanly and rolls back.
+	{
+		FTempProfileDb CorruptDb;
+		FV1SeededIds V1Ids;
+		if (!TestTrue(
+			TEXT("Seeded v1 DB for corrupt mastery rollback test"),
+			CreateRealV1ProfileDatabase(
+				CorruptDb.Path, TEXT("Soren"), TEXT("soren"), 200, 50, 25, 20, 1, 2, 0, 1, FVector(-950.0, 0.0, 95.0), 100, 100.0f, V1Ids)))
+		{
+			return false;
+		}
+		{
+			FCalSqlDatabase Db;
+			TestTrue(TEXT("Opened v1 DB to remove required bow mastery"), Db.Open(*CorruptDb.Path, ECalSqlOpenMode::ReadWrite));
+			TestTrue(TEXT("Deleted bow mastery row"), ExecRawSql(Db, TEXT("DELETE FROM weapon_mastery WHERE weapon_type = 'bow';")));
+			Db.Close();
+		}
+
+		AddExpectedMessage(TEXT("FCalyxProfileStore schema initialization failed: Pre-migration v1 database has characters missing required spear/bow weapon_mastery rows"),
+			ELogVerbosity::Error, EAutomationExpectedMessageFlags::Contains, 1, false);
+		FCalyxProfileStore Store(CorruptDb.Path);
+		FCalSaveResult Res;
+		Store.Open(1, FGuid::NewGuid(), [&](FCalSaveResult R) { Res = MoveTemp(R); });
+		Store.Flush();
+		TestFalse(TEXT("Corrupt v1 DB missing bow mastery fails migration closed"), Res.bOk);
+		TestEqual(TEXT("Corrupt v1 DB remains at user_version=0"),
+			QueryScalarInt(CorruptDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(0));
+		TestEqual(TEXT("Corrupt v1 DB received no partial maul/pulse/mender rows"),
+			QueryScalarInt(CorruptDb.Path, TEXT("SELECT COUNT(*) FROM weapon_mastery;")), static_cast<int64>(1));
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCalyxProfileStoreStrictStoredIdentityVerificationTest,
+	"Calyx.ProfileStore.StrictStoredIdentityVerification",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxProfileStoreStrictStoredIdentityVerificationTest::RunTest(const FString& Parameters)
+{
+	// 1. Tampered name_key mismatch fails closed on load.
+	{
+		FTempProfileDb TempDb;
+		const FGuid Sess = FGuid::NewGuid();
+		{
+			FCalyxProfileStore Store(TempDb.Path);
+			FCalSaveResult OpenRes, CreateRes;
+			Store.Open(1, Sess, [&](FCalSaveResult R) { OpenRes = MoveTemp(R); });
+			Store.Create(1, Sess, CalyxGear::Starter(TEXT("Dara"), MakeDistinctLook()), [&](FCalSaveResult R) { CreateRes = MoveTemp(R); });
+			Store.Close(1, Sess);
+			Store.Flush();
+			if (!TestTrue(TEXT("Created baseline v2 profile"), OpenRes.bOk && CreateRes.bOk)) return false;
+		}
+		{
+			FCalSqlDatabase Db;
+			TestTrue(TEXT("Opened DB to tamper name_key"), Db.Open(*TempDb.Path, ECalSqlOpenMode::ReadWrite));
+			// Also confirm v2 CHECK constraint rejects unrecognized weapon_type strings.
+			TestFalse(TEXT("v2 CHECK constraint rejects unknown weapon_type 'sword'"),
+				ExecRawSql(Db, TEXT("INSERT INTO weapon_mastery (character_id, weapon_type, level, xp) VALUES ('local_char_01', 'sword', 1, 0);")));
+			TestTrue(TEXT("Tampered characters.name_key"),
+				ExecRawSql(Db, TEXT("UPDATE characters SET name_key = 'tampered' WHERE id = 'local_char_01';")));
+			Db.Close();
+		}
+		{
+			FCalyxProfileStore Store(TempDb.Path);
+			FCalSaveResult Res;
+			Store.Open(1, FGuid::NewGuid(), [&](FCalSaveResult R) { Res = MoveTemp(R); });
+			Store.Flush();
+			TestFalse(TEXT("Mismatched stored name_key fails closed"), Res.bOk);
+		}
+	}
+
+	// 2. Non-canonical uppercase item Guid fails closed on load.
+	{
+		FTempProfileDb TempDb;
+		const FGuid Sess = FGuid::NewGuid();
+		FString LowerPrimaryUid;
+		{
+			FCalyxProfileStore Store(TempDb.Path);
+			FCalSaveResult CreateRes;
+			Store.Open(1, Sess, {});
+			Store.Create(1, Sess, CalyxGear::Starter(TEXT("Nadia"), MakeDistinctLook()), [&](FCalSaveResult R) { CreateRes = MoveTemp(R); });
+			Store.Close(1, Sess);
+			Store.Flush();
+			if (!TestTrue(TEXT("Created profile for Guid identity test"), CreateRes.bOk)) return false;
+			LowerPrimaryUid = QueryScalarString(TempDb.Path, TEXT("SELECT primary_weapon_uid FROM characters WHERE id = 'local_char_01';"));
+		}
+		{
+			const FString UpperUid = LowerPrimaryUid.ToUpper();
+			FCalSqlDatabase Db;
+			TestTrue(TEXT("Opened DB to tamper Guid casing"), Db.Open(*TempDb.Path, ECalSqlOpenMode::ReadWrite));
+			{
+				FCalSqlStatement S1 = Db.PrepareStatement(TEXT("UPDATE characters SET primary_weapon_uid = ?1 WHERE id = 'local_char_01';"));
+				FCalSqlStatement S2 = Db.PrepareStatement(TEXT("UPDATE items SET uid = ?1 WHERE uid = ?2;"));
+				TestTrue(TEXT("Rewrote primary_weapon_uid to uppercase"), S1.IsValid() && S1.SetBindingValueByIndex(1, UpperUid) && S1.Step() == ECalSqlStepResult::Done);
+				TestTrue(TEXT("Rewrote items.uid to uppercase"), S2.IsValid() && S2.SetBindingValueByIndex(1, UpperUid) && S2.SetBindingValueByIndex(2, LowerPrimaryUid) && S2.Step() == ECalSqlStepResult::Done);
+			}
+			TestTrue(TEXT("Closed DB after tampering Guid casing"), Db.Close());
+		}
+		{
+			FCalyxProfileStore Store(TempDb.Path);
+			FCalSaveResult Res;
+			Store.Open(1, FGuid::NewGuid(), [&](FCalSaveResult R) { Res = MoveTemp(R); });
+			Store.Flush();
+			TestFalse(TEXT("Non-canonical uppercase stored item Guid fails closed"), Res.bOk);
+		}
+	}
+
+	// 3. Unsupported future schema user_version fails closed without modifying DB.
+	{
+		FTempProfileDb TempDb;
+		{
+			FCalyxProfileStore Store(TempDb.Path);
+			FCalSaveResult OpenRes;
+			Store.Open(1, FGuid::NewGuid(), [&](FCalSaveResult R) { OpenRes = MoveTemp(R); });
+			Store.Flush();
+			if (!TestTrue(TEXT("Initialized v2 DB"), OpenRes.bOk)) return false;
+		}
+		{
+			FCalSqlDatabase Db;
+			TestTrue(TEXT("Opened DB to bump user_version to 99"), Db.Open(*TempDb.Path, ECalSqlOpenMode::ReadWrite));
+			TestTrue(TEXT("Set user_version=99"), ExecRawSql(Db, TEXT("PRAGMA user_version = 99;")));
+			Db.Close();
+		}
+		{
+			AddExpectedMessage(TEXT("FCalyxProfileStore schema initialization failed: Unsupported profile database schema version 99 (max supported 2)"),
+				ELogVerbosity::Error, EAutomationExpectedMessageFlags::Contains, 1, false);
+			FCalyxProfileStore Store(TempDb.Path);
+			FCalSaveResult Res;
+			Store.Open(1, FGuid::NewGuid(), [&](FCalSaveResult R) { Res = MoveTemp(R); });
+			Store.Flush();
+			TestFalse(TEXT("Future schema user_version=99 fails closed"), Res.bOk);
+		}
+		TestEqual(TEXT("Future schema user_version left untouched"),
+			QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(99));
+	}
 
 	return true;
 }

@@ -14,6 +14,16 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "TimerManager.h"
+#include "CalyxRescue.h"
+#include "CalyxRoleMoveRules.h"
+#include "CalyxSocial.h"
+#include "CalyxSupportComponent.h"
+#include "CollisionShape.h"
+#include "UObject/ObjectKey.h"
+#if WITH_EDITOR
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#endif
 
 namespace
 {
@@ -106,7 +116,7 @@ struct FContact
 				const FCalMachinePart* HitPartDef = Part >= 0 ? CalyxMachines::FindPartByBit(ECalMachine::Hound, static_cast<uint8>(Part)) : nullptr;
 				EffectiveCrit = CalyxCombatStats::ScaleWeakCrit(HitPartDef ? HitPartDef->CritMultiplier : 1.75f, WeakScale);
 			}
-			Applied = Hound->ServerHit(&Hunter, Damage, bWeakHit && Part == 0, Effect, EffectiveCrit, bEmpowered, bWeakHit && Part == 1);
+			Applied = Hound->ServerHit(&Hunter, Damage, bWeakHit && Part == 0, Effect, EffectiveCrit, bEmpowered, bWeakHit && Part == 1, Skill);
 			Where = Hound->LastHitLocation;
 		}
 		else
@@ -123,7 +133,7 @@ struct FContact
 				float EffectiveCrit = Critical;
 				if (bPart && !bSecondary && EffectiveCrit <= 0.f && !FMath::IsNearlyEqual(WeakScale, 1.f, 1e-6f))
 					EffectiveCrit = CalyxCombatStats::ScaleWeakCrit(DefaultCrit, WeakScale);
-				Applied = Animal->ServerHit(&Hunter, Damage, bPart ? Part : INDEX_NONE, Effect, EffectiveCrit, bEmpowered);
+				Applied = Animal->ServerHit(&Hunter, Damage, bPart ? Part : INDEX_NONE, Effect, EffectiveCrit, bEmpowered, Skill);
 				Where = Animal->LastHitLocation();
 				bWeakHit = !bSecondary && Animal->WasLastHitWeak();
 			};
@@ -146,8 +156,9 @@ struct FContact
 		{
 			FTimerHandle Timer;
 			Hunter.GetWorldTimerManager().SetTimer(Timer, FTimerDelegate::CreateWeakLambda(&Hunter,
-				[Hit = *this, By = &Hunter, Skill, Amount, Id]()
+				[Hit = *this, By = &Hunter, Skill, Amount, Id, CastEpoch = Hunter.CombatEpoch]()
 				{
+					if (CastEpoch != By->CombatEpoch) return;
 					Hit.Land(*By, Skill, Amount, 1.f, false, true, Id, 1.f, 1.f);
 				}), DelaySec, false);
 		};
@@ -183,6 +194,13 @@ void Launch(ACalyxCharacter& Hunter, const FCalMove& Move, const FRotator& Aim, 
 	FVector End = Chest + Direction * Limit;
 	FHitResult Hit;
 	if (TraceSolid(*World, Hit, Chest, End, Params)) End = Hit.ImpactPoint;
+#if WITH_EDITOR
+	if (Move.Action == ECalAction::Fire && FParse::Param(FCommandLine::Get(), TEXT("CalyxMachineCheck")))
+	{
+		UE_LOG(LogCalyx, Display, TEXT("MACHINECHECK SERVER shot pitch=%.4f yaw=%.4f hit=%s"),
+			Aim.Pitch, Aim.Yaw, *GetNameSafe(Hit.GetComponent()));
+	}
+#endif
 	const float Distance = FVector::Distance(Chest, End);
 	const FVector Start = Chest + Direction * FMath::Min(52.f, Distance * 0.3f);
 	const float Flight = FMath::Max(0.025f, Distance / Speed);
@@ -191,20 +209,37 @@ void Launch(ACalyxCharacter& Hunter, const FCalMove& Move, const FRotator& Aim, 
 	if (!Contact.Actor.IsValid()) return;
 	FTimerHandle Arrival;
 	Hunter.GetWorldTimerManager().SetTimer(Arrival, FTimerDelegate::CreateWeakLambda(&Hunter,
-		[Contact, By = &Hunter, Skill = Move.Action, Damage, Critical, HitScale]()
+		[Contact, By = &Hunter, Skill = Move.Action, Damage, Critical, HitScale, CastEpoch = Hunter.CombatEpoch]()
 		{
+			if (CastEpoch != By->CombatEpoch) return;
 			Contact.Land(*By, Skill, Damage, Critical, false, false, 0, HitScale, 1.f);
 		}), Flight, false);
 }
 }
 
-void ACalyxCharacter::ServerResolveMove(ECalAction Action, float DrawAlpha, bool bEmpowered)
+#include "CalyxRoleMoves.inl"
+
+void ACalyxCharacter::ServerResolveMove(ECalAction Action, float DrawAlpha, bool bEmpowered, const FRotator* BowView)
 {
 	if (!HasAuthority() || !CanAct() || !GetController() || Action == ECalAction::None || !CalyxWeapons::IsValid(Action)) return;
+	if (Action >= ECalAction::MaulSwing)
+	{
+		if (CalyxRoleMoveRules::IsSupportAction(Action))
+		{
+			if (Support) Support->Resolve(Action, DrawAlpha);
+		}
+		else
+		{
+			CalyxRoleMoves::Resolve(*this, Action, DrawAlpha, bEmpowered);
+		}
+		return;
+	}
 	const FCalMove& Move = CalyxWeapons::Get(Action);
 	if (Action == ECalAction::Dome) return; // Protection and lifetime are owned by the combat component.
-	const FCalGearStats GearStats = CalyxCombatStats::StatsFor(this, Move.bBow);
-	const FRotator Aim = GetControlRotation();
+	const FCalGearStats GearStats = CalyxCombatStats::StatsFor(this, CalyxWeapons::WeaponFor(Action));
+	// A release view belongs only to a bow shot resolving in this input event.
+	// Buffered attacks and channels still sample the current view when they actually fire.
+	const FRotator Aim = Move.bBow && BowView ? *BowView : GetControlRotation();
 	const FVector Origin = GetActorLocation();
 	const FVector Chest = Origin + FVector(0, 0, 42);
 	if (Move.bBow)

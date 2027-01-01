@@ -345,7 +345,11 @@ bool FBellowBullSalvageBridgeTest::RunTest(const FString& Parameters)
 	Credit.Participate(FString());
 	Credit.Participate(TankId);
 	Credit.Participate(RevivedReturnedId);
-	Credit.Participate(TankId); // duplicate hit from same contributor
+	Credit.Participate(TankId, ECalyxWeapon::Pulse);
+	Credit.Participate(TankId, ECalyxWeapon::Spear);
+	Credit.Participate(TankId); // a later non-weapon event cannot move mastery
+	TestTrue(TEXT("Last contributing weapon survives until claim"), Credit.EarnedWith(TankId).Get(ECalyxWeapon::Maul) == ECalyxWeapon::Spear);
+	TestFalse(TEXT("Another player cannot inherit the weapon"), Credit.EarnedWith(RevivedReturnedId).IsSet());
 	TestEqual(TEXT("Only real unique contributors counted"), Credit.Num(), 2);
 
 	// Spectator and recycled-seat occupant cannot claim
@@ -385,6 +389,7 @@ bool FBellowBullSalvageBridgeTest::RunTest(const FString& Parameters)
 
 	// Reset clears prior participants and allocates a fresh server life key
 	Credit.Reset();
+	TestFalse(TEXT("Mastery attribution resets on the next life"), Credit.EarnedWith(TankId).IsSet());
 	TestEqual(TEXT("Reset clears credit participants"), Credit.Num(), 0);
 	TestFalse(TEXT("Prior contributor cannot claim after reset"), Credit.CanClaim(TankId));
 

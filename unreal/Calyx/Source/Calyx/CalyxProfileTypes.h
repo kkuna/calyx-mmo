@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "CalyxWeaponKind.h"
 #include "CalyxProfileTypes.generated.h"
 
 // Stable catalog IDs are saved on disk. Append new entries and keep existing values.
@@ -11,11 +12,12 @@ enum class ECalItem : uint8
 	ReedCrown, ForgeVisor, WeaverCoat, FoundryCuirass, CopperGuards, BullGauntlets,
 	ReedGaiters, FurnaceGreaves, ReedCharm, HoundMantle,
 	FocusCoil, FrostCoil, TearCoil, MendingCoil, HealingSalve,
+	ShockMaul, PulseStaff, MenderStaff,
 	Count
 };
 
 UENUM()
-enum class ECalSlot : uint8 { None, Spear, Bow, Head, Chest, Gloves, Legs, Back };
+enum class ECalSlot : uint8 { None, Primary, Secondary, Head, Chest, Gloves, Legs, Back };
 enum class ECalWeight : uint8 { None, Light, Medium, Heavy };
 enum class ECalRarity : uint8 { Common, Rare, Epic };
 
@@ -51,6 +53,8 @@ struct FCalOutfit
 	UPROPERTY() uint8 Gloves = 0;
 	UPROPERTY() uint8 Legs = 0;
 	UPROPERTY() uint8 Back = 0;
+	UPROPERTY() ECalyxWeapon Primary = ECalyxWeapon::Spear;
+	UPROPERTY() ECalyxWeapon Secondary = ECalyxWeapon::Bow;
 	bool operator==(const FCalOutfit&) const = default;
 };
 
@@ -76,6 +80,9 @@ struct FCalProgress
 	UPROPERTY() int32 XP = 0;
 	UPROPERTY() int32 SpearXP = 0;
 	UPROPERTY() int32 BowXP = 0;
+	UPROPERTY() int32 MaulXP = 0;
+	UPROPERTY() int32 PulseXP = 0;
+	UPROPERTY() int32 MenderXP = 0;
 	UPROPERTY() int32 Shards = 0;
 	UPROPERTY() int32 Salvage = 0;
 	UPROPERTY() int32 Revision = 0;
@@ -89,6 +96,6 @@ struct FCalCheckpoint
 	FVector At = FVector(-950, 0, 95);
 	int32 Hp = 100;
 	float Stamina = 100.f;
-	bool bBow = false;
+	bool bSecondary = false; // Active weapon slot on disk, independent of weapon type.
 	int64 Sequence = 0;
 };

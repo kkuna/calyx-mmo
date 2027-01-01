@@ -1,4 +1,4 @@
-"""Two-phase desktop UE 5.9 network integration check for Part 6 Calyx local profiles.
+"""Two-phase desktop UE 5.9 network integration check for Calyx local profiles (schema v2 / 5 tracks).
 
 Runs on a real private loopback dedicated server via scripts/local_runtime.py using an isolated
 test database under Saved/ProfileTests/<uniqueAlphanumericID>/Reach.sqlite (never touches any
@@ -10,15 +10,16 @@ user profile DB or external service):
   (bellow_bull + idempotent duplicate GrantKey replay + hound + fanear for ForgeVisor), verify live
   authoritative combat damage resolution against ACalyxTrainingDummy increasing strictly across
   baseline -> equipped gear -> socketed FocusCoil, verify local-only preview & cancel rollback,
-  confirm distinct gear on both players (Slot 1 ForgeVisor/BullGauntlets/HoundMantle/Bow+FocusCoil
-  vs Slot 2 hidden ReedCrown/CopperGuards/ReedCharm/Spear), verify authoritative server + owner
+  confirm distinct gear on both players (Slot 1 ForgeVisor/BullGauntlets/HoundMantle/Secondary Bow+FocusCoil
+  vs Slot 2 hidden ReedCrown/CopperGuards/ReedCharm/Primary Spear), verify authoritative server + owner
   sign-out (consistent with ACalyxCharacter::IsNetRelevantFor excluding non-playing peers) and fresh
   remote peer reacquisition on re-entry, settle at distinct grounded Reach checkpoints with distinct
-  weapons (Bow vs Spear), and leave for clean server shutdown.
+  active weapon slots (1 vs 0), and leave for clean server shutdown.
 - Between phases & Phase 2: Reads committed SQLite rows on an isolated read-only snapshot copy for
-  BOTH Slot 1 and Slot 2 (exact shards, XP, mastery, salvage, revision, checkpoint positions, vitals
-  accounting for natural out-of-combat stamina regeneration, active weapon, distinct equipped gear,
-  and exact stable item UUIDs/slots/coils), restarts a fresh dedicated server on the SAME
+  BOTH Slot 1 and Slot 2 (strict schema v2 user_version=2, all 5 weapon_mastery tracks, exact shards,
+  XP, mastery, salvage, revision, checkpoint positions, vitals accounting for natural out-of-combat
+  stamina regeneration, active_weapon slot index 0/1, distinct equipped gear, zero unselected Part 8
+  weapons, and exact stable item UUIDs/slots/coils), restarts a fresh dedicated server on the SAME
   -CalyxProfileTest=<id> (zero award fixtures), cross-verifies Phase 1 -> SQLite -> Phase 2
   restoration for both slots, then launches Late Observer (Slot 3, optionally rendered at 1280x720
   offscreen with --render) to verify persisted worn ForgeVisor vs hidden-via-flag transition backed
@@ -62,6 +63,7 @@ WARDROBE_SHOT = "wardrobe_late_observer.png"
 SNAPSHOT_RE = re.compile(r"PROFILECHECK SNAPSHOT phase=(\d+) slot=(\d+) (\{.*\})\s*$")
 
 # Stable ECalItem / ECalSlot IDs from CalyxProfileTypes.h
+ITEM_ARC_SPEAR = 1
 ITEM_HUNTER_BOW = 2
 ITEM_REED_CROWN = 3
 ITEM_FORGE_VISOR = 4
@@ -70,11 +72,20 @@ ITEM_BULL_GAUNTLETS = 8
 ITEM_REED_CHARM = 11
 ITEM_HOUND_MANTLE = 12
 ITEM_FOCUS_COIL = 13
+ITEM_SHOCK_MAUL = 18
+ITEM_PULSE_STAFF = 19
+ITEM_MENDER_STAFF = 20
+UNSELECTED_PART8_WEAPONS = frozenset({ITEM_SHOCK_MAUL, ITEM_PULSE_STAFF, ITEM_MENDER_STAFF})
 
-SLOT_BOW = 2
+SLOT_PRIMARY = 1
+SLOT_SECONDARY = 2
+SLOT_BOW = SLOT_SECONDARY
 SLOT_HEAD = 3
 SLOT_GLOVES = 5
 SLOT_BACK = 7
+
+EXPECTED_SCHEMA_VERSION = 2
+V2_WEAPON_TRACKS = ("spear", "bow", "maul", "pulse", "mender")
 
 
 def _read_text(path):
@@ -150,7 +161,7 @@ def _equipped_by_slot(items_list):
 
 
 def _read_sqlite_slots_readonly(db_file, snapshot_dir, slots=(1, 2)):
-    """Read from a verified, consistent SQLite snapshot including committed WAL records."""
+    """Read from a verified, consistent SQLite v2 snapshot including committed WAL records."""
     from profile_backup import backup_database
     snapshot_dir.mkdir(parents=True, exist_ok=True)
     snap_db = snapshot_dir / "Reach.sqlite"
@@ -159,6 +170,18 @@ def _read_sqlite_slots_readonly(db_file, snapshot_dir, slots=(1, 2)):
     result = {}
     try:
         cur = conn.cursor()
+        uv_row = cur.execute("PRAGMA user_version;").fetchone()
+        user_version = int(uv_row[0]) if uv_row and uv_row[0] is not None else 0
+        ddl_row = cur.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'weapon_mastery';"
+        ).fetchone()
+        mastery_ddl = str(ddl_row[0]) if ddl_row and ddl_row[0] is not None else ""
+        if user_version != EXPECTED_SCHEMA_VERSION or not all(f"'{w}'" in mastery_ddl for w in V2_WEAPON_TRACKS):
+            raise SystemExit(
+                f"SQLite snapshot is not migrated to v{EXPECTED_SCHEMA_VERSION} five-track schema "
+                f"(user_version={user_version})"
+            )
+
         for slot in slots:
             acct = cur.execute("SELECT id FROM accounts WHERE local_slot = ?;", (slot,)).fetchone()
             if not acct:
@@ -178,13 +201,24 @@ def _read_sqlite_slots_readonly(db_file, snapshot_dir, slots=(1, 2)):
                 char_id, name, appearance_json, xp, shards, salvage, rev,
                 hp, stamina, active_weapon, sx, sy, sz, cp_rev,
             ) = ch
+            if active_weapon not in (0, 1):
+                raise SystemExit(f"SQLite snapshot invalid active_weapon slot index on slot {slot}: {active_weapon}")
 
-            mastery = dict(
-                cur.execute(
-                    "SELECT weapon_type, xp FROM weapon_mastery WHERE character_id = ?;",
-                    (char_id,),
-                ).fetchall()
-            )
+            mastery_rows = cur.execute(
+                "SELECT weapon_type, level, xp FROM weapon_mastery WHERE character_id = ?;",
+                (char_id,),
+            ).fetchall()
+            mastery = {}
+            for wtype, mlvl, mxp in mastery_rows:
+                if wtype not in V2_WEAPON_TRACKS or not (1 <= int(mlvl) <= 20) or int(mxp) < 0:
+                    raise SystemExit(
+                        f"SQLite snapshot invalid weapon_mastery row on slot {slot}: ({wtype!r}, {mlvl}, {mxp})"
+                    )
+                mastery[wtype] = int(mxp)
+            if set(mastery.keys()) != set(V2_WEAPON_TRACKS):
+                raise SystemExit(
+                    f"SQLite snapshot missing v2 weapon_mastery tracks on slot {slot}: got={sorted(mastery.keys())}"
+                )
 
             items = []
             for uid, owner_type, template_id, qty, coils_json, equipped_slot in cur.execute(
@@ -206,11 +240,15 @@ def _read_sqlite_slots_readonly(db_file, snapshot_dir, slots=(1, 2)):
                 })
 
             result[slot] = {
+                "schemaVersion": user_version,
                 "name": name,
                 "appearance": json.loads(appearance_json),
                 "xp": int(xp),
-                "spearXp": int(mastery.get("spear", 0)),
-                "bowXp": int(mastery.get("bow", 0)),
+                "spearXp": mastery["spear"],
+                "bowXp": mastery["bow"],
+                "maulXp": mastery["maul"],
+                "pulseXp": mastery["pulse"],
+                "menderXp": mastery["mender"],
                 "shards": int(shards),
                 "salvage": int(salvage),
                 "rev": int(rev),
@@ -242,6 +280,13 @@ def _verify_persistence_triad(p1_snaps, sql_p1, p2_snaps):
                 raise SystemExit(
                     f"Slot {slot} field '{field}' drifted across restart: phase1={s1[field]!r} sql={sq[field]!r} phase2={s2[field]!r}"
                 )
+        for track_field in ("maulXp", "pulseXp", "menderXp"):
+            v1 = int(s1.get(track_field, 0))
+            v2 = int(s2.get(track_field, 0))
+            if not (v1 == sq[track_field] == v2):
+                raise SystemExit(
+                    f"Slot {slot} mastery field '{track_field}' drifted across restart: phase1={v1!r} sql={sq[track_field]!r} phase2={v2!r}"
+                )
 
         if sq["checkpointRev"] < 1:
             raise SystemExit(f"Slot {slot} SQLite checkpoint_revision was not saved ({sq['checkpointRev']})")
@@ -268,9 +313,13 @@ def _verify_persistence_triad(p1_snaps, sql_p1, p2_snaps):
         if not (i1 == iq == i2):
             raise SystemExit(f"Slot {slot} stable item set drifted across restart:\np1={i1}\nsql={iq}\np2={i2}")
 
-    # Distinct weapons & distinct non-default checkpoints for Slot 1 vs Slot 2.
+        unselected = [it for it in sq["items"] if it["kind"] in UNSELECTED_PART8_WEAPONS]
+        if unselected:
+            raise SystemExit(f"Slot {slot} has unexpected unselected Part 8 weapon items: {unselected}")
+
+    # Distinct active weapon slots & distinct non-default checkpoints for Slot 1 vs Slot 2.
     if sql_p1[1]["weapon"] != 1 or sql_p1[2]["weapon"] != 0:
-        raise SystemExit(f"Expected distinct persisted weapons (slot1=Bow(1), slot2=Spear(0)), got {sql_p1[1]['weapon']}, {sql_p1[2]['weapon']}")
+        raise SystemExit(f"Expected distinct persisted active weapon slots (slot1=Secondary(1), slot2=Primary(0)), got {sql_p1[1]['weapon']}, {sql_p1[2]['weapon']}")
     if sql_p1[1]["shards"] <= 0 or sql_p1[2]["shards"] != 0:
         raise SystemExit(f"Unexpected persisted shards: slot1={sql_p1[1]['shards']} slot2={sql_p1[2]['shards']}")
     if _dist2d(sql_p1[1]["pos"], sql_p1[2]["pos"]) < 200.0:
@@ -283,17 +332,20 @@ def _verify_persistence_triad(p1_snaps, sql_p1, p2_snaps):
     eq2 = _equipped_by_slot(sql_p1[2]["items"])
     if (
         sql_p1[1]["appearance"].get("hideHelmet", False)
+        or eq1.get(SLOT_PRIMARY, {}).get("kind") != ITEM_ARC_SPEAR
+        or eq1.get(SLOT_SECONDARY, {}).get("kind") != ITEM_HUNTER_BOW
         or eq1.get(SLOT_HEAD, {}).get("kind") != ITEM_FORGE_VISOR
         or eq1.get(SLOT_GLOVES, {}).get("kind") != ITEM_BULL_GAUNTLETS
         or eq1.get(SLOT_BACK, {}).get("kind") != ITEM_HOUND_MANTLE
-        or eq1.get(SLOT_BOW, {}).get("kind") != ITEM_HUNTER_BOW
-        or ITEM_FOCUS_COIL not in eq1.get(SLOT_BOW, {}).get("coils", [])
+        or ITEM_FOCUS_COIL not in eq1.get(SLOT_SECONDARY, {}).get("coils", [])
     ):
         raise SystemExit(
             f"Slot 1 persisted gear/visor/coil mismatch in Phase 1 SQLite: eq={eq1} look={sql_p1[1]['appearance']}"
         )
     if (
         not sql_p1[2]["appearance"].get("hideHelmet", False)
+        or eq2.get(SLOT_PRIMARY, {}).get("kind") != ITEM_ARC_SPEAR
+        or eq2.get(SLOT_SECONDARY, {}).get("kind") != ITEM_HUNTER_BOW
         or eq2.get(SLOT_HEAD, {}).get("kind") != ITEM_REED_CROWN
         or eq2.get(SLOT_GLOVES, {}).get("kind") != ITEM_COPPER_GUARDS
         or eq2.get(SLOT_BACK, {}).get("kind") != ITEM_REED_CHARM
@@ -306,9 +358,9 @@ def _verify_persistence_triad(p1_snaps, sql_p1, p2_snaps):
             raise SystemExit(f"Expected distinct persisted gear in slot {slot_id}: slot1={eq1[slot_id]} slot2={eq2[slot_id]}")
 
     print(
-        f"Verified exact Phase 1 -> SQLite -> Phase 2 persistence & distinct gear for both slots: "
-        f"slot1(shards={sql_p1[1]['shards']}, weapon=Bow+FocusCoil, head=ForgeVisor[shown], gloves=BullGauntlets, back=HoundMantle, items={len(sql_p1[1]['items'])}, pos={sql_p1[1]['pos']}), "
-        f"slot2(shards={sql_p1[2]['shards']}, weapon=Spear, head=ReedCrown[hidden], gloves=CopperGuards, back=ReedCharm, items={len(sql_p1[2]['items'])}, pos={sql_p1[2]['pos']})",
+        f"Verified exact Phase 1 -> SQLite v2 (5 mastery tracks) -> Phase 2 persistence & distinct gear for both slots: "
+        f"slot1(shards={sql_p1[1]['shards']}, activeSlot=1[Secondary:Bow+FocusCoil], head=ForgeVisor[shown], gloves=BullGauntlets, back=HoundMantle, items={len(sql_p1[1]['items'])}, pos={sql_p1[1]['pos']}), "
+        f"slot2(shards={sql_p1[2]['shards']}, activeSlot=0[Primary:Spear], head=ReedCrown[hidden], gloves=CopperGuards, back=ReedCharm, items={len(sql_p1[2]['items'])}, pos={sql_p1[2]['pos']})",
         flush=True,
     )
 
@@ -717,7 +769,11 @@ def run(lag=50, render=False, test_id=None, grouped=False):
         )
     if sql_p2[3]["name"] != "Lyra Reed":
         raise SystemExit(f"Phase 2 Slot 3 late observer did not persist to SQLite: {sql_p2[3]['name']!r}")
-    print(f"Verified isolated DB after Phase 2 (including Slot 1 hidden-yet-equipped ForgeVisor/weapon + Slot 3): {db_file} ({db_file.stat().st_size} bytes)", flush=True)
+    if any(sql_p2[3][k] != 0 for k in ("maulXp", "pulseXp", "menderXp")):
+        raise SystemExit(f"Phase 2 Slot 3 late observer had unexpected new-track mastery XP: {sql_p2[3]}")
+    if any(it["kind"] in UNSELECTED_PART8_WEAPONS for it in sql_p2[3]["items"]):
+        raise SystemExit(f"Phase 2 Slot 3 late observer had unexpected unselected Part 8 weapon items: {sql_p2[3]['items']}")
+    print(f"Verified isolated DB after Phase 2 (v2 5-track + Slot 1 hidden-yet-equipped ForgeVisor/weapon + Slot 3): {db_file} ({db_file.stat().st_size} bytes)", flush=True)
 
     print("Part 6 local profile network integration check passed:", out1, out2, flush=True)
 

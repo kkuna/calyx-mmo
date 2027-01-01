@@ -837,6 +837,21 @@ void TickHuntClientGroup(ACalyxController* LocalController, float /*Dt*/)
 			State.bProfileGroupMode = true;
 			State.DesiredExtraClients = 1;
 		}
+		else if (FParse::Param(CmdLine, TEXT("CalyxPartyObserver"))
+			&& FParse::Param(CmdLine, TEXT("nullrhi"))
+			&& FParse::Param(CmdLine, TEXT("CalyxLocalGuests")))
+		{
+			State.DesiredExtraClients = 1;
+		}
+		else if (FParse::Param(CmdLine, TEXT("CalyxRoleGroup"))
+			&& FParse::Param(CmdLine, TEXT("nullrhi"))
+			&& FParse::Param(CmdLine, TEXT("CalyxProfiles"))
+			&& FParse::Param(CmdLine, TEXT("CalyxLocalGuests")))
+		{
+			int32 Extra = 4;
+			FParse::Value(CmdLine, TEXT("CalyxRoleExtra="), Extra);
+			State.DesiredExtraClients = FMath::Clamp(Extra, 1, MaxExtraClients);
+		}
 #endif
 		else
 		{

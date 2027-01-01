@@ -23,6 +23,14 @@ def _make_fake_png(width, height, payload=b"x" * 26000):
 
 
 class TestCheckLoopPlay(unittest.TestCase):
+    def test_keep_long_stalls_and_label_menu_stage(self):
+        line = "LOOPPLAY SLOW loop=7 stage=1 panel=profile wallMs={} gameMs=2.2 gameWaitMs=1.0 renderMs=3.0 renderWaitMs=0.1 gpuMs=5.1"
+        rows = clp.slow_frames("\n".join((line.format("55.20"), "LOOPPLAY SLOW loop=3", line.format("6300.15"))))
+        self.assertEqual([r["wallMs"] for r in rows], [6300.15, 55.2])
+        self.assertEqual(rows[0]["stageName"], "ChooseSelectSlot2")
+        self.assertEqual(rows[0]["panel"], "profile")
+        self.assertEqual(clp.slow_frames("LOOPPLAY PASS"), [])
+
     def test_validate_alnum_id(self):
         self.assertEqual(clp.validate_alnum_id("lp20270101", "--profile-id"), "lp20270101")
         for bad in ("", "abc", "../escape", "has space", "bad-dash", "a" * 41):

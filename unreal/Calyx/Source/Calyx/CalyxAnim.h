@@ -6,6 +6,7 @@
 #include "CalyxCharacter.h"
 #include "CalyxFooting.h"
 #include "CalyxRescuePose.h"
+#include "CalyxRolePose.h"
 #include "CalyxAnim.generated.h"
 
 class UAnimSequence;
@@ -86,6 +87,8 @@ private:
 	FSpring LeanX, LeanY, ChestX, ChestY, ArmX, ArmY; // world space, so a fast turn does not smear them
 	FSpring Twist, HeadYaw, Sprint, Drop;
 	FSpring DodgeX, DodgeY, DodgeLeg, Crouch;
+	FSpring KeepMove[3], KeepTurn[3]; // how far the shaft of a maul or a staff gives way to her body: the fist, and the way it points
+	ECalyxWeapon KeptFor = ECalyxWeapon::Spear;  // the weapon they belong to
 	FVector DodgeDir = FVector(1, 0, 0); // world space
 	float LastDodge = -1;
 	int32 LeadFoot = 0;
@@ -96,7 +99,8 @@ private:
 	float GroundNear = 0;         // how much the ground counts at this distance
 	FSpring Hips, HillX, HillY;   // hip height, and the climb along the path in world space
 	FBattleLayer Fight[2];        // spear and shield, then bow. See design/battle-pose.md
-	float Fighting = 0;           // the stronger of the two
+	FRoleLayer Role;              // the maul and the two staffs. See role-pose.md
+	float Fighting = 0;           // the strongest of the three
 	FRescueLayer Rescue;          // kneeling, over everything else. See rescue-pose.md
 	uint8 Build = 1;              // 0 slight, 1 as sculpted, 2 broad. Girth only, see Fill
 	bool bMoved = false, bWasAir = false; // moved: first pose, teleport or large correction

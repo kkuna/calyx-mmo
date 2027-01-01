@@ -3,10 +3,10 @@
 #include "CoreMinimal.h"
 #include "Engine/NetSerialization.h"
 #include "GameFramework/Actor.h"
-#include "UObject/ObjectKey.h"
 #include "CalyxElements.h"
 #include "CalyxHuntCredit.h"
 #include "CalyxMachineData.h"
+#include "CalyxThreat.h"
 #include "CalyxWeaponData.h"
 #include "ReachNavigation.h"
 #include "HoundTargets.h"
@@ -69,7 +69,22 @@ public:
 		ECalAction Action = ECalAction::None,
 		float Critical = 0.f,
 		bool bEmpowered = false,
-		bool bCell = false);
+		bool bCell = false,
+		ECalAction SourceAction = ECalAction::None);
+
+	/** Authority-only Hunter's Mark: applies a synced 8s weakpoint mark for caster and eligible allies. */
+	bool ServerMark(ACalyxCharacter* Caster);
+	bool MarkedFor(const ACalyxCharacter* Seeker) const;
+	float MarkRemainingSec(const ACalyxCharacter* Seeker) const;
+	double TetherRemaining() const { return IsDead() || RootedUntil <= 0.0 ? 0.0 : FMath::Max(0.0, RootedUntil - GetSyncedTimeSeconds()); }
+
+	/** Replicated threat and aggro cues for HUD (server + client + late-join safe). */
+	bool HasAggroOn(const ACalyxCharacter* Player) const;
+	float ThreatRatio(const ACalyxCharacter* Player) const;
+
+	/** Authority healing-threat and support-credit hooks invoked by CalyxThreat::RecordHealing. */
+	bool HasRecentCombatContribution(const FString& GuestId, double Now) const;
+	bool ServerRecordHealingThreat(ACalyxCharacter& Healer, ACalyxCharacter& Patient, int32 Restored, float ThreatGain, double Now);
 
 	/** Authority-only immediate encounter reset back to home patrol with fresh Epoch() and BurnSerial. */
 	void ServerResetEncounter();
@@ -231,9 +246,11 @@ private:
 	bool ResolvePatrolWaypoint(FVector& OutWaypoint) const;
 
 	// ---- Shared & client helpers ----
+	void SyncThreatCue(const ACalyxCharacter* ResolvedAggroTarget = nullptr);
 	void UpdateCollisionForPhase();
 	double GetSyncedTimeSeconds() const;
 	float Swipe01() const;
+	static FString ResolveGuestId(const ACalyxCharacter* Player);
 	static FString PlayerTag(const ACalyxCharacter* Player);
 
 	// ---- Components ----
@@ -274,6 +291,12 @@ private:
 	UPROPERTY(Replicated)
 	double ExposedUntil = 0.0;
 
+	UPROPERTY(Replicated)
+	FCalyxThreatCueRep ThreatCue;
+
+	UPROPERTY(Replicated)
+	TArray<FCalyxMarkRep> ActiveMarks;
+
 	// ---- Server-only encounter & navigation state ----
 	FReachPath NavPath;
 	FVector HomeLocation = FVector(300.f, 0.f, 0.f);
@@ -293,10 +316,13 @@ private:
 	FVector AttackLockedDir = FVector::ForwardVector;
 
 	double TauntedUntil = 0.0;
-	TWeakObjectPtr<ACalyxCharacter> Taunter;
+	UPROPERTY(Replicated) double RootedUntil = 0.0;
+	FString TauntedGuestId;
+	FString CurrentTargetGuestId;
 	TWeakObjectPtr<ACalyxCharacter> CurrentTarget;
-	TMap<FObjectKey, float> ThreatMap;
+	FCalyxThreatTable ThreatTable;
 	FCalyxHuntCredit Participants;
+	TArray<TWeakObjectPtr<ACalyxCharacter>> MarkCasters;
 	TArray<TWeakObjectPtr<ACalyxCharacter>> CachedPlayers;
 	TArray<TWeakObjectPtr<ACalyxCharacter>> AttackHitPlayers;
 

@@ -2,17 +2,16 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "CalyxWeaponKind.h"
 #include "CalyxWeaponData.h"
 #include "CalyxImpactCamera.h"
+#include "CalyxFireField.h"
 #include "CalyxCharacter.generated.h"
 
 class USpringArmComponent;
 class UCameraComponent;
 class UStaticMeshComponent;
 class UStaticMesh;
-
-UENUM()
-enum class ECalyxWeapon : uint8 { Spear, Bow };
 
 /** Stock predicted movement. The one change: an about-turn always swings through the camera's forward side. */
 UCLASS()
@@ -48,6 +47,10 @@ struct FCalyxPoseInput
 	float Guard = 0.f;
 	bool bDrawing = false;
 	ECalyxWeapon Held = ECalyxWeapon::Spear;
+	ECalyxWeapon Stowed = ECalyxWeapon::Bow;
+	float Charge = 0.f;
+	bool bCharging = false;
+	float ActionPace = 1.f;
 };
 
 /** Numbers the pose reports back, used by the telemetry. */
@@ -94,7 +97,7 @@ public:
 	void SetAiming(bool bInAiming);
 	void SwapWeapon();
 	void Attack();
-	void ServerResolveMove(ECalAction Action, float DrawAlpha, bool bEmpowered);
+	void ServerResolveMove(ECalAction Action, float DrawAlpha, bool bEmpowered, const FRotator* BowView = nullptr);
 	void CommitSwap(ECalyxWeapon NewWeapon);
 	void CombatPose(ECalAction Action);
 	const TArray<FCalyxImpact>& RecentImpacts() const { return HitReceipts; }
@@ -114,10 +117,12 @@ public:
 	UPROPERTY(ReplicatedUsing = OnRep_Dodge) uint8 DodgeSerial = 0;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<class UHuntPlayerComponent> Hunt;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<class UCalyxCombatComponent> Combat;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<class UCalyxSupportComponent> Support;
 	bool IsPracticePilot() const { return bPracticePilot; }
 	UPROPERTY(VisibleAnywhere) TObjectPtr<class USeekerAppearanceComponent> Outfit;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<class UWeaverKitComponent> WeaverKit;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<class USeekerArmoryComponent> Armory;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<class USeekerImplementsComponent> Implements;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<class UCalyxBattleFx> BattleFx;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<class UCalyxFittingComponent> Fitting;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<class UCalyxProfileComponent> Profile;
@@ -131,6 +136,9 @@ public:
 
 	UPROPERTY(ReplicatedUsing = OnRep_Weapon) ECalyxWeapon Weapon = ECalyxWeapon::Spear;
 	UPROPERTY(Replicated) bool bAiming = false;
+	UPROPERTY(Replicated) FCalyxFireField FireField;
+	// Server-only. An old field, arrow or delayed blast must never outlive a profile change.
+	uint32 CombatEpoch = 1;
 	UPROPERTY(ReplicatedUsing = OnRep_Attack) FCalyxAttack LastAttack;
 	/** Input heading for other players: 0 = no input, otherwise 1 + yaw in 254 steps. Lets the torso lead turns remotely too. */
 	UPROPERTY(Replicated) uint8 WishHeading = 0;
@@ -167,6 +175,8 @@ private:
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> StringBottom;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> Arrow;
 	ECalyxWeapon Shown = ECalyxWeapon::Spear;
+	ECalyxWeapon ShownBack = ECalyxWeapon::Bow;
+	float LastBlowAge = -1.f;
 	float AttackStart = -100, SwapStart = -100, LastServerAttack = -100, LastLocalAttack = -100;
 	ECalyxWeapon AttackWeapon = ECalyxWeapon::Spear;
 	FTimerHandle ImpactTimer;

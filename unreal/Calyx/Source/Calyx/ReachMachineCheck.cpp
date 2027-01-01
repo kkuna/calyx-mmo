@@ -46,6 +46,19 @@ namespace
 	constexpr int32 MaxPullShots = 2;
 	constexpr int32 MaxBreakShots = 2;
 	constexpr int32 MaxFuelIgniteAttempts = 2;
+
+	// A sample of a running target has travelled from the server and this shot
+	// travels back. Allow two ticks of interpolation at the fixture's 30 Hz.
+	float FuelLeadSeconds()
+	{
+		static const float Seconds = []()
+		{
+			int32 LagMs = 0;
+			FParse::Value(FCommandLine::Get(), TEXT("PktLag="), LagMs);
+			return FMath::Clamp(2.f / 30.f + LagMs * .002f, .05f, .32f);
+		}();
+		return Seconds;
+	}
 	constexpr int32 MaxRole2FuseShots = 2;
 	constexpr int32 MaxFinishShots = 12;
 
@@ -395,7 +408,7 @@ namespace
 		bool bSawSowerRetreatAfterBreak = false;
 		bool bSawSowerFuseLit = false;
 		bool bSowerTearFallbackUsed = false;
-		int32 FuelIgniteAttempts = 0;
+		int32 FuelIgniteAttempts = 0, LastReportedAttempt = 0;
 		int32 Role2FuseShots = 0;
 
 		// Salvage claim tracking
@@ -1497,7 +1510,7 @@ namespace
 					// hold steady velocity-led ControlRotation for 0.18s across 50ms lag, then fire Fire Arrow.
 					else if (SubStep == 1)
 					{
-						const float LeadSec = Speed2D > 100.f ? 0.13f : 0.0f;
+						const float LeadSec = Speed2D > 100.f ? FuelLeadSeconds() : 0.0f;
 						const FVector LeadPoint = FuelAimBase + SowerVel * LeadSec;
 						const FRotator LeadAim = SolveOverShoulderAim(Self->GetActorLocation(), LeadPoint);
 						PC.SetControlRotation(LeadAim);
@@ -1532,6 +1545,7 @@ namespace
 								TEXT("MACHINECHECK SHOT role=1 stage=43 attempt=%d action=Fire target=Sower part=1 probePart=%d dist=%.0f sowerSpeed=%.0f sowerTurn=%.1f align=%.2f selfSpeed=%.0f zoom=%d hp=%d"),
 								FuelIgniteAttempts, ProbePart, Dist, Speed2D, TurnRate, VelAlign, SelfSpeed,
 								Self->Combat->IsZoomAiming() ? 1 : 0, Sower->Hp());
+							UE_LOG(LogCalyx, Display, TEXT("MACHINECHECK LEAD pitch=%.4f yaw=%.4f"), LeadAim.Pitch, LeadAim.Yaw);
 							Self->Combat->SkillPressed(0); // Fire Arrow
 							ActionTime = Now;
 							SubStep = 2;
@@ -1544,11 +1558,15 @@ namespace
 						PC.SetControlRotation(StaticAim);
 						if (Now - ActionTime >= 1.2)
 						{
-							UE_LOG(LogCalyx, Display,
-								TEXT("MACHINECHECK INFO role=1 fire_miss_or_body attempt=%d sowerHp=%d/%d fuse=%d consumed=%d lastHitDmg=%d lastHitPart=%d"),
-								FuelIgniteAttempts, Sower->Hp(), Sower->MaxHp(),
-								Sower->IsFuelFuseLit() ? 1 : 0, Sower->IsFuelConsumed() ? 1 : 0,
-								Sower->LastHitDamage(), Sower->LastHitPart());
+							if (LastReportedAttempt != FuelIgniteAttempts)
+							{
+								LastReportedAttempt = FuelIgniteAttempts;
+								UE_LOG(LogCalyx, Display,
+									TEXT("MACHINECHECK INFO role=1 fire_miss_or_body attempt=%d sowerHp=%d/%d fuse=%d consumed=%d lastHitDmg=%d lastHitPart=%d"),
+									FuelIgniteAttempts, Sower->Hp(), Sower->MaxHp(),
+									Sower->IsFuelFuseLit() ? 1 : 0, Sower->IsFuelConsumed() ? 1 : 0,
+									Sower->LastHitDamage(), Sower->LastHitPart());
+							}
 
 							if (FuelIgniteAttempts >= MaxFuelIgniteAttempts)
 							{
@@ -1739,7 +1757,7 @@ namespace
 				{
 					const FVector SowerLoc = Sower->GetActorLocation();
 					const FVector SowerVel = Sower->GetVelocity();
-					const float LeadSec = SowerVel.Size2D() > 100.f ? 0.13f : 0.0f;
+					const float LeadSec = SowerVel.Size2D() > 100.f ? FuelLeadSeconds() : 0.0f;
 					AimAt(PC, *Self, Sower->TargetCenter() + SowerVel * LeadSec);
 
 					if (!Sower->IsPartBroken(0)

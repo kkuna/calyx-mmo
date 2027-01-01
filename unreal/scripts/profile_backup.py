@@ -6,7 +6,7 @@ Desktop-only operational tool for a Calyx world owner to:
    ``-wal``/``-shm`` files and never mutating the source database.
 2. Verify any Calyx profile database or backup read-only (``PRAGMA integrity_check``,
    ``PRAGMA foreign_key_check``, expected Calyx schema tables/columns/indexes, row counts,
-   and Calyx domain invariants).
+   and Calyx domain invariants across both v1 Part 6 and v2 Part 8 five-track saves).
 3. Rehearse restoring a verified backup into ANOTHER brand-new SQLite database file using
    ``sqlite3.Connection.backup()``, then verify full count and content-digest parity.
 
@@ -46,6 +46,7 @@ SIDECAR_SUFFIXES: tuple[str, ...] = ("-wal", "-shm", "-journal")
 DEFAULT_BACKUP_PAGES = 100
 DEFAULT_BACKUP_SLEEP_MS = 25.0
 DEFAULT_BUSY_TIMEOUT_MS = 5000
+MAX_SUPPORTED_SCHEMA_VERSION = 2
 
 PRIVACY_NOTICE = (
     "Database and backup files are private (including account and session records); "
@@ -167,7 +168,21 @@ ARMOR_SLOT_KEYS: dict[int, str] = {
 EXPECTED_ARMOR_KEYS: frozenset[str] = frozenset(ARMOR_SLOT_KEYS.values())
 VALID_ROLES: frozenset[str] = frozenset({"player", "gm"})
 VALID_OWNER_TYPES: frozenset[str] = frozenset({"inventory", "equipped", "guild_vault"})
-REQUIRED_WEAPON_TYPES: frozenset[str] = frozenset({"spear", "bow"})
+V1_WEAPON_TYPES: frozenset[str] = frozenset({"spear", "bow"})
+V2_WEAPON_TYPES: frozenset[str] = frozenset({"spear", "bow", "maul", "pulse", "mender"})
+REQUIRED_WEAPON_TYPES: frozenset[str] = V2_WEAPON_TYPES
+
+# Stable ECalItem IDs on disk (CalyxProfileTypes.h).
+MAX_ITEM_TEMPLATE_ID = 20
+WEAPON_TEMPLATE_IDS: frozenset[int] = frozenset({1, 2, 18, 19, 20})
+ARMOR_TEMPLATE_SLOTS: dict[int, int] = {
+    3: 3, 4: 3,    # Head: ReedCrown, ForgeVisor
+    5: 4, 6: 4,    # Chest: WeaverCoat, FoundryCuirass
+    7: 5, 8: 5,    # Gloves: CopperGuards, BullGauntlets
+    9: 6, 10: 6,   # Legs: ReedGaiters, FurnaceGreaves
+    11: 7, 12: 7,  # Back: ReedCharm, HoundMantle
+}
+COIL_TEMPLATE_IDS: frozenset[int] = frozenset({13, 14, 15, 16})
 
 
 class ProfileBackupError(Exception):
@@ -431,6 +446,33 @@ def _open_new_writable(out_path: Path, busy_timeout_ms: int) -> sqlite3.Connecti
     return conn
 
 
+def _has_five_track_mastery_ddl(table_sql: str) -> bool:
+    return all(f"'{w}'" in table_sql for w in V2_WEAPON_TYPES)
+
+
+def _expected_weapon_types_for_schema(conn: sqlite3.Connection) -> frozenset[str]:
+    uv_row = conn.execute("PRAGMA user_version;").fetchone()
+    user_version = int(uv_row[0]) if uv_row and uv_row[0] is not None else 0
+    if user_version < 0 or user_version > MAX_SUPPORTED_SCHEMA_VERSION:
+        raise DatabaseValidationError(
+            f"Unsupported Calyx profile schema version: {user_version}"
+        )
+
+    ddl_row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'weapon_mastery';"
+    ).fetchone()
+    table_sql = str(ddl_row[0]) if ddl_row and ddl_row[0] is not None else ""
+    has_five_tracks = _has_five_track_mastery_ddl(table_sql)
+
+    if user_version >= 2 and not has_five_tracks:
+        raise DatabaseValidationError(
+            "Schema version 2 is inconsistent with weapon_mastery constraint"
+        )
+    if user_version >= 2 or has_five_tracks:
+        return V2_WEAPON_TYPES
+    return V1_WEAPON_TYPES
+
+
 def _validate_schema(conn: sqlite3.Connection) -> tuple[str, ...]:
     try:
         existing_tables = {
@@ -474,6 +516,9 @@ def _validate_schema(conn: sqlite3.Connection) -> tuple[str, ...]:
         raise DatabaseValidationError(
             f"Calyx profile schema is missing required index(es): {', '.join(missing_indexes)}"
         )
+
+    # Validate schema version consistency with weapon_mastery CHECK constraint.
+    _expected_weapon_types_for_schema(conn)
 
     return TABLE_ORDER
 
@@ -521,6 +566,7 @@ def _validate_contents_and_summarize(
     grant keys, or audit summaries in any exception message or returned report.
     """
     hasher = hashlib.sha256()
+    expected_weapon_types = _expected_weapon_types_for_schema(conn)
 
     # 1. Accounts
     acct_rows = conn.execute(
@@ -627,8 +673,10 @@ def _validate_contents_and_summarize(
                 raise DatabaseValidationError(f"Non-finite position coordinate on characters row #{idx}")
         if not isinstance(checkpoint_rev, int) or checkpoint_rev < 0:
             raise DatabaseValidationError(f"Invalid checkpoint_revision on characters row #{idx}")
-        if not isinstance(primary_uid, str) or not isinstance(secondary_uid, str):
+        if not isinstance(primary_uid, str) or not primary_uid or not isinstance(secondary_uid, str) or not secondary_uid:
             raise DatabaseValidationError(f"Invalid weapon UID fields on characters row #{idx}")
+        if primary_uid == secondary_uid:
+            raise DatabaseValidationError(f"Duplicate primary/secondary weapon UID on characters row #{idx}")
         if not isinstance(created_utc, str) or not created_utc or not isinstance(updated_utc, str) or not updated_utc:
             raise DatabaseValidationError(f"Missing timestamps on characters row #{idx}")
 
@@ -652,7 +700,7 @@ def _validate_contents_and_summarize(
             max_revision = revision
         _update_digest(hasher, "characters", row)
 
-    # 4. Weapon mastery
+    # 4. Weapon mastery (supports both v1 spear/bow and v2 five-track schemas strictly)
     mastery_rows = conn.execute(
         "SELECT character_id, weapon_type, level, xp "
         "FROM weapon_mastery ORDER BY character_id ASC, weapon_type ASC;"
@@ -660,7 +708,7 @@ def _validate_contents_and_summarize(
     mastery_by_char: dict[str, set[str]] = {cid: set() for cid in char_index_by_id}
     for idx, row in enumerate(mastery_rows, start=1):
         char_id, weapon_type, level, xp = row
-        if weapon_type not in REQUIRED_WEAPON_TYPES:
+        if weapon_type not in expected_weapon_types:
             raise DatabaseValidationError(f"Invalid weapon_type on weapon_mastery row #{idx}")
         if not isinstance(level, int) or not (1 <= level <= 20):
             raise DatabaseValidationError(f"Invalid level on weapon_mastery row #{idx}")
@@ -670,10 +718,11 @@ def _validate_contents_and_summarize(
             mastery_by_char[char_id].add(weapon_type)
         _update_digest(hasher, "weapon_mastery", row)
 
+    expected_label = "/".join(sorted(expected_weapon_types))
     for char_id, char_idx in char_index_by_id.items():
-        if mastery_by_char[char_id] != REQUIRED_WEAPON_TYPES:
+        if mastery_by_char[char_id] != expected_weapon_types:
             raise DatabaseValidationError(
-                f"Missing required weapon_mastery rows (spear/bow) for characters row #{char_idx}"
+                f"Missing required weapon_mastery rows ({expected_label}) for characters row #{char_idx}"
             )
 
     # 5. Professions
@@ -691,7 +740,7 @@ def _validate_contents_and_summarize(
             raise DatabaseValidationError(f"Invalid xp on professions row #{idx}")
         _update_digest(hasher, "professions", row)
 
-    # 6. Items + equipment snapshot cross-check
+    # 6. Items + equipment snapshot & weapon identity cross-check
     item_rows = conn.execute(
         "SELECT uid, owner_type, owner_id, template_id, rarity, quantity, "
         "coils_json, equipped_slot, slot_index "
@@ -702,6 +751,7 @@ def _validate_contents_and_summarize(
     inventory_count = 0
     guild_vault_count = 0
     rebuilt_by_char: dict[str, dict[int, str]] = {cid: {} for cid in char_index_by_id}
+    equipped_weapons_by_char: dict[str, dict[int, int]] = {cid: {} for cid in char_index_by_id}
 
     for idx, row in enumerate(item_rows, start=1):
         (
@@ -712,7 +762,7 @@ def _validate_contents_and_summarize(
             raise DatabaseValidationError(f"Empty item uid on items row #{idx}")
         if owner_type not in VALID_OWNER_TYPES:
             raise DatabaseValidationError(f"Invalid owner_type on items row #{idx}")
-        if not isinstance(template_id, int) or template_id <= 0:
+        if not isinstance(template_id, int) or isinstance(template_id, bool) or not (1 <= template_id <= MAX_ITEM_TEMPLATE_ID):
             raise DatabaseValidationError(f"Invalid template_id on items row #{idx}")
         if not isinstance(rarity, int) or not (0 <= rarity <= 2):
             raise DatabaseValidationError(f"Invalid rarity on items row #{idx}")
@@ -728,6 +778,16 @@ def _validate_contents_and_summarize(
                 raise DatabaseValidationError(
                     f"Equipped item has equipped_slot=0 on items row #{idx}"
                 )
+            if equipped_slot in (1, 2):
+                if template_id not in WEAPON_TEMPLATE_IDS:
+                    raise DatabaseValidationError(
+                        f"Non-weapon template_id equipped in weapon slot on items row #{idx}"
+                    )
+            else:
+                if ARMOR_TEMPLATE_SLOTS.get(template_id) != equipped_slot:
+                    raise DatabaseValidationError(
+                        f"Item template_id does not match armor equipped_slot on items row #{idx}"
+                    )
             equipped_count += 1
             if owner_id in rebuilt_by_char:
                 if equipped_slot in rebuilt_by_char[owner_id]:
@@ -735,6 +795,8 @@ def _validate_contents_and_summarize(
                         f"Duplicate equipped_slot={equipped_slot} for characters row #{char_index_by_id[owner_id]}"
                     )
                 rebuilt_by_char[owner_id][equipped_slot] = uid
+                if equipped_slot in (1, 2):
+                    equipped_weapons_by_char[owner_id][equipped_slot] = template_id
         else:
             if equipped_slot != 0:
                 raise DatabaseValidationError(
@@ -750,10 +812,10 @@ def _validate_contents_and_summarize(
         except json.JSONDecodeError as exc:
             raise DatabaseValidationError(f"Malformed coils_json on items row #{idx}") from exc
         if not isinstance(coils, list) or not all(
-            isinstance(c, int) and not isinstance(c, bool) and c > 0 for c in coils
+            isinstance(c, int) and not isinstance(c, bool) and c in COIL_TEMPLATE_IDS for c in coils
         ):
             raise DatabaseValidationError(
-                f"coils_json must be a JSON list of positive integer coil IDs on items row #{idx}"
+                f"coils_json must be a JSON list of valid coil template IDs on items row #{idx}"
             )
         _update_digest(hasher, "items", row)
 
@@ -768,6 +830,11 @@ def _validate_contents_and_summarize(
         if equipped_slots.get(2, "") != secondary_uid:
             raise DatabaseValidationError(
                 f"Equipment consistency mismatch (secondary_weapon) on characters row #{char_idx}"
+            )
+        weapon_pair = equipped_weapons_by_char[char_id]
+        if 1 not in weapon_pair or 2 not in weapon_pair or weapon_pair[1] == weapon_pair[2]:
+            raise DatabaseValidationError(
+                f"Equipped primary and secondary weapons must be two distinct weapons on characters row #{char_idx}"
             )
         for slot_num, slot_key in ARMOR_SLOT_KEYS.items():
             if equipped_slots.get(slot_num, "") != armor_obj[slot_key]:
