@@ -18,7 +18,13 @@
 
 ## 1. Third-Person Pointer-Lock Controls & Feel
 
-**Playable in Part 1** · Click or press Enter to start. Jog with WASD. Hold X to walk or Shift to sprint. Press E to jump and Space to dodge. Use the mouse or arrow keys to look, and Tab or Esc to free the cursor. Relays respond to proximity. Press C at the workshop loom to preview gear. E is a temporary jump binding until we introduce the interaction controls below.
+**Playable in Part 1** · Click or press Enter to start. Jog with WASD. Hold X to walk or Shift to sprint. Press E to jump and Space to dodge. Use the mouse or arrow keys to look, and Tab or Esc to free the cursor. Relays respond to proximity. Press C at the workshop loom to preview gear. V cycles through the full outfit, face and arms. E is a temporary jump binding until we introduce the interaction controls below.
+
+### Focused play and fullscreen (Part 7)
+
+Offer **Enter fullscreen** from the start screen and **Display** settings. The game world, HUD and dialogs fill the same display. Active play captures the mouse. Opening a menu leaves the world visible behind it and frees the pointer. Keep chat input separate from combat and movement keys.
+
+Give the player an **Exit fullscreen** action and leave the browser's Escape and window-switching shortcuts available. On focus loss, clear held actions, stop sending movement, release the mouse and suspend audio. Keep the online world running. When the player returns, show **Click to resume**. Let them choose when to capture the mouse again. If fullscreen is unavailable, keep windowed play and drag-to-look working.
 
 **Camera Mode:** Third-person over-the-shoulder with **Pointer-Lock Action-Camera** (*Horizon / Valheim* feel), plus smooth Rapier spring-arm raycast so the camera never clips behind walls or trees.
 
@@ -34,7 +40,7 @@
 | `Q` | **Swap Active Weapon** (Primary ↔ Secondary — short 0.5s swap, smooth combat flow) |
 | `5` / `F` | Quick Consumable (Healing Draught / Elemental Tonic) |
 | `E` | Interact (Talk to NPC, Gather node, Loot wreck, Activate Relay Tower, Enter Vault) |
-| `Tab` or `Alt` | Toggle cursor free (or press `I` Inventory, `C` Character/Weapons, `J` Quests, `M` Map, `Enter` Chat — all auto-release pointer lock and re-lock on close) |
+| `Tab` or `Alt` | Free the cursor. Inventory (`I`), Character (`C`), Quests (`J`), Map (`M`) and Chat (`Enter`) also release the mouse. Resume from an explicit in-game action. |
 
 ---
 

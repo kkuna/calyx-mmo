@@ -14,6 +14,7 @@ Read the master planning docs in `docs/` before implementing any subsystem:
 
 ## Multi-Model Parallel Execution & Routing Policy
 - **Main Driver:** **GPT-6.3 Astra** (`providerInstanceId: "codex"`, `model: "gpt-6.3-astra"`) drives orchestration, integration, and core architecture coordination.
+- **Priorities:** Keep the current milestone in focus. Answer questions directly and collect suggestions for review at a natural checkpoint. Leave ideas marked “for later” on the backlog until their planned part. Route implementation to the specialists below and use the main thread to review their work, integrate it and verify the result in game.
 - **3D Work (Three.js, WebGL2 shaders, lighting, camera rig, procedural/low-poly 3D models, animations, VFX, telegraphs, terrain, water, foliage):** Delegate to **Claude Opus 5.6 (High)** (`providerInstanceId: "claudeAgent"`, `model: "claude-opus-5-6"`, `options: { "effort": "high" }`).
 - **All Other Parallel Workstreams (`packages/shared` math/schemas, `apps/server` Colyseus/Rapier/Recast/SQLite, React/Tailwind HUD, content JSON, quests, audio/icon Batch API scripts, tests, reviews):** Delegate to **Gemini Neon (High)** (`providerInstanceId: "antigravity"`, `model: "gemini-4-neon"`, `options: { "thought_level": "high" }`).
 - **Default to parallelism:** Whenever a build part splits into independent workstreams, fan them out in parallel across the routed models above with strict file-ownership boundaries so execution stays fast and non-blocking.

@@ -90,6 +90,8 @@ flowchart LR
 - **Deliverables:**
   - Crisp React + Tailwind HUD: 4-slot weapon hotbar + swap indicator + cooldown sweeps, HP/Stamina/XP bars, Top-Center Boss Bar with elemental status icons, Top-Left Party Frames, Top-Right Circular Minimap with player/party/objective markers, Inventory/Equipment tooltips with stat comparisons, and keybind/sensitivity settings panel.
   - Character sheet with a rotatable preview of the equipped outfit, derived stats and weapon mastery, recent combat log, level-up and loot notices. Save UI scale, sound, keybinds, reduced shake, and visibility options for nameplates and floating numbers. Check the full login → creation → play → settings → logout flow with keyboard and mouse.
+  - **Optional fullscreen** with [focused play](02-gameplay-systems.md#focused-play-and-fullscreen-part-7). Include the canvas, HUD, chat and menus. Treat fullscreen, focus and pointer capture as independent states. Follow the browser's [Fullscreen API](https://developer.mozilla.org/en-US/docs/Web/API/Element/requestFullscreen) and [Pointer Lock API](https://developer.mozilla.org/en-US/docs/Web/API/Element/requestPointerLock) events so the controls reflect the actual state.
+  - Verify in desktop Chrome and Firefox. Enter from the start screen, open inventory, type in chat, switch windows while sprinting, return, resume, then exit with Escape or the display control. Check for a stuck key, background audio, accidental recapture, or a missing HUD. Test declined fullscreen and pointer capture separately.
 - **Playable Exit Gate:** Play a 15-minute loop entirely comfortably with zero debug clutter, clean pointer-lock toggling for every menu, and smooth 60+ FPS with HUD open/closed.
 
 ---
