@@ -1,5 +1,17 @@
 # Gameplay Loops, Player Psychology & Combat Design in MMORPGs
 
+## How this applies to Calyx
+
+This is background written on 31 December 2026, before the engine was chosen. Where it differs from the numbered documents in [docs/](../../), those documents win.
+
+- Calyx is third-person action combat. You aim each attack, dodge, read marked warnings and break parts off machines. See [gameplay systems](../../02-gameplay-systems.md).
+- Taken up: flexible roles. Five weapons give the roles, each player carries two and swaps between them. Also taken up: personal loot, shared group goals and a gentle death with no repair fee.
+- The target is about 30 hours to reach level 20. See [levels and experience](../../11-levels-and-experience.md) and [combat pacing](../../12-combat-pacing.md).
+- Not taken up: tab-target combat, territory war, losing your gear on death, open-world fights between players and a player market. Calyx is cooperative play for a small group of friends. Duels that both players agree to are planned.
+- The checklists and player motivation models here are useful tests for new content. They are not project requirements.
+
+---
+
 > **TL;DR:** An MMORPG survives on *nested* gameplay loops operating simultaneously across four timescales—3-second combat feel, 30-minute dungeon sessions, multi-week mastery goals, and multi-year social/meta worlds. While Skinner-box variable-ratio drops spark short-term retention, **sustainable fun** comes from satisfying *intrinsic* psychological needs (Autonomy, Competence, Relatedness), respecting player time, maintaining meaningful interdependence among players, and pairing combat archetypes directly with network architecture constraints (see [Networking & Multiplayer Architecture](./03-networking-and-multiplayer.md)).
 
 ---

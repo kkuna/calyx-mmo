@@ -1,10 +1,22 @@
 # 08 — LiveOps, Tooling, and Content Scale
 
+## How this applies to Calyx
+
+This is background written on 31 December 2026, before the engine was chosen. Where it differs from the numbered documents in [docs/](../../), those documents win.
+
+- Weapons, machines and jobs are kept in versioned JSON files. The weapon and machine files generate C++ tables, so a change needs a rebuild. There is no hot reload. See the [technical architecture](../../03-technical-architecture.md).
+- Taken up in a small form: an audit log, reward receipts, a backup and restore drill and scripted test clients, including runs with 20. See the [local checks](../../../unreal/README.md#local-checks).
+- Planned for the hosted server: backups every six hours, monitoring and restart after a crash. See the [14-part build plan](../../04-master-build-plan.md).
+- Not taken up: a web game master console, dashboards, live feature switches, separate chat and guild services, moderation systems and a release calendar. Chat and parties run inside the game server.
+- The advice to keep a small group together matches Calyx: one shared world with one town.
+
+---
+
 > **Series Navigation:** [01 System Architecture](./01-system-architecture.md) · [02 Engines & Tech Stacks](./02-engines-and-tech-stacks.md) · [03 Networking & Multiplayer](./03-networking-and-multiplayer.md) · [04 Gameplay Loops & Fun](./04-gameplay-loops-and-fun.md) · [05 Open-Source MMORPGs](./05-open-source-mmorpgs-reference.md) · [06 Virtual Economies & Trading](./06-virtual-economies-and-trading.md) · [07 Security, Anti-Cheat & Botting](./07-security-anticheat-and-botting.md) · **08 LiveOps, Tooling & Scale** · [09 Economics, Hosting & Roadmap](./09-economics-hosting-and-indie-roadmap.md)
 
 Shipping Version 1.0 of an MMORPG is not the finish line—it is the start of an endless manufacturing, moderation, observability, and community-retention treadmill. Most failed indie MMOs spend 95% of their energy on combat code and terrain shaders, launch with **zero GM tools, zero load-testing bots, and hard-coded quests**, and then drown inside their first week of live traffic when a single stuck questline or economy exploit forces a 12-hour emergency shutdown.
 
-This document covers the operational backbone that keeps a persistent world alive for years: solving content exhaustion, building data-driven hot-reload pipelines, shipping mandatory internal tooling, designing resilient social services, and defeating the low-population death spiral.
+This document covers the operational backbone that keeps a persistent world alive for years: solving content exhaustion, building data-driven hot-reload pipelines, shipping essential internal tooling, designing resilient social services, and defeating the low-population death spiral.
 
 ---
 
@@ -57,7 +69,7 @@ A designer's infinite `while true do` loop in a boss script must **never** hang 
 
 ---
 
-## 3. Mandatory Internal Tooling
+## 3. Recommended Internal Tooling
 
 Indie studios routinely underestimate internal tooling and pay **10× the engineering cost in sleepless launch fires**. Build these five systems *before* your first public beta.
 

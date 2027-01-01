@@ -1,5 +1,17 @@
 # 01 — MMORPG System Architecture
 
+## How this applies to Calyx
+
+This is background written on 31 December 2026, before the engine was chosen. Where it differs from the numbered documents in [docs/](../../), those documents win.
+
+- Calyx has one Unreal world that has the final say, for up to 20 friends. Solo play runs it inside the game. Shared play today uses a server run from the Unreal editor on one PC. A packaged dedicated server and a private host are still to be verified. See the [technical architecture](../../03-technical-architecture.md).
+- Taken up: clients send what they want to do and the server decides what happens. A saved character is checkpointed every 30 seconds. Loot, gear and other valuable changes are written at once in a database transaction, with a receipt and an audit log row. One worker owns the database connection.
+- Not taken up: PostgreSQL. Calyx saves to SQLite, a database kept in one file on the host. One friends' server does not need a separate database service.
+- Not taken up: gateways, separate services, sharding, layering, server meshing and fencing tokens. Twenty friends share one server, so no character moves between processes. Planned dungeons are reserved areas inside the same world.
+- There is no accounts service yet. Anyone at the host PC can pick a free save slot. A private sign-in with Discord and a list of allowed players is planned.
+
+---
+
 An MMORPG backend is a stateful, soft-real-time distributed system operating under adversarial clients, skewed spatial demand, and a persistent virtual economy where a single concurrency bug can destroy months of player trust. Unlike stateless web services—where any request can hit any replica and errors are localized—an MMORPG must continuously simulate thousands of interacting entities inside shared memory at fixed tick rates while durably guaranteeing that currency, items, and character state cannot be duplicated, rolled back, or lost.
 
 This document is a reference guide to how production MMORPGs are architected end-to-end: simulation ownership, process and service topologies, world partitioning models, database persistence and fencing, fault tolerance and zero-downtime patching, and concrete blueprints scaled from a solo indie prototype to a global live-service cluster.
@@ -395,7 +407,7 @@ flowchart LR
     MONO -.->|"Structured Logs / Metrics"| OBS["Grafana / Prometheus / Sentry"]
 ```
 
-- **Key Decisions:**
+- **Suggested choices:**
   - Use **PostgreSQL** as *both* OLTP store and append-only ledger (`item_ledger` table with `BIGSERIAL` + `tx_id UUID`).
   - Isolate heavy database queries on an async worker thread pool so the 20 Hz simulation loop never blocks.
   - Partition maps internally as independent tick loops/threads/green-threads (`tokio`, goroutines, or worker threads) with message-passing queues—making future extraction into separate processes painless.
@@ -420,7 +432,7 @@ flowchart TB
     Z -.->|"Async Events"| STREAM["NATS JetStream -> ClickHouse / S3"]
 ```
 
-- **Key Decisions:**
+- **Suggested choices:**
   - **2–4 Stateless/Semi-stateful Gateways** absorb DDoS bursts, terminate TLS/encryption, and preserve client connections across zone transitions.
   - **Zone Processes** run discrete maps/channels (optional overflow channels when a zone hits target CCU, e.g., 250–400 players). Use explicit portals or quick cluster handoffs rather than complex dynamic border meshing.
   - **Redis / NATS** handles global chat pub/sub, guild presence, session routing lookup, and party matchmaking queues.
@@ -432,7 +444,7 @@ flowchart TB
 
 **Philosophy:** *Elastic regional megaservers or dynamic spatial meshing, fully decoupled control plane, horizontally sharded persistence, immutable event backbone, and zero-downtime multi-build operations.*
 
-- **Key Decisions:**
+- **Suggested choices:**
   - **Global Edge & Anycast / Regional Gateways:** Multi-region PoPs terminating UDP/QUIC close to players, routing over private cloud/backbone links with automated L4 DDoS scrubbing.
   - **Detached Replication / Dynamic Mesh or Megaserver Layer:**
     - For *theme-park / instance-heavy* games: *GW2*-style megaserver social-graph router + **Agones + Open Match** on Kubernetes maintaining warm pools of ephemeral dungeon/raid pods per region and build version.

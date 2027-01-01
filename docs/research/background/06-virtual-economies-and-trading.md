@@ -1,5 +1,17 @@
 # Virtual Economies, Market Architecture & Trading Integrity
 
+## How this applies to Calyx
+
+This is background written on 31 December 2026, before the engine was chosen. Where it differs from the numbered documents in [docs/](../../), those documents win.
+
+- Calyx has personal loot, metal shards and salvage, services at Nell's forge and one shared town project. It has no player market, auction house, trade tax or real-money currency. See [loot and the economy](../../02-gameplay-systems.md#6-professions-loot--20-friend-economy).
+- Taken up: gear, shard and salvage changes are written in a database transaction, with receipts and audit log rows. Shard income and spending can be reported by source.
+- Not taken up: auction houses, order books, taxes and the economy health measures. Twenty friends do not need a market.
+- Direct trade between players and a shared guild vault are planned and not yet built. The examples here use PostgreSQL. Calyx uses SQLite.
+- For research about Calyx's own loot and spending, read [loot, shards and salvage](../economy-and-loot.md). It is a proposal. Decisions are in gameplay systems and the [to-do list](../../TODO.md).
+
+---
+
 > **TL;DR:** An MMORPG economy is not a side feature—it is **systemic content** that governs progression pacing, social trust, and long-term retention. Because virtual worlds mint currency out of thin air whenever a monster dies, every economy naturally decays into **mudflation** unless balanced by strong sinks, thoughtful item lifecycles, and friction-calibrated trading topologies. On the engineering side, a single duplication exploit caused by non-atomic database writes can erase years of player trust overnight; treat trading, mail, and auction houses with financial-ledger rigor.
 
 ---

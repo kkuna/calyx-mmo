@@ -1,5 +1,16 @@
 # Open-Source MMORPGs, Server Emulators & Networking Frameworks Reference
 
+## How this applies to Calyx
+
+This is background written on 31 December 2026, before the engine was chosen. Where it differs from the numbered documents in [docs/](../../), those documents win. Star counts, versions and last push dates are as they stood then.
+
+- Calyx is built on none of the projects listed here. It is its own Unreal C++ project. See the [technical architecture](../../03-technical-architecture.md).
+- One overlap: Calyx uses Unreal's navigation for machine paths, and that is built on Recast.
+- Not taken up: SpacetimeDB, Nakama, Agones, KBEngine and the networking libraries. Unreal and SQLite cover what 20 friends need.
+- The licence warnings still matter. Check the licence before copying any code or art from these projects.
+
+---
+
 > **Snapshot Date:** `2026-12-31`  
 > **Verification Method:** Every repository URL, star count, license header, primary language breakdown, default branch, archived status, and last-push timestamp below was verified live on `2026-12-31` via authenticated GitHub CLI (`gh api`), the GitLab REST API (`gitlab.com/api/v4`), and the Bitbucket REST API (`api.bitbucket.org/2.0`), supplemented by targeted web checks for legacy SourceForge-hosted projects. Where a project uses a mirror (e.g., Veloren, OpenMW, The Mana World), both upstream and mirror metadata are noted explicitly.
 

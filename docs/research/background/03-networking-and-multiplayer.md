@@ -1,5 +1,18 @@
 # 03 — Networking, Protocols, Bandwidth Math & Multiplayer Architecture
 
+## How this applies to Calyx
+
+This is background written on 31 December 2026, before the engine was chosen. Where it differs from the numbered documents in [docs/](../../), those documents win.
+
+- Calyx uses Unreal's built-in networking over User Datagram Protocol (UDP). It has no transport or packet format of its own. See [ownership and data flow](../../03-technical-architecture.md#2-ownership-and-data-flow).
+- Taken up: the server has the final say. Each client predicts its own movement, the server corrects it, and other characters are smoothed.
+- The local settings ask for 60 server updates a second. The rate for a hosted server will be chosen after measurement.
+- Not taken up: WebSockets, QUIC, custom bit packing, ghost entities and handoffs between servers. One server holds the whole valley. Limiting network updates by distance is on the [to-do list](../../TODO.md) before the valley fills further.
+- The server judges hits against its own current positions. It does not rewind targets to make up for a player's delay.
+- Tests so far ran on one PC with up to 60 ms of simulated delay each way and 1% packet loss. A test over the real internet is still open. See the [evidence so far](../../07-platform-and-hosting.md#evidence-so-far).
+
+---
+
 > **Scope:** Transport protocols (TCP, Reliable UDP, QUIC/WebTransport), server tick rates and CPU budgets, exact $O(N^2)$ broadcast bandwidth math, Area of Interest (AoI) & priority-queue pipelines, latency hiding (prediction, reconciliation, interpolation, lag compensation), wire serialization & dictionary compression, cross-server border handoffs (ghost entities / server meshing), and real-world MMO case studies.
 >
 > **Related documents:** [01-system-architecture.md](./01-system-architecture.md) · [02-engines-and-tech-stacks.md](./02-engines-and-tech-stacks.md) · [05-open-source-mmorpgs-reference.md](./05-open-source-mmorpgs-reference.md) · [07-security-anticheat-and-botting.md](./07-security-anticheat-and-botting.md)

@@ -1,5 +1,18 @@
 # 02 — Engines, Tech Stacks & Backend Infrastructure
 
+## How this applies to Calyx
+
+This is background written on 31 December 2026, before the engine was chosen. Where it differs from the numbered documents in [docs/](../../), those documents win. Versions, prices and licence terms are as they stood then.
+
+- Calyx uses Unreal Engine 5.9 with C++ for both the desktop client and the server. See [moving to Unreal](../../08-unreal-migration.md).
+- The game started as a browser build with a Three.js client, a Colyseus server and TypeScript. That build is paused and kept only as a reference.
+- Taken up: an existing engine instead of a custom one, and a server that has the final say.
+- Not taken up: a separate server in Rust, C#, Go or Java, or a framework such as SpacetimeDB, Nakama or Agones. Unreal's own server is enough for 20 friends.
+- Calyx uses Unreal's standard replication, which copies game state to clients. It does not use Iris, Replication Graph or the Gameplay Ability System. World Partition, which loads a large world in pieces, is on the [to-do list](../../TODO.md) for a later world stage.
+- Saves are in SQLite. Calyx uses no PostgreSQL, Redis or message service.
+
+---
+
 > **Scope:** Deep technical evaluation of client game engines, why major MMOs built custom engines, server-side backend programming languages, specialized MMO middleware/orchestration frameworks, and an actionable stack selection matrix.
 >
 > **Related documents:** [01-system-architecture.md](./01-system-architecture.md) · [03-networking-and-multiplayer.md](./03-networking-and-multiplayer.md) · [05-open-source-mmorpgs-reference.md](./05-open-source-mmorpgs-reference.md) · [09-economics-hosting-and-indie-roadmap.md](./09-economics-hosting-and-indie-roadmap.md)

@@ -1,10 +1,21 @@
 # 09 — Economics, Hosting Costs, and Indie Roadmap
 
+## How this applies to Calyx
+
+This is background written on 31 December 2026, before the engine was chosen. Where it differs from the numbered documents in [docs/](../../), those documents win. Prices, fees and exchange rates are as they stood then.
+
+- No hosting service has been ordered. All tests so far ran on local hardware. See [running costs](../../07-platform-and-hosting.md#running-costs).
+- The working budget is €10 to €20 a month for a first European trial. The build plan describes a Linux server on a European virtual private server (VPS), sized from measurements. The providers named here are not choices the project has made.
+- Not taken up: the four-stage roadmap in section 4. Calyx follows the [14-part build plan](../../04-master-build-plan.md).
+- Not taken up: the business models. The game's documents set out no price, subscription or shop. Calyx is for up to 20 friends, so the costs shown for hundreds or thousands of players do not apply.
+
+---
+
 > **Series Navigation:** [01 System Architecture](./01-system-architecture.md) · [02 Engines & Tech Stacks](./02-engines-and-tech-stacks.md) · [03 Networking & Multiplayer](./03-networking-and-multiplayer.md) · [04 Gameplay Loops & Fun](./04-gameplay-loops-and-fun.md) · [05 Open-Source MMORPGs](./05-open-source-mmorpgs-reference.md) · [06 Virtual Economies & Trading](./06-virtual-economies-and-trading.md) · [07 Security, Anti-Cheat & Botting](./07-security-anticheat-and-botting.md) · [08 LiveOps, Tooling & Scale](./08-liveops-tooling-and-content-scale.md) · **09 Economics, Hosting & Roadmap**
 
 Great networking code and brilliant combat systems cannot save an MMORPG that runs out of runway before launch, bleeds **$15,000/month** on hyperscale cloud egress bills, or poisons its community with predatory monetization. Unlike single-player games—where costs end shortly after launch—an MMORPG is a **permanent SaaS utility paired with a live entertainment studio**.
 
-This document grounds MMORPG business and infrastructure decisions in **verified 2025/2026 pricing math**, dissects why the vast majority of ambitious indie MMOs fail, and lays out a disciplined **4-stage build roadmap** with explicit kill/pivot gates.
+This document grounds MMORPG business and infrastructure decisions in **verified 2025/2026 pricing math**, dissects why the vast majority of ambitious indie MMOs fail, and suggests a **4-stage build roadmap** with explicit kill/pivot gates.
 
 ---
 
@@ -177,7 +188,9 @@ Across decades of failed kickstarters, shuttered AA titles, and vanished indies,
 
 ---
 
-## 4. Pragmatic 4-Stage Indie MMORPG Build Roadmap
+## 4. A Suggested 4-Stage Indie MMORPG Build Roadmap
+
+> This is a general template from the survey. It is not the Calyx plan. Calyx follows the [14-part build plan](../../04-master-build-plan.md).
 
 Do **not** build an MMORPG in one giant leap. Build it as **four gated products**, each playable and financially/mechanically validated before funding the next stage.
 
@@ -216,7 +229,7 @@ flowchart TD
 
 #### Stage 3 — Single-Shard / Multi-Zone Beta + Hardening (Months 14–24 · Cost: `~$250–$750/mo` hosting)
 - **Goal:** Scale the monolith horizontally **only where profiling demands** (split into Zone Processes + decoupled Social/Chat/Mail + Auction House service + Analytics Ledger).
-- **Mandatory Deliverables (from [07](./07-security-anticheat-and-botting.md) & [08](./08-liveops-tooling-and-content-scale.md)):**
+- **Suggested Deliverables (from [07](./07-security-anticheat-and-botting.md) & [08](./08-liveops-tooling-and-content-scale.md)):**
   - Headless swarm load-testing bots running **500–2,000 simulated CCU** in **single-hotspot stress scenarios**.
   - RBAC GM Console + immutable item-provenance audit ledger + kill-switch feature flags.
   - Hot-reloadable data pipeline + CI economy checks (no negative vendor loops!).

@@ -1,5 +1,16 @@
 # 07 — Security, Anti-Cheat, and Botting
 
+## How this applies to Calyx
+
+This is background written on 31 December 2026, before the engine was chosen. Where it differs from the numbered documents in [docs/](../../), those documents win. Prices are as they stood then.
+
+- Taken up: the server decides movement, attacks, cooldowns and loot. Chat and profile requests are rate limited. Each player is sent only their own inventory and journal. See the [technical architecture](../../03-technical-architecture.md).
+- Taken up: item, shard and salvage changes are written in a SQLite transaction with a receipt and an audit log row.
+- Not taken up: anti-cheat software on the player's PC, bot detection, trade graphs, ban waves, bug bounties and paid attack protection. Calyx is a private world for up to 20 friends.
+- There is no sign-in yet. The current server is for use on one PC, and anyone at that PC can take a free save slot. A Discord sign-in with a list of allowed players is planned before hosted play.
+
+---
+
 > **Series Navigation:** [01 System Architecture](./01-system-architecture.md) · [02 Engines & Tech Stacks](./02-engines-and-tech-stacks.md) · [03 Networking & Multiplayer](./03-networking-and-multiplayer.md) · [04 Gameplay Loops & Fun](./04-gameplay-loops-and-fun.md) · [05 Open-Source MMORPGs](./05-open-source-mmorpgs-reference.md) · [06 Virtual Economies & Trading](./06-virtual-economies-and-trading.md) · **07 Security, Anti-Cheat & Botting** · [08 LiveOps, Tooling & Scale](./08-liveops-tooling-and-content-scale.md) · [09 Economics, Hosting & Roadmap](./09-economics-hosting-and-indie-roadmap.md)
 
 Security in an MMORPG is fundamentally different from security in a single-player or short-session match game. In an FPS match, a cheater ruins 20 minutes and gets kicked; in a persistent MMO, a single unpatched duplication bug or runaway bot farm can **permanently poison a player-driven economy** across thousands of accounts. Every item, coin, and resource node has real-world monetary value the moment Real-World Trading (RWT) black markets form.

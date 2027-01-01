@@ -26,7 +26,7 @@ I found little solid material on economies for very small servers. Section "What
 
 ### What is different here (judgment)
 
-- **Inflation hardly matters.** There is no market and NPC prices are fixed, so extra shards cannot raise prices. The real risk is **running out of things to want**. Textbook faucet and sink balancing (as in the [earlier economy research](https://github.com/kkuna/mmorpg-research/blob/main/06-virtual-economies-and-trading.md)) is more than this game needs. Taxes, listing fees and an auction house would add friction for nothing.
+- **Inflation hardly matters.** There is no market and NPC prices are fixed, so extra shards cannot raise prices. The real risk is **running out of things to want**. Textbook faucet and sink balancing (as in the [earlier economy research](background/06-virtual-economies-and-trading.md)) is more than this game needs. Taxes, listing fees and an auction house would add friction for nothing.
 - **Hoarding is the failure to watch.** A friend with 40,000 shards and nothing to buy stops caring about drops. Every surplus needs an outlet that never closes, ideally a shared one.
 - **Catch-up is social.** The friend who plays two evenings a month should arrive to a better town, not a wider gap. Town upgrades help them automatically. Spare gear from friends helps too.
 - **Trading is gifting.** Friends will hand things over without prices. Let them give gear and materials once trade is built. The existing level requirement already limits twinking. Do not add shard transfers at first: let people pay into shared projects instead.
