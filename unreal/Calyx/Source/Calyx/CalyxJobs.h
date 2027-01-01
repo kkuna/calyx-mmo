@@ -22,8 +22,9 @@ struct FCalJobDef
 	ECalJobSite Giver = ECalJobSite::None;
 	bool bRepeatable = false;
 	int32 RequiresId = 0; // Must have been turned in at least once. 0 for none.
-	int32 MinLevel = 1;
-	int32 RewardXP = 0;
+	int32 MinLevel = 1;     // Who may take it
+	int32 Level = 1;        // What it is meant for. Far above that, it pays less experience.
+	int32 RewardXP = 0;     // In full. CalyxExperience::Job says what one Seeker gets.
 	int32 RewardShards = 0;
 	// One rolled piece of at least this quality. Common means no gear at all.
 	ECalRarity RewardGear = ECalRarity::Common;
@@ -56,7 +57,7 @@ namespace CalyxJobs
 
 	/**
 	 * Checks and applies one request. False leaves Player untouched and gives a short line for the player in Error.
-	 * The caller checks distance and sight, and owns Travel. Turning in adds the XP and shards.
+	 * The caller checks distance and sight, and owns Travel. Turning in adds the shards and gear. Experience goes with the save, as a CalyxExperience::Job gain.
 	 * Use needs no job and ignores Id and SeenRun. Using a relay again succeeds and changes nothing.
 	 * Looking again at a clue that was already found fails, with the same clue in Error, so a second press does not hide it.
 	 */

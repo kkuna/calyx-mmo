@@ -53,7 +53,7 @@ How the fight works for guests and saved Seekers. The tuning numbers live in [Ma
 
 - Attached via `CreateDefaultSubobject<UHuntPlayerComponent>` on `ACalyxCharacter` (`SetIsReplicatedByDefault(true)`, non-ticking).
 - **Replicated state**: `Hp` (`0..100`, max `100`), `bHasMantle`, `bEquipped`, `bInvulnerable`.
-- **Interact (`ServerInteract()`)**. This is the guest path. A saved Seeker gets items, shards and experience in the save and wears the mantle from the gear screen:
+- **Interact (`ServerInteract()`)**. This is the guest path. A saved Seeker gets items and shards in the save, is paid [experience](experience.md) at the kill, and wears the mantle from the gear screen:
   1. Searches for the nearest defeated `AScrapHound` within `420 cm` where the caller participated in the kill (`Participants`) and has not yet claimed (`!ClaimedBy`).
   2. On valid claim: records one-time claim on that kill, sets `bHasMantle = true`, auto-equips `bEquipped = true`, emits `claim` and `equip`, and applies visual via `USeekerAppearanceComponent::SetMantleEquipped(true)`.
   3. Otherwise, if `bHasMantle == true`: toggles `bEquipped = !bEquipped`, emits `equip`, and applies visual on listen server + all clients via `OnRep_Mantle` calling `FindComponentByClass<USeekerAppearanceComponent>()->SetMantleEquipped(bEquipped)`.

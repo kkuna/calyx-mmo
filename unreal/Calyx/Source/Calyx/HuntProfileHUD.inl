@@ -82,7 +82,8 @@
 
 		// Batched progression / reward toast (XP, 5-weapon mastery, shards, salvage, salves)
 		float RewardToastTime = -1000.f;
-		int32 RewardXP = 0;
+		int32 RewardXP = 0;      // Only says that a payout is on screen. The floating line has the number.
+		TArray<UCalyxProfileComponent::FGainShown> Gains;
 		int32 RewardWeaponXP[CalyxRoster::WeaponCount] = {};
 		int32 RewardShards = 0;
 		int32 RewardSalvage = 0;
@@ -483,11 +484,11 @@
 			const int32 NewXP = CraftSkillXP(Prog, Skill);
 			DeltaCraftXP[Skill] = FMath::Max(0, NewXP - PState.LastCraftXP[Skill]);
 			bCraftGain |= DeltaCraftXP[Skill] > 0;
-			if (DeltaCraftXP[Skill] > 0 && CalyxGear::Level(NewXP) > CalyxGear::Level(PState.LastCraftXP[Skill]))
+			if (DeltaCraftXP[Skill] > 0 && CalyxGear::SkillLevel(NewXP) > CalyxGear::SkillLevel(PState.LastCraftXP[Skill]))
 			{
 				FProfileGearNotice N;
 				N.CraftSkill = Skill;
-				N.CraftLevel = CalyxGear::Level(NewXP);
+				N.CraftLevel = CalyxGear::SkillLevel(NewXP);
 				N.SpawnTime = Now;
 				if (PState.Notices.Num() >= 6) PState.Notices.RemoveAt(0);
 				PState.Notices.Add(N);
@@ -495,8 +496,11 @@
 			PState.LastCraftXP[Skill] = NewXP;
 		}
 		const bool bForgedNow = DeltaCraftXP[3] > 0;
-		// The reward strip already says what was gathered or made. A wreck gives XP as well, and its notices still show.
-		const bool bStripSaysIt = DeltaXP == 0 && (bCraftGain || DeltaLeaf > 0);
+		// The reward strip already says what was gathered or made. A wreck gives mastery as well, and its notices still show.
+		bool bWreck = false;
+		for (int32 WIdx = 0; WIdx < CalyxRoster::WeaponCount; ++WIdx) bWreck |= CurWeaponXP[WIdx] > PState.LastWeaponXP[WIdx];
+		const bool bStripSaysIt = !bWreck && (bCraftGain || DeltaLeaf > 0);
+		PState.Gains = Profile->RecentGains();
 
 		// Track UCalyxProfileComponent feedback whispers (e.g., salve rejected, bag full)
 		const FString& CurNotice = Profile->Notice();
@@ -1656,13 +1660,55 @@
 	}
 
 	/**
+	 * "+120 experience", drifting up and out above the reward strip. A machine far below says its level in grey, which is why it
+	 * paid so little, and a party kill says what share each member got. Never more than three lines.
+	 */
+	static void DrawExperienceGains(FTriBatch& B, const FTextDrawer& Text, const FProfileHudState& PState,
+		float ViewW, float BottomAnchorY, float S, float Now)
+	{
+		constexpr float Life = 3.2f;
+		constexpr int32 MaxLines = 3;
+		const FPalette& P = Colors();
+		const float Pt = FMath::Max(10.5f, 14.f * S), SmallPt = FMath::Max(9.f, 11.f * S);
+		const float RowH = FMath::Max(24.f * S, 1.9f * Pt), Gap = 10.f * S;
+		int32 Row = 0;
+		for (int32 I = PState.Gains.Num() - 1; I >= 0 && Row < MaxLines; --I)
+		{
+			const FCalGainNote& Note = PState.Gains[I].Note;
+			const float Age = Now - float(PState.Gains[I].Time);
+			if (Age < 0.f || Age > Life) continue;
+			const float Alpha = Age < 0.16f ? Age / 0.16f : 1.f - FMath::SmoothStep(2.2f, Life, Age);
+			const float MidY = BottomAnchorY - 66.f * S - (Row++ + 0.5f) * RowH - 16.f * S * Age / Life;
+			if (Alpha <= 0.02f) continue;
+
+			struct FSeg { FString Say; FLinearColor Col; float Size; EWeight Weight; float Width; };
+			TArray<FSeg, TInlineAllocator<4>> Segs;
+			if (!Note.What.IsEmpty()) Segs.Add({ Note.What, P.IvorySoft, Pt, EWeight::Bold, 0.f });
+			Segs.Add({ FString::Printf(TEXT("+%s experience"), *FString::FormatAsNumber(Note.Amount)), P.AmberBright, Pt, EWeight::Bold, 0.f });
+			if (Note.Level > 0) Segs.Add({ FString::Printf(TEXT("Level %d"), Note.Level), P.IvoryMuted, SmallPt, EWeight::Regular, 0.f });
+			if (Note.Percent > 0) Segs.Add({ FString::Printf(TEXT("%d%% party share"), Note.Percent), P.IvoryMuted, SmallPt, EWeight::Regular, 0.f });
+			float Width = Gap * (Segs.Num() - 1);
+			for (FSeg& Seg : Segs) Width += Seg.Width = float(Text.Measure(Seg.Say, Seg.Size, Seg.Weight, 0.25f * S).X);
+			float X = (ViewW - Width) * 0.5f;
+			SeekerInk::Wash(B, X - 32.f * S, MidY - RowH * 0.7f, Width + 64.f * S, RowH * 1.4f, 0.55f * Alpha, 0.18f, 0.18f);
+			B.Flush(Text.Canvas);
+			for (const FSeg& Seg : Segs)
+			{
+				Text.Draw(Seg.Say, X, MidY, Seg.Size, WithAlpha(Seg.Col, Seg.Col.A * Alpha), Seg.Weight, 0.f, 0.5f, 0.25f * S, 0.80f);
+				X += Seg.Width + Gap;
+			}
+		}
+	}
+
+	/**
 	 * Restrained batched progression & reward toast above the bottom controls strip:
-	 * combines XP, Weapon Mastery XP, Metal Shards, Salvage, and Healing Salve gains into one clean strip.
+	 * combines Weapon Mastery XP, Metal Shards, Salvage, and Healing Salve gains into one clean strip, under the floating experience line.
 	 */
 	static void DrawProfileRewardToast(FTriBatch& B, const FTextDrawer& Text,
 		const FProfileHudState& PState,
 		float ViewW, float BottomAnchorY, float S, float Now)
 	{
+		DrawExperienceGains(B, Text, PState, ViewW, BottomAnchorY, S, Now);
 		if (PState.RewardToastTime < 0.f)
 		{
 			return;
@@ -1678,10 +1724,6 @@
 		TArray<FSeg, TInlineAllocator<6>> Segs;
 		const FPalette& P = Colors();
 
-		if (PState.RewardXP > 0)
-		{
-			Segs.Add({ FString::Printf(TEXT("+%d XP"), PState.RewardXP), P.AmberBright });
-		}
 		for (int32 WIdx = 0; WIdx < CalyxRoster::WeaponCount; ++WIdx)
 		{
 			if (PState.RewardWeaponXP[WIdx] > 0)

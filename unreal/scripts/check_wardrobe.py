@@ -119,12 +119,12 @@ def _check_west_save(db_file):
         if len(jobs) != 1 or jobs[0][:2] != (1, 1) or json.loads(jobs[0][2]) != [1, 1]:
             return "the saved journal is missing a clue or its completion"
         payments = db.execute(
-            "SELECT a.grant_key, a.xp, a.shards FROM audit_log a JOIN grant_receipts g "
+            "SELECT a.grant_key, a.summary LIKE '%gain:job.6:2:_:420%', a.shards FROM audit_log a JOIN grant_receipts g "
             "ON a.character_id=g.character_id AND a.revision=g.revision AND a.grant_key=g.grant_key "
             "AND a.action=g.action WHERE a.action='job_turnin'"
         ).fetchall()
-        if payments != [("job:6:1", 70, 20)]:
-            return "expected a single Last Shift reward of 70 XP and 20 shards"
+        if payments != [("job:6:1", 1, 20)]:
+            return "expected a single Last Shift reward of 420 experience and 20 shards"
     print("West save OK. Both clues and one Lodge payment verified.", flush=True)
     return None
 
@@ -136,7 +136,7 @@ def _check_workshop_save(db_file):
 
     with closing(sqlite3.connect(db_file.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         receipts = db.execute(
-            "SELECT a.action, a.grant_key, a.xp, a.shards, a.salvage "
+            "SELECT a.summary, a.grant_key, a.shards, a.salvage "
             "FROM audit_log a JOIN grant_receipts g ON a.character_id=g.character_id "
             "AND a.revision=g.revision AND a.grant_key=g.grant_key AND a.action=g.action "
             "WHERE a.action IN ('job_turnin','gather','craft') ORDER BY a.revision"
@@ -145,8 +145,14 @@ def _check_workshop_save(db_file):
             "job:1", "gather:1", "gather:2", "gather:6", "craft:1", "craft:2"
         ]:
             return "expected one receipted hand-in, three gathers and two crafts"
-        if receipts[0][2:4] != (60, 20) or receipts[-1][2:] != (60, 0, 0):
+        if receipts[0][2] != 20 or receipts[-1][2:] != (0, 0):
             return "workshop final balance does not match the first job and recipe costs"
+        # Level 1 or 2 by now. The places on the way pay too, so only the sources are compared and not the total.
+        paid = [re.findall(r"gain:([^: ]+):\d+:\d+:(\d+)", r[0]) for r in receipts]
+        if [gains[0][0] for gains in paid if gains] != [
+            "job.1", "gather.sunleaf", "gather.scrap", "gather.scrap", "recipe.1", "recipe.2"
+        ] or paid[0][0][1] != "300":
+            return f"experience does not match the job, the gathering and the two first recipes: {paid}"
         xp = dict(db.execute("SELECT profession_type, xp FROM professions"))
         if any(xp.get(k) != v for k, v in (("foraging", 50), ("salvaging", 100), ("brewing", 50), ("relic_forging", 75))):
             return "skill XP in the save differs from gathering, brewing or forging"

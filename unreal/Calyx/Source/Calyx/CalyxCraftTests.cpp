@@ -179,9 +179,9 @@ bool FCalyxCraftLimitsTest::RunTest(const FString& Parameters)
 	Refuses(TEXT("No stack and no freed space"), Blocked, 1);
 
 	FCalProgress Master = Rich;
-	Master.ForgingXP = CalyxGear::LevelXP(CalyxGear::MaxLevel);
+	Master.ForgingXP = CalyxGear::SkillLevelXP(CalyxGear::MaxLevel);
 	TestTrue(TEXT("A master can still forge"), CalyxCraft::Make(Master, 2, Error));
-	TestEqual(TEXT("Skill XP stops at level 20"), Master.ForgingXP, CalyxGear::LevelXP(CalyxGear::MaxLevel));
+	TestEqual(TEXT("Skill XP stops at level 20"), Master.ForgingXP, CalyxGear::SkillLevelXP(CalyxGear::MaxLevel));
 	return true;
 }
 

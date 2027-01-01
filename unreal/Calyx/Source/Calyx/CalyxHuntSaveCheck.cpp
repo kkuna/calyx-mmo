@@ -5,7 +5,9 @@
 #include "Calyx.h"
 #include "CalyxCharacter.h"
 #include "CalyxCombatComponent.h"
+#include "CalyxExperience.h"
 #include "CalyxGear.h"
+#include "CalyxMachineData.h"
 #include "CalyxProfileComponent.h"
 #include "CalyxProfileTypes.h"
 #include "CalyxSocial.h"
@@ -395,7 +397,7 @@ namespace
 
 		int32 PriorRevision = 0;
 		int32 PreClaimSalvage = 0;
-		int32 PreClaimXP = 0;
+		int32 KillXP = 0; // what this Hound paid at its death. The wreck pays none.
 		int32 PreClaimBowXP = 0;
 		int32 PreClaimSpearXP = 0;
 		int32 PreClaimShards = 0;
@@ -498,7 +500,7 @@ namespace
 			const FCalItemRow* WornBack = CalyxGear::Worn(P, ECalSlot::Back);
 			if (P.Name != HeroName
 				|| !(P.Look == MakeHeroLook())
-				|| P.XP < 110
+				|| P.XP < CalyxExperience::KillWorth(1)
 				|| P.BowXP < 85
 				|| P.SpearXP != 0
 				|| P.Shards < 28
@@ -815,7 +817,12 @@ namespace
 					const FCalProgress& P = Profile.Progress();
 					PriorRevision = P.Revision;
 					PreClaimSalvage = P.Salvage;
-					PreClaimXP = P.XP;
+					CalyxExperience::FKill Kill;
+					Kill.Level = Hound->Level();
+					Kill.Weight = CalyxMachines::Get(ECalMachine::Hound).XpWeight;
+					Kill.Tier = CalyxMachines::Tier(Hound->Tier()).Xp;
+					Kill.Parts = BrokenCount;
+					KillXP = FMath::RoundToInt32(CalyxExperience::Worth(Kill) * CalyxExperience::GapScale(Kill.Level - 1));
 					PreClaimBowXP = P.BowXP;
 					PreClaimSpearXP = P.SpearXP;
 					PreClaimShards = P.Shards;
@@ -893,7 +900,7 @@ namespace
 						SubStep = 1;
 					}
 				}
-				else if (SubStep == 1 && (Self.Combat->Draw01() >= 0.52f || Now - ActionTime >= 0.42))
+				else if (SubStep == 1 && (Self.Combat->Draw01() >= 0.95f || Now - ActionTime >= 1.6))
 				{
 					Self.Combat->PrimaryReleased();
 					ActionTime = Now;
@@ -941,7 +948,6 @@ namespace
 				}
 
 				const int32 BrokenCount = ((KilledBrokenMask & 1u) ? 1 : 0) + ((KilledBrokenMask & 2u) ? 1 : 0);
-				const int32 MinExpectedXp = 110 + BrokenCount * 20;
 				const int32 MinExpectedBowXp = 85 + BrokenCount * 15;
 				const int32 MinExpectedShards = 28 + BrokenCount * 6;
 
@@ -952,14 +958,14 @@ namespace
 						P.Salvage, Self.Hunt->Salvage, PreClaimSalvage + ExpectedSalvageGain, static_cast<uint32>(KilledBrokenMask)));
 					return;
 				}
-				if (P.XP < PreClaimXP + MinExpectedXp
+				if (P.XP != KillXP
 					|| P.BowXP < PreClaimBowXP + MinExpectedBowXp
 					|| P.SpearXP != PreClaimSpearXP
 					|| P.Shards < PreClaimShards + MinExpectedShards)
 				{
 					Finish(false, FString::Printf(
-						TEXT("Progression mismatch after F loot (XP=%d BowXP=%d SpearXP=%d Shards=%d)"),
-						P.XP, P.BowXP, P.SpearXP, P.Shards));
+						TEXT("Progression mismatch after F loot (XP=%d, the kill pays %d, BowXP=%d SpearXP=%d Shards=%d)"),
+						P.XP, KillXP, P.BowXP, P.SpearXP, P.Shards));
 					return;
 				}
 				if (MantleRow->Equipped != ECalSlot::None || Profile.Worn().Back != 0)

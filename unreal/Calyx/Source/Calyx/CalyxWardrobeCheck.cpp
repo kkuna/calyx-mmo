@@ -1853,7 +1853,7 @@ namespace
 					case 38: Use(ECalJobSite::Lodge); break;
 					case 39: if (PC.Jobs->Current() == ECalJobView::Giver && PC.Jobs->ChosenId() == 6) Shot(TEXT("west_reward.png")); break;
 					case 40: Key(EKeys::Enter); break;
-					case 41: if (Shift && Shift->Completions == 1 && State.XP == RoadXP + 70 && State.Shards == RoadShards + 20)
+					case 41: if (Shift && Shift->Completions == 1 && State.XP >= RoadXP + CalyxJobs::Find(6)->RewardXP && State.Shards == RoadShards + 20)
 						StepCapture(PC, TEXT("west_lodge.png"), TEXT("west_complete"), EStage::Complete, Now); break;
 					}
 					return;
@@ -1890,7 +1890,7 @@ namespace
 				case 19: Use(ECalJobSite::Mechanic); break;
 				case 20: if (PC.Jobs->Current() == ECalJobView::Giver && Now - StageEnteredAt > 1.) Shot(TEXT("road_reward.png")); break;
 				case 21: Key(EKeys::Enter); break;
-				case 22: if (Job && Job->Completions == 1 && PC.Jobs->ChosenId() == 2 && State.XP == RoadXP + 60 && State.Shards == RoadShards + 20)
+				case 22: if (Job && Job->Completions == 1 && PC.Jobs->ChosenId() == 2 && State.XP >= RoadXP + CalyxJobs::Find(1)->RewardXP && State.Shards == RoadShards + 20)
 					Shot(TEXT("road_followup.png")); break;
 				case 23: Key(EKeys::Escape); break;
 				case 24: if (!PC.IsJobsOpen()) Stand(CalyxJobWorld::At(ECalJobSite::Lodge, World), -119); break;

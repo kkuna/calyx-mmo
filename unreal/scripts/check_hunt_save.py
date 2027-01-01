@@ -7,7 +7,7 @@ with zero server-side fixtures or cheats via scripts/local_runtime.py:
   the real Reach Scrap-Hound using real player inputs only, loots via F, verifies
   salvage/XP/BowXP/Shards/HoundMantle, verifies duplicate F leaves totals unchanged, equips
   HoundMantle out of combat, verifies live relogin persistence, and signs out cleanly. Captures a
-  read-only SQLite v6 baseline snapshot (user_version=6, all 5 weapon_mastery tracks, checkpoint
+  read-only SQLite v7 baseline snapshot (user_version=7, all 5 weapon_mastery tracks, checkpoint
   revision, safe position, 2 starter weapons + mantle, zero active sessions).
 - Phase 2: Restarts a fresh dedicated server on the same isolated -CalyxProfileTest=<id> (or on a
   verified backup restore when --recover is passed), re-opens Slot 1 into Ready -> Playing, verifies
@@ -57,7 +57,7 @@ UNSELECTED_PART8_WEAPONS = frozenset({18, 19, 20})  # ShockMaul, PulseStaff, Men
 PRIMARY_SLOT_ID = 1            # ECalSlot::Primary
 SECONDARY_SLOT_ID = 2          # ECalSlot::Secondary
 BACK_SLOT_ID = 7               # ECalSlot::Back
-EXPECTED_SCHEMA_VERSION = 6
+EXPECTED_SCHEMA_VERSION = 7
 V2_WEAPON_TRACKS = ("spear", "bow", "maul", "pulse", "mender")
 MANTLE_SHOT = "hunt_save_mantle.png"
 
@@ -318,7 +318,7 @@ def _run_phase(out, phase, test_id, lag, render=False, plain_loot=False):
 
 
 def _verify_sqlite_snapshot(db_file, snapshot_dir, expected, label="snapshot", plain_loot=False):
-    """Read from a verified, consistent SQLite v6 snapshot including committed WAL records."""
+    """Read from a verified, consistent SQLite v7 snapshot including committed WAL records."""
     from profile_backup import backup_database
     snapshot_dir.mkdir(parents=True, exist_ok=True)
     snap_db = snapshot_dir / "Reach.sqlite"
@@ -436,8 +436,10 @@ def _verify_sqlite_snapshot(db_file, snapshot_dir, expected, label="snapshot", p
             "SELECT grant_key, action FROM grant_receipts WHERE character_id = ? AND action != 'signature';",
             (char_id,),
         ).fetchall()
-        if len(grants) != 1 or grants[0][1] != "award":
-            raise SystemExit(f"SQLite grant_receipts expected exactly 1 real hunt award ({label}), got {grants}")
+        # The kill pays experience and the wreck pays the rest, each with a receipt of its own.
+        keys = sorted((action, key.removeprefix("kill:")) for key, action in grants if not key.startswith("landmark:"))
+        if [action for action, _ in keys] != ["award", "gain"] or keys[0][1] != keys[1][1]:
+            raise SystemExit(f"SQLite grant_receipts expected 1 real hunt award and the experience of the same kill ({label}), got {grants}")
 
         actions = [
             row[0]
@@ -470,7 +472,7 @@ def _verify_sqlite_snapshot(db_file, snapshot_dir, expected, label="snapshot", p
             "actions": actions,
         }
         print(
-            f"SQLite v6 snapshot verified ({label}): char='{name}' xp={xp} bowXp={snap['bowXp']} "
+            f"SQLite v{user_version} snapshot verified ({label}): char='{name}' xp={xp} bowXp={snap['bowXp']} "
             f"(5 mastery tracks, other=0) salvage={salvage} shards={shards} rev={rev} cpRev={cp_rev} "
             f"pos=[{sx:.1f},{sy:.1f},{sz:.1f}] mantle=equipped(Back) grants=1",
             flush=True,

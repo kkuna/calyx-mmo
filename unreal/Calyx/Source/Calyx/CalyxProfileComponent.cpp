@@ -131,8 +131,8 @@ void AddSkillNews(FString& Text, const TCHAR* Skill, int32 Before, int32 After)
 		return;
 	}
 	Text += FString::Printf(TEXT(", +%d %s XP"), After - Before, Skill);
-	const int32 Level = CalyxGear::Level(After);
-	if (Level > CalyxGear::Level(Before))
+	const int32 Level = CalyxGear::SkillLevel(After);
+	if (Level > CalyxGear::SkillLevel(Before))
 	{
 		Text += FString::Printf(TEXT(" (now level %d)"), Level);
 	}
@@ -2900,10 +2900,19 @@ void UCalyxProfileComponent::ServerJob_Implementation(ECalJobVerb Verb, ECalJobS
 
 	// One receipt per character, job and run. Even a turn-in whose reply was lost can only pay once.
 	const FString Receipt = Verb == ECalJobVerb::TurnIn ? FString::Printf(TEXT("job:%d:%d"), Id, SeenRun) : FString();
+	TArray<FCalGain> Pays;
+	if (const FCalJobDef* Def = Verb == ECalJobVerb::TurnIn ? CalyxJobs::Find(Id) : nullptr; Def && Def->RewardXP > 0)
+	{
+		Pays.Add(CalyxExperience::Job(*Def, CalyxGear::Level(State.XP)));
+	}
+	if (Candidate.Journal.Discovered & ~State.Journal.Discovered & CalyxJobs::FordRelay)
+	{
+		Pays.Add(CalyxExperience::Relay());
+	}
 	const FString Clue = Verb == ECalJobVerb::Use ? CalyxJobs::Clue(State.Journal, Candidate.Journal) : FString();
 	if (Clue.IsEmpty())
 	{
-		CommitCandidate(Candidate, Action, Receipt, {}, Credits);
+		CommitCandidate(Candidate, Action, Receipt, {}, Credits, FString(), FCalTownGift(), Pays);
 		return;
 	}
 	// Show what was found only once it is on disk.
@@ -2916,7 +2925,7 @@ void UCalyxProfileComponent::ServerJob_Implementation(ECalJobVerb Verb, ECalJobS
 			{
 				Self->Feedback = Clue;
 			}
-		}, Credits);
+		}, Credits, FString(), FCalTownGift(), Pays);
 }
 
 void UCalyxProfileComponent::ServerJobEvent(ECalJobEvent Event, FName Target, int32 Count)
@@ -2938,6 +2947,68 @@ void UCalyxProfileComponent::ServerJobEvent(ECalJobEvent Event, FName Target, in
 	}
 }
 
+void UCalyxProfileComponent::ServerGain(FCalGain Gain)
+{
+	if (!HasOwnerAuthority() || !Playing() || !Session.IsValid() || Gain.Amount <= 0)
+	{
+		return;
+	}
+	// Nothing left to earn, so a kill has no need to write to the disk.
+	if (State.XP >= CalyxGear::LevelXP(CalyxGear::MaxLevel))
+	{
+		return;
+	}
+	if (Gains.Num() >= MaxWaitingCredit)
+	{
+		UE_LOG(LogCalyx, Warning, TEXT("CalyxProfile: slot %d has too much unsaved experience, dropping %s"), Slot, *Gain.Source);
+		return;
+	}
+	if (Gain.Key.IsEmpty())
+	{
+		Gain.Key = TEXT("once:") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+	}
+	Gain.Again = 0;
+	Gains.Add(MoveTemp(Gain));
+	if (CreditRetries == 0)
+	{
+		SaveJobCredit();
+	}
+}
+
+void UCalyxProfileComponent::ClientGained_Implementation(const TArray<FCalGainNote>& Notes)
+{
+	constexpr int32 MaxShown = 8;
+	const UWorld* World = GetWorld();
+	for (const FCalGainNote& Note : Notes)
+	{
+		GainsShown.Add({ Note, World ? World->GetTimeSeconds() : 0.0 });
+	}
+	if (GainsShown.Num() > MaxShown)
+	{
+		GainsShown.RemoveAt(0, GainsShown.Num() - MaxShown);
+	}
+}
+
+void UCalyxProfileComponent::LookForLandmarks()
+{
+	const ACalyxCharacter* OwnerChar = GetOwnerCharacter();
+	if (!Playing() || !IsValid(OwnerChar) || !OwnerChar->CanAct() || CalyxRescue::IsInFoundry(OwnerChar->GetActorLocation()))
+	{
+		return;
+	}
+	const FVector2D Here(OwnerChar->GetActorLocation());
+	const TConstArrayView<CalyxExperience::FLandmark> All = CalyxExperience::Landmarks();
+	for (int32 Index = 0; Index < All.Num(); ++Index)
+	{
+		if (LandmarksSeen & (1u << Index) || FVector2D::DistSquared(Here, All[Index].Place) > FMath::Square(All[Index].RadiusCm))
+		{
+			continue;
+		}
+		LandmarksSeen |= 1u << Index;
+		ServerGain(CalyxExperience::Landmark(All[Index]));
+	}
+}
+
 bool UCalyxProfileComponent::AddWaitingCredit(FCalProgress& Progress, int32 First) const
 {
 	bool bChanged = false;
@@ -2951,12 +3022,13 @@ bool UCalyxProfileComponent::AddWaitingCredit(FCalProgress& Progress, int32 Firs
 
 void UCalyxProfileComponent::SaveJobCredit(TFunction<void(bool)> OnResolved)
 {
-	if (JobCredit.IsEmpty() || !Playing() || Busy())
+	if (!HasWaitingCredit() || !Playing() || Busy())
 	{
 		return;
 	}
 	FCalProgress Candidate = State;
-	if (!AddWaitingCredit(Candidate))
+	const bool bJobs = AddWaitingCredit(Candidate);
+	if (!bJobs && Gains.IsEmpty())
 	{
 		// No active job wanted any of it.
 		JobCredit.Reset();
@@ -2964,22 +3036,24 @@ void UCalyxProfileComponent::SaveJobCredit(TFunction<void(bool)> OnResolved)
 		return;
 	}
 	bSavingCredit = true;
-	CommitCandidate(Candidate, TEXT("job_progress"), FString(), MoveTemp(OnResolved), JobCredit.Num());
+	CommitCandidate(Candidate, bJobs ? TEXT("job_progress") : TEXT("experience"), FString(), MoveTemp(OnResolved), JobCredit.Num());
 }
 
 void UCalyxProfileComponent::SaveJobCreditBeforeClose()
 {
 	UCalyxProfileWorldSubsystem* Sub = GetProfileSubsystem();
 	FCalyxProfileStore* Store = Sub ? Sub->Store.Get() : nullptr;
-	if (!Store || JobCredit.IsEmpty() || !Playing() || !Session.IsValid())
+	if (!Store || !HasWaitingCredit() || !Playing() || !Session.IsValid())
 	{
 		return;
 	}
 	// The store works in order. Build on the running save: if that one fails, this one is refused and nothing is invented.
 	FCalProgress Last = Writing.Get(State);
-	if (AddWaitingCredit(Last, Writing ? WritingCredits : 0))
+	const bool bJobs = AddWaitingCredit(Last, Writing ? WritingCredits : 0);
+	// Experience already in the running save may ride along again. Its receipt keeps it from paying twice, and covers a replayed press.
+	if (bJobs || !Gains.IsEmpty())
 	{
-		Store->Commit(Slot, Session, Last, TEXT("job_progress"), FString(), {});
+		Store->Commit(Slot, Session, Last, bJobs ? TEXT("job_progress") : TEXT("experience"), FString(), {}, FString(), FCalTownGift(), Gains);
 	}
 }
 
@@ -3001,7 +3075,7 @@ void UCalyxProfileComponent::ContinueAfterSave(bool bSaved)
 	{
 		Next();
 	}
-	if (JobCredit.IsEmpty() || !Playing() || Busy())
+	if (!HasWaitingCredit() || !Playing() || Busy())
 	{
 		return;
 	}
@@ -3021,6 +3095,8 @@ void UCalyxProfileComponent::ContinueAfterSave(bool bSaved)
 void UCalyxProfileComponent::ForgetJobWork()
 {
 	JobCredit.Reset();
+	Gains.Reset();
+	LandmarksSeen = 0;
 	Held.Reset();
 	Writing.Reset();
 	bSavingCredit = false;
@@ -3191,7 +3267,7 @@ void UCalyxProfileComponent::ServerGather_Implementation(int32 NodeId, int32 See
 					Resting->Remove(NodeId);
 				}
 			}
-		}, Credits);
+		}, Credits, FString(), FCalTownGift(), { CalyxExperience::Gather(Spot->bLeaf) });
 }
 
 void UCalyxProfileComponent::ServerCraft_Implementation(int32 RecipeId, int32 SeenRevision)
@@ -3258,7 +3334,7 @@ void UCalyxProfileComponent::ServerCraft_Implementation(int32 RecipeId, int32 Se
 			{
 				Self->FinishFieldWork(Before, Made);
 			}
-		}, Credits);
+		}, Credits, FString(), FCalTownGift(), { CalyxExperience::Recipe(RecipeId) });
 }
 
 // ---- The town board ----
@@ -3391,9 +3467,10 @@ FString UCalyxProfileComponent::SmithReceipt(const TCHAR* Action, const FString&
 	return FString::Printf(TEXT("%s:%s:%d"), Action, *What, Revision);
 }
 
-// What names the item or order the work is about, in the receipt.
+// What names the item or order the work is about, in the receipt. Work that pays a little experience says for which item. An unset
+// id there means whatever new piece came out of it.
 void UCalyxProfileComponent::SmithWork(const TCHAR* Action, const FString& What, int32 SeenRevision, bool bNeedsForge,
-	TFunctionRef<bool(FCalProgress&, FString&, FString&)> Work)
+	TFunctionRef<bool(FCalProgress&, FString&, FString&)> Work, TOptional<FGuid> PaysFor)
 {
 	if (Busy() || !SawCurrentProgress(SeenRevision))
 	{
@@ -3425,6 +3502,16 @@ void UCalyxProfileComponent::SmithWork(const TCHAR* Action, const FString& What,
 		Refuse(Error.IsEmpty() ? TEXT("You can't do that right now.") : Error);
 		return;
 	}
+	TArray<FCalGain> Pays;
+	if (PaysFor)
+	{
+		const FCalItemRow* Row = PaysFor->IsValid() ? CalyxGear::Find(Candidate, *PaysFor)
+			: Candidate.Items.FindByPredicate([this](const FCalItemRow& Each) { return !CalyxGear::Find(State, Each.Id); });
+		if (Row)
+		{
+			Pays.Add(CalyxExperience::Smith(Action, CalyxGear::ItemLevel(*Row)));
+		}
+	}
 	const FString Receipt = SmithReceipt(Action, What, State.Revision);
 	TWeakObjectPtr<UCalyxProfileComponent> WeakSelf(this);
 	CommitCandidate(Candidate, Action, Receipt,
@@ -3435,7 +3522,7 @@ void UCalyxProfileComponent::SmithWork(const TCHAR* Action, const FString& What,
 			{
 				Self->FinishFieldWork(Before, Done);
 			}
-		}, Credits);
+		}, Credits, FString(), FCalTownGift(), Pays);
 }
 
 void UCalyxProfileComponent::ServerScrap_Implementation(FGuid Item, int32 SeenRevision)
@@ -3477,7 +3564,7 @@ void UCalyxProfileComponent::ServerTemper_Implementation(FGuid Item, int32 SeenR
 		const FCalItemRow& Row = *CalyxGear::Find(Next, Item);
 		Done = FString::Printf(TEXT("%s is now item level %d"), *CalyxGear::Title(Row), CalyxGear::ItemLevel(Row));
 		return true;
-	});
+	}, Item);
 }
 
 void UCalyxProfileComponent::ServerRetune_Implementation(FGuid Item, ECalAffix Hold, int32 SeenRevision)
@@ -3496,7 +3583,7 @@ void UCalyxProfileComponent::ServerRetune_Implementation(FGuid Item, ECalAffix H
 		}
 		Done = FString::Printf(TEXT("New bonus stats for %s. Choose which to keep"), *CalyxGear::Title(*CalyxGear::Find(Next, Item)));
 		return true;
-	});
+	}, Item);
 }
 
 void UCalyxProfileComponent::ServerRetuneChoice_Implementation(FGuid Item, bool bNew, int32 SeenRevision)
@@ -3555,7 +3642,7 @@ void UCalyxProfileComponent::ServerCommission_Implementation(int32 Order, ECalIt
 		const FCalItemRow& Row = *CalyxGear::Find(Next, Made);
 		Done = FString::Printf(TEXT("Nell made you %s, %s"), *CalyxGear::Title(Row), CalyxGear::QualityName(CalyxGear::Quality(Row)));
 		return true;
-	});
+	}, FGuid());
 }
 
 // ---- Travel ----
@@ -4327,7 +4414,7 @@ void UCalyxProfileComponent::SyncActiveWeaponAfterCommit(ECalyxWeapon OldPrimary
 
 // Credits is how many waiting job credits the candidate already includes. They are dropped once this save is on disk.
 void UCalyxProfileComponent::CommitCandidate(const FCalProgress& Candidate, const FString& Action, const FString& GrantKey,
-	TFunction<void(bool)> OnResolved, int32 Credits, const FString& Source, const FCalTownGift& Gift)
+	TFunction<void(bool)> OnResolved, int32 Credits, const FString& Source, const FCalTownGift& Gift, const TArray<FCalGain>& Extra)
 {
 	UCalyxProfileWorldSubsystem* Sub = GetProfileSubsystem();
 	FString StoreError;
@@ -4357,6 +4444,9 @@ void UCalyxProfileComponent::CommitCandidate(const FCalProgress& Candidate, cons
 	Writing = Candidate;
 	Writing->Revision = Candidate.Revision + 1;
 	WritingCredits = Credits;
+	WritingGains = Gains.Num();
+	TArray<FCalGain> Pays = Gains;
+	Pays.Append(Extra);
 	const uint64 Token = ++OpGeneration;
 	const int32 RequestSlot = Slot;
 	const FGuid RequestSession = Session;
@@ -4414,11 +4504,28 @@ void UCalyxProfileComponent::CommitCandidate(const FCalProgress& Candidate, cons
 					Self->Feedback.Reset();
 				}
 				// A replayed receipt saved nothing new, so any credit it carried still has to go.
-				if (!Result.bDuplicate)
+				if (!Result.bDuplicate || Result.bGainsDone)
 				{
 					Self->JobCredit.RemoveAt(0, FMath::Min(Credits, Self->JobCredit.Num()));
 				}
+				if (Result.bGainsDone)
+				{
+					Self->Gains.RemoveAt(0, FMath::Min(Self->WritingGains, Self->Gains.Num()));
+				}
 				Self->CreditRetries = 0;
+				TArray<FCalGainNote> Notes;
+				for (const FCalGain& Gain : Result.Paid)
+				{
+					FCalGainNote& Note = Notes.AddDefaulted_GetRef();
+					Note.Amount = Gain.Amount;
+					Note.Level = Gain.bGrey ? Gain.Level : 0;
+					Note.Percent = Gain.Percent < 100 ? uint8(FMath::Max(0, Gain.Percent)) : 0;
+					Note.What = Gain.What;
+				}
+				if (Notes.Num() > 0)
+				{
+					Self->ClientGained(Notes);
+				}
 			}
 			else if (bCreditOnly)
 			{
@@ -4434,7 +4541,7 @@ void UCalyxProfileComponent::CommitCandidate(const FCalProgress& Candidate, cons
 			}
 			Self->ForceOwnerNetUpdate();
 			Self->ContinueAfterSave(bSaved);
-		}, Source, Gift);
+		}, Source, Gift, Pays);
 }
 
 bool UCalyxProfileComponent::BeginPlayingWorld()
@@ -4599,6 +4706,7 @@ void UCalyxProfileComponent::StartCheckpointTimer()
 {
 	if (UWorld* World = GetWorld(); World && !World->bIsTearingDown)
 	{
+		World->GetTimerManager().SetTimer(LandmarkTimer, this, &UCalyxProfileComponent::LookForLandmarks, 1.0f, true);
 		World->GetTimerManager().SetTimer(
 			CheckpointTimer,
 			this,
@@ -4612,6 +4720,7 @@ void UCalyxProfileComponent::StopCheckpointTimer()
 {
 	if (UWorld* World = GetWorld())
 	{
+		World->GetTimerManager().ClearTimer(LandmarkTimer);
 		World->GetTimerManager().ClearTimer(CheckpointTimer);
 	}
 }

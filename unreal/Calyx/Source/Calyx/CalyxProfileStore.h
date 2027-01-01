@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CalyxExperience.h"
 #include "CalyxProfileTypes.h"
 
 // Value objects only. The single world writer invokes completion callbacks on the game thread.
@@ -16,6 +17,9 @@ struct FCalSaveResult
 	uint32 WorldRelays = 0;
 	// What the town has built and who paid. Set by Open, and by every "town_give" that got as far as the board, refused or not.
 	TOptional<FCalTown> Town;
+	// The commit's gains that were paid now, with what was really added. bGainsDone: all of them are on disk, now or from before.
+	TArray<FCalGain> Paid;
+	bool bGainsDone = false;
 };
 
 using FCalSaveDone = TFunction<void(FCalSaveResult)>;
@@ -39,11 +43,15 @@ public:
 	// the current state.
 	// Source names where the change came from when Action and GrantKey do not say, such as the machine behind an award.
 	// It only goes into the audit log.
+	// Gains are the only way to earn experience: State.XP is ignored, except from a debug action (starting "debug_").
+	// Each gain with a Key gets its own receipt and pays once per character, ever. One that was paid before is left out quietly,
+	// and the rest of the commit goes through. A replayed GrantKey pays none of them and leaves bGainsDone false.
+	// If nothing at all is left to save, nothing is written, and the result is bOk + bDuplicate + bGainsDone.
 	// Gift belongs to the action "town_give" and to no other. State must be exactly that much poorer. The payment, the town's tally
 	// and the giver's line on the board are saved together or not at all. A gift for more than the board still needs is refused
 	// whole, so two people paying the last part at once can never overpay, and the loser keeps what they offered.
 	void Commit(int32 Slot, FGuid Session, const FCalProgress& State, const FString& Action, const FString& GrantKey, FCalSaveDone Done,
-		const FString& Source = FString(), const FCalTownGift& Gift = FCalTownGift());
+		const FString& Source = FString(), const FCalTownGift& Gift = FCalTownGift(), const TArray<FCalGain>& Gains = {});
 	void Checkpoint(int32 Slot, FGuid Session, const FCalCheckpoint& Value, FCalSaveDone Done = {});
 	void Close(int32 Slot, FGuid Session, FCalSaveDone Done = {});
 	void Flush();

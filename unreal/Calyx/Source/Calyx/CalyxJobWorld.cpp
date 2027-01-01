@@ -1,12 +1,18 @@
 #include "CalyxJobWorld.h"
+#include "BellowBull.h"
 #include "CalyxCharacter.h"
+#include "CalyxExperience.h"
+#include "CalyxGear.h"
 #include "CalyxHuntCredit.h"
+#include "CalyxMachineData.h"
 #include "CalyxProfileComponent.h"
 #include "CalyxRescue.h"
 #include "CalyxSocial.h"
 #include "CalyxWorld.h"
 #include "LodgeBoard.h"
+#include "ReachMachine.h"
 #include "RoadCart.h"
+#include "ScrapHound.h"
 #include "SignalPost.h"
 #include "SunreachCamp.h"
 #include "SunreachPeople.h"
@@ -104,6 +110,77 @@ bool InSight(const ACalyxCharacter& Seeker, const UWorld& World, const FVector& 
 }
 }
 
+namespace CalyxJobPlaces
+{
+/** What this machine is worth, from its own row, place and tier. False for anything that pays no experience. */
+bool Weigh(const AActor& Machine, CalyxExperience::FKill& Out)
+{
+	const auto Ordinary = [&Out](const ECalMachine Kind, const ECalTier Tier, const int32 Level, const uint8 Broken)
+	{
+		Out.Level = Level;
+		Out.Weight = CalyxMachines::Get(Kind).XpWeight;
+		Out.Tier = CalyxMachines::Tier(Tier).Xp;
+		Out.Parts = FMath::CountBits(Broken);
+		return true;
+	};
+	if (const AScrapHound* Hound = Cast<AScrapHound>(&Machine))
+	{
+		Out.Machine = TEXT("hound");
+		return Ordinary(ECalMachine::Hound, Hound->Tier(), Hound->Level(), Hound->BrokenMask());
+	}
+	if (const AReachMachine* Animal = Cast<AReachMachine>(&Machine))
+	{
+		Out.Machine = Animal->Kind() == ECalMachine::Sower ? TEXT("sower") : TEXT("fanear");
+		return Ordinary(Animal->Kind(), Animal->Tier(), Animal->Level(), Animal->BrokenMask());
+	}
+	if (const ABellowBull* Bull = Cast<ABellowBull>(&Machine))
+	{
+		Out.Machine = TEXT("bellow_bull");
+		Out.Level = Bull->Level();
+		Out.BossKills = CalyxExperience::BullKills;
+		return true;
+	}
+	return false;
+}
+
+/** Experience for everybody in Here who has earned it. Wrecks are claimed later and by hand; this is paid at the kill. */
+void PayKill(const AActor& Machine, const FCalyxHuntCredit& Helpers, const TConstArrayView<ACalyxCharacter*> Here)
+{
+	CalyxExperience::FKill Kill;
+	if (!Weigh(Machine, Kill)) return;
+	Kill.Life = Helpers.LifeKey();
+
+	TArray<ACalyxCharacter*, TInlineAllocator<20>> Seekers;
+	TArray<CalyxExperience::FHunter, TInlineAllocator<20>> Hunters;
+	TSet<FString> Seen;
+	for (ACalyxCharacter* Seeker : Here)
+	{
+		const FString Id = Seeker->HuntGuestId();
+		if (Id.IsEmpty() || Seen.Contains(Id) || !Seeker->Profile || !Seeker->Profile->Playing()) continue;
+		Seen.Add(Id);
+		CalyxExperience::FHunter& Hunter = Hunters.AddDefaulted_GetRef();
+		Hunter.Level = CalyxGear::Level(Seeker->Profile->Progress().XP);
+		Hunter.DistanceCm = FVector::Dist2D(Seeker->GetActorLocation(), Machine.GetActorLocation());
+		Hunter.bStruck = Helpers.CanClaim(Id);
+		// A party is known by its first member here.
+		const ACalyxPlayerState* Mine = Seeker->GetPlayerState<ACalyxPlayerState>();
+		const int32 First = Seekers.IndexOfByPredicate([Mine](const ACalyxCharacter* Other) { return Mine->IsInSameParty(Other->GetPlayerState<ACalyxPlayerState>()); });
+		Hunter.Party = First != INDEX_NONE ? Hunters[First].Party : Seekers.Num();
+		Seekers.Add(Seeker);
+	}
+	TArray<FCalGain> Gains = CalyxExperience::Share(Kill, Hunters);
+	int32 Paid = 0;
+	for (int32 I = 0; I < Gains.Num(); ++I)
+	{
+		if (Gains[I].Amount <= 0) continue;
+		++Paid;
+		Seekers[I]->Profile->ServerGain(MoveTemp(Gains[I]));
+	}
+	FCalyxTelemetry::Event(Machine.GetWorld(), TEXT("kill_experience"), FString::Printf(TEXT("\"machine\":\"%s\",\"level\":%d,\"worth\":%.0f,\"paid\":%d"),
+		*Kill.Machine, Kill.Level, CalyxExperience::Worth(Kill), Paid));
+}
+}
+
 FVector CalyxJobWorld::At(const ECalJobSite Site, const UWorld* World)
 {
 	switch (Site)
@@ -163,6 +240,8 @@ void CalyxJobWorld::Credit(const AActor& Machine, const FCalyxHuntCredit& Helper
 		Here.Add(*It);
 		if (Helpers.CanClaim(It->HuntGuestId())) Helped.Add(It->GetPlayerState<ACalyxPlayerState>());
 	}
+
+	if (Event == ECalJobEvent::Kill) PayKill(Machine, Helpers, Here);
 
 	TSet<FString> Told;
 	for (ACalyxCharacter* Seeker : Here)

@@ -90,7 +90,7 @@ public:
 	bool IsHeld(double Now) const { return HeldUntil(Now) > 0.0; }
 
 	int32 Num() const { return Life->Shares.Num(); }
-	const FString& LifeKey()
+	const FString& LifeKey() const // made on first use
 	{
 		if (Life->Key.IsEmpty()) Life->Key = FGuid::NewGuid().ToString(EGuidFormats::Digits);
 		return Life->Key;

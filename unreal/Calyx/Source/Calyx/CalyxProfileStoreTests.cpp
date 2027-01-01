@@ -560,7 +560,7 @@ bool FCalyxProfileStoreLifecycleTest::RunTest(const FString& Parameters)
 
 		// Verify WAL mode, schema version 3, normalized tables, and hashed session token (raw Guid never persisted).
 		TestEqual(TEXT("SQLite journal_mode is WAL"), QueryScalarString(TempDb.Path, TEXT("PRAGMA journal_mode;")).ToLower(), FString(TEXT("wal")));
-		TestEqual(TEXT("Fresh DB schema user_version is 6"), QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(6));
+		TestEqual(TEXT("Fresh DB schema user_version is 7"), QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(7));
 		static const TCHAR* RequiredTables[] = {
 			TEXT("accounts"), TEXT("sessions"), TEXT("characters"),
 			TEXT("weapon_mastery"), TEXT("professions"), TEXT("items"),
@@ -696,7 +696,7 @@ bool FCalyxProfileStoreOrderingRetriesAndRevisionsTest::RunTest(const FString& P
 	Rev2Candidate.Shards += 10;
 	FCalProgress Rev3Candidate = Rev2Candidate;
 	Rev3Candidate.Revision = 2;
-	Rev3Candidate.XP += 50;
+	Rev3Candidate.Salvage += 5;
 
 	FCalCheckpoint Cp1;
 	Cp1.At = FVector(-900.0, 20.0, 95.0);
@@ -843,7 +843,7 @@ bool FCalyxProfileStoreLanesRestartAndSessionTest::RunTest(const FString& Parame
 
 		FCalProgress LaneBCand = CreateA.State;
 		LaneBCand.Shards += 40;
-		LaneBCand.XP += 120;
+		LaneBCand.Salvage += 12;
 		FCalSaveResult CommitRes;
 		Store.Commit(1, SessionA, LaneBCand, TEXT("style"), TEXT(""), [&](FCalSaveResult Res) { CommitRes = MoveTemp(Res); });
 
@@ -1718,7 +1718,7 @@ bool FCalyxProfileStoreV1MigrationAndFiveTrackRoundTripTest::RunTest(const FStri
 				.Contains(TEXT("'maul'"), ESearchCase::CaseSensitive));
 
 		// Verify migrated live DB schema, version, and indexes.
-		TestEqual(TEXT("Migrated DB user_version is 6"), QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(6));
+		TestEqual(TEXT("Migrated DB user_version is 7"), QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(7));
 		const FString MigratedMasterySql = QueryScalarString(TempDb.Path, TEXT("SELECT sql FROM sqlite_master WHERE type='table' AND name='weapon_mastery';"));
 		TestTrue(TEXT("Migrated weapon_mastery CHECK allows maul/pulse/mender"),
 			MigratedMasterySql.Contains(TEXT("'maul'"), ESearchCase::CaseSensitive)
@@ -1733,7 +1733,7 @@ bool FCalyxProfileStoreV1MigrationAndFiveTrackRoundTripTest::RunTest(const FStri
 
 		// Verify old progress, equipment, coils, XP, checkpoint, and zero synthesized weapon items.
 		TestEqual(TEXT("Migrated character name preserved"), OpenRes.State.Name, FString(TEXT("Vesper")));
-		TestEqual(TEXT("Migrated XP preserved"), OpenRes.State.XP, 900);
+		TestEqual(TEXT("Migrated XP keeps its level and share on the longer table"), OpenRes.State.XP, 1650 + 59); // 25 of 750, now of 1775
 		TestEqual(TEXT("Migrated SpearXP preserved"), OpenRes.State.SpearXP, 360);
 		TestEqual(TEXT("Migrated BowXP preserved"), OpenRes.State.BowXP, 140);
 		TestEqual(TEXT("Migrated MaulXP initialized to 0"), OpenRes.State.MaulXP, 0);
@@ -1924,8 +1924,8 @@ bool FCalyxProfileStoreFailedMigrationRollbackTest::RunTest(const FString& Param
 			RecoveredStore.Open(1, FGuid::NewGuid(), [&](FCalSaveResult Res) { RetryOpen = MoveTemp(Res); });
 			RecoveredStore.Flush();
 			TestTrue(TEXT("Retry migration succeeded cleanly after rollback"), RetryOpen.bOk && RetryOpen.bExists);
-			TestEqual(TEXT("Recovered DB user_version is now 6"),
-				QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(6));
+			TestEqual(TEXT("Recovered DB user_version is now 7"),
+				QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(7));
 			TestEqual(TEXT("Recovered SpearXP=210"), RetryOpen.State.SpearXP, 210);
 			TestEqual(TEXT("Recovered BowXP=95"), RetryOpen.State.BowXP, 95);
 			TestEqual(TEXT("Recovered MaulXP=0"), RetryOpen.State.MaulXP, 0);
@@ -2063,7 +2063,7 @@ bool FCalyxProfileStoreStrictStoredIdentityVerificationTest::RunTest(const FStri
 			Db.Close();
 		}
 		{
-			AddExpectedMessage(TEXT("FCalyxProfileStore schema initialization failed: Unsupported profile database schema version 99 (max supported 6)"),
+			AddExpectedMessage(TEXT("FCalyxProfileStore schema initialization failed: Unsupported profile database schema version 99 (max supported 7)"),
 				ELogVerbosity::Error, EAutomationExpectedMessageFlags::Contains, 1, false);
 			FCalyxProfileStore Store(TempDb.Path);
 			FCalSaveResult Res;
@@ -2227,13 +2227,14 @@ bool FCalyxRoadJobSaveTest::RunTest(const FString& Parameters)
 		TestFalse(TEXT("The board cannot pay for mechanic work"), CalyxJobs::Act(P, V::TurnIn, S::Lodge, 1, 1, Error));
 		if (!TestTrue(TEXT("Return to mechanic"), CalyxJobs::Act(P, V::TurnIn, S::Mechanic, 1, 1, Error))) return false;
 		const FCalJobDef* Road = CalyxJobs::Find(1);
-		if (!TestTrue(TEXT("Correct reward and next offer"), Road && P.XP == First.XP + Road->RewardXP
+		if (!TestTrue(TEXT("Correct reward and next offer"), Road && P.XP == First.XP
 			&& P.Shards == First.Shards + Road->RewardShards && CalyxJobs::Available(P, 2))) return false;
-		Store.Commit(1, Session, P, TEXT("job_turnin"), TEXT("job:1:1"), Receive);
+		const TArray<FCalGain> Pays = { CalyxExperience::Job(*Road, 1) };
+		Store.Commit(1, Session, P, TEXT("job_turnin"), TEXT("job:1:1"), Receive, FString(), FCalTownGift(), Pays);
 		Store.Flush();
-		if (!TestTrue(TEXT("Turn-in paid with shared restore"), Last.bOk && Last.WorldRelays == CalyxJobs::FordRelay)) return false;
+		if (!TestTrue(TEXT("Turn-in paid with shared restore"), Last.bOk && Last.State.XP == First.XP + Road->RewardXP && Last.WorldRelays == CalyxJobs::FordRelay)) return false;
 		const FCalProgress Paid = Last.State;
-		Store.Commit(1, Session, P, TEXT("job_turnin"), TEXT("job:1:1"), Receive);
+		Store.Commit(1, Session, P, TEXT("job_turnin"), TEXT("job:1:1"), Receive, FString(), FCalTownGift(), Pays);
 		Store.Flush();
 		TestTrue(TEXT("Retry returns same saved reward"), Last.bOk && Last.bDuplicate && Last.State == Paid);
 		Store.Close(1, Session);
@@ -2352,16 +2353,17 @@ bool FCalyxLastShiftJobTest::RunTest(const FString& Parameters)
 			TestTrue(TEXT("Ready to hand in"), Run && Run->State == ECalJobState::Ready);
 			TestFalse(TEXT("Nell does not pay for Lodge work"), CalyxJobs::Act(P, V::TurnIn, S::Mechanic, Id, 1, Error));
 			if (!TestTrue(TEXT("Hand in at the board"), CalyxJobs::Act(P, V::TurnIn, S::Lodge, Id, 1, Error))) return false;
-			TestTrue(TEXT("Paid exactly once"), P.XP == First.XP + Job->RewardXP && P.Shards == First.Shards + Job->RewardShards);
+			TestTrue(TEXT("Paid exactly once"), P.XP == First.XP && P.Shards == First.Shards + Job->RewardShards);
 			TestFalse(TEXT("No second payout"), CalyxJobs::Act(P, V::TurnIn, S::Lodge, Id, 1, Error));
 			TestFalse(TEXT("Not offered again"), CalyxJobs::Available(P, Id));
 			TestTrue(TEXT("The bounty is still open"), CalyxJobs::Available(P, 3));
 
-			Store.Commit(1, Session, P, TEXT("job_turnin"), TEXT("job:6:1"), Receive);
+			const TArray<FCalGain> Pays = { CalyxExperience::Job(*Job, 1) };
+			Store.Commit(1, Session, P, TEXT("job_turnin"), TEXT("job:6:1"), Receive, FString(), FCalTownGift(), Pays);
 			Store.Flush();
-			if (!TestTrue(TEXT("The turn-in is saved and opens no relay"), Last.bOk && Last.WorldRelays == 0 && Last.State.Journal.Discovered == 0)) return false;
+			if (!TestTrue(TEXT("The turn-in is saved and opens no relay"), Last.bOk && Last.State.XP == First.XP + Job->RewardXP && Last.WorldRelays == 0 && Last.State.Journal.Discovered == 0)) return false;
 			const FCalProgress Paid = Last.State;
-			Store.Commit(1, Session, P, TEXT("job_turnin"), TEXT("job:6:1"), Receive);
+			Store.Commit(1, Session, P, TEXT("job_turnin"), TEXT("job:6:1"), Receive, FString(), FCalTownGift(), Pays);
 			Store.Flush();
 			TestTrue(TEXT("A retry cannot pay again"), Last.bOk && Last.bDuplicate && Last.State == Paid);
 			Store.Close(1, Session);
@@ -2676,7 +2678,7 @@ bool FCalyxTownSaveTest::RunTest(const FString& Parameters)
 		Store.Open(1, Ada, Receive);
 		Store.Flush();
 		if (!TestTrue(TEXT("A version 4 save keeps every item, quality and roll"), Last.bOk && Last.State == First)) return false;
-		TestEqual(TEXT("It is version 6 now"), Count(TEXT("PRAGMA user_version;")), int64(6));
+		TestEqual(TEXT("It is version 7 now"), Count(TEXT("PRAGMA user_version;")), int64(7));
 		TestEqual(TEXT("A version 4 copy is kept"), QueryScalarInt(Temp.Path + TEXT(".pre-v5.bak.sqlite"), TEXT("PRAGMA user_version;")), int64(4));
 		Store.Open(2, Bram, Receive);
 		Store.Create(2, Bram, Second, Receive);
@@ -2814,6 +2816,7 @@ bool FCalyxCommissionSaveTest::RunTest(const FString& Parameters)
 			&& ExecRawSql(Db, TEXT("DROP TABLE machine_parts;"))
 			&& ExecRawSql(Db, TEXT("ALTER TABLE items DROP COLUMN pending;"))
 			&& ExecRawSql(Db, TEXT("CREATE VIEW machine_parts AS SELECT 1 AS x;"))
+			&& ExecRawSql(Db, *FString::Printf(TEXT("UPDATE characters SET xp = %d;"), CalyxGear::SkillLevelXP(6))) // level 6 on the table of that time
 			&& ExecRawSql(Db, TEXT("PRAGMA user_version = 5;")))) return false;
 	}
 	{
@@ -2845,7 +2848,7 @@ bool FCalyxCommissionSaveTest::RunTest(const FString& Parameters)
 		Store.Flush();
 		CopiesMade = Copies();
 		if (!TestTrue(TEXT("The second try keeps every item, quality and roll"), Last.bOk && Last.State == First)) return false;
-		TestEqual(TEXT("It is version 6 now"), Count(TEXT("PRAGMA user_version;")), int64(6));
+		TestEqual(TEXT("It is version 7 now"), Count(TEXT("PRAGMA user_version;")), int64(7));
 		TestEqual(TEXT("A version 5 copy is kept"), QueryScalarInt(Temp.Path + TEXT(".pre-v6.bak.sqlite"), TEXT("PRAGMA user_version;")), int64(5));
 		auto Save = [&](const FCalProgress& P, const TCHAR* Action, const FString& Receipt)
 		{

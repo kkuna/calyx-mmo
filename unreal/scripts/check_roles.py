@@ -33,6 +33,8 @@ import sqlite3
 import sys
 import time
 
+from check_bull_save import expected_bull_rewards
+
 try:
     from local_runtime import PORT, ROOT, LocalRuntime
 except ImportError:
@@ -98,7 +100,7 @@ ROLE_EXPECTATIONS = {
         "armory_call": False,
         "items_after_armory": 8,
         "final_items": 10,
-        "final_rev": 3,  # 1 create + 1 mastery + 1 bull award
+        "final_rev": 4,  # 1 create + 1 mastery + 1 bull kill + 1 bull award
     },
     2: {
         "name": "Korr Bruiser",
@@ -111,7 +113,7 @@ ROLE_EXPECTATIONS = {
         "armory_call": True,
         "items_after_armory": 9,
         "final_items": 11,
-        "final_rev": 4,  # 1 create + 1 armory + 1 mastery + 1 bull award
+        "final_rev": 5,  # 1 create + 1 armory + 1 mastery + 1 bull kill + 1 bull award
     },
     3: {
         "name": "Vex Ranger",
@@ -124,7 +126,7 @@ ROLE_EXPECTATIONS = {
         "armory_call": False,
         "items_after_armory": 8,
         "final_items": 10,
-        "final_rev": 3,  # 1 create + 1 mastery + 1 bull award
+        "final_rev": 4,  # 1 create + 1 mastery + 1 bull kill + 1 bull award
     },
     4: {
         "name": "Sera Mender",
@@ -137,7 +139,7 @@ ROLE_EXPECTATIONS = {
         "armory_call": True,
         "items_after_armory": 9,
         "final_items": 11,
-        "final_rev": 4,  # 1 create + 1 armory + 1 mastery + 1 bull award
+        "final_rev": 5,  # 1 create + 1 armory + 1 mastery + 1 bull kill + 1 bull award
     },
     5: {
         "name": "Nyx Caster",
@@ -150,7 +152,7 @@ ROLE_EXPECTATIONS = {
         "armory_call": True,
         "items_after_armory": 9,
         "final_items": 11,
-        "final_rev": 4,  # 1 create + 1 armory + 1 mastery + 1 bull award
+        "final_rev": 5,  # 1 create + 1 armory + 1 mastery + 1 bull kill + 1 bull award
     },
 }
 
@@ -577,7 +579,7 @@ def verify_run(
     # 10. Isolated SQLite read-only Backup API audit (characters, items, mastery, integrity)
     broken_mask = int(summary.get("brokenMask", 0)) & 0x03
     broken_parts = (1 if (broken_mask & 1) else 0) + (1 if (broken_mask & 2) else 0)
-    exp_xp = 260 + broken_parts * 30
+    exp_xp = expected_bull_rewards(broken_mask)["xp"]  # the same for every role: nobody is in a party
     exp_wep_gain = 180 + broken_parts * 20
     exp_shards = 65 + broken_parts * 10
     exp_salvage = 1 + broken_parts
@@ -731,6 +733,7 @@ def run_live(players: int = 5, lag: int = 0, test_id: str | None = None) -> int:
         "-nullrhi",
         "-ExecCmds=t.MaxFPS 30,t.IdleWhenNotForeground 0",
         "-CalyxProfiles",
+        "-CalyxPlainLoot",  # Exact bags and shards are compared below.
         "-CalyxLocalGuests",
         f"-CalyxProfileTest={test_id}",
         f"-CalyxRolePlayers={players}",

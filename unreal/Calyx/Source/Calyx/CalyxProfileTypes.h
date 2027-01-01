@@ -146,6 +146,17 @@ struct FCalProgress
 	bool operator==(const FCalProgress&) const = default;
 };
 
+// What its owner is told about experience that has just been saved. Words and numbers only.
+USTRUCT()
+struct FCalGainNote
+{
+	GENERATED_BODY()
+	UPROPERTY() int32 Amount = 0;
+	UPROPERTY() int32 Level = 0;   // Of the machine, when it was so far below that it paid less. Otherwise 0.
+	UPROPERTY() uint8 Percent = 0; // This Seeker's share of a party kill. 0 when nothing was shared.
+	UPROPERTY() FString What;      // "Found the Dish". Empty for most.
+};
+
 // Saved separately so that a periodic checkpoint can never replace newer gear, currency, XP or journal data.
 // Order is saved nowhere, but the panel and the server send it to each other: append only.
 UENUM()

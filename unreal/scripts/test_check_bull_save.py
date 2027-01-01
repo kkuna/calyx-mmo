@@ -204,7 +204,7 @@ def write_saved_bull_fixture(
     db_path = db_dir / "Reach.sqlite"
 
     bull_fixtures.write_valid_run(run_dir, players=players, lag=60, loss=1, broken_mask=broken_mask)
-    rewards = save_checker.expected_bull_rewards(broken_mask)
+    rewards = save_checker.expected_bull_rewards(broken_mask, before_v7=schema_mode == "v1")
     seats = [chr(ord("A") + i) for i in range(players)]
     now_utc = "2027-01-01T08:00:00.000Z"
     shared_grant_key = "a1b2c3d4e5f60718293a4b5c6d7e8f90"
@@ -532,6 +532,14 @@ def write_saved_bull_fixture(
                 "VALUES (?, ?, ?, 'create', '', 1, 0, 0, 0, ?);",
                 (now_utc, aid, cid, rewards["starter_items"]),
             )
+            if schema_mode != "v1":
+                conn.execute("INSERT INTO grant_receipts VALUES (?, ?, 'gain', ?, ?);",
+                             (cid, f"kill:{shared_grant_key}", 2, now_utc))
+                conn.execute(
+                    "INSERT INTO audit_log (created_utc, account_id, character_id, action, grant_key, revision, xp, shards, salvage, item_count) "
+                    "VALUES (?, ?, ?, 'experience', '', ?, ?, 0, 0, ?);",
+                    (now_utc, aid, cid, 2, rewards["xp"], rewards["starter_items"]),
+                )
             conn.execute(
                 "INSERT INTO audit_log (created_utc, account_id, character_id, action, grant_key, revision, xp, shards, salvage, item_count) "
                 "VALUES (?, ?, ?, 'award', ?, ?, ?, ?, ?, ?);",
@@ -540,7 +548,7 @@ def write_saved_bull_fixture(
             if duplicate_audit_slot == slot:
                 conn.execute(
                     "INSERT INTO audit_log (created_utc, account_id, character_id, action, grant_key, revision, xp, shards, salvage, item_count) "
-                    "VALUES (?, ?, ?, 'award', ?, 3, ?, ?, ?, ?);",
+                    "VALUES (?, ?, ?, 'award', ?, 4, ?, ?, ?, ?);",
                     (now_utc, aid, cid, gkey, rewards["xp"] * 2, rewards["shards"] * 2, rewards["salvage"] * 2, rewards["final_items"]),
                 )
 
@@ -586,20 +594,20 @@ class TestCheckBullSave(unittest.TestCase):
             self.assertEqual(sq["characters"], 20)
             self.assertEqual(sq["sessionsActive"], 0)
             self.assertEqual(sq["totalSalvage"], 60)
-            self.assertEqual(sq["totalXp"], 20 * 320)
+            self.assertEqual(sq["totalXp"], 20 * 960)
             self.assertEqual(sq["totalBowXp"], 20 * 220)
             self.assertEqual(sq["totalShards"], 20 * 85)
             self.assertEqual(sq["totalItems"], 200)
             self.assertEqual(sq["bullGauntlets"], 20)
             self.assertEqual(sq["focusCoils"], 20)
             self.assertEqual(sq["grantReceipts"], 20)
-            self.assertEqual(sq["auditRows"], 40)
+            self.assertEqual(sq["auditRows"], 60)
 
     def test_valid_broken_masks_and_group_sizes(self):
         cases = [
-            (1, 0, 260, 180, 65, 1),
-            (4, 1, 290, 200, 75, 2),
-            (20, 2, 290, 200, 75, 2),
+            (1, 0, 960, 180, 65, 1),
+            (4, 1, 960, 200, 75, 2),
+            (20, 2, 960, 200, 75, 2),
         ]
         for players, mask, want_xp, want_bow, want_shards, want_salv in cases:
             with self.subTest(players=players, mask=mask):
@@ -861,7 +869,7 @@ class TestCheckBullSave(unittest.TestCase):
         strict_failed = {c["name"] for c in strict_res["checks"] if not c["ok"]}
         self.assertEqual(
             strict_failed,
-            missing_events | {"sqlite_backup_and_integrity", "sqlite_profiles_and_mastery"},
+            missing_events | {"sqlite_backup_and_integrity", "sqlite_profiles_and_mastery", "sqlite_receipts_revisions_audit"},
         )
 
         # Legacy mode relaxes the database format only. It cannot supply missing client observations.

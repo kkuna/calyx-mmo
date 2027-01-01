@@ -5,6 +5,7 @@
 #include "Calyx.h"
 #include "CalyxCharacter.h"
 #include "CalyxCombatComponent.h"
+#include "CalyxExperience.h"
 #include "CalyxGear.h"
 #include "CalyxProfileComponent.h"
 #include "CalyxProfileTypes.h"
@@ -833,6 +834,16 @@ namespace
 					*BullKey);
 
 				TWeakObjectPtr<ACalyxCharacter> WeakP1(P1);
+				// A wreck pays no experience, so the kill behind it is paid first. The award waits for that save.
+				CalyxExperience::FKill Kill;
+				Kill.Machine = TEXT("bellow_bull");
+				Kill.Life = BullKey;
+				Kill.Level = CalyxGear::Level(PreBullSnap.XP);
+				Kill.BossKills = CalyxExperience::BullKills;
+				CalyxExperience::FHunter Hunter;
+				Hunter.Level = Kill.Level;
+				Hunter.bStruck = true;
+				P1->Profile->ServerGain(CalyxExperience::Share(Kill, { Hunter })[0]);
 				if (P1->Profile->ServerAward(BullKey, TEXT("bellow_bull"), 3, [this, WeakP1, BullKey](bool bOk)
 				{
 					if (bFinished)
@@ -1824,7 +1835,8 @@ namespace
 				FGuid HostId, CoilId;
 				ECalItem CoilKind = ECalItem::None;
 				FString Err;
-				if (!BullRow || !MantleRow || !VisorRow || !FindValidSocketPair(Prog, HostId, CoilId, CoilKind, Err))
+				// The Bull's own dice can give all three pieces. Seven salvage means the Hound and the Fanear are in too.
+				if (!BullRow || !MantleRow || !VisorRow || Prog.Salvage < 7 || !FindValidSocketPair(Prog, HostId, CoilId, CoilKind, Err))
 				{
 					return;
 				}

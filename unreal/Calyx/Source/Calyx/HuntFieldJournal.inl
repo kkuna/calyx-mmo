@@ -287,7 +287,7 @@
 			Y += (bGiver ? 12.f : 20.f) * S;
 		}
 
-		const FString Reward = Shelf != ECalJobShelf::Done ? JobReward(Job) : FString();
+		const FString Reward = Shelf != ECalJobShelf::Done ? JobReward(Job, Player) : FString();
 		const bool bColumns = !bGiver && !Reward.IsEmpty() && W >= 500.f * S;
 		const float SideW = 160.f * S, GoalW = bColumns ? W - SideW - 36.f * S : W, GoalTop = Y;
 		if (!bGiver)
@@ -348,7 +348,7 @@
 				}
 				RY += 25.f * S;
 			};
-			if (Job.RewardXP > 0) Gain(FString::Printf(TEXT("%d XP"), Job.RewardXP), false);
+			if (const int32 XP = JobExperience(Job, Player); XP > 0) Gain(FString::Printf(TEXT("%d XP"), XP), false);
 			if (Job.RewardShards > 0) Gain(FString::Printf(TEXT("%d shards"), Job.RewardShards), true);
 			Y = FMath::Max(Y, RY);
 		}

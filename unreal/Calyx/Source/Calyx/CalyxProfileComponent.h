@@ -5,6 +5,7 @@
 #include "Subsystems/WorldSubsystem.h"
 #include "TimerManager.h"
 #include "CalyxWeaponKind.h"
+#include "CalyxExperience.h"
 #include "CalyxGear.h"
 #include "CalyxJournalTypes.h"
 #include "CalyxProfileTypes.h"
@@ -79,6 +80,13 @@ public:
 	static bool AcceptsPress(int32 SeenRevision, int32 Settled, int32 Current) { return SeenRevision >= Settled && SeenRevision <= Current; }
 	// Authority only. Credit for something this Seeker really did, or a party member did nearby. Safe to call during a save.
 	void ServerJobEvent(ECalJobEvent Event, FName Target, int32 Count = 1);
+	// Authority only. The one way to give a Seeker experience: from a kill, a find, the debug menu or anything to come. It waits
+	// its turn behind a running save and is kept until it is on disk. A gain with a Key pays once per Seeker, however often it is
+	// asked for. Without one, every call is a new payment. Work that is saved anyway hands its gain to CommitCandidate instead.
+	void ServerGain(FCalGain Gain);
+	// Owner only, the newest last, with the local time each arrived. For the floating line.
+	struct FGainShown { FCalGainNote Note; double Time = 0.0; };
+	const TArray<FGainShown>& RecentGains() const { return GainsShown; }
 	// The ford Relay works again, for everyone. Each Seeker's own discovery stays private in Progress().Journal.
 	bool RelayRestored() const { return Relay != ECalRelay::Broken; }
 	// For scenery that is built after the state arrived.
@@ -125,6 +133,7 @@ public:
 
 private:
 	friend class UCalyxProfileWorldSubsystem;
+	friend struct FCalyxDebugAccess; // the debug menu saves through CommitCandidate like everything else
 
 	UPROPERTY(Replicated) ECalProfileStep Phase = ECalProfileStep::Guest;
 	UPROPERTY(Replicated) int32 Slot = 0;
@@ -139,6 +148,7 @@ private:
 	UFUNCTION() void OnRep_Outfit();
 	UFUNCTION() void OnRep_Relay();
 	UFUNCTION(Client, Reliable) void ClientTraveled(FRotator View);
+	UFUNCTION(Client, Reliable) void ClientGained(const TArray<FCalGainNote>& Notes);
 	UFUNCTION() void HandleControllerChanged(APawn* Pawn, AController* OldController, AController* NewController);
 	bool bPreview = false;
 	FCalOutfit PreviewOutfit;
@@ -164,13 +174,15 @@ private:
 	void ApplyCommittedState(const FCalProgress& Committed);
 	void SyncActiveWeaponAfterCommit(ECalyxWeapon OldPrimary, ECalyxWeapon OldSecondary);
 	void CommitCandidate(const FCalProgress& Candidate, const FString& Action, const FString& GrantKey, TFunction<void(bool)> OnResolved = {}, int32 Credits = 0,
-		const FString& Source = FString(), const FCalTownGift& Gift = FCalTownGift());
+		const FString& Source = FString(), const FCalTownGift& Gift = FCalTownGift(), const TArray<FCalGain>& Extra = {});
 
 	void Refuse(const FString& Why);
 	bool SawCurrentProgress(int32 SeenRevision) const;
 	void ShowGathered();
 	void SmithWork(const TCHAR* Action, const FString& What, int32 SeenRevision, bool bNeedsForge,
-		TFunctionRef<bool(FCalProgress&, FString& Error, FString& Done)> Work);
+		TFunctionRef<bool(FCalProgress&, FString& Error, FString& Done)> Work, TOptional<FGuid> PaysFor = {});
+	void LookForLandmarks();
+	bool HasWaitingCredit() const { return !JobCredit.IsEmpty() || !Gains.IsEmpty(); }
 	void FinishFieldWork(const FCalProgress& Before, const FString& Made);
 	void Travel(ECalJobSite Site);
 	bool IsHunted() const;
@@ -226,6 +238,13 @@ private:
 		int32 Count = 1;
 	};
 	TArray<FJobCredit> JobCredit;
+	// Experience waits in the same way. Every save takes along all that is waiting, and the store settles what was already paid.
+	TArray<FCalGain> Gains;
+	int32 WritingGains = 0;
+	TArray<FGainShown> GainsShown;
+	// Landmarks this Seeker has stood at since they entered. The save knows which of them they had found before.
+	uint32 LandmarksSeen = 0;
+	FTimerHandle LandmarkTimer;
 	// One player action that arrived during a background credit save. It is checked again from scratch when it runs.
 	TUniqueFunction<void()> Held;
 	// What the running save will leave on disk if it succeeds, and how many of the waiting credits it already holds.
@@ -276,6 +295,7 @@ public:
 
 private:
 	friend class UCalyxProfileComponent;
+	friend struct FCalyxDebugAccess;
 	void EnsureDetachedCloseQueue();
 	void QueueDetachedClose(int32 InSlot, const FGuid& InSession, const UCalyxProfileComponent* OwnerComp, bool bSaveCheckpoint, const FCalCheckpoint& FinalCheckpoint);
 	void SchedulePendingCloseRetry(int32 InSlot, uint64 Token, float DelaySec);

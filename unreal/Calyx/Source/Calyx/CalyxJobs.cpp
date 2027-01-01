@@ -13,7 +13,7 @@
 namespace CalyxJobsPrivate
 {
 	// Ceilings for the catalogue, so a typo cannot hand out levels. A Scrap-Hound wreck alone is worth 110 XP and 28 shards.
-	constexpr int32 MaxRewardXP = 250;
+	constexpr int32 MaxRewardXP = 2000; // 20 kills at level 6, for the last job of a story
 	constexpr int32 MaxRewardShards = 100;
 
 	// ------------------------------------------------------------------ Catalogue
@@ -121,6 +121,7 @@ namespace CalyxJobsPrivate
 			|| !ReadText(From, TEXT("giver"), 32, Giver, Error)
 			|| !ReadWhole(From, TEXT("requires"), 0, MAX_int32, Out.RequiresId, Error)
 			|| !ReadWhole(From, TEXT("minLevel"), 1, CalyxGear::MaxLevel, Out.MinLevel, Error)
+			|| !ReadWhole(From, TEXT("level"), 1, CalyxGear::MaxLevel, Out.Level, Error)
 			|| !ReadWhole(From, TEXT("xp"), 0, MaxRewardXP, Out.RewardXP, Error)
 			|| !ReadWhole(From, TEXT("shards"), 0, MaxRewardShards, Out.RewardShards, Error))
 		{
@@ -577,7 +578,6 @@ namespace CalyxJobs
 			return false;
 		}
 
-		int32 XP = Player.XP;
 		int32 Shards = Player.Shards;
 		TOptional<FCalItemRow> Gear;
 		switch (Verb)
@@ -605,7 +605,6 @@ namespace CalyxJobs
 			}
 			Entry->State = ECalJobState::Completed;
 			++Entry->Completions;
-			XP = static_cast<int32>(FMath::Min<int64>(int64(XP) + Def->RewardXP, FMath::Max(XP, CalyxGear::LevelXP(CalyxGear::MaxLevel))));
 			Shards = static_cast<int32>(FMath::Min<int64>(int64(Shards) + Def->RewardShards, MAX_int32));
 			MovePin(Next, Id);
 			break;
@@ -624,7 +623,6 @@ namespace CalyxJobs
 			return false;
 		}
 		Player.Journal = MoveTemp(Next);
-		Player.XP = XP;
 		Player.Shards = Shards;
 		if (Gear)
 		{

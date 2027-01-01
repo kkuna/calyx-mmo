@@ -32,11 +32,13 @@ import check_twenty_bull as bull_checker
 
 # Authoritative CalyxGear constants (mirrored from CalyxGear.cpp / CalyxProfileTypes.h).
 LEVEL_XP_TABLE = (
-    0, 350, 875, 1625, 2650,
-    4000, 5725, 7875, 10500, 13650,
-    17375, 21725, 26750, 32500, 39025,
-    46375, 54600, 63750, 73875, 85025,
+    0, 550, 1650, 3425, 6050,
+    9650, 14375, 20375, 27350, 35850,
+    45525, 56975, 69775, 84000, 100375,
+    118350, 138725, 161625, 187225, 216500,
 )
+BULL_LEVEL = 6  # BellowBullRules::BossLevel
+BULL_KILLS = 8  # CalyxExperience::BullKills
 MASTERY_XP_TABLE = (
     0, 120, 325, 645, 1110,
     1750, 2595, 3675, 5020, 6660,
@@ -75,6 +77,7 @@ SCHEMA_VERSION_V3 = 3
 SCHEMA_VERSION_V4 = 4
 SCHEMA_VERSION_V5 = 5
 SCHEMA_VERSION_V6 = 6
+SCHEMA_VERSION_V7 = 7
 V1_WEAPON_TRACKS = ("spear", "bow")
 V2_WEAPON_TRACKS = ("spear", "bow", "maul", "pulse", "mender")
 REQUIRED_INDEXES = (
@@ -149,15 +152,18 @@ def roll_error(roll: str, rarity: int) -> str:
     return ""
 
 
-def expected_bull_rewards(broken_mask: int, rolled: bool = False) -> dict[str, int]:
-    """Mirrors CalyxGear::Award for kind='bellow_bull' on a fresh Lv 1 bow Seeker.
+def expected_bull_rewards(broken_mask: int, rolled: bool = False, before_v7: bool = False) -> dict[str, int]:
+    """Mirrors CalyxGear::Award for kind='bellow_bull' on a fresh Lv 1 bow Seeker, and what CalyxExperience pays for the kill.
+
+    The kill is saved first and the wreck after it. Nobody here is in a party, and the Bull is two or more levels above them.
+    Before version 7 the wreck paid the experience too, in one save.
 
     With rolled loot the dice add up to a third more shards and two random pieces. Everything else is the same.
     """
     parts = int(broken_mask) & 0x03
     broken = (1 if (parts & 0x01) else 0) + (1 if (parts & 0x02) else 0)
     salvage = 1 + broken
-    xp = 260 + broken * 30
+    xp = 260 + broken * 30 if before_v7 else round((40 + 10 * BULL_LEVEL) * BULL_KILLS * 1.2)
     bow_xp = 180 + broken * 20
     shards = 65 + broken * 10
     return {
@@ -178,7 +184,8 @@ def expected_bull_rewards(broken_mask: int, rolled: bool = False) -> dict[str, i
         "mender_mastery": 1,
         "shards": shards,
         "shards_max": shards + (shards // 3 if rolled else 0),
-        "revision": 2,
+        "revision": 2 if before_v7 else 3,
+        "saves": 2 if before_v7 else 3,  # create, the kill, the wreck
         "starter_items": 8,
         "final_items": 10 + (ROLLED_DROPS if rolled else 0),
         "final_bag_count": 6 + (ROLLED_DROPS if rolled else 0),
@@ -327,7 +334,7 @@ def verify_saved_bull_run(
     ]
     first_kill = kill_events[0] if kill_events else None
     kill_broken = first_kill.get("broken", 0) if first_kill else 0
-    rewards = expected_bull_rewards(kill_broken, rolled_loot)
+    rewards = expected_bull_rewards(kill_broken, rolled_loot, before_v7=allow_legacy_v1)
     metrics["expected_profile_rewards"] = rewards
 
     client_logs = {}
@@ -781,7 +788,7 @@ def verify_saved_bull_run(
             integ_errors.append(f"integrity_check={integrity_rows[:3]}")
         if fk_rows:
             integ_errors.append(f"fk_violations={len(fk_rows)}")
-        if user_version < 0 or user_version > SCHEMA_VERSION_V6:
+        if user_version < 0 or user_version > SCHEMA_VERSION_V7:
             integ_errors.append(f"unsupported_user_version={user_version}")
         elif user_version >= SCHEMA_VERSION_V2 and not has_five_track_ddl:
             integ_errors.append("schema_v2_ddl_mismatch")
@@ -1022,7 +1029,10 @@ def verify_saved_bull_run(
         # 5d. Grant receipts (1 per participant, shared encounter LifeKey) + revisions + audit_log
         receipt_rows = cur.execute(
             f"SELECT character_id, grant_key, action, revision FROM grant_receipts "
-            f"WHERE action != 'signature' LIMIT {MAX_QUERY_ROWS};"
+            f"WHERE action NOT IN ('signature', 'gain') LIMIT {MAX_QUERY_ROWS};"
+        ).fetchall()
+        gain_rows = cur.execute(
+            f"SELECT character_id, grant_key, revision FROM grant_receipts WHERE action = 'gain' LIMIT {MAX_QUERY_ROWS};"
         ).fetchall()
         # Saves from schema 4 on may also note that the Bull's signature piece was given. Nothing else belongs there.
         signature_rows = cur.execute(
@@ -1063,10 +1073,13 @@ def verify_saved_bull_run(
         if len(shared_keys) != 1:
             receipt_errors.append(f"distinct_grant_keys={len(shared_keys)}!=1")
         shared_grant_key = next(iter(shared_keys)) if len(shared_keys) == 1 else ""
+        want_gains = [] if allow_legacy_v1 else [(f"local_char_{s:02d}", f"kill:{shared_grant_key}", 2) for s in range(1, players + 1)]
+        if sorted(gain_rows) != want_gains:
+            receipt_errors.append(f"kill_experience_receipts={len(gain_rows)}!={players}_for_this_kill")
 
         audit_by_char: dict[str, list[tuple]] = {f"local_char_{s:02d}": [] for s in range(1, players + 1)}
-        if len(audit_rows) != players * 2:
-            receipt_errors.append(f"audit_log={len(audit_rows)}!={players * 2}")
+        if len(audit_rows) != players * rewards["saves"]:
+            receipt_errors.append(f"audit_log={len(audit_rows)}!={players * rewards['saves']}")
         for _aid_row, aid, cid, action, gkey, rev, xp, shards, salvage, item_count in audit_rows:
             if cid not in audit_by_char:
                 receipt_errors.append(f"unknown_audit_char={cid}")
@@ -1077,12 +1090,14 @@ def verify_saved_bull_run(
             cid = f"local_char_{slot:02d}"
             want_aid = f"local_slot_{slot:02d}"
             rows = audit_by_char[cid]
-            if len(rows) != 2:
-                receipt_errors.append(f"{cid}:audit_rows={len(rows)}!=2")
+            if len(rows) != rewards["saves"]:
+                receipt_errors.append(f"{cid}:audit_rows={len(rows)}!={rewards['saves']}")
                 continue
-            r_create, r_award = rows[0], rows[1]
+            r_create, *r_kill, r_award = rows
             if r_create != (want_aid, "create", "", 1, 0, 0, 0, rewards["starter_items"]):
                 receipt_errors.append(f"{cid}:bad_create_audit={r_create}")
+            if r_kill and r_kill != [(want_aid, "experience", "", 2, rewards["xp"], 0, 0, rewards["starter_items"])]:
+                receipt_errors.append(f"{cid}:bad_kill_audit={r_kill}")
             saved_shards = char_by_slot.get(slot, {}).get("shards") if rolled_loot else rewards["shards"]
             if r_award != (
                 want_aid, "award", shared_grant_key, rewards["revision"],
@@ -1114,12 +1129,12 @@ def verify_saved_bull_run(
 
         record(
             "sqlite_receipts_revisions_audit",
-            not receipt_errors and len(receipt_rows) == players and len(audit_rows) == players * 2,
+            not receipt_errors and len(receipt_rows) == players and len(audit_rows) == players * rewards["saves"],
             "; ".join(receipt_errors[:4])
             if receipt_errors
             else (
                 f"{len(receipt_rows)}/{players} unique grant_receipts (shared encounter key={shared_grant_key[:8]}..., "
-                f"rev={rewards['revision']}), {len(audit_rows)} audit_log rows (create->award per character)"
+                f"rev={rewards['revision']}), {len(audit_rows)} audit_log rows ({'create->award' if allow_legacy_v1 else 'create->kill->award'} per character)"
             ),
         )
     finally:

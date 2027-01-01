@@ -53,6 +53,8 @@ namespace CalyxGear
 	bool CheckName(const FString& Raw, FString& Clean, FString& Key, FString& Error);
 	int32 Level(int32 XP);
 	int32 LevelXP(int32 InLevel);
+	int32 SkillLevel(int32 SkillXP);      // Salvaging, Foraging, Forging and Brewing. Their own table, unlike character levels.
+	int32 SkillLevelXP(int32 InLevel);
 	int32 Mastery(int32 InWeaponXP);
 	int32 MasteryXP(int32 InLevel);
 	int32 WeaponXP(const FCalProgress& State, ECalyxWeapon Weapon);
@@ -136,6 +138,7 @@ namespace CalyxGear
 		| SignatureBit(ECalItem::FurnaceGreaves) | SignatureBit(ECalItem::FoundryCuirass) | SignatureBit(ECalItem::BullGauntlets);
 	inline constexpr const TCHAR* LootNeedsSpace = TEXT("Your bag is full. Scrap something first."); // Award's full-bag refusal.
 	int32 LootSeed(const FString& WreckKey, const FString& Name); // Never 0. One wreck always rolls the same for one Seeker.
+	// What waits at a wreck: weapon mastery, salvage, shards and gear. Experience was paid at the kill. CalyxExperience.h
 	// As above, with the dice. The first kills still hand out each machine's signature piece. After that, gear is random.
 	bool Award(FCalProgress& State, const FString& Kind, uint8 Parts, ECalyxWeapon Weapon, int32 Seed, FString& Error);
 }

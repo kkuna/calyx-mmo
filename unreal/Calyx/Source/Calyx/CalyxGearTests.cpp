@@ -946,6 +946,7 @@ bool FCalyxGearHuntAwardsAndCapsTest::RunTest(const FString& Parameters)
 	}
 
 	// No duplicate junk grind across repeated hunts; salve replenishment respects stack cap (10).
+	State.XP = LevelXP(8); // Kills pay experience elsewhere. The last signature pieces wait for a level.
 	for (int32 i = 0; i < 12; ++i)
 	{
 		TestTrue(TEXT("Repeat hound kill"), Award(State, TEXT("hound"), 0x01u, false, Err));

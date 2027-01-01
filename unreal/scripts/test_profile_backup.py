@@ -840,6 +840,10 @@ class TestProfileBackup(unittest.TestCase):
                             pb.verify_database(src)
                 writer.execute("UPDATE machine_parts SET quantity=0, part_id=1")
                 self.assertTrue(pb.verify_database(src).contents_ok)
+                # v7 only recounts experience, so nothing else about the file changes.
+                writer.execute("PRAGMA user_version = 7")
+                pb.backup_database(src, root / "levels.bak.sqlite")
+                self.assertTrue(pb.restore_database(root / "levels.bak.sqlite", root / "levels.new.sqlite").parity_verified)
                 for bad in ("7;4:31", "9:1", "4:0", "4:31,", "4:31,4:30", "1:1,2:1,3:1,4:1", "4:1001", " "):
                     with self.subTest(pending=bad):
                         writer.execute("UPDATE items SET pending=? WHERE equipped_slot=1", (bad,))

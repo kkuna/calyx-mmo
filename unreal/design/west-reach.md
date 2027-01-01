@@ -16,7 +16,7 @@ Pick a way through the valley.
 | Meadow | Leave the road to the south and look for the overturned cart. A Sower grazes higher up the slope. The harness is still attached. |
 | Ridge | Cut north through the pines. Climb the steps at Pine Lookout, then drop toward the depot or head back to camp. |
 
-Press **F** at the cart harness and the depot shift board. Either order works. Check **J** if you missed what the crew left behind. Return on foot, or use **M** to travel to Sunreach Camp from safe ground outside combat. Hand in at the Lodge for **70 XP and 20 shards**, once per Seeker. Friends can take different routes, and each reads their own clues. Nothing about the job locks a path or removes the wreck for other players.
+Press **F** at the cart harness and the depot shift board. Either order works. Check **J** if you missed what the crew left behind. Return on foot, or use **M** to travel to Sunreach Camp from safe ground outside combat. Hand in at the Lodge for **420 experience and 20 shards**, once per Seeker. Friends can take different routes, and each reads their own clues. Nothing about the job locks a path or removes the wreck for other players.
 
 Nell's salvage cart still moves on its usual route. The wreck is older, and the crew's trail is a side job. Players can explore all three places without accepting anything. The planned Alpha at the highway depot is still ahead.
 

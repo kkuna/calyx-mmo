@@ -66,8 +66,18 @@ namespace CalyxGearInternal
 	static_assert(static_cast<int32>(ECalSlot::Secondary) == 2, "ECalSlot::Secondary numeric value changed");
 	static_assert(CalyxRoster::WeaponCount == 5, "Update CalyxGear weapon helpers when WeaponCount changes");
 
-	// Compact Lv 1..20 progression (~20 min early levels up to ~90 min late levels, ~15-25h total).
+	// What each level from 2 to 20 takes, added up. docs/11-levels-and-experience.md gives the steps, and a test compares them.
+	// A save keeps the total, so a change here also needs an upgrade step in CalyxProfileStore.cpp.
 	constexpr int32 LevelXpTable[CalyxGear::MaxLevel] =
+	{
+		0, 550, 1650, 3425, 6050,
+		9650, 14375, 20375, 27350, 35850,
+		45525, 56975, 69775, 84000, 100375,
+		118350, 138725, 161625, 187225, 216500,
+	};
+
+	// Salvaging, Foraging, Forging and Brewing. Character levels used this table too, until save version 7.
+	constexpr int32 SkillXpTable[CalyxGear::MaxLevel] =
 	{
 		0, 350, 875, 1625, 2650,
 		4000, 5725, 7875, 10500, 13650,
@@ -720,6 +730,23 @@ namespace CalyxGear
 		return CalyxGearInternal::LevelXpTable[Clamped - 1];
 	}
 
+	int32 SkillLevel(int32 SkillXP)
+	{
+		for (int32 L = MaxLevel; L > 1; --L)
+		{
+			if (SkillXP >= CalyxGearInternal::SkillXpTable[L - 1])
+			{
+				return L;
+			}
+		}
+		return 1;
+	}
+
+	int32 SkillLevelXP(int32 InLevel)
+	{
+		return CalyxGearInternal::SkillXpTable[FMath::Clamp(InLevel, 1, MaxLevel) - 1];
+	}
+
 	int32 Mastery(int32 InWeaponXP)
 	{
 		if (InWeaponXP <= 0)
@@ -801,7 +828,7 @@ namespace CalyxGear
 
 	int32 AddSkillXP(int32 Current, int32 Gain)
 	{
-		return CalyxGearInternal::AddClamped(Current, FMath::Max(0, Gain), LevelXP(MaxLevel));
+		return CalyxGearInternal::AddClamped(Current, FMath::Max(0, Gain), SkillLevelXP(MaxLevel));
 	}
 
 	const FCalItemRow* Find(const FCalProgress& State, const FGuid& Id)
@@ -1642,29 +1669,24 @@ namespace CalyxGear
 			+ static_cast<int32>((MaskedParts & 0x02u) ? 1 : 0);
 		const int32 SalvageGain = 1 + BrokenParts;
 
-		int32 XpGain = 0;
 		int32 WeaponXpGain = 0;
 		int32 ShardGain = 0;
 
 		switch (Hunt)
 		{
 		case EHuntKind::Sower:
-			XpGain = 60 + BrokenParts * 15;
 			WeaponXpGain = 50 + BrokenParts * 10;
 			ShardGain = 15 + BrokenParts * 5;
 			break;
 		case EHuntKind::Fanear:
-			XpGain = 80 + BrokenParts * 15;
 			WeaponXpGain = 65 + BrokenParts * 10;
 			ShardGain = 20 + BrokenParts * 5;
 			break;
 		case EHuntKind::Hound:
-			XpGain = 110 + BrokenParts * 20;
 			WeaponXpGain = 85 + BrokenParts * 15;
 			ShardGain = 28 + BrokenParts * 6;
 			break;
 		case EHuntKind::BellowBull:
-			XpGain = 260 + BrokenParts * 30;
 			WeaponXpGain = 180 + BrokenParts * 20;
 			ShardGain = 65 + BrokenParts * 10;
 			break;
@@ -1680,7 +1702,6 @@ namespace CalyxGear
 		}
 		FCalProgress Next = State;
 		const int32 RowsBefore = Next.Items.Num();
-		Next.XP = AddClamped(Next.XP, XpGain, LevelXP(MaxLevel));
 		int32* XpField = WeaponXPPtr(Next, Weapon);
 		if (!XpField)
 		{

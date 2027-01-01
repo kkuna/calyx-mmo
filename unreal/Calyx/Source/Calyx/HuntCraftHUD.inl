@@ -523,9 +523,9 @@
 		Y += 32.f * S;
 		for (int32 Skill = 0; Skill < CraftSkillCount; ++Skill, Y += 35.f * S)
 		{
-			const int32 XP = CraftSkillXP(Player, Skill), Level = CalyxGear::Level(XP);
+			const int32 XP = CraftSkillXP(Player, Skill), Level = CalyxGear::SkillLevel(XP);
 			int32 Into = 0, Span = 0;
-			const float Filled = ComputeCurveProgress01(XP, Level, CalyxGear::MaxLevel, &CalyxGear::LevelXP, Into, Span);
+			const float Filled = ComputeCurveProgress01(XP, Level, CalyxGear::MaxLevel, &CalyxGear::SkillLevelXP, Into, Span);
 			const bool bUsed = Skill == Used;
 			const float BarY = Y + 23.f * S, BarH = FMath::Max(2.f, 2.5f * S);
 			const FLinearColor Ink = bUsed ? J.GoldLeaf : J.Gold;

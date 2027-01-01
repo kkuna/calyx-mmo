@@ -39,9 +39,13 @@ constexpr int32 MasterySchemaVersion = 2; // Five weapon mastery tracks.
 constexpr int32 JournalSchemaVersion = 3; // Journals and the shared world state.
 constexpr int32 RollSchemaVersion = 4; // Rolled items: four qualities, item level and bonus stats.
 constexpr int32 TownSchemaVersion = 5; // Town projects and who paid for them.
-constexpr int32 ProfileSchemaVersion = 6; // Machine parts, and a retune that waits for its choice.
-constexpr const TCHAR* SetSchemaVersionSql = TEXT("PRAGMA user_version = 6;");
+constexpr int32 PartSchemaVersion = 6; // Machine parts, and a retune that waits for its choice.
+constexpr int32 ProfileSchemaVersion = 7; // Experience counted on the longer level table. No new tables or columns.
+constexpr const TCHAR* SetSchemaVersionSql = TEXT("PRAGMA user_version = 7;");
+constexpr const TCHAR* RescaleAction = TEXT("experience_rescale");
+constexpr const TCHAR* DebugActionPrefix = TEXT("debug_");
 constexpr const TCHAR* TownGiveAction = TEXT("town_give");
+constexpr const TCHAR* TownResetAction = TEXT("debug_town_reset"); // The debug menu only. CalyxDebugProfile.h
 constexpr const TCHAR* CommissionAction = TEXT("commission");
 constexpr const TCHAR* RetuneAction = TEXT("retune");
 constexpr const TCHAR* RetuneChoiceAction = TEXT("retune_choice");
@@ -423,7 +427,8 @@ bool PickPreMigrationBackupPath(const FString& DbFileName, int64 FromVersion, FS
 	const FString Base = DbFileName + (FromVersion < MasterySchemaVersion ? TEXT(".pre-v2.bak")
 		: FromVersion < JournalSchemaVersion ? TEXT(".pre-v3.bak")
 		: FromVersion < RollSchemaVersion ? TEXT(".pre-v4.bak")
-		: FromVersion < TownSchemaVersion ? TEXT(".pre-v5.bak") : TEXT(".pre-v6.bak"));
+		: FromVersion < TownSchemaVersion ? TEXT(".pre-v5.bak")
+		: FromVersion < PartSchemaVersion ? TEXT(".pre-v6.bak") : TEXT(".pre-v7.bak"));
 	const FString First = Base + TEXT(".sqlite");
 	if (!PathOrSidecarExists(First))
 	{
@@ -492,7 +497,7 @@ bool VerifyRequiredTablesExist(FCalSqlDatabase& Db, FDbError& OutErr, int64 Vers
 
 	const int32 TableCount = static_cast<int32>(UE_ARRAY_COUNT(RequiredTables))
 		- (Version < JournalSchemaVersion ? JournalTableCount : 0) - (Version < TownSchemaVersion ? TownTableCount : 0)
-		- (Version < ProfileSchemaVersion ? PartTableCount : 0);
+		- (Version < PartSchemaVersion ? PartTableCount : 0);
 	for (int32 Index = 0; Index < TableCount; ++Index)
 	{
 		const TCHAR* TableName = RequiredTables[Index];
@@ -1117,6 +1122,7 @@ void AppendFieldSummary(const FCalProgress& Current, const FCalProgress& Candida
 				static_cast<long long>(Old), static_cast<long long>(New));
 		}
 	};
+	Add(TEXT("xp"), Current.XP, Candidate.XP); // and a gain: for everything that paid, added by HandleCommit
 	Add(TEXT("shards"), Current.Shards, Candidate.Shards);
 	Add(TEXT("salvage"), Current.Salvage, Candidate.Salvage);
 	Add(TEXT("sunleaf"), CountStoredSunleaf(Current), CountStoredSunleaf(Candidate));
@@ -1415,6 +1421,63 @@ bool ValidateProgressState(
 	return CalyxJobs::Valid(OutCleanState.Journal, OutError);
 }
 
+// Every character keeps its level and its share of the way to the next one, and gets a line in the audit log that says so.
+// Craft skills and weapon mastery kept their tables. What somebody has made before is no longer a first time.
+bool RescaleExperience(FCalSqlDatabase& Db, FDbError& OutErr)
+{
+	TArray<TPair<FString, int32>> Found;
+	{
+		FCalSqlStatement Stmt = Db.PrepareStatement(TEXT("SELECT id, xp FROM characters ORDER BY id;"));
+		if (!Stmt.IsValid())
+		{
+			OutErr.Message = TEXT("Failed to prepare experience query");
+			return false;
+		}
+		EStepStatus Step;
+		while ((Step = StepStatement(Db, Stmt, OutErr)) == EStepStatus::Row)
+		{
+			TPair<FString, int32>& Row = Found.AddDefaulted_GetRef();
+			if (!Stmt.GetColumnValueByIndex(0, Row.Key) || !Stmt.GetColumnValueByIndex(1, Row.Value))
+			{
+				OutErr.Message = TEXT("Failed to read a character's experience");
+				return false;
+			}
+		}
+		if (Step != EStepStatus::Done)
+		{
+			return false;
+		}
+	}
+	const FString NowUtc = FDateTime::UtcNow().ToIso8601();
+	for (const TPair<FString, int32>& Row : Found)
+	{
+		const int32 Now = CalyxExperience::FromFirstTable(Row.Value);
+		FCalSqlStatement Set = Db.PrepareStatement(TEXT("UPDATE characters SET xp = ?1, level = ?2 WHERE id = ?3;"));
+		FCalSqlStatement Log = Db.PrepareStatement(
+			TEXT("INSERT INTO audit_log (created_utc, account_id, character_id, action, grant_key, revision, xp, shards, salvage, item_count, summary) ")
+			TEXT("SELECT ?1, account_id, id, ?2, '', revision, xp, shards, salvage, (SELECT COUNT(*) FROM items WHERE owner_id = characters.id), ?3 ")
+			TEXT("FROM characters WHERE id = ?4;"));
+		FCalSqlStatement Made = Db.PrepareStatement(
+			TEXT("INSERT OR IGNORE INTO grant_receipts (character_id, grant_key, action, revision, created_utc) ")
+			TEXT("SELECT character_id, 'recipe:' || substr(grant_key, 7, instr(substr(grant_key, 7), ':') - 1), 'gain', MIN(revision), MIN(created_utc) ")
+			TEXT("FROM grant_receipts WHERE character_id = ?1 AND action = 'craft' AND grant_key GLOB 'craft:[0-9]*:*' GROUP BY 2;"));
+		if (!Set.IsValid() || !Set.SetBindingValueByIndex(1, Now) || !Set.SetBindingValueByIndex(2, CalyxGear::Level(Now)) ||
+			!Set.SetBindingValueByIndex(3, Row.Key) || !StepDone(Db, Set, OutErr) ||
+			!Log.IsValid() || !Log.SetBindingValueByIndex(1, NowUtc) || !Log.SetBindingValueByIndex(2, RescaleAction) ||
+			!Log.SetBindingValueByIndex(3, FString::Printf(TEXT("xp:%d:%d"), Row.Value, Now)) ||
+			!Log.SetBindingValueByIndex(4, Row.Key) || !StepDone(Db, Log, OutErr) ||
+			!Made.IsValid() || !Made.SetBindingValueByIndex(1, Row.Key) || !StepDone(Db, Made, OutErr))
+		{
+			if (OutErr.Message.IsEmpty())
+			{
+				OutErr.Message = TEXT("Failed to move a character to the new level table");
+			}
+			return false;
+		}
+	}
+	return true;
+}
+
 bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemory, FDbError& OutErr)
 {
 	if (!ExecDrainRows(Db, TEXT("PRAGMA foreign_keys = ON;"), OutErr))
@@ -1494,7 +1557,7 @@ bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemo
 	const bool bBrandNewDb = (ExistingTableCount == 0 && UserVersion == 0);
 	bool bNeedsMigration = false;
 	bool bNeedsMasteryRebuild = false;
-	static_assert(ProfileSchemaVersion == 6, "Update SetSchemaVersionSql and the migration steps together");
+	static_assert(ProfileSchemaVersion == 7, "Update SetSchemaVersionSql and the migration steps together");
 
 	if (!bBrandNewDb)
 	{
@@ -1938,17 +2001,25 @@ bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemo
 				}
 			}
 		}
-		// Version 6. Nobody has a part or an open choice yet, so nothing else in the save changes.
-		if (!ExecNoRows(Db, TEXT("ALTER TABLE items ADD COLUMN pending TEXT NOT NULL DEFAULT '';"), OutErr))
+		// Nobody has a part or an open choice yet, so nothing else in the save changes.
+		if (UserVersion < PartSchemaVersion)
 		{
-			return false;
-		}
-		for (const TCHAR* Sql : PartStatements)
-		{
-			if (!ExecNoRows(Db, Sql, OutErr))
+			if (!ExecNoRows(Db, TEXT("ALTER TABLE items ADD COLUMN pending TEXT NOT NULL DEFAULT '';"), OutErr))
 			{
 				return false;
 			}
+			for (const TCHAR* Sql : PartStatements)
+			{
+				if (!ExecNoRows(Db, Sql, OutErr))
+				{
+					return false;
+				}
+			}
+		}
+		// Version 7. Only ever once, like version 4: a second time would read the new totals on the old table.
+		if (!RescaleExperience(Db, OutErr))
+		{
+			return false;
 		}
 		if (!VerifyRequiredTablesExist(Db, OutErr, ProfileSchemaVersion) ||
 			!VerifyRequiredIndexesExist(Db, OutErr) ||
@@ -2867,7 +2938,7 @@ bool SaveProfessions(
 		{
 			continue;
 		}
-		const int32 SkillLevel = FMath::Clamp(CalyxGear::Level(Xp), 1, CalyxGear::MaxLevel);
+		const int32 SkillLevel = FMath::Clamp(CalyxGear::SkillLevel(Xp), 1, CalyxGear::MaxLevel);
 		FCalSqlStatement Stmt = Db.PrepareStatement(
 			TEXT("INSERT INTO professions (character_id, profession_type, level, xp) VALUES (?1, ?2, ?3, ?4) ")
 			TEXT("ON CONFLICT(character_id, profession_type) DO UPDATE SET level = excluded.level, xp = excluded.xp;"));
@@ -3016,6 +3087,7 @@ struct FWorkItem
 	FString GrantKey;
 	FString Source;
 	FCalTownGift Gift;
+	TArray<FCalGain> Gains;
 	FCalSaveDone Done;
 	FEvent* BarrierEvent = nullptr;
 };
@@ -3272,7 +3344,7 @@ private:
 		{
 		case FWorkItem::EKind::Open:       return HandleOpen(Item.Slot, Item.Session);
 		case FWorkItem::EKind::Create:     return HandleCreate(Item.Slot, Item.Session, Item.State);
-		case FWorkItem::EKind::Commit:     return HandleCommit(Item.Slot, Item.Session, Item.State, Item.Action, Item.GrantKey, Item.Source, Item.Gift);
+		case FWorkItem::EKind::Commit:     return HandleCommit(Item.Slot, Item.Session, Item.State, Item.Action, Item.GrantKey, Item.Source, Item.Gift, Item.Gains);
 		case FWorkItem::EKind::Checkpoint: return HandleCheckpoint(Item.Slot, Item.Session, Item.CheckpointValue);
 		case FWorkItem::EKind::Close:      return HandleClose(Item.Slot, Item.Session);
 		default:
@@ -3618,7 +3690,8 @@ private:
 		const FString& Action,
 		const FString& GrantKey,
 		const FString& Source,
-		const FCalTownGift& Gift)
+		const FCalTownGift& Gift,
+		const TArray<FCalGain>& Gains)
 	{
 		FCalSaveResult Out;
 
@@ -3648,6 +3721,18 @@ private:
 		{
 			Out.Error = TEXT("Invalid town gift");
 			return Out;
+		}
+		for (const FCalGain& Gain : Gains)
+		{
+			// Without a receipt of its own, a gain needs the commit's, or a replay would pay it again.
+			const bool bCovered = !GrantKey.IsEmpty() || (!Gain.Key.IsEmpty() && Gain.Again == 0);
+			if (!bCovered || !IsValidStableToken(Gain.Source, MaxSourceLength) || Gain.Source.Contains(TEXT(":"))
+				|| (!Gain.Key.IsEmpty() && (!IsValidStableToken(Gain.Key, MaxGrantKeyLength) || Gain.Key == GrantKey))
+				|| Gain.Amount < 0 || Gain.Amount > CalyxExperience::MaxGain || Gain.Again < 0 || Gain.Again > Gain.Amount)
+			{
+				Out.Error = TEXT("Invalid experience gain");
+				return Out;
+			}
 		}
 
 		FCalProgress CleanState;
@@ -3778,6 +3863,66 @@ private:
 			return Out;
 		}
 
+		// Experience moves only through a gain, so a candidate that was built before the last one cannot take it back.
+		if (!Action.StartsWith(DebugActionPrefix))
+		{
+			CleanState.XP = CurrentState.XP;
+		}
+		FString GainSummary;
+		TArray<FString> GainKeys;
+		for (const FCalGain& Gain : Gains)
+		{
+			bool bPaid = GainKeys.Contains(Gain.Key);
+			if (!Gain.Key.IsEmpty() && !bPaid)
+			{
+				if (!HasReceipt(Db, CharacterId, Gain.Key, Gain.Key + TEXT(" "), bPaid, DbErr)) // No key holds a space.
+				{
+					Out.Error = DbErr.Message;
+					return Out;
+				}
+				if (!bPaid)
+				{
+					GainKeys.Add(Gain.Key);
+				}
+			}
+			const int32 Offered = bPaid ? Gain.Again : Gain.Amount;
+			const int32 Was = CalyxGear::Level(CleanState.XP), Added = CalyxExperience::Add(CleanState, Offered);
+			if (Added > 0)
+			{
+				GainSummary += FString::Printf(TEXT(" gain:%s:%d:%d:%d"), *Gain.Source, Gain.Level, Was, Added);
+				Out.Paid.Add_GetRef(Gain).Amount = Added;
+			}
+		}
+		if (CleanState.XP != Candidate.XP && !CalyxGear::IsValid(CleanState))
+		{
+			Out.bExists = true;
+			Out.Error = TEXT("That does not match what you have saved. Please try again.");
+			Out.State = MoveTemp(CurrentState);
+			Out.Checkpoint = CurrentCheckpoint;
+			return Out;
+		}
+		const auto NothingToSave = [&]()
+		{
+			FCalProgress Same = CleanState;
+			Same.Signatures = CurrentState.Signatures;
+			return GrantKey.IsEmpty() && !Gains.IsEmpty() && GainKeys.IsEmpty() && Same == CurrentState;
+		};
+		if (NothingToSave())
+		{
+			uint32 WorldRelays = 0;
+			if (!AddWorldRelays(Db, 0, NowUtc, WorldRelays, DbErr))
+			{
+				Out.Error = DbErr.Message;
+				return Out;
+			}
+			Tx.Rollback();
+			Out.WorldRelays = WorldRelays;
+			Out.bOk = Out.bExists = Out.bDuplicate = Out.bGainsDone = true;
+			Out.State = MoveTemp(CurrentState);
+			Out.Checkpoint = CurrentCheckpoint;
+			return Out;
+		}
+
 		FString AuditSummary;
 		if (!AdvanceJournal(CurrentState.Journal, CleanState.Journal, AuditSummary))
 		{
@@ -3797,6 +3942,7 @@ private:
 		{
 			AuditSummary += FString::Printf(TEXT(" town:%d"), Gift.Project);
 		}
+		AuditSummary = (AuditSummary + GainSummary).TrimStart();
 		CleanState.Signatures |= CurrentState.Signatures; // Never taken back.
 
 		// Check name uniqueness if the character name changed.
@@ -3899,6 +4045,29 @@ private:
 			}
 			Out.Town = MoveTemp(Town);
 		}
+		if (Action == TownResetAction)
+		{
+			// What had been given goes into the audit row below, in this same transaction.
+			FCalTown Town;
+			if (!LoadTown(Db, Town, DbErr))
+			{
+				Out.Error = DbErr.Message;
+				return Out;
+			}
+			for (const FCalTownWorks& Works : Town.Works)
+			{
+				AuditSummary += FString::Printf(TEXT(" town_%d:%d/%d/%d:0"), Works.Project, Works.Given.Shards, Works.Given.Salvage, Works.Given.Sunleaf);
+			}
+			for (const TCHAR* Sql : { TEXT("DELETE FROM town_gifts;"), TEXT("DELETE FROM town_projects;") })
+			{
+				FCalSqlStatement Clear = Db.PrepareStatement(Sql);
+				if (!Clear.IsValid() || !StepDone(Db, Clear, DbErr))
+				{
+					Out.Error = DbErr.Message;
+					return Out;
+				}
+			}
+		}
 
 		if (!GrantKey.IsEmpty())
 		{
@@ -3913,6 +4082,19 @@ private:
 				InsGrant.SetBindingValueByIndex(4, CleanState.Revision) &&
 				InsGrant.SetBindingValueByIndex(5, NowUtc);
 			if (!bBound || !StepDone(Db, InsGrant, DbErr))
+			{
+				Out.Error = DbErr.Message;
+				return Out;
+			}
+		}
+
+		for (const FString& Key : GainKeys)
+		{
+			FCalSqlStatement Receipt = Db.PrepareStatement(
+				TEXT("INSERT INTO grant_receipts (character_id, grant_key, action, revision, created_utc) VALUES (?1, ?2, 'gain', ?3, ?4);"));
+			if (!Receipt.IsValid() || !Receipt.SetBindingValueByIndex(1, CharacterId) || !Receipt.SetBindingValueByIndex(2, Key) ||
+				!Receipt.SetBindingValueByIndex(3, CleanState.Revision) || !Receipt.SetBindingValueByIndex(4, NowUtc) ||
+				!StepDone(Db, Receipt, DbErr))
 			{
 				Out.Error = DbErr.Message;
 				return Out;
@@ -3935,6 +4117,7 @@ private:
 		Out.bOk = true;
 		Out.bExists = true;
 		Out.bDuplicate = false;
+		Out.bGainsDone = true;
 		Out.State = MoveTemp(CleanState);
 		Out.Checkpoint = CurrentCheckpoint;
 		Out.WorldRelays = WorldRelays;
@@ -4217,7 +4400,7 @@ void FCalyxProfileStore::Create(int32 Slot, FGuid Session, const FCalProgress& I
 }
 
 void FCalyxProfileStore::Commit(int32 Slot, FGuid Session, const FCalProgress& State, const FString& Action, const FString& GrantKey, FCalSaveDone Done,
-	const FString& Source, const FCalTownGift& Gift)
+	const FString& Source, const FCalTownGift& Gift, const TArray<FCalGain>& Gains)
 {
 	FWorkItem Item;
 	Item.Kind = FWorkItem::EKind::Commit;
@@ -4228,6 +4411,7 @@ void FCalyxProfileStore::Commit(int32 Slot, FGuid Session, const FCalProgress& S
 	Item.GrantKey = GrantKey;
 	Item.Source = Source;
 	Item.Gift = Gift;
+	Item.Gains = Gains;
 	Item.Done = MoveTemp(Done);
 	Impl->Enqueue(MoveTemp(Item));
 }

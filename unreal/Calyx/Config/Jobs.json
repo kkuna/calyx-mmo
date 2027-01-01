@@ -9,7 +9,8 @@
       "repeatable": false,
       "requires": 0,
       "minLevel": 1,
-      "xp": 60,
+      "level": 1,
+      "xp": 300,
       "shards": 20,
       "gear": "uncommon",
       "goals": [
@@ -26,7 +27,8 @@
       "repeatable": false,
       "requires": 1,
       "minLevel": 1,
-      "xp": 50,
+      "level": 2,
+      "xp": 480,
       "shards": 15,
       "gear": "uncommon",
       "goals": [
@@ -42,7 +44,8 @@
       "repeatable": true,
       "requires": 0,
       "minLevel": 1,
-      "xp": 30,
+      "level": 2,
+      "xp": 180,
       "shards": 10,
       "goals": [
         { "event": "kill", "target": "hound", "need": 1, "label": "Defeat a Scrap-Hound on the trail to the ford", "hint": "none" }
@@ -57,7 +60,8 @@
       "repeatable": false,
       "requires": 2,
       "minLevel": 1,
-      "xp": 70,
+      "level": 3,
+      "xp": 700,
       "shards": 20,
       "gear": "rare",
       "goals": [
@@ -73,7 +77,8 @@
       "repeatable": false,
       "requires": 4,
       "minLevel": 1,
-      "xp": 140,
+      "level": 6,
+      "xp": 2000,
       "shards": 45,
       "gear": "rare",
       "goals": [
@@ -90,7 +95,8 @@
       "repeatable": false,
       "requires": 0,
       "minLevel": 1,
-      "xp": 70,
+      "level": 2,
+      "xp": 420,
       "shards": 20,
       "gear": "uncommon",
       "goals": [

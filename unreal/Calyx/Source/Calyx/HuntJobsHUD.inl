@@ -29,10 +29,16 @@
 		return FString::Printf(TEXT("%d m"), FMath::Max(1, FMath::RoundToInt(float(FVector::Dist2D(From, To)) / 100.f)));
 	}
 
-	static FString JobReward(const FCalJobDef& Job)
+	/** What it would pay this Seeker now. An old job pays less. */
+	static int32 JobExperience(const FCalJobDef& Job, const FCalProgress& Player)
+	{
+		return CalyxExperience::Job(Job, CalyxGear::Level(Player.XP)).Amount;
+	}
+
+	static FString JobReward(const FCalJobDef& Job, const FCalProgress& Player)
 	{
 		FString Out;
-		if (Job.RewardXP > 0) Out = FString::Printf(TEXT("%d XP"), Job.RewardXP);
+		if (const int32 XP = JobExperience(Job, Player); XP > 0) Out = FString::Printf(TEXT("%d XP"), XP);
 		if (Job.RewardShards > 0) Out += FString::Printf(TEXT("%s%d shards"), Out.IsEmpty() ? TEXT("") : TEXT("  \u00B7  "), Job.RewardShards);
 		if (Job.RewardGear != ECalRarity::Common)
 			Out += FString::Printf(TEXT("%s%s gear"), Out.IsEmpty() ? TEXT("") : TEXT("  \u00B7  "), CalyxGear::QualityName(Job.RewardGear));

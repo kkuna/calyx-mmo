@@ -5,14 +5,14 @@ and an isolated -CalyxProfileTest=<id> database under Calyx/Saved/ProfileTests/:
 1. Seeds an authentic Part 6 v1 SQLite profile (PRAGMA user_version=0, spear/bow CHECK
    constraint, Socketed Arc-Spear + Hunter Bow + bag Focus Coil + armor + lingering session).
 2. Phase 1: Launches loopback dedicated server + single headless client (-CalyxArmoryCheck=1).
-   - Automatic v1 -> v6 migration creates Reach.sqlite.pre-v2.bak.sqlite and upgrades to v6.
+   - Automatic v1 -> v7 migration creates Reach.sqlite.pre-v2.bak.sqlite and upgrades to v7.
    - Proves standard away-from-camp denial of ServerSetWeaponSlot.
    - Stages the Seeker at WeaverLoomPosition(), visits all 10 unordered pairs across all 5
      weapons via normal ServerSetWeaponSlot RPCs, sockets Focus Coil onto Shock-Maul via
      normal ServerSocket, swaps Primary <-> Secondary while holding Primary and while holding
      Secondary, proves 1 bound copy each / zero duplication / retained GUIDs & coils, persists
      new active Secondary slot + Maul/Mender mastery, and signs out cleanly.
-3. Inspects the migrated v6 SQLite DB + pre-v2 backup read-only, verifies schema v6 & domain
+3. Inspects the migrated v7 SQLite DB + pre-v2 backup read-only, verifies schema v7 & domain
    invariants via profile_backup, and restores a verified backup into a separate isolated world
    (<test_id>p2) unless --in-place is passed.
 4. Phase 2: Launches a fresh loopback dedicated server + client (-CalyxArmoryCheck=2) on the
@@ -431,8 +431,8 @@ def _verify_v2_sqlite(db_file: Path, inspect_dir: Path, snap: dict, seed_uids: d
     conn = sqlite3.connect(snap_db.resolve().as_uri() + "?mode=ro", uri=True)
     try:
         uv = conn.execute("PRAGMA user_version;").fetchone()[0]
-        if uv != 6:
-            raise SystemExit(f"SQLite ({label}) expected user_version=6, got {uv}")
+        if uv != 7:
+            raise SystemExit(f"SQLite ({label}) expected user_version=7, got {uv}")
         active_sessions = conn.execute("SELECT COUNT(*) FROM sessions WHERE revoked_at IS NULL;").fetchone()[0]
         if active_sessions != 0:
             raise SystemExit(f"SQLite ({label}) left {active_sessions} active session(s) after clean shutdown")
@@ -503,7 +503,7 @@ def _verify_v2_sqlite(db_file: Path, inspect_dir: Path, snap: dict, seed_uids: d
             raise SystemExit(f"SQLite ({label}) audit_log missing expected actions: {sorted(actions)}")
     finally:
         conn.close()
-    print(f"SQLite v6 snapshot verified ({label}): user_version=6, 5 weapons (1 each), 5 mastery tracks, active_weapon=1", flush=True)
+    print(f"SQLite v7 snapshot verified ({label}): user_version=7, 5 weapons (1 each), 5 mastery tracks, active_weapon=1", flush=True)
 
 
 def run(lag: int = 50, test_id: str | None = None, in_place: bool = False) -> None:
@@ -548,7 +548,7 @@ def run(lag: int = 50, test_id: str | None = None, in_place: bool = False) -> No
         restore_report = restore_database(backup_file, db2_file)
         if not restore_report.parity_verified:
             raise SystemExit("Backup restore parity check failed before Phase 2")
-        print(f"Restored migrated v6 save into separate world: {phase2_test_id}", flush=True)
+        print(f"Restored migrated v7 save into separate world: {phase2_test_id}", flush=True)
 
     snap2 = _run_phase(out2, phase=2, test_id=phase2_test_id, lag=lag)
 
