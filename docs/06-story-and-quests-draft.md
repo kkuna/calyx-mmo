@@ -1,6 +1,6 @@
 # Calyx · The Rescue Call
 
-**Proposal for discussion · Levels 1–20 · Solo or with friends.** Fits the [existing valley](01-vision-world-and-zones.md) and [gameplay systems](02-gameplay-systems.md). The first playable level is 1. Endgame is a separate decision.
+**Proposal for discussion · Levels 1–20 · Solo or with friends.** Fits the [existing valley](01-vision-world-and-zones.md) and [gameplay systems](02-gameplay-systems.md). The first playable level is 1. Endgame is a separate decision. The first [six jobs](02-gameplay-systems.md#5-quests-solo--party-shared-progress) are in the game. The rest is a draft.
 
 ## A morning in Sunreach with an empty quest log
 
@@ -43,7 +43,7 @@ Keep the six planned acts in the journal. Give friends one clear objective when 
 | **1–6 · Emerald Reach · Act I** | **Bring the crews home.** | Save the cart crew, tear a Fanear's fan at the crossing and fight the Alpha Scrap-Hound at the depot. Find a beacon strapped under a cart. Relay 1 points the patrol toward Redrock. Nell makes guards from the recovered plates. |
 | **6–12 · Redrock Ruins · Acts II–III** | **Reopen the foundry road.** | Expose a Veil Lynx, clear the Raider ambush and break a Bellow-Bull valve to reach the fan housing. Carry back a compressor from Sunreach stores. The awnings above the street lift in the draft. Restore Relay 2. At Alpha's loading dock, see the new hunters coming off the line. |
 | **12–17 · Frostveil Ridge · Acts IV–V** | **Find a way to stop the Signal without hurting the herds.** | Ground Storm-Gulls and break an Icebreaker wedge to cross beneath the frozen Titan. Restore Relay 3. At Cradle Bunker 09's entrance, a military display shows which two pylons carry the attack order. The rest of Calyx can keep working. |
-| **17–20 · Signal Crater · Act VI** | **Silence the transmitter.** | Open Relay 4. Mara's guards plant a beacon in the pass. Move it into an empty firing court. Break the Ravager-Walker's turret, then take out the two pylon feeds. Each broken feed stops a sweep and opens space to revive friends. Tear off the exposed receiver, just like the Sower's. |
+| **17–20 · Signal Crater · Act VI** | **Silence the transmitter.** | Open Relay 4. Mara's guards plant a beacon in the pass. Move it into an empty firing court. Break the Walker's turret, then take out the two pylon feeds. Each broken feed stops a sweep and opens space to revive friends. Tear off the exposed receiver, just like the Sower's. |
 
 **Group nights.** In Forge-Vault Alpha, 3–5 friends can stop a production run and take on the Forge-Warden. Five can face Sentinel Prime in Bunker 09 and see the original military orders. Both expeditions bring home gear and cores for shared town upgrades. Keep the clues outside available to solo players. The level 20 encounter can be finished alone or with friends.
 
@@ -56,4 +56,4 @@ Keep the six planned acts in the journal. Give friends one clear objective when 
 
 ## Design references
 
-The [original gameplay research](https://github.com/kkuna/mmorpg-research/blob/main/04-gameplay-loops-and-fun.md) connects an immediate combat payoff with a useful evening and lasting group progress. [Westfall's quest chain](https://www.icy-veins.com/wow-classic/deadmines-quests-guide) gives a dungeon local stakes. [Guerrilla's machine design](https://blog.playstation.com/2017/11/01/horizon-zero-dawn-building-a-scorcher-for-the-frozen-wilds/) makes the animal's job visible in motion. [Dune's ecological background](https://www.opb.org/article/2021/10/23/florence-oregon-movies-dune-frank-herbert-science-fiction-novels/) informed the cost of taking working parts. [The Terminator](https://catalog.afi.com/Film/57224-THE-TERMINATOR) suggested a pursuer with a simple rule players can learn and use.
+The [background research on gameplay loops](research/background/04-gameplay-loops-and-fun.md) connects an immediate combat payoff with a useful evening and lasting group progress. [Westfall's quest chain](https://www.icy-veins.com/wow-classic/deadmines-quests-guide) gives a dungeon local stakes. [Guerrilla's machine design](https://blog.playstation.com/2017/11/01/horizon-zero-dawn-building-a-scorcher-for-the-frozen-wilds/) makes the animal's job visible in motion. [Dune's ecological background](https://www.opb.org/article/2021/10/23/florence-oregon-movies-dune-frank-herbert-science-fiction-novels/) informed the cost of taking working parts. [The Terminator](https://catalog.afi.com/Film/57224-THE-TERMINATOR) suggested a pursuer with a simple rule players can learn and use.
