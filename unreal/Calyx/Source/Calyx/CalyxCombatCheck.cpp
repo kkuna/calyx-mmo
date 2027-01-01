@@ -899,6 +899,7 @@ void FCalyxCombatCheck::Step(UCalyxGuestSession& Session)
 				if (Self->Weapon == ECalyxWeapon::Spear
 					&& !Self->Combat->IsSwapping()
 					&& Self->Combat->Action() == ECalAction::None
+					&& Self->Combat->SharedCooldownLeft() <= 0.f // the swap started it
 					&& Now - ActionTime >= 0.58)
 				{
 					LungeStartPos = Self->GetActorLocation();
