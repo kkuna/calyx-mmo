@@ -1,0 +1,32 @@
+# Machine-specific builds and content restored by setup.ps1
+/Calyx/Binaries/
+/Calyx/Intermediate/
+/Calyx/Saved/
+/Calyx/DerivedDataCache/
+/Calyx/Content/Characters/Mannequins/
+/Calyx/Content/Developers/
+/Calyx/Content/Collections/
+/Calyx/Plugins/*/Intermediate/
+/Calyx/Plugins/*/Binaries/
+/cache/
+/results/
+.vs/
+.idea/
+*.sln
+*.suo
+*.VC.db
+__pycache__/
+*.py[cod]
+*.blend[0-9]*
+/assets/**/work/
+/assets/**/qa/
+/assets/**/preview/
+/assets/**/renders/
+/assets/reach/layout/
+# Raw generation downloads and intermediate geometry stay on the artist's machine.
+/assets/hound/source/
+/assets/seeker/raw/
+/assets/outfit/source/*.npz
+/assets/kin/source/*.npz
+/assets/**/*.blend
+/assets/**/temp/

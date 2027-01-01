@@ -1,0 +1,200 @@
+// AUTO-GENERATED FILE -- DO NOT EDIT BY HAND.
+// Source: game/unreal/Calyx/Config/Machines.json
+// Generator: python game/unreal/scripts/machine_data.py
+// Freshness check: python game/unreal/scripts/machine_data.py --check
+
+#include "CalyxMachineData.h"
+#include "Calyx.h"
+
+namespace
+{
+constexpr FCalStatusTuning GStatus{
+	.Threshold = 100.0f,
+	.DecayGraceSec = 3.5f,
+	.DecayPerSec = 2.0f,
+	.FrostPerArrow = 60.0f,
+	.FrostDurationSec = 8.0f,
+	.FrostDamageMultiplier = 1.5f,
+	.ShockPerLunge = 55.0f,
+	.ShockPerEmpoweredSlam = 60.0f,
+	.ShockStunSec = 3.5f,
+	.FirePerArrow = 60.0f,
+	.FireDurationSec = 5.0f,
+	.FuelFuseSec = 2.0f,
+	.FuelExplosionDamage = 90,
+	.FuelExplosionRadiusCm = 550.0f,
+};
+
+constexpr FCalMachine GMachines[CalyxMachines::MachineCount] = {
+	// Hound
+	FCalMachine{
+		.Kind = ECalMachine::Hound, .Name = TEXT("Scrap-Hound"), .Level = 2, .SoloHp = 220,
+		.Scaling = FCalEncounterScaling{ .MaxPlayers = 20, .HpPerExtraPlayer = 120, .HpPerGroupPlayer = 30, .CheckRadiusCm = 2600.0f },
+		.ArenaRadiusCm = 1400.0f, .LeashRadiusCm = 1550.0f, .DetectRadiusCm = 640.0f, .MinStandoffCm = 140.0f, .LootClaimRadiusCm = 420.0f,
+		.PatrolSpeedCmPerSec = 165.0f, .ChaseSpeedCmPerSec = 435.0f, .RetreatSpeedCmPerSec = 0.0f, .PatrolTurnDegPerSec = 160.0f,
+		.ChaseTurnDegPerSec = 240.0f, .WindupTurnDegPerSec = 135.0f, .FollowupTurnDegPerSec = 110.0f, .CooldownTurnDegPerSec = 95.0f,
+		.PatrolPauseSec = 1.85f, .CooldownPrimarySec = 1.25f, .CooldownDegradedSec = 1.05f, .BreakStaggerSec = 3.2f,
+		.ResetDelaySec = 25.0f, .DisengageSec = 5.5f, .PatrolHealGraceSec = 3.0f,
+		.bFleeWhenDegraded = false, .DegradedBrokenMask = 1u,
+		.Primary = FCalMachineAttack{
+			.Name = TEXT("Jaw Swipe 1"), .WindupSec = 0.85f, .WindupTrackFraction = 0.58f, .DurationSec = 0.38f, .HitTimeSec = 0.14f,
+			.EngageRangeCm = 250.0f, .EngageHalfAngleDeg = 38.0f, .ReachCm = 290.0f, .HalfAngleDeg = 62.0f, .LungeSpeedCmPerSec = 300.0f, .Damage = 18,
+			.BrokenEngageRangeCm = 195.0f, .BrokenReachCm = 220.0f, .BrokenHalfAngleDeg = 52.0f, .BrokenLungeSpeedCmPerSec = 175.0f, .BrokenDamage = 14, .DisabledByBrokenMask = 0u,
+		},
+		.Secondary = FCalMachineAttack{
+			.Name = TEXT("Jaw Swipe 2"), .WindupSec = 0.0f, .WindupTrackFraction = 0.0f, .DurationSec = 0.42f, .HitTimeSec = 0.18f,
+			.EngageRangeCm = 250.0f, .EngageHalfAngleDeg = 38.0f, .ReachCm = 305.0f, .HalfAngleDeg = 68.0f, .LungeSpeedCmPerSec = 270.0f, .Damage = 22,
+			.BrokenEngageRangeCm = 0.0f, .BrokenReachCm = 0.0f, .BrokenHalfAngleDeg = 0.0f, .BrokenLungeSpeedCmPerSec = 0.0f, .BrokenDamage = 0, .DisabledByBrokenMask = 1u,
+		},
+		.PartCount = 2,
+		.Parts = {
+			FCalMachinePart{ .Bit = 0u, .Name = TEXT("Jaw Spring"), .SoloHp = 66, .HpRatio = 0.3f, .MinHp = 24, .CritMultiplier = 1.75f, .RequiresBrokenMask = 0u, .bBreakable = true, .bShockCell = false, .bFuel = false },
+			FCalMachinePart{ .Bit = 1u, .Name = TEXT("Shock Cell"), .SoloHp = 0, .HpRatio = 0.0f, .MinHp = 0, .CritMultiplier = 1.75f, .RequiresBrokenMask = 0u, .bBreakable = false, .bShockCell = true, .bFuel = false },
+			FCalMachinePart{},
+		},
+	},
+	// Fanear
+	FCalMachine{
+		.Kind = ECalMachine::Fanear, .Name = TEXT("Fanear"), .Level = 3, .SoloHp = 200,
+		.Scaling = FCalEncounterScaling{ .MaxPlayers = 20, .HpPerExtraPlayer = 110, .HpPerGroupPlayer = 25, .CheckRadiusCm = 2600.0f },
+		.ArenaRadiusCm = 1500.0f, .LeashRadiusCm = 1650.0f, .DetectRadiusCm = 780.0f, .MinStandoffCm = 150.0f, .LootClaimRadiusCm = 420.0f,
+		.PatrolSpeedCmPerSec = 140.0f, .ChaseSpeedCmPerSec = 360.0f, .RetreatSpeedCmPerSec = 0.0f, .PatrolTurnDegPerSec = 145.0f,
+		.ChaseTurnDegPerSec = 210.0f, .WindupTurnDegPerSec = 115.0f, .FollowupTurnDegPerSec = 90.0f, .CooldownTurnDegPerSec = 90.0f,
+		.PatrolPauseSec = 2.1f, .CooldownPrimarySec = 1.4f, .CooldownDegradedSec = 1.15f, .BreakStaggerSec = 3.0f,
+		.ResetDelaySec = 25.0f, .DisengageSec = 5.5f, .PatrolHealGraceSec = 3.0f,
+		.bFleeWhenDegraded = false, .DegradedBrokenMask = 3u,
+		.Primary = FCalMachineAttack{
+			.Name = TEXT("Focused Pulse"), .WindupSec = 1.45f, .WindupTrackFraction = 0.65f, .DurationSec = 0.35f, .HitTimeSec = 0.12f,
+			.EngageRangeCm = 620.0f, .EngageHalfAngleDeg = 28.0f, .ReachCm = 720.0f, .HalfAngleDeg = 22.0f, .LungeSpeedCmPerSec = 0.0f, .Damage = 24,
+			.BrokenEngageRangeCm = 0.0f, .BrokenReachCm = 0.0f, .BrokenHalfAngleDeg = 0.0f, .BrokenLungeSpeedCmPerSec = 0.0f, .BrokenDamage = 0, .DisabledByBrokenMask = 3u,
+		},
+		.Secondary = FCalMachineAttack{
+			.Name = TEXT("Close Lunge"), .WindupSec = 0.55f, .WindupTrackFraction = 0.5f, .DurationSec = 0.55f, .HitTimeSec = 0.22f,
+			.EngageRangeCm = 300.0f, .EngageHalfAngleDeg = 36.0f, .ReachCm = 320.0f, .HalfAngleDeg = 42.0f, .LungeSpeedCmPerSec = 480.0f, .Damage = 18,
+			.BrokenEngageRangeCm = 0.0f, .BrokenReachCm = 0.0f, .BrokenHalfAngleDeg = 0.0f, .BrokenLungeSpeedCmPerSec = 0.0f, .BrokenDamage = 0, .DisabledByBrokenMask = 0u,
+		},
+		.PartCount = 3,
+		.Parts = {
+			FCalMachinePart{ .Bit = 0u, .Name = TEXT("Left Fan"), .SoloHp = 55, .HpRatio = 0.275f, .MinHp = 22, .CritMultiplier = 1.85f, .RequiresBrokenMask = 0u, .bBreakable = true, .bShockCell = false, .bFuel = false },
+			FCalMachinePart{ .Bit = 1u, .Name = TEXT("Right Fan"), .SoloHp = 55, .HpRatio = 0.275f, .MinHp = 22, .CritMultiplier = 1.85f, .RequiresBrokenMask = 0u, .bBreakable = true, .bShockCell = false, .bFuel = false },
+			FCalMachinePart{ .Bit = 2u, .Name = TEXT("Sensor Eye"), .SoloHp = 0, .HpRatio = 0.0f, .MinHp = 0, .CritMultiplier = 2.0f, .RequiresBrokenMask = 0u, .bBreakable = false, .bShockCell = false, .bFuel = false },
+		},
+	},
+	// Sower
+	FCalMachine{
+		.Kind = ECalMachine::Sower, .Name = TEXT("Sower"), .Level = 1, .SoloHp = 180,
+		.Scaling = FCalEncounterScaling{ .MaxPlayers = 20, .HpPerExtraPlayer = 95, .HpPerGroupPlayer = 20, .CheckRadiusCm = 2600.0f },
+		.ArenaRadiusCm = 1500.0f, .LeashRadiusCm = 1650.0f, .DetectRadiusCm = 600.0f, .MinStandoffCm = 160.0f, .LootClaimRadiusCm = 420.0f,
+		.PatrolSpeedCmPerSec = 155.0f, .ChaseSpeedCmPerSec = 390.0f, .RetreatSpeedCmPerSec = 460.0f, .PatrolTurnDegPerSec = 150.0f,
+		.ChaseTurnDegPerSec = 210.0f, .WindupTurnDegPerSec = 105.0f, .FollowupTurnDegPerSec = 0.0f, .CooldownTurnDegPerSec = 90.0f,
+		.PatrolPauseSec = 2.2f, .CooldownPrimarySec = 1.5f, .CooldownDegradedSec = 1.2f, .BreakStaggerSec = 2.8f,
+		.ResetDelaySec = 25.0f, .DisengageSec = 5.5f, .PatrolHealGraceSec = 3.0f,
+		.bFleeWhenDegraded = true, .DegradedBrokenMask = 1u,
+		.Primary = FCalMachineAttack{
+			.Name = TEXT("Plow Charge"), .WindupSec = 1.65f, .WindupTrackFraction = 0.55f, .DurationSec = 0.85f, .HitTimeSec = 0.25f,
+			.EngageRangeCm = 460.0f, .EngageHalfAngleDeg = 32.0f, .ReachCm = 240.0f, .HalfAngleDeg = 48.0f, .LungeSpeedCmPerSec = 640.0f, .Damage = 26,
+			.BrokenEngageRangeCm = 0.0f, .BrokenReachCm = 0.0f, .BrokenHalfAngleDeg = 0.0f, .BrokenLungeSpeedCmPerSec = 0.0f, .BrokenDamage = 0, .DisabledByBrokenMask = 1u,
+		},
+		.Secondary = FCalMachineAttack{
+			.Name = TEXT("None"), .WindupSec = 0.0f, .WindupTrackFraction = 0.0f, .DurationSec = 0.0f, .HitTimeSec = 0.0f,
+			.EngageRangeCm = 0.0f, .EngageHalfAngleDeg = 0.0f, .ReachCm = 0.0f, .HalfAngleDeg = 0.0f, .LungeSpeedCmPerSec = 0.0f, .Damage = 0,
+			.BrokenEngageRangeCm = 0.0f, .BrokenReachCm = 0.0f, .BrokenHalfAngleDeg = 0.0f, .BrokenLungeSpeedCmPerSec = 0.0f, .BrokenDamage = 0, .DisabledByBrokenMask = 0u,
+		},
+		.PartCount = 2,
+		.Parts = {
+			FCalMachinePart{ .Bit = 0u, .Name = TEXT("Shoulder Plow"), .SoloHp = 54, .HpRatio = 0.3f, .MinHp = 20, .CritMultiplier = 1.75f, .RequiresBrokenMask = 0u, .bBreakable = true, .bShockCell = false, .bFuel = false },
+			FCalMachinePart{ .Bit = 1u, .Name = TEXT("Fuel Cartridge"), .SoloHp = 0, .HpRatio = 0.0f, .MinHp = 0, .CritMultiplier = 2.0f, .RequiresBrokenMask = 1u, .bBreakable = false, .bShockCell = false, .bFuel = true },
+			FCalMachinePart{},
+		},
+	},
+};
+
+static_assert(UE_ARRAY_COUNT(GMachines) == CalyxMachines::MachineCount);
+static_assert(GStatus.Threshold > 0.0f);
+static_assert(GStatus.FrostDurationSec > 0.0f && GStatus.FrostDamageMultiplier >= 1.0f);
+static_assert(GStatus.ShockStunSec > 0.0f && GStatus.FuelFuseSec > 0.0f);
+static_assert(GMachines[static_cast<uint8>(ECalMachine::Hound)].Kind == ECalMachine::Hound);
+static_assert(GMachines[static_cast<uint8>(ECalMachine::Fanear)].Kind == ECalMachine::Fanear);
+static_assert(GMachines[static_cast<uint8>(ECalMachine::Sower)].Kind == ECalMachine::Sower);
+static_assert(GMachines[static_cast<uint8>(ECalMachine::Hound)].Parts[0].Bit == 0u);
+static_assert(GMachines[static_cast<uint8>(ECalMachine::Hound)].Parts[1].Bit == 1u);
+static_assert(GMachines[static_cast<uint8>(ECalMachine::Fanear)].Parts[0].Bit == 0u);
+static_assert(GMachines[static_cast<uint8>(ECalMachine::Fanear)].Parts[1].Bit == 1u);
+static_assert(GMachines[static_cast<uint8>(ECalMachine::Fanear)].Parts[2].Bit == 2u);
+static_assert(GMachines[static_cast<uint8>(ECalMachine::Sower)].Parts[0].Bit == 0u);
+static_assert(GMachines[static_cast<uint8>(ECalMachine::Sower)].Parts[1].Bit == 1u);
+}
+
+namespace CalyxMachines
+{
+bool IsValid(ECalMachine Kind)
+{
+	return static_cast<uint8>(Kind) < static_cast<uint8>(MachineCount);
+}
+
+const FCalMachine& Get(ECalMachine Kind)
+{
+	const uint8 Index = static_cast<uint8>(Kind);
+	if (Index >= static_cast<uint8>(MachineCount))
+	{
+		UE_LOG(LogCalyx, Warning, TEXT("CalyxMachines::Get: invalid ECalMachine (%u); returning Hound"), static_cast<uint32>(Index));
+		return GMachines[0];
+	}
+	return GMachines[Index];
+}
+
+const FCalStatusTuning& Status()
+{
+	return GStatus;
+}
+
+TConstArrayView<FCalMachinePart> Parts(ECalMachine Kind)
+{
+	const FCalMachine& Machine = Get(Kind);
+	return TConstArrayView<FCalMachinePart>(Machine.Parts, Machine.PartCount);
+}
+
+const FCalMachinePart* FindPartByBit(ECalMachine Kind, uint8 Bit)
+{
+	for (const FCalMachinePart& Part : Parts(Kind))
+	{
+		if (Part.Bit == Bit)
+		{
+			return &Part;
+		}
+	}
+	return nullptr;
+}
+
+bool IsPartExposed(const FCalMachinePart& Part, uint8 BrokenMask)
+{
+	return (BrokenMask & Part.RequiresBrokenMask) == Part.RequiresBrokenMask;
+}
+
+bool IsAttackAvailable(const FCalMachineAttack& Attack, uint8 BrokenMask)
+{
+	return Attack.DurationSec > 0.0f && (BrokenMask & Attack.DisabledByBrokenMask) == 0;
+}
+
+int32 ScaleMaxHp(ECalMachine Kind, int32 PlayerCount)
+{
+	const FCalMachine& Machine = Get(Kind);
+	if (PlayerCount < 1)
+	{
+		UE_LOG(LogCalyx, Warning, TEXT("CalyxMachines::ScaleMaxHp: invalid PlayerCount (%d); clamping to 1"), PlayerCount);
+	}
+	const int32 N = FMath::Clamp(PlayerCount, 1, Machine.Scaling.MaxPlayers);
+	return Machine.SoloHp
+		+ (N - 1) * Machine.Scaling.HpPerExtraPlayer
+		+ FMath::Max(0, N - 2) * Machine.Scaling.HpPerGroupPlayer;
+}
+
+int32 ScalePartHp(const FCalMachinePart& Part, int32 ScaledMaxHp)
+{
+	if (!Part.bBreakable || ScaledMaxHp <= 0)
+	{
+		return 0;
+	}
+	return FMath::Max(Part.MinHp, FMath::RoundToInt(static_cast<float>(ScaledMaxHp) * Part.HpRatio));
+}
+}

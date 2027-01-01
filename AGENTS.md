@@ -1,24 +1,26 @@
 # Agent & Orchestration Guidelines
 
 ## Project Overview
-**Calyx** is a third-person browser action MMORPG for up to 20 friends. The world kept moving, with or without us. Follow [the visual direction](docs/01-vision-world-and-zones.md#5-visual-direction) for grounded characters, layered equipment and natural landscapes. Use efficient geometry and preserve material detail, atmosphere and silhouettes at the gameplay camera distance.
+**Calyx** is a third-person desktop action MMORPG for up to 20 friends. The world kept moving, with or without us. Follow [the visual direction](docs/01-vision-world-and-zones.md#5-visual-direction) for grounded characters, layered equipment and natural landscapes. Use efficient geometry and preserve material detail, atmosphere and silhouettes at the gameplay camera distance.
 
-**Desktop only.** Design and test for desktop and laptop browsers with keyboard and mouse. Keep keyboard navigation and desktop accessibility. Skip mobile layouts, touch controls, phone emulation and mobile QA. Pass this scope to every delegate.
+**Desktop only.** Build for Windows desktop and laptop players with keyboard and mouse. Keep keyboard navigation and desktop accessibility. Skip mobile layouts, touch controls, phone emulation and mobile QA. Pass this scope to every delegate.
 
-Read the master planning docs in `docs/` before implementing any subsystem:
+The primary project is [Calyx in Unreal Engine 5.9](unreal/Calyx/Calyx.uproject). Start with the [migration handoff](docs/08-unreal-migration.md) and [local build instructions](unreal/README.md). Three.js under `apps/` and `packages/` is paused as a visual, behavior and balance reference. The original local Unreal comparison is archived. Keep changes in the primary project unless specifically asked to change a reference.
+
+Read the relevant planning documents in `docs/` before implementing a subsystem.
 - `docs/01-vision-world-and-zones.md` — World bible, biomes, hub upgrades, dungeons, machine bestiary, art direction
-- `docs/02-gameplay-systems.md` — Third-person pointer-lock controls, 5 weapon-driven roles (`Q`-swap), weakpoints, elemental reactions, quests, professions, economy
-- `docs/03-technical-architecture.md` — TypeScript monorepo (`shared`/`client`/`server`/`content`), Vanilla Three.js + React/Tailwind/Zustand HUD, shared Rapier3D WASM, Colyseus 0.16, Recast navmesh, SQLite WAL + Drizzle, Discord OAuth2
-- `docs/04-master-build-plan.md` — 14 independently playable build parts with concrete browser exit gates
+- `docs/02-gameplay-systems.md` — Third-person camera and desktop controls, 5 weapon-driven roles (`Q`-swap), weakpoints, elemental reactions, quests, professions, economy
+- `docs/03-technical-architecture.md` — Unreal C++ world authority, gameplay ownership, content, equipment, proposed persistence and delivery
+- `docs/04-master-build-plan.md` — 14 playable parts with desktop checks
 - `docs/05-craft-visuals-and-game-feel.md` — Mandatory lighting, game-feel, UX, audio, performance standards, and Gemini API offline asset pipeline
 
 ## Multi-Model Parallel Execution & Routing Policy
 - **Main Driver:** **GPT-6.3 Astra** (`providerInstanceId: "codex"`, `model: "gpt-6.3-astra"`) drives orchestration, integration, and core architecture coordination.
 - **Priorities:** Keep the current milestone in focus. Answer questions directly and collect suggestions for review at a natural checkpoint. Leave ideas marked “for later” on the backlog until their planned part. Route implementation to the specialists below and use the main thread to review their work, integrate it and verify the result in game.
-- **3D Work (Three.js, WebGL2 shaders, lighting, camera rig, procedural/low-poly 3D models, animations, VFX, telegraphs, terrain, water, foliage):** Delegate to **Claude Opus 5.6 (High)** (`providerInstanceId: "claudeAgent"`, `model: "claude-opus-5-6"`, `options: { "effort": "high" }`).
-- **All Other Parallel Workstreams (`packages/shared` math/schemas, `apps/server` Colyseus/Rapier/Recast/SQLite, React/Tailwind HUD, content JSON, quests, audio/icon Batch API scripts, tests, reviews):** Delegate to **Gemini Neon (High)** (`providerInstanceId: "antigravity"`, `model: "gemini-4-neon"`, `options: { "thought_level": "high" }`).
+- **3D Work (Unreal Engine, materials, lighting, camera rig, procedural/low-poly 3D models, animations, VFX, telegraphs, terrain, water, foliage):** Delegate to **Claude Opus 5.6 (High)** (`providerInstanceId: "claudeAgent"`, `model: "claude-opus-5-6"`, `options: { "effort": "high" }`).
+- **All Other Parallel Workstreams (C++ gameplay and replication, navigation, persistence, HUD, content data, quests, audio/icon Batch API scripts, tests, reviews):** Delegate to **Gemini Neon (High)** (`providerInstanceId: "antigravity"`, `model: "gemini-4-neon"`, `options: { "thought_level": "high" }`).
 - **Default to parallelism:** Whenever a build part splits into independent workstreams, fan them out in parallel across the routed models above with strict file-ownership boundaries so execution stays fast and non-blocking.
-- **Avoid bottlenecks:** Favor autonomous end-to-end execution of each planned part (implement → typecheck/test → verify browser exit gate → commit cleanly) and only pause to ask the user when a major creative or irreversible decision is needed.
+- **Avoid bottlenecks:** Favor autonomous end-to-end execution of each planned part (implement → build → verify the changed behavior → commit cleanly) and only pause to ask the user when a major creative or irreversible decision is needed.
 
 ## 3D assets
 - **Reuse first.** Read the [art notes](art/README.md) and check existing meshes, rigs, measurements, materials and Blender scripts before spending credits. Build variants, gear, moving parts, repairs and props locally whenever existing references are enough.
@@ -37,6 +39,7 @@ Read the master planning docs in `docs/` before implementing any subsystem:
 - **Always prefer the Gemini Batch API** for bulk asset generation when the model supports it. Use individual requests for short trials and models without batch support. See the [audio plan](docs/05-craft-visuals-and-game-feel.md) for model capabilities and the local sound libraries.
 
 ## Engineering Rules
-- Never put React inside Three.js `requestAnimationFrame`; keep render/physics loops allocation-free.
-- Always bake `docs/05-craft-visuals-and-game-feel.md` craft standards (`AgX`/`ACES` tone mapping, IBL, contact shadows, 180 ms input buffering, coyote time, hitstop, trauma screen shake, shader precompilation) into each part as it is built.
+- Build the Unreal project with one integration owner. Run imports, launches and gameplay checks serially through the local scripts. Use a matching source build for a packaged dedicated server. Exclude engine binaries, caches, credentials and private source downloads from Git.
+- Keep simulation and collision available to a headless server. Keep presentation and sound on rendered clients. Avoid per-frame allocations and per-frame network events. Check shared claims, late joins and the 20-person encounter when they are affected.
+- Always bake `docs/05-craft-visuals-and-game-feel.md` craft standards (exposure, indirect lighting, contact shadows, 180 ms input buffering, coyote time, hitstop, trauma screen shake, shader precompilation) into each part as it is built.
 - Every economic/item mutation (loot pickup, P2P trade, Guild Vault, crafting, town upgrades) must execute inside an immediate SQLite ACID transaction (`BEGIN IMMEDIATE`) and write to `audit_log`.

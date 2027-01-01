@@ -1,0 +1,347 @@
+{
+  "status": {
+    "threshold": 100.0,
+    "decayGraceSec": 3.5,
+    "decayPerSec": 2.0,
+    "frostPerArrow": 60.0,
+    "frostDurationSec": 8.0,
+    "frostDamageMultiplier": 1.5,
+    "shockPerLunge": 55.0,
+    "shockPerEmpoweredSlam": 60.0,
+    "shockStunSec": 3.5,
+    "firePerArrow": 60.0,
+    "fireDurationSec": 5.0,
+    "fuelFuseSec": 2.0,
+    "fuelExplosionDamage": 90,
+    "fuelExplosionRadiusCm": 550.0
+  },
+  "machines": {
+    "hound": {
+      "name": "Scrap-Hound",
+      "level": 2,
+      "soloHp": 220,
+      "scaling": {
+        "maxPlayers": 20,
+        "hpPerExtraPlayer": 120,
+        "hpPerGroupPlayer": 30,
+        "checkRadiusCm": 2600.0
+      },
+      "bounds": {
+        "arenaRadiusCm": 1400.0,
+        "leashRadiusCm": 1550.0,
+        "detectRadiusCm": 640.0,
+        "minStandoffCm": 140.0,
+        "lootClaimRadiusCm": 420.0
+      },
+      "locomotion": {
+        "patrolSpeedCmPerSec": 165.0,
+        "chaseSpeedCmPerSec": 435.0,
+        "retreatSpeedCmPerSec": 0.0,
+        "patrolTurnDegPerSec": 160.0,
+        "chaseTurnDegPerSec": 240.0,
+        "windupTurnDegPerSec": 135.0,
+        "followupTurnDegPerSec": 110.0,
+        "cooldownTurnDegPerSec": 95.0
+      },
+      "timers": {
+        "patrolPauseSec": 1.85,
+        "cooldownPrimarySec": 1.25,
+        "cooldownDegradedSec": 1.05,
+        "breakStaggerSec": 3.2,
+        "resetDelaySec": 25.0,
+        "disengageSec": 5.5,
+        "patrolHealGraceSec": 3.0
+      },
+      "behavior": {
+        "fleeWhenDegraded": false,
+        "degradedBrokenBits": [0]
+      },
+      "primary": {
+        "name": "Jaw Swipe 1",
+        "windupSec": 0.85,
+        "windupTrackFraction": 0.58,
+        "durationSec": 0.38,
+        "hitTimeSec": 0.14,
+        "engageRangeCm": 250.0,
+        "engageHalfAngleDeg": 38.0,
+        "reachCm": 290.0,
+        "halfAngleDeg": 62.0,
+        "lungeSpeedCmPerSec": 300.0,
+        "damage": 18,
+        "brokenEngageRangeCm": 195.0,
+        "brokenReachCm": 220.0,
+        "brokenHalfAngleDeg": 52.0,
+        "brokenLungeSpeedCmPerSec": 175.0,
+        "brokenDamage": 14,
+        "disabledByBrokenBits": []
+      },
+      "secondary": {
+        "name": "Jaw Swipe 2",
+        "windupSec": 0.0,
+        "windupTrackFraction": 0.0,
+        "durationSec": 0.42,
+        "hitTimeSec": 0.18,
+        "engageRangeCm": 250.0,
+        "engageHalfAngleDeg": 38.0,
+        "reachCm": 305.0,
+        "halfAngleDeg": 68.0,
+        "lungeSpeedCmPerSec": 270.0,
+        "damage": 22,
+        "brokenEngageRangeCm": 0.0,
+        "brokenReachCm": 0.0,
+        "brokenHalfAngleDeg": 0.0,
+        "brokenLungeSpeedCmPerSec": 0.0,
+        "brokenDamage": 0,
+        "disabledByBrokenBits": [0]
+      },
+      "parts": [
+        {
+          "bit": 0,
+          "name": "Jaw Spring",
+          "soloHp": 66,
+          "hpRatio": 0.3,
+          "minHp": 24,
+          "critMultiplier": 1.75,
+          "requiresBrokenBits": [],
+          "breakable": true,
+          "shockCell": false,
+          "fuel": false
+        },
+        {
+          "bit": 1,
+          "name": "Shock Cell",
+          "soloHp": 0,
+          "hpRatio": 0.0,
+          "minHp": 0,
+          "critMultiplier": 1.75,
+          "requiresBrokenBits": [],
+          "breakable": false,
+          "shockCell": true,
+          "fuel": false
+        }
+      ]
+    },
+    "fanear": {
+      "name": "Fanear",
+      "level": 3,
+      "soloHp": 200,
+      "scaling": {
+        "maxPlayers": 20,
+        "hpPerExtraPlayer": 110,
+        "hpPerGroupPlayer": 25,
+        "checkRadiusCm": 2600.0
+      },
+      "bounds": {
+        "arenaRadiusCm": 1500.0,
+        "leashRadiusCm": 1650.0,
+        "detectRadiusCm": 780.0,
+        "minStandoffCm": 150.0,
+        "lootClaimRadiusCm": 420.0
+      },
+      "locomotion": {
+        "patrolSpeedCmPerSec": 140.0,
+        "chaseSpeedCmPerSec": 360.0,
+        "retreatSpeedCmPerSec": 0.0,
+        "patrolTurnDegPerSec": 145.0,
+        "chaseTurnDegPerSec": 210.0,
+        "windupTurnDegPerSec": 115.0,
+        "followupTurnDegPerSec": 90.0,
+        "cooldownTurnDegPerSec": 90.0
+      },
+      "timers": {
+        "patrolPauseSec": 2.1,
+        "cooldownPrimarySec": 1.4,
+        "cooldownDegradedSec": 1.15,
+        "breakStaggerSec": 3.0,
+        "resetDelaySec": 25.0,
+        "disengageSec": 5.5,
+        "patrolHealGraceSec": 3.0
+      },
+      "behavior": {
+        "fleeWhenDegraded": false,
+        "degradedBrokenBits": [0, 1]
+      },
+      "primary": {
+        "name": "Focused Pulse",
+        "windupSec": 1.45,
+        "windupTrackFraction": 0.65,
+        "durationSec": 0.35,
+        "hitTimeSec": 0.12,
+        "engageRangeCm": 620.0,
+        "engageHalfAngleDeg": 28.0,
+        "reachCm": 720.0,
+        "halfAngleDeg": 22.0,
+        "lungeSpeedCmPerSec": 0.0,
+        "damage": 24,
+        "brokenEngageRangeCm": 0.0,
+        "brokenReachCm": 0.0,
+        "brokenHalfAngleDeg": 0.0,
+        "brokenLungeSpeedCmPerSec": 0.0,
+        "brokenDamage": 0,
+        "disabledByBrokenBits": [0, 1]
+      },
+      "secondary": {
+        "name": "Close Lunge",
+        "windupSec": 0.55,
+        "windupTrackFraction": 0.5,
+        "durationSec": 0.55,
+        "hitTimeSec": 0.22,
+        "engageRangeCm": 300.0,
+        "engageHalfAngleDeg": 36.0,
+        "reachCm": 320.0,
+        "halfAngleDeg": 42.0,
+        "lungeSpeedCmPerSec": 480.0,
+        "damage": 18,
+        "brokenEngageRangeCm": 0.0,
+        "brokenReachCm": 0.0,
+        "brokenHalfAngleDeg": 0.0,
+        "brokenLungeSpeedCmPerSec": 0.0,
+        "brokenDamage": 0,
+        "disabledByBrokenBits": []
+      },
+      "parts": [
+        {
+          "bit": 0,
+          "name": "Left Fan",
+          "soloHp": 55,
+          "hpRatio": 0.275,
+          "minHp": 22,
+          "critMultiplier": 1.85,
+          "requiresBrokenBits": [],
+          "breakable": true,
+          "shockCell": false,
+          "fuel": false
+        },
+        {
+          "bit": 1,
+          "name": "Right Fan",
+          "soloHp": 55,
+          "hpRatio": 0.275,
+          "minHp": 22,
+          "critMultiplier": 1.85,
+          "requiresBrokenBits": [],
+          "breakable": true,
+          "shockCell": false,
+          "fuel": false
+        },
+        {
+          "bit": 2,
+          "name": "Sensor Eye",
+          "soloHp": 0,
+          "hpRatio": 0.0,
+          "minHp": 0,
+          "critMultiplier": 2.0,
+          "requiresBrokenBits": [],
+          "breakable": false,
+          "shockCell": false,
+          "fuel": false
+        }
+      ]
+    },
+    "sower": {
+      "name": "Sower",
+      "level": 1,
+      "soloHp": 180,
+      "scaling": {
+        "maxPlayers": 20,
+        "hpPerExtraPlayer": 95,
+        "hpPerGroupPlayer": 20,
+        "checkRadiusCm": 2600.0
+      },
+      "bounds": {
+        "arenaRadiusCm": 1500.0,
+        "leashRadiusCm": 1650.0,
+        "detectRadiusCm": 600.0,
+        "minStandoffCm": 160.0,
+        "lootClaimRadiusCm": 420.0
+      },
+      "locomotion": {
+        "patrolSpeedCmPerSec": 155.0,
+        "chaseSpeedCmPerSec": 390.0,
+        "retreatSpeedCmPerSec": 460.0,
+        "patrolTurnDegPerSec": 150.0,
+        "chaseTurnDegPerSec": 210.0,
+        "windupTurnDegPerSec": 105.0,
+        "followupTurnDegPerSec": 0.0,
+        "cooldownTurnDegPerSec": 90.0
+      },
+      "timers": {
+        "patrolPauseSec": 2.2,
+        "cooldownPrimarySec": 1.5,
+        "cooldownDegradedSec": 1.2,
+        "breakStaggerSec": 2.8,
+        "resetDelaySec": 25.0,
+        "disengageSec": 5.5,
+        "patrolHealGraceSec": 3.0
+      },
+      "behavior": {
+        "fleeWhenDegraded": true,
+        "degradedBrokenBits": [0]
+      },
+      "primary": {
+        "name": "Plow Charge",
+        "windupSec": 1.65,
+        "windupTrackFraction": 0.55,
+        "durationSec": 0.85,
+        "hitTimeSec": 0.25,
+        "engageRangeCm": 460.0,
+        "engageHalfAngleDeg": 32.0,
+        "reachCm": 240.0,
+        "halfAngleDeg": 48.0,
+        "lungeSpeedCmPerSec": 640.0,
+        "damage": 26,
+        "brokenEngageRangeCm": 0.0,
+        "brokenReachCm": 0.0,
+        "brokenHalfAngleDeg": 0.0,
+        "brokenLungeSpeedCmPerSec": 0.0,
+        "brokenDamage": 0,
+        "disabledByBrokenBits": [0]
+      },
+      "secondary": {
+        "name": "None",
+        "windupSec": 0.0,
+        "windupTrackFraction": 0.0,
+        "durationSec": 0.0,
+        "hitTimeSec": 0.0,
+        "engageRangeCm": 0.0,
+        "engageHalfAngleDeg": 0.0,
+        "reachCm": 0.0,
+        "halfAngleDeg": 0.0,
+        "lungeSpeedCmPerSec": 0.0,
+        "damage": 0,
+        "brokenEngageRangeCm": 0.0,
+        "brokenReachCm": 0.0,
+        "brokenHalfAngleDeg": 0.0,
+        "brokenLungeSpeedCmPerSec": 0.0,
+        "brokenDamage": 0,
+        "disabledByBrokenBits": []
+      },
+      "parts": [
+        {
+          "bit": 0,
+          "name": "Shoulder Plow",
+          "soloHp": 54,
+          "hpRatio": 0.3,
+          "minHp": 20,
+          "critMultiplier": 1.75,
+          "requiresBrokenBits": [],
+          "breakable": true,
+          "shockCell": false,
+          "fuel": false
+        },
+        {
+          "bit": 1,
+          "name": "Fuel Cartridge",
+          "soloHp": 0,
+          "hpRatio": 0.0,
+          "minHp": 0,
+          "critMultiplier": 2.0,
+          "requiresBrokenBits": [0],
+          "breakable": false,
+          "shockCell": false,
+          "fuel": true
+        }
+      ]
+    }
+  }
+}

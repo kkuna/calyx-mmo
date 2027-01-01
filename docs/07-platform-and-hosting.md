@@ -1,0 +1,66 @@
+# One world for 20 friends
+
+**What has to work** · A friend logs in during an ongoing hunt, sees the same damaged machine and helps finish it. Everyone can meet in the same clearing. The person who started the hunt can leave without ending the session. The server remembers the crew's progress after a restart.
+
+The desktop client and world simulation run on **Unreal Engine 5.9**. A local hunt is playable. The group size refers to simultaneous players in one encounter. A party is a social group inside the world and saved accounts can outnumber active players.
+
+## Who decides what happened
+
+Use one headless Unreal server to decide movement, attacks, cooldowns, loot and shared world state. Use client prediction for responsiveness. The separate browser build remains a reference for the rules, reconnect behavior and party chat. Keep access control, saved characters and backup policy independent of the renderer. See the [architecture](03-technical-architecture.md) and [porting checklist](08-unreal-migration.md).
+
+Local multiplayer uses the editor runtime. A separate [Win64 Shipping client](../unreal/scripts/package.ps1) has opened the valley without an editor. The [server target](../unreal/Calyx/Source/CalyxServer.Target.cs) describes a standalone build. Epic's [dedicated server guide](https://dev.epicgames.com/documentation/en-us/unreal-engine/setting-up-dedicated-servers-in-unreal-engine) calls for C++ and an engine source build. A packaged server and a private host are still to be verified.
+
+## Evidence so far
+
+On **1 January 2027**, the new Unreal project passed all 13 hunt checks in `reach-group20-a`. All 20 players contributed damage. They saw the jaw break, the kill and all 20 mantle changes. Each participant claimed one mantle, took it off and put it back on. The server and clients agreed after the Hound respawned. Simulated conditions were 60 ms of delay each way and 1% packet loss.
+
+This used three headless client processes holding 7, 7 and 6 independent game worlds, with 20 distinct UDP connections to one headless server on the same PC.
+
+A repeat on the newer combat build (`reach-group20-e`) passed the same 13 checks with the same simulated network conditions. One headless client process contained all 20 worlds, each with its own connection. The server recorded 2,811 intervals at 59.82 Hz on average, 16.7 ms median and 18.2 ms p99. One interval reached 38.7 ms. Peak sampled private memory was 1,501 MiB on the server and 1,793 MiB in the combined client process. These are local process measurements. They do not estimate twenty rendered clients or server cost per player.
+
+A run with one rendered view and periodic captures exhausted this development PC's Windows commit budget. A guard now stops background runs under memory pressure and records the minimum remaining budget. Schedule large offline renders separately from these tests.
+
+[The hunt test](../unreal/scripts/hunt.py) drives normal movement and combat inputs. It starts the group together and skips the guest handshake. The [three-guest check](../unreal/scripts/check_guests.py) covers identity, chat, mute, away status and return. The [mid-fight return test](../unreal/scripts/check_return.py) verifies a reconnect before claiming a personal reward.
+
+In the earlier run where only 15 collected loot, five contributors stayed outside the 420 cm claim radius. The closest they got was approximately 450–989 cm. Their paths ran into a wall and a pair of boulders. The [test players](../unreal/Calyx/Source/Calyx/HuntPilot.cpp) now steer around these obstacles. The claim distance is unchanged.
+
+### Earlier comparison
+
+The earlier Unreal trial used one PC, one local server and multiple scripted clients. Some clients ran as separate game worlds in one process. Only one view was rendered in the 1080p run. These numbers describe the original trial build and machine.
+
+| Trial run | Observed result | Remaining question |
+| --- | --- | --- |
+| `group-20-b` | 13/13 checks passed, with 20/20 server-recorded claims and no rendered views | Fresh builds still need a short regression check |
+| `visible-20-a` | 12/13 checks passed. The server recorded 19/20 claims. The single offscreen view averaged 59.93 fps against a 60 fps cap, with a 17.4 ms p99 frame interval. | Confirm that every contributor can reach and claim the drop during a crowded fight |
+| `net-20-a` | 12/13 checks passed. All 20 saw the kill with 60 ms simulated delay each way and 1% loss. The server recorded 15/20 claims. | Separate blocked scripted paths from any reward or replication fault |
+
+Headless clients ran with a 30 fps cap. Sampled server frame intervals give cadence only. Measure actual work per tick and time over budget separately. A claim count alone cannot tell us whether someone missed the drop, failed to get credit or could not reach it. Record participation, range, attempts, rejection reasons and the resulting outfit. Also test a disconnect between a successful claim and its acknowledgement.
+
+These runs establish that 20 connections can participate in a shared local fight. Internet play across 20 PCs, long sessions, saved characters and the cost of rendering the full crowd still need separate tests.
+
+## Running costs
+
+Planning figures checked 1 January 2027. All tests so far used local hardware. No hosting service has been ordered.
+
+| Example monthly cost | What it includes |
+| --- | --- |
+| €0 extra hosting | Local development while the host PC is on. Electricity and internet are separate. |
+| From €7.21 before VAT | [OVHcloud VPS-2, European example](https://www.ovhcloud.com/en-ie/vps/), 4 virtual cores, 8 GB RAM, 75 GB NVMe, weekly backup and unlimited traffic. Verify location, term, renewal price and availability at ordering time. |
+| $57.60 before tax or overages | [DigitalOcean Basic bundled pricing](https://www.digitalocean.com/pricing/droplets) with 4 shared virtual CPUs, 8 GiB RAM and 5,000 GiB transfer for $48, plus [20% for weekly backups](https://docs.digitalocean.com/products/backups/details/pricing/). |
+
+**Allow €10–20 per month for the first European hosting trial** if the smaller server passes. This is a working budget for one private world, independent of the number of saved accounts. The server simulates the game without drawing the world. Offsite save backups, extra storage, patch downloads, a domain, art purchases and production time are separate. Weekly provider backups alone cannot meet a six-hour game-save target. For a persistent world, also test how much progress could be lost and actually restore a backup before launch.
+
+[Unreal's game license](https://www.unrealengine.com/en-US/license) has no upfront engine fee and normally charges 5% of qualifying product revenue above $1 million lifetime gross, subject to exclusions.
+
+## Before a private play night
+
+1. Build a matching desktop client and headless server. Check a second, less powerful PC and a real network path. Let one person leave while the encounter continues.
+2. Check two players can reconnect and see the same broken part, equipment and health. Confirm that the server accepts a reward claim once even after a retry or network interruption.
+3. Bring all 20 into one encounter. Record frame times, input delay, server tick duration, memory and total outbound traffic. Repeat with ordinary NPC work elsewhere. Check that every eligible player can reach the reward.
+4. After persistence is implemented, restart the world, restore a backup in isolation and verify characters, gear, quest progress and town changes. Check a longer run for memory growth and record host costs before renewing.
+
+The [original infrastructure research](../../mmorpg-research/09-economics-hosting-and-indie-roadmap.md) provides context for larger public deployments. Set the budget using measured Calyx traffic.
+
+## Reusing earlier assets
+
+Keep original Blender scenes, reference measurements, equipment mounts, rig definitions, audio recordings, encounter data and acceptance tests. A [Tripo export](https://www.tripo3d.ai/help/getting-started/what-3d-file-formats-do-you-support) can go through Blender to [Unreal's GLB importer](https://dev.epicgames.com/documentation/en-us/unreal-engine/importing-gltf-files-into-unreal-engine) or the [FBX skeletal mesh pipeline](https://dev.epicgames.com/documentation/en-us/unreal-engine/fbx-skeletal-mesh-pipeline-in-unreal-engine). Verify pivot points, scale, skin weights, animation retargeting, material channels and detail levels. The current TypeScript mesh generators and shaders need baking or porting. The [Fab Standard License](https://www.fab.com/eula) permits compatible tools. Check the exact listing, included files and license before relying on a pack in another engine.

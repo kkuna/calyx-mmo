@@ -1,0 +1,67 @@
+{
+ "units": "cm",
+ "axes": "+X nose, +Y right, +Z up (Unreal)",
+ "rest": [
+  -90.0,
+  0.0,
+  93.0
+ ],
+ "mount": [
+  -80.52,
+  0.0,
+  -9.64
+ ],
+ "triangles": 17012,
+ "parts": {
+  "Cell": {
+   "pivot": [
+    0,
+    0,
+    0
+   ],
+   "sections": [
+    {
+     "material": "Cell",
+     "vertices": 259,
+     "triangles": 432,
+     "offset": 0
+    },
+    {
+     "material": "Copper",
+     "vertices": 3125,
+     "triangles": 4988,
+     "offset": 13472
+    },
+    {
+     "material": "Dark",
+     "vertices": 1416,
+     "triangles": 1032,
+     "offset": 173328
+    },
+    {
+     "material": "Steel",
+     "vertices": 2128,
+     "triangles": 1560,
+     "offset": 231024
+    },
+    {
+     "material": "Hound",
+     "vertices": 5202,
+     "triangles": 9000,
+     "offset": 317840
+    }
+   ],
+   "min": [
+    -9.79,
+    -18.56,
+    -9.79
+   ],
+   "max": [
+    20.56,
+    18.56,
+    9.79
+   ],
+   "triangles": 17012
+  }
+ }
+}

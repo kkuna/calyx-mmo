@@ -1,0 +1,506 @@
+#include "CalyxCharacter.h"
+#include "CalyxFitting.h"
+#include "CalyxSocial.h"
+#include "CalyxCombatComponent.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "WeaverKitComponent.h"
+#include "SeekerArmoryComponent.h"
+#include "CalyxBattleFx.h"
+#include "Calyx.h"
+#include "CalyxAnim.h"
+#include "CalyxWorld.h"
+#include "HuntPlayerComponent.h"
+#include "HuntSoundComponent.h"
+#include "ScrapHound.h"
+#include "SeekerAppearanceComponent.h"
+#include "GameFramework/RootMotionSource.h"
+#include "Camera/CameraComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "GameFramework/SpringArmComponent.h"
+#include "Net/UnrealNetwork.h"
+#include "TimerManager.h"
+#include "UObject/ConstructorHelpers.h"
+
+// ---------------------------------------------------------------- movement
+
+UCalyxMovement::UCalyxMovement()
+{
+	// Values follow packages/shared/src/math/movementMath.ts where the template clips allow it (38 m/s2 in, 44 m/s2 out).
+	MaxWalkSpeed = 550.f;
+	MaxAcceleration = 3800.f;
+	GroundFriction = 6.f;
+	bUseSeparateBrakingFriction = true;
+	BrakingFriction = 0.f;
+	BrakingDecelerationWalking = 4400.f;
+	RotationRate = FRotator(0, 760.f, 0);
+	bOrientRotationToMovement = true;
+	JumpZVelocity = 480.f;
+	AirControl = 0.3f;
+	NetworkSmoothingMode = ENetworkSmoothingMode::Exponential;
+}
+
+FRotator UCalyxMovement::ComputeOrientToMovementRotation(const FRotator& Current, float Dt, FRotator& Delta) const
+{
+	const FRotator Want = Super::ComputeOrientToMovementRotation(Current, Dt, Delta);
+	const float Turn = FRotator::NormalizeAxis(Want.Yaw - Current.Yaw);
+	if (FMath::Abs(Turn) < 120.f || !CharacterOwner) return Want;
+	// Near 180 degrees the short way round is a coin toss. Pick the side that faces away from the camera, on client and server alike.
+	const float ToFront = FRotator::NormalizeAxis(CharacterOwner->GetControlRotation().Yaw - Current.Yaw);
+	const float Side = FMath::Abs(ToFront) > 4.f && FMath::Abs(ToFront) < 176.f ? FMath::Sign(ToFront) : FMath::Sign(Turn);
+	return FRotator(0, Current.Yaw + Side * 100.f, 0);
+}
+
+void UCalyxMovement::OnClientCorrectionReceived(FNetworkPredictionData_Client_Character& ClientData, float TimeStamp, FVector NewLocation, FVector NewVelocity, FMovementBaseInterfaceData* NewBase, FName NewBaseBoneName, bool bHasBase, bool bBaseRelativePosition, uint8 ServerMovementMode, FVector ServerGravityDirection)
+{
+	// Compare with where this client was at the move being corrected. Its current position is a round trip further on.
+	const FVector Mine = ClientData.LastAckedMove.IsValid() ? ClientData.LastAckedMove->SavedLocation : UpdatedComponent->GetComponentLocation();
+	const float Error = FVector::Dist2D(NewLocation, Mine);
+	++Corrections;
+	LargestCorrection = FMath::Max(LargestCorrection, Error);
+	UE_LOG(LogCalyx, Display, TEXT("CORRECTION client=%.1f,%.1f server=%.1f,%.1f"), Mine.X, Mine.Y, NewLocation.X, NewLocation.Y);
+	Super::OnClientCorrectionReceived(ClientData, TimeStamp, NewLocation, NewVelocity, NewBase, NewBaseBoneName, bHasBase, bBaseRelativePosition, ServerMovementMode, ServerGravityDirection);
+}
+
+// ---------------------------------------------------------------- character
+
+ACalyxCharacter::ACalyxCharacter(const FObjectInitializer& Init)
+	: Super(Init.SetDefaultSubobjectClass<UCalyxMovement>(ACharacter::CharacterMovementComponentName))
+{
+	PrimaryActorTick.bCanEverTick = true;
+	bUseControllerRotationYaw = false;
+	SetNetUpdateFrequency(60.f);
+	SetMinNetUpdateFrequency(30.f);
+	GetCapsuleComponent()->InitCapsuleSize(38.f, 92.f);
+	GetCapsuleComponent()->SetCanEverAffectNavigation(false);
+	// Co-op players can converge on the same part without obstructing each other's arrows.
+	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Visibility, ECR_Ignore);
+	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Pawn, ECR_Overlap);
+	Outfit = CreateDefaultSubobject<USeekerAppearanceComponent>(TEXT("Outfit"));
+	WeaverKit = CreateDefaultSubobject<UWeaverKitComponent>(TEXT("WeaverKit"));
+	Armory = CreateDefaultSubobject<USeekerArmoryComponent>(TEXT("Armory"));
+	BattleFx = CreateDefaultSubobject<UCalyxBattleFx>(TEXT("BattleFx"));
+	Fitting = CreateDefaultSubobject<UCalyxFittingComponent>(TEXT("Fitting"));
+	Hunt = CreateDefaultSubobject<UHuntPlayerComponent>(TEXT("Hunt"));
+	Combat = CreateDefaultSubobject<UCalyxCombatComponent>(TEXT("Combat"));
+	HuntSound = CreateDefaultSubobject<UHuntSoundComponent>(TEXT("HuntSound"));
+
+	static ConstructorHelpers::FObjectFinder<USkeletalMesh> Body(TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple"));
+	USkeletalMeshComponent* M = GetMesh();
+	M->SetSkeletalMesh(Body.Object);
+	M->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	M->SetRelativeLocationAndRotation(FVector(0, 0, -94), FRotator(0, -90, 0));
+	M->SetAnimInstanceClass(UCalyxAnimInstance::StaticClass());
+	M->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+
+	Boom = CreateDefaultSubobject<USpringArmComponent>(TEXT("Boom"));
+	Boom->SetupAttachment(RootComponent);
+	Boom->SetRelativeLocation(FVector(0, 0, 55));
+	Boom->TargetArmLength = 378.f;
+	Boom->SocketOffset = FVector(0, 48, 22);
+	Boom->bUsePawnControlRotation = true;
+	Boom->bEnableCameraLag = true;
+	Boom->CameraLagSpeed = 13.f;
+	Boom->CameraLagMaxDistance = 90.f;
+	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
+	Camera->SetupAttachment(Boom, USpringArmComponent::SocketName);
+	Camera->SetFieldOfView(82.f);
+}
+
+void ACalyxCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(ACalyxCharacter, Weapon);
+	DOREPLIFETIME(ACalyxCharacter, Seat);
+	DOREPLIFETIME_CONDITION(ACalyxCharacter, bSprinting, COND_SkipOwner);
+	DOREPLIFETIME_CONDITION(ACalyxCharacter, DodgeSerial, COND_SkipOwner);
+	DOREPLIFETIME_CONDITION(ACalyxCharacter, bAiming, COND_SkipOwner);
+	// Normal combat has a single timestamped action on Combat. Only the old motion probe uses the post.
+	if (FParse::Param(FCommandLine::Get(), TEXT("CalyxPilot")))
+	{
+		DOREPLIFETIME_CONDITION(ACalyxCharacter, LastAttack, COND_SkipOwner);
+	}
+	else
+	{
+		DOREPLIFETIME_CONDITION(ACalyxCharacter, LastAttack, COND_Never);
+	}
+	DOREPLIFETIME_CONDITION(ACalyxCharacter, WishHeading, COND_SkipOwner);
+}
+
+UStaticMeshComponent* ACalyxCharacter::AddGear(const TCHAR* MeshName, FName Name)
+{
+	UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this, Name);
+	C->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Game/Calyx/Meshes/%s.%s"), MeshName, MeshName)));
+	C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	C->SetupAttachment(GetMesh());
+	C->RegisterComponent();
+	return C;
+}
+
+void ACalyxCharacter::AttachInMeshSpace(USceneComponent* Part, FName Bone, const FTransform& MeshSpace)
+{
+	const FReferenceSkeleton& Ref = GetMesh()->GetSkeletalMeshAsset()->GetRefSkeleton();
+	FTransform BoneCS = FTransform::Identity;
+	for (int32 I = Ref.FindBoneIndex(Bone); I != INDEX_NONE; I = Ref.GetParentIndex(I)) BoneCS = BoneCS * Ref.GetRefBonePose()[I];
+	Part->AttachToComponent(GetMesh(), FAttachmentTransformRules::KeepRelativeTransform, Bone);
+	Part->SetRelativeTransform(MeshSpace.GetRelativeTransform(BoneCS));
+}
+
+static FTransform Facing(const FVector& At, const FVector& X, const FVector& Z) { return FTransform(FRotationMatrix::MakeFromXZ(X, Z).ToQuat(), At); }
+
+const FString& ACalyxCharacter::HuntGuestId() const
+{
+	if (const ACalyxPlayerState* State = GetPlayerState<ACalyxPlayerState>()) return State->GetGuestId();
+	static const FString Missing;
+	return Missing;
+}
+
+void ACalyxCharacter::BeginPlay()
+{
+	bPracticePilot = FParse::Param(FCommandLine::Get(), TEXT("CalyxPilot"));
+	Super::BeginPlay();
+	if (IsNetMode(NM_DedicatedServer)) return;
+	Spear = AddGear(TEXT("SM_Spear"), TEXT("Spear"));
+	Bow = AddGear(TEXT("SM_Bow"), TEXT("Bow"));
+	StringTop = AddGear(TEXT("SM_BowString"), TEXT("StringTop"));
+	StringBottom = AddGear(TEXT("SM_BowString"), TEXT("StringBottom"));
+	Arrow = AddGear(TEXT("SM_Arrow"), TEXT("Arrow"));
+	StringTop->AttachToComponent(Bow, FAttachmentTransformRules::KeepRelativeTransform);
+	StringBottom->AttachToComponent(Bow, FAttachmentTransformRules::KeepRelativeTransform);
+	// Mesh space: +Y is forward, +X is the character's left.
+	AttachInMeshSpace(AddGear(TEXT("SM_Quiver"), TEXT("Quiver")), TEXT("spine_03"), Facing(FVector(-7, -15, 112), FVector(0, -1, 0), FVector(-0.45, 0, 0.9)));
+	AttachInMeshSpace(AddGear(TEXT("SM_Satchel"), TEXT("Satchel")), TEXT("pelvis"), Facing(FVector(17, -6, 93), FVector(1, -0.15, 0), FVector(0, 0, 1)));
+	Shown = Weapon == ECalyxWeapon::Spear ? ECalyxWeapon::Bow : ECalyxWeapon::Spear; // forces the first placement
+}
+
+void ACalyxCharacter::Look(float Yaw, float Pitch)
+{
+	AddControllerYawInput(Yaw);
+	AddControllerPitchInput(Pitch);
+}
+
+bool ACalyxCharacter::CanAct() const
+{
+	return Hunt && !Hunt->IsDefeated();
+}
+
+bool ACalyxCharacter::IsDodging() const
+{
+	return GetWorld()->GetTimeSeconds() - DodgeStart < 0.43f;
+}
+
+bool ACalyxCharacter::IsEvadingDamage() const
+{
+	const float Age = GetWorld()->GetTimeSeconds() - DodgeStart;
+	return Age >= 0.f && Age < CalyxWeapons::Timing().RollIFrameSec;
+}
+
+void ACalyxCharacter::SetSprinting(bool bRequested)
+{
+	const bool bWant = bRequested && !bAiming && CanAct() && (bPracticePilot || Combat->CanSprint());
+	if (bWant == bSprinting) return;
+	bSprinting = bWant;
+	GetCharacterMovement()->MaxWalkSpeed = bWant ? 735.f : 550.f;
+	if (!HasAuthority()) ServerSprint(bWant);
+}
+
+void ACalyxCharacter::ServerSprint_Implementation(bool bRequested)
+{
+	SetSprinting(bRequested);
+}
+
+void ACalyxCharacter::Dodge(const FVector& Wish)
+{
+	if (!CanAct() || !GetCharacterMovement()->IsMovingOnGround() ||
+		(!bPracticePilot && !Combat->CanDodge()) || GetWorld()->GetTimeSeconds() - DodgeStart < 1.05f) return;
+	const FVector Direction = Wish.IsNearlyZero() ? GetActorForwardVector() : Wish.GetSafeNormal2D();
+	if (!HasAuthority()) ServerDodge(Direction);
+	BeginDodge(Direction);
+}
+
+void ACalyxCharacter::ServerDodge_Implementation(FVector_NetQuantizeNormal Direction)
+{
+	if (!CanAct() || !GetCharacterMovement()->IsMovingOnGround() ||
+		(!bPracticePilot && !Combat->CanDodge()) || GetWorld()->GetTimeSeconds() - DodgeStart < 1.f || Direction.ContainsNaN()) return;
+	const FVector Heading = Direction.GetSafeNormal2D();
+	if (!Heading.IsNearlyZero()) BeginDodge(Heading);
+}
+
+void ACalyxCharacter::BeginDodge(const FVector& Direction)
+{
+	if (HasAuthority() && !bPracticePilot) Combat->OnDodge();
+	DodgeStart = GetWorld()->GetTimeSeconds();
+	if (HasAuthority())
+	{
+		++DodgeSerial;
+		FCalyxTelemetry::Event(GetWorld(), TEXT("dodge"), FString::Printf(TEXT("\"who\":\"%s\""), *SeatName()));
+	}
+	// Use CharacterMovement to sweep the path and reconcile the local prediction.
+	TSharedPtr<FRootMotionSource_ConstantForce> Step = MakeShared<FRootMotionSource_ConstantForce>();
+	Step->InstanceName = TEXT("HunterSidestep");
+	Step->AccumulateMode = ERootMotionAccumulateMode::Override;
+	Step->Priority = 400;
+	Step->Force = Direction * 780.f;
+	Step->Duration = 0.38f;
+	Step->FinishVelocityParams.Mode = ERootMotionFinishVelocityMode::ClampVelocity;
+	Step->FinishVelocityParams.ClampVelocity = 290.f;
+	GetCharacterMovement()->ApplyRootMotionSource(Step);
+}
+
+void ACalyxCharacter::OnRep_Dodge()
+{
+	DodgeStart = GetWorld()->GetTimeSeconds();
+}
+
+void ACalyxCharacter::SetAiming(bool bInAiming)
+{
+	if (bAiming == bInAiming) return;
+	bAiming = bInAiming;
+	UpdateFacing();
+	ServerSetAiming(bInAiming);
+}
+
+void ACalyxCharacter::ServerSetAiming_Implementation(bool bInAiming) { bAiming = bInAiming; UpdateFacing(); }
+
+void ACalyxCharacter::CommitSwap(ECalyxWeapon NewWeapon)
+{
+	if (!HasAuthority() || NewWeapon == Weapon) return;
+	Weapon = NewWeapon;
+	BeginSwapPose();
+	FCalyxTelemetry::Event(GetWorld(), TEXT("swap"), FString::Printf(TEXT("\"who\":\"%s\",\"weapon\":%d"), *SeatName(), (int32)Weapon));
+}
+
+void ACalyxCharacter::SwapWeapon()
+{
+	if (!bPracticePilot) { Combat->RequestSwap(); return; }
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (!CanAct() || IsDodging() || Now - AttackStart < 0.6f || Now - SwapStart < 0.4f) return;
+	Weapon = Weapon == ECalyxWeapon::Spear ? ECalyxWeapon::Bow : ECalyxWeapon::Spear;
+	BeginSwapPose();
+	ServerSetWeapon(Weapon);
+}
+
+void ACalyxCharacter::ServerSetWeapon_Implementation(ECalyxWeapon InWeapon)
+{
+	if (!bPracticePilot) return;
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (!CanAct() || IsDodging() || InWeapon > ECalyxWeapon::Bow || Now - LastServerAttack < 0.5f) return;
+	Weapon = InWeapon;
+	FCalyxTelemetry::Event(GetWorld(), TEXT("swap"), FString::Printf(TEXT("\"who\":\"%s\",\"weapon\":%d"), *SeatName(), (int32)Weapon));
+}
+
+void ACalyxCharacter::OnRep_Weapon()
+{
+	if (!bPracticePilot || !IsLocallyControlled()) BeginSwapPose();
+	FCalyxTelemetry::Event(GetWorld(), TEXT("saw_swap"), FString::Printf(TEXT("\"who\":\"%s\",\"weapon\":%d"), *SeatName(), (int32)Weapon));
+}
+
+void ACalyxCharacter::BeginSwapPose() { SwapStart = GetWorld()->GetTimeSeconds(); }
+
+void ACalyxCharacter::CombatPose(ECalAction Action)
+{
+	if (Action == ECalAction::None) return;
+	++LastAttack.Serial;
+	LastAttack.Weapon = CalyxWeapons::IsBow(Action) ? ECalyxWeapon::Bow : ECalyxWeapon::Spear;
+	BeginAttackPose(LastAttack.Weapon);
+	FCalyxTelemetry::Event(GetWorld(), HasAuthority() ? TEXT("attack_accepted") : TEXT("saw_attack"),
+		FString::Printf(TEXT("\"who\":\"%s\",\"weapon\":%d,\"action\":%d"), *SeatName(), (int32)LastAttack.Weapon, (int32)Action));
+}
+
+void ACalyxCharacter::Attack()
+{
+	if (!bPracticePilot) { Combat->PrimaryPressed(); return; }
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (!CanAct() || IsDodging() || Now - LastLocalAttack < Cooldown() || Now - SwapStart < 0.4f) return;
+	LastLocalAttack = Now;
+	if (!HasAuthority()) { ++LastAttack.Serial; LastAttack.Weapon = Weapon; }
+	BeginAttackPose(Weapon); // pose only, damage waits for the server
+	ServerAttack();
+}
+
+void ACalyxCharacter::BeginAttackPose(ECalyxWeapon InWeapon)
+{
+	AttackStart = GetWorld()->GetTimeSeconds();
+	AttackWeapon = InWeapon;
+	UpdateFacing();
+}
+
+void ACalyxCharacter::OnRep_Attack()
+{
+	BeginAttackPose(LastAttack.Weapon);
+	FCalyxTelemetry::Event(GetWorld(), TEXT("saw_attack"), FString::Printf(TEXT("\"who\":\"%s\",\"weapon\":%d"), *SeatName(), (int32)LastAttack.Weapon));
+}
+
+void ACalyxCharacter::ServerAttack_Implementation()
+{
+	if (!bPracticePilot) return;
+	const float Now = GetWorld()->GetTimeSeconds();
+	const bool bReady = CanAct() && !IsDodging() && Now - LastServerAttack >= Cooldown() - 0.06f; // one network jitter's worth of grace
+	FCalyxTelemetry::Event(GetWorld(), bReady ? TEXT("attack_accepted") : TEXT("attack_rejected"), FString::Printf(TEXT("\"who\":\"%s\",\"weapon\":%d"), *SeatName(), (int32)Weapon));
+	if (!bReady) return;
+	LastServerAttack = Now;
+	BeginAttackPose(Weapon);
+	++LastAttack.Serial;
+	LastAttack.Weapon = Weapon;
+	const ECalyxWeapon Used = Weapon;
+	GetWorldTimerManager().SetTimer(ImpactTimer, FTimerDelegate::CreateWeakLambda(this, [this, Used] { ServerResolveAttack(Used); }), Used == ECalyxWeapon::Spear ? 0.2f : 0.28f, false);
+}
+
+void ACalyxCharacter::ServerResolveAttack(ECalyxWeapon Used)
+{
+	if (!CanAct() || IsDodging()) return;
+	const FRotator Aim = GetControlRotation();
+	const FVector Dir = Aim.Vector();
+	const FVector Chest = GetActorLocation() + FVector(0, 0, 48);
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(CalyxAttack), false, this);
+	FHitResult Hit;
+	if (Used == ECalyxWeapon::Spear)
+	{
+		GetWorld()->SweepSingleByChannel(Hit, Chest, Chest + Dir * 235.f, FQuat::Identity, ECC_Visibility, FCollisionShape::MakeSphere(28.f), Q);
+		if (AScrapHound* Hound = Cast<AScrapHound>(Hit.GetActor()))
+		{
+			Hound->ServerHit(this, 18, Hound->IsJawHit(Hit));
+			return;
+		}
+		ACalyxPost* Post = Cast<ACalyxPost>(Hit.GetActor());
+		FCalyxTelemetry::Event(GetWorld(), TEXT("resolved"), FString::Printf(TEXT("\"who\":\"%s\",\"weapon\":0,\"hit\":%d"), *SeatName(), Post ? 1 : 0));
+		if (Post) Post->ServerHit(18, Dir, this);
+		return;
+	}
+	// The camera looks past the shoulder, so first find what the crosshair covers, then fly the arrow there from the bow.
+	const FRotationMatrix AimM(Aim);
+	const FVector Eye = GetActorLocation() + FVector(0, 0, 55) + AimM.GetUnitAxis(EAxis::Y) * 48.f + AimM.GetUnitAxis(EAxis::Z) * 22.f;
+	FVector Target = Eye + Dir * 6000.f;
+	if (GetWorld()->LineTraceSingleByChannel(Hit, Eye, Target, ECC_Visibility, Q)) Target = Hit.ImpactPoint;
+	const FVector Shaft = (Target - Chest).GetSafeNormal();
+	FVector End = Chest + Shaft * 6000.f;
+	Hit = FHitResult();
+	if (GetWorld()->LineTraceSingleByChannel(Hit, Chest, End, ECC_Visibility, Q)) End = Hit.ImpactPoint;
+	const float Flight = FVector::Dist(Chest, End) / 5200.f;
+	MulticastArrow(Chest + Shaft * 60.f, End, Flight, ECalAction::Arrow);
+	if (AScrapHound* Hound = Cast<AScrapHound>(Hit.GetActor()))
+	{
+		const bool bJaw = Hound->IsJawHit(Hit);
+		const TWeakObjectPtr<AScrapHound> TargetHound(Hound);
+		FTimerHandle Arrival;
+		GetWorldTimerManager().SetTimer(Arrival, FTimerDelegate::CreateWeakLambda(this, [this, TargetHound, bJaw]()
+		{
+			if (TargetHound.IsValid()) TargetHound->ServerHit(this, 12, bJaw);
+		}), FMath::Max(Flight, 0.01f), false);
+		return;
+	}
+	TWeakObjectPtr<ACalyxPost> Post = Cast<ACalyxPost>(Hit.GetActor());
+	FCalyxTelemetry::Event(GetWorld(), TEXT("resolved"), FString::Printf(TEXT("\"who\":\"%s\",\"weapon\":1,\"hit\":%d"), *SeatName(), Post.IsValid() ? 1 : 0));
+	if (!Post.IsValid()) return;
+	FTimerHandle Land;
+	GetWorldTimerManager().SetTimer(Land, FTimerDelegate::CreateWeakLambda(this, [this, Post, Shaft] { if (Post.IsValid()) Post->ServerHit(12, Shaft, this); }), FMath::Max(Flight, 0.01f), false);
+}
+
+void ACalyxCharacter::MulticastArrow_Implementation(FVector_NetQuantize Start, FVector_NetQuantize End, float Flight, ECalAction Action)
+{
+	if (IsNetMode(NM_DedicatedServer)) return;
+	ACalyxArrow* A = GetWorld()->SpawnActor<ACalyxArrow>(Start, (End - Start).Rotation());
+	if (A) A->Fly(Start, End, Flight);
+	BattleFx->Arrow(Action, Start, End, Flight);
+}
+
+void ACalyxCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
+{
+	Super::CalcCamera(DeltaTime, OutResult);
+	if (Fitting && IsLocallyControlled()) Fitting->PreviewCamera(OutResult);
+}
+
+void ACalyxCharacter::UpdateFacing()
+{
+	const bool bFaceView = bAiming || Combat->IsDrawing() || GetWorld()->GetTimeSeconds() - AttackStart < 0.6f;
+	GetCharacterMovement()->bOrientRotationToMovement = !bFaceView;
+	GetCharacterMovement()->bUseControllerDesiredRotation = bFaceView;
+}
+
+void ACalyxCharacter::Tick(float Dt)
+{
+	Super::Tick(Dt);
+	UpdateFacing();
+	const FVector Accel = GetCharacterMovement()->GetCurrentAcceleration();
+	if (HasAuthority())
+		WishHeading = Accel.SizeSquared2D() < 1.f ? 0 : 1 + FMath::RoundToInt(FRotator::ClampAxis(Accel.Rotation().Yaw) / 360.f * 254.f) % 254;
+	if (IsNetMode(NM_DedicatedServer)) return;
+
+	const float Now = GetWorld()->GetTimeSeconds();
+	FCalyxPoseInput& P = PoseInput;
+	P.MeshToWorld = GetMesh()->GetComponentTransform();
+	P.Velocity = GetVelocity();
+	P.ActorYaw = GetActorRotation().Yaw;
+	if (IsLocallyControlled()) { P.bWish = Accel.SizeSquared2D() > 1.f; if (P.bWish) P.WishYaw = Accel.Rotation().Yaw; }
+	else { P.bWish = WishHeading > 0; if (P.bWish) P.WishYaw = (WishHeading - 1) * 360.f / 254.f; }
+	const FRotator View = IsLocallyControlled() ? GetControlRotation() : GetBaseAimRotation();
+	P.ViewYaw = IsLocallyControlled() ? View.Yaw : P.ActorYaw;
+	P.ViewPitch = FRotator::NormalizeAxis(View.Pitch);
+	P.Held = Weapon;
+	P.DodgeTime = IsDodging() ? Now - DodgeStart : -1.f;
+	P.bSprinting = bSprinting;
+	P.AttackTime = Now - AttackStart < 0.9f ? Now - AttackStart : -1.f;
+	P.SwapTime = Now - SwapStart < CalyxWeapons::Timing().SwapDurationSec ? Now - SwapStart : -1.f;
+	P.Action = Combat->Action();
+	P.ActionAge = Combat->ActionAge();
+	P.Guard = FMath::FInterpTo(P.Guard, Combat->GuardRaise01(), Dt, 20.f);
+	P.bDrawing = Combat->IsDrawing();
+	if (P.Action != ECalAction::None) P.AttackTime = P.ActionAge;
+	const bool bUp = (bAiming || P.bDrawing || (P.AttackTime >= 0 && P.AttackTime < 0.62f)) && P.SwapTime < 0;
+	P.Aim = FMath::FInterpTo(P.Aim, bUp ? 1.f : 0.f, Dt, bUp ? 16.f : 9.f);
+	const bool bBowAttack = P.AttackTime >= 0 && AttackWeapon == ECalyxWeapon::Bow;
+	if (!bPracticePilot)
+	{
+		const float Hold = P.bDrawing ? FMath::Max(0.14f, Combat->Draw01()) : (bAiming && !bBowAttack && Weapon == ECalyxWeapon::Bow ? 0.12f : 0.f);
+		P.Draw = FMath::FInterpTo(P.Draw, Hold, Dt, bBowAttack && !P.bDrawing ? 55.f : 24.f);
+	}
+	else if (bBowAttack && P.AttackTime >= 0.28f && P.AttackTime < 0.5f) P.Draw = 0.f;
+	else P.Draw = FMath::FInterpTo(P.Draw, bBowAttack && P.AttackTime < 0.28f ? 1.f : (bUp && Weapon == ECalyxWeapon::Bow ? 0.6f : 0.f), Dt, 14.f);
+
+	if (IsLocallyControlled())
+	{
+		const bool bZoom = bAiming && (bPracticePilot || Weapon == ECalyxWeapon::Bow);
+		Camera->SetFieldOfView(FMath::FInterpTo(Camera->FieldOfView, bZoom ? 60.f : 82.f, Dt, 11.f));
+		Boom->TargetArmLength = FMath::FInterpTo(Boom->TargetArmLength, bZoom ? 235.f : 378.f, Dt, 11.f);
+	}
+	UpdateGear(Dt);
+	BattleFx->Present(Dt, P.Action, P.ActionAge, Combat->DomeTimeLeft(), Combat->DomeCenter(), Combat->ShieldTimeLeft());
+	// The shield also opens for the short beats in which the spear kit uses it.
+	const bool bShowShield = Combat->IsGuarding() || P.Action == ECalAction::Taunt ||
+		P.Action == ECalAction::Lunge || P.Action == ECalAction::Dome;
+	Armory->Present(Dt, Weapon == ECalyxWeapon::Bow, bShowShield, Combat->Charge01(),
+		Combat->ShieldTimeLeft() / CalyxWeapons::Get(ECalAction::Taunt).ShieldSec, P.SwapTime);
+}
+
+void ACalyxCharacter::UpdateGear(float)
+{
+	if (!Spear) return;
+	// The old weapon goes to the back and the new one comes to hand as the reaching hand passes the shoulder.
+	if (Shown != Weapon && (!bPlacedGear || PoseInput.SwapTime < 0 || PoseInput.SwapTime > 0.17f))
+	{
+		const bool bSpear = Weapon == ECalyxWeapon::Spear;
+		const FTransform SpearOnBack = Facing(FVector(16, -19, 92), FVector(-0.42, 0, 0.9), FVector(0, -1, 0));
+		const FTransform BowOnBack = Facing(FVector(-2, -22, 122), FVector(0, -1, 0), FVector(0.5, 0, 0.86));
+		if (bSpear) { Spear->AttachToComponent(GetMesh(), FAttachmentTransformRules::KeepRelativeTransform, TEXT("ik_hand_r")); Spear->SetRelativeTransform(FTransform::Identity); AttachInMeshSpace(Bow, TEXT("spine_05"), BowOnBack); }
+		else { Bow->AttachToComponent(GetMesh(), FAttachmentTransformRules::KeepRelativeTransform, TEXT("ik_hand_l")); Bow->SetRelativeTransform(FTransform::Identity); AttachInMeshSpace(Spear, TEXT("spine_05"), SpearOnBack); }
+		Shown = Weapon;
+		bPlacedGear = true;
+	}
+	// Bow space: +X towards the target, +Z up the limbs. The string meets the drawing hand.
+	const bool bBow = Shown == ECalyxWeapon::Bow;
+	const float Pull = bBow ? 16.f + 46.f * PoseInput.Draw : 16.f;
+	const FVector Nock(-Pull, 0, 0);
+	auto Lay = [](UStaticMeshComponent* S, const FVector& A, const FVector& B) { S->SetRelativeTransform(FTransform((B - A).ToOrientationQuat(), A, FVector((B - A).Size(), 1, 1))); };
+	const float Bend = bBow ? PoseInput.Draw * 5.f : 0.f;
+	Lay(StringTop, FVector(-15.5f - Bend, 0, 66 - Bend * 0.5f), Nock);
+	Lay(StringBottom, FVector(-15.5f - Bend, 0, -66 + Bend * 0.5f), Nock);
+	const bool bArrow = bBow && PoseInput.Aim > 0.45f && PoseInput.Draw > 0.05f;
+	Arrow->SetVisibility(bArrow);
+	if (bArrow) { if (Arrow->GetAttachParent() != Bow) Arrow->AttachToComponent(Bow, FAttachmentTransformRules::KeepRelativeTransform); Arrow->SetRelativeLocation(Nock); }
+}

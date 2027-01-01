@@ -1,0 +1,238 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "CalyxCharacter.h"
+#include "HuntSoundComponent.generated.h"
+
+class AScrapHound;
+class ACalyxPost;
+class ACalyxTrainingDummy;
+class AReachMachine;
+class UHuntPlayerComponent;
+class UCalyxCombatComponent;
+class UAudioComponent;
+class USoundAttenuation;
+class USoundConcurrency;
+class USoundWave;
+
+/**
+ * Sparse, grounded client-only audio layer for Calyx's Unreal 5.9 desktop hunt.
+ *
+ * Added to ACalyxCharacter via CreateDefaultSubobject. Skips dedicated servers and
+ * plays only on the single locally controlled character (including guests who gain
+ * or regain possession after BeginPlay), observing local locomotion/combat state
+ * and replicated world/machine/training/player events without 20-player layering.
+ */
+UCLASS(ClassGroup = (Calyx), meta = (BlueprintSpawnableComponent))
+class UHuntSoundComponent : public UActorComponent
+{
+	GENERATED_BODY()
+
+public:
+	UHuntSoundComponent();
+
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	virtual void TickComponent(float Dt, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+
+	/** Optional helper if gameplay code wants to trigger a spatial drop cue directly. */
+	void PlayDropCueAt(const FVector& WorldLocation);
+
+private:
+	enum class EStepSurface : uint8
+	{
+		Grass,
+		Trail,
+		WorkshopStone,
+		Creek,
+	};
+
+	struct FHoundAudioState
+	{
+		int32 Hp = 0;
+		int32 JawHp = 0;
+		bool bDead = false;
+		bool bWindupPlayed = false;
+		float LastTelegraphTime = -10.f;
+		float LastHitTime = -10.f;
+	};
+
+	struct FReachMachineAudioState
+	{
+		bool bSeeded = false;
+		uint32 LastHitSerial = 0;
+		uint32 LastFuelBurstSerial = 0;
+		uint32 Epoch = 0;
+		uint8 BrokenMask = 0;
+		uint8 PrevPhase = 0;
+		bool bDead = false;
+		bool bFuelFuseLit = false;
+		float LastWarningTime = -10.f;
+		float LastHitTime = -10.f;
+		float LastBurnTickTime = -10.f;
+	};
+
+	struct FDummyAudioState
+	{
+		uint32 LastHitId = 0;
+		uint32 LastPulseSerial = 0;
+		uint32 Epoch = 0;
+		bool bDown = false;
+		bool bWindupPlayed = false;
+		float LastTelegraphTime = -10.f;
+		float LastPulseTime = -10.f;
+		float LastHitTime = -10.f;
+		float LastBurnTickTime = -10.f;
+	};
+
+	struct FPostAudioState
+	{
+		int32 Hp = 0;
+		float LastHitTime = -10.f;
+	};
+
+	struct FRemoteAudioState
+	{
+		uint8 AttackSerial = 0;
+	};
+
+	struct FShuffleBag
+	{
+		TArray<int32, TInlineAllocator<8>> Order;
+		int32 Cursor = 0;
+		int32 Last = -1;
+
+		int32 Next(int32 Count, FRandomStream& Rng);
+	};
+
+	void LoadAssetsAndMix();
+	void StartAmbience(UWorld* World, const FVector& ListenerLoc, float Now);
+	void StopAmbience();
+	void UpdateAmbience(float Dt, const FVector& ListenerLoc, float Now);
+	void DuckAmbience(float Now, float DurationSec);
+
+	void StartBowDrawAudio(UWorld* World);
+	void StopBowDrawAudio(float FadeSec = 0.05f);
+	void ResetSessionState();
+	void OnWorldActorSpawned(AActor* SpawnedActor);
+
+	void SeedInitialState(UWorld* World, ACalyxCharacter* OwnerChar, float Now);
+	void TickLocalLocomotion(UWorld* World, ACalyxCharacter* OwnerChar, float Dt, float Now);
+	void TickLocalWeapons(UWorld* World, ACalyxCharacter* OwnerChar, float Now);
+	void TickLegacyPilotWeapons(UWorld* World, ACalyxCharacter* OwnerChar, float Now);
+	void TickPlayerComponent(UWorld* World, ACalyxCharacter* OwnerChar, float Now);
+	void TickScrapHounds(UWorld* World, const ACalyxCharacter* OwnerChar, const FVector& ListenerLoc, float Now);
+	void TickReachMachines(UWorld* World, const ACalyxCharacter* OwnerChar, const FVector& ListenerLoc, float Now);
+	void TickTrainingDummies(UWorld* World, const ACalyxCharacter* OwnerChar, const FVector& ListenerLoc, float Now);
+	void TickPracticePosts(UWorld* World, const FVector& ListenerLoc, float Now);
+	void TickRemotePlayers(UWorld* World, ACalyxCharacter* OwnerChar, const FVector& ListenerLoc, float Now);
+
+	void PlayLocalCombatAction(UWorld* World, ECalAction Action, float DrawAlpha, bool bEmpowered, float Now);
+	EStepSurface DetectStepSurface(const ACalyxCharacter* OwnerChar) const;
+	void PlayStepForSurface(UWorld* World, EStepSurface Surface, bool bLanding, float IntensityAlpha);
+	bool HasRecentLocalImpactOn(const ACalyxCharacter* OwnerChar, const AActor* Target, float Now) const;
+	float ComputeWorldOverlapScale(float Now) const;
+
+	USoundWave* LoadWave(const TCHAR* AssetName);
+	void Play2DCue(UWorld* World, USoundWave* Wave, float Volume, float Pitch, USoundConcurrency* Concurrency);
+	void PlaySpatialCue(UWorld* World, USoundWave* Wave, const FVector& Location, float Volume, float Pitch, USoundConcurrency* Concurrency);
+
+	// Loaded SoundWave assets from the approved library in /Game/Hunt/Sound/* (unreal/assets/sound)
+	UPROPERTY(Transient) TObjectPtr<USoundWave> AmbienceForest;
+	UPROPERTY(Transient) TArray<TObjectPtr<USoundWave>> StepGrass;
+	UPROPERTY(Transient) TArray<TObjectPtr<USoundWave>> StepTrail;
+	UPROPERTY(Transient) TObjectPtr<USoundWave> WeaponSwap;
+	UPROPERTY(Transient) TArray<TObjectPtr<USoundWave>> SpearAttacks;
+	UPROPERTY(Transient) TObjectPtr<USoundWave> BowDraw;
+	UPROPERTY(Transient) TArray<TObjectPtr<USoundWave>> BowReleases;
+	UPROPERTY(Transient) TObjectPtr<USoundWave> HoundTelegraph;
+	UPROPERTY(Transient) TArray<TObjectPtr<USoundWave>> HoundHits;
+	UPROPERTY(Transient) TObjectPtr<USoundWave> HoundJawHit;
+	UPROPERTY(Transient) TObjectPtr<USoundWave> HoundJawBreak;
+	UPROPERTY(Transient) TObjectPtr<USoundWave> HoundDown;
+	UPROPERTY(Transient) TObjectPtr<USoundWave> PlayerHurt;
+	UPROPERTY(Transient) TObjectPtr<USoundWave> MantleDrop;
+	UPROPERTY(Transient) TObjectPtr<USoundWave> MantleEquip;
+
+	// Runtime mix objects (no extra project asset setup required)
+	UPROPERTY(Transient) TObjectPtr<UAudioComponent> AmbienceComponent;
+	UPROPERTY(Transient) TObjectPtr<USoundAttenuation> WorldAttenuation;
+	UPROPERTY(Transient) TObjectPtr<USoundConcurrency> FootstepConcurrency;
+	UPROPERTY(Transient) TObjectPtr<USoundConcurrency> LocalCombatConcurrency;
+	UPROPERTY(Transient) TObjectPtr<USoundConcurrency> CombatConcurrency;
+
+	// Keep weak pointers on complete base types so UHT-generated code never instantiates
+	// TWeakObjectPtr<T> on incomplete forward declarations.
+	TWeakObjectPtr<UActorComponent> CachedPlayerComp;
+	TWeakObjectPtr<UActorComponent> ActiveBowDrawAudio;
+	TMap<TWeakObjectPtr<AActor>, FHoundAudioState> TrackedHounds;
+	TMap<TWeakObjectPtr<AActor>, FReachMachineAudioState> TrackedMachines;
+	TMap<TWeakObjectPtr<AActor>, FDummyAudioState> TrackedDummies;
+	TMap<TWeakObjectPtr<AActor>, FPostAudioState> TrackedPosts;
+	TMap<TWeakObjectPtr<ACalyxCharacter>, FRemoteAudioState> TrackedRemotes;
+	FDelegateHandle ActorSpawnedHandle;
+
+	FRandomStream Rng;
+	FShuffleBag GrassBag;
+	FShuffleBag TrailBag;
+	FShuffleBag SpearBag;
+	FShuffleBag BowBag;
+	FShuffleBag HoundHitBag;
+
+	bool bAssetsAttempted = false;
+	bool bWasLocallyControlled = false;
+	bool bInitialized = false;
+	bool bPlayerCompSeeded = false;
+	int32 AmbienceAttempts = 0;
+	float NextAmbienceRetryTime = -10.f;
+	float LocalControlGraceUntil = -10.f;
+
+	// Ambient ducking state
+	float AmbienceCurrentVol = 0.f;
+	float AmbienceDuckUntil = -10.f;
+
+	// Local locomotion tracking
+	bool bPrevLeftPlanted = false;
+	bool bPrevRightPlanted = false;
+	bool bPrevFalling = false;
+	bool bPrevDodging = false;
+	float AirTime = 0.f;
+	float LastStepTime = -10.f;
+	float LastLandTime = -10.f;
+	float LastDodgeTime = -10.f;
+
+	// Local weapon & combat tracking
+	ECalyxWeapon PrevWeapon = ECalyxWeapon::Spear;
+	uint8 PrevLocalAttackSerial = 0;
+	float PrevAttackTime = -1.f;
+	bool bPrevBowDraw = false;
+	bool bFullDrawCued = false;
+	float PeakDrawAlpha = 0.f;
+	bool bPrevGuarding = false;
+	int32 PrevCombatCharge = 0;
+	bool bPendingPilotBowRelease = false;
+	float LastSwapTime = -10.f;
+	float LastBowDrawTime = -10.f;
+	float LastBowCancelTime = -10.f;
+	float LastGuardCueTime = -10.f;
+	float LastBlockCueTime = -10.f;
+	float LastLocalAttackCueTime = -10.f;
+
+	// Local HuntPlayerComponent tracking
+	int32 PrevPlayerHp = 0;
+	int32 PrevPlayerSalvage = 0;
+	bool bPrevHasMantle = false;
+	bool bPrevEquipped = false;
+	float LastHurtTime = -10.f;
+	float LastSalvageCueTime = -10.f;
+	float LastMantleDropTime = -10.f;
+	float LastMantleEquipTime = -10.f;
+
+	// Remote, world overlap & pruning timers
+	float LastWorldCombatCueTime = -10.f;
+	float LastWorldHitCueTime = -10.f;
+	float LastFuelBlastCueTime = -10.f;
+	float LastRemoteAttackTime = -10.f;
+	float NextPruneTime = 0.f;
+};

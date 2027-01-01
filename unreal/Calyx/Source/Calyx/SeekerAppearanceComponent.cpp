@@ -1,0 +1,185 @@
+#include "SeekerAppearanceComponent.h"
+#include "SeekerKin.h"
+#include "Misc/App.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "Calyx.h"
+#include "CalyxCharacter.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "Engine/World.h"
+#include "GameFramework/Character.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "TimerManager.h"
+#include "UObject/ConstructorHelpers.h"
+
+static const TCHAR* SeekerPath = TEXT("/Game/Hunt/Seeker/SKM_Seeker.SKM_Seeker");
+static const TCHAR* MantlePath = TEXT("/Game/Hunt/Seeker/SKM_SeekerMantle.SKM_SeekerMantle");
+static const TCHAR* DrapePath = TEXT("/Game/Hunt/Outfit/SKM_SeekerDrape.SKM_SeekerDrape");
+
+/** One wearer's wool: its dye, the second yarn of a figured weave, the shade it fades to, the border thread and the bone paint. */
+struct FSeekerDye { const TCHAR* Name; uint32 Wool, Second, Shade, Trim, Paint; int32 Weave; }; // weave: 0 plain, 1 striped, 2 banded
+
+// Ordered so that the first friends to join stand furthest apart. scripts/outfit_check.py reads this table for its preview.
+static const FSeekerDye Dyes[] =
+{
+	{ TEXT("Oxblood"),  0x702E26, 0x451B1A, 0x451B1A, 0xA97C38, 0xC8B896, 0 },
+	{ TEXT("Indigo"),   0x263B66, 0x8C93A0, 0x141E36, 0xA97C38, 0xCDC1A4, 1 },
+	{ TEXT("Moss"),     0x4C5730, 0x8F6F38, 0x252D1B, 0xB0873F, 0xC8BC98, 2 },
+	{ TEXT("Undyed"),   0x978A70, 0x5F4E3A, 0x5F4E3A, 0x1B5255, 0x35201A, 0 },
+	{ TEXT("Ochre"),    0x8E6328, 0x5A2820, 0x4C3117, 0x5E241E, 0xD0C29E, 1 },
+	{ TEXT("Plum"),     0x523558, 0x84687A, 0x27182D, 0xA98646, 0xC8B8A4, 2 },
+	{ TEXT("Petrol"),   0x205659, 0x113235, 0x113235, 0xAC6A3E, 0xC4BA9A, 0 },
+	{ TEXT("Charcoal"), 0x323135, 0x77716A, 0x17161A, 0x963A2A, 0xC2B79F, 1 },
+};
+
+USeekerAppearanceComponent::USeekerAppearanceComponent()
+{
+	PrimaryComponentTick.bCanEverTick = true;
+	PrimaryComponentTick.bStartWithTickEnabled = false; // only a worn drape needs it
+	// Hard references, so a packaged build carries the meshes. Missing assets leave the mannequin on screen.
+	static ConstructorHelpers::FObjectFinderOptional<USkeletalMesh> SeekerAsset(SeekerPath, LOAD_Quiet | LOAD_NoWarn);
+	static ConstructorHelpers::FObjectFinderOptional<USkeletalMesh> MantleAsset(MantlePath, LOAD_Quiet | LOAD_NoWarn);
+	static ConstructorHelpers::FObjectFinderOptional<USkeletalMesh> DrapeAsset(DrapePath, LOAD_Quiet | LOAD_NoWarn);
+	SeekerMesh = SeekerAsset.Get();
+	MantleMesh = MantleAsset.Get();
+	DrapeMesh = DrapeAsset.Get();
+}
+
+void USeekerAppearanceComponent::BeginPlay()
+{
+	Super::BeginPlay();
+	const ACharacter* Character = Cast<ACharacter>(GetOwner());
+	if (!Character || IsNetMode(NM_DedicatedServer) || !FApp::CanEverRender() ||
+		FParse::Param(FCommandLine::Get(), TEXT("nullrhi"))) return;
+	Driver = Character->GetMesh();
+	// Assets imported after this editor session started are missing from the class defaults.
+	if (!SeekerMesh) SeekerMesh = LoadObject<USkeletalMesh>(nullptr, SeekerPath);
+	if (!MantleMesh) MantleMesh = LoadObject<USkeletalMesh>(nullptr, MantlePath);
+	if (!DrapeMesh) DrapeMesh = LoadObject<USkeletalMesh>(nullptr, DrapePath);
+	if (!Driver || !SeekerMesh)
+	{
+		UE_LOG(LogCalyx, Warning, TEXT("Seeker art is missing. Run scripts/seeker_import.py. Keeping the mannequin."));
+		return;
+	}
+	// The hidden mannequin must go on posing every bone, fingers included. Its children keep their own visibility.
+	Driver->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+	Driver->SetForcedLOD(1); // 1 means the most detailed level
+	Driver->SetVisibility(false, false);
+	Body = Wear(SeekerMesh, TEXT("SeekerBody"));
+	Kin = NewObject<USeekerKin>(this, NAME_None, RF_Transient);
+	// The character adds its trial gear right after this, in its own BeginPlay.
+	GetWorld()->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateUObject(this, &USeekerAppearanceComponent::HidePlaceholderArmour));
+	WearDrape();
+	ShowMantle();
+}
+
+void USeekerAppearanceComponent::EndPlay(const EEndPlayReason::Type Reason)
+{
+	SetComponentTickEnabled(false);
+	if (Kin) { Kin->Release(); Kin = nullptr; }
+	if (Mantle) Mantle->DestroyComponent();
+	if (Drape) Drape->DestroyComponent();
+	if (Body)
+	{
+		Body->DestroyComponent();
+		if (Driver) { Driver->SetForcedLOD(0); Driver->SetVisibility(true, false); }
+	}
+	Mantle = Drape = Body = Driver = nullptr;
+	Cloth = nullptr;
+	Super::EndPlay(Reason);
+}
+
+void USeekerAppearanceComponent::SetMantleEquipped(bool bEquipped)
+{
+	if (bMantleEquipped == bEquipped) return;
+	bMantleEquipped = bEquipped;
+	ShowMantle();
+}
+
+void USeekerAppearanceComponent::ShowMantle()
+{
+	if (!Body) return; // BeginPlay calls this again once there is a body to wear it
+	if (bMantleEquipped && !Mantle && MantleMesh) Mantle = Wear(MantleMesh, TEXT("SeekerMantle"));
+	if (Mantle) Mantle->SetVisibility(bMantleEquipped);
+}
+
+void USeekerAppearanceComponent::WearDrape()
+{
+	if (!DrapeMesh)
+	{
+		UE_LOG(LogCalyx, Warning, TEXT("The Seeker's drape is missing. Run scripts/outfit_import.py. She goes without it."));
+		return;
+	}
+	Drape = Wear(DrapeMesh, TEXT("SeekerDrape"));
+	Drape->SetBoundsScale(1.25f); // hems swing past the posed mesh
+	const int32 Slot = Drape->GetMaterialIndex(TEXT("M_SeekerDrape"));
+	Cloth = Drape->CreateDynamicMaterialInstance(Slot == INDEX_NONE ? 0 : Slot);
+	const ACalyxCharacter* Wearer = Cast<ACalyxCharacter>(GetOwner());
+	Dye(Wearer ? Wearer->Seat : 0);
+	SetComponentTickEnabled(Cloth != nullptr);
+}
+
+void USeekerAppearanceComponent::Dye(uint8 Seat)
+{
+	DyedSeat = Seat;
+	if (Kin && !Kin->Dress(Body, Seat)) UE_LOG(LogCalyx, Warning, TEXT("Seeker %u kept the base look because her face or hair did not load."), uint32(Seat));
+	if (!Cloth) return;
+	const int32 Count = UE_ARRAY_COUNT(Dyes);
+	const FSeekerDye& Kit = Dyes[Seat % Count];
+	// Past the last dye the wools repeat in another weave, so all twenty seats stay distinct.
+	const int32 Weave = (Kit.Weave + Seat / Count) % 3;
+	const auto Colour = [this](const TCHAR* Name, uint32 Hex)
+	{
+		Cloth->SetVectorParameterValue(Name, FLinearColor::FromSRGBColor(FColor(uint8(Hex >> 16), uint8(Hex >> 8), uint8(Hex))));
+	};
+	Colour(TEXT("Wool"), Kit.Wool);
+	Colour(TEXT("Second"), Kit.Second);
+	Colour(TEXT("Shade"), Kit.Shade);
+	Colour(TEXT("Trim"), Kit.Trim);
+	Colour(TEXT("Paint"), Kit.Paint);
+	Cloth->SetScalarParameterValue(TEXT("Stripes"), Weave == 1 ? 1.f : 0.f);
+	Cloth->SetScalarParameterValue(TEXT("Bands"), Weave == 2 ? 1.f : 0.f);
+}
+
+void USeekerAppearanceComponent::TickComponent(float Dt, ELevelTick Type, FActorComponentTickFunction* Function)
+{
+	Super::TickComponent(Dt, Type, Function);
+	if (!Drape || !Cloth) return;
+	// The seat has no notification of its own and can arrive after this character, or change when a friend rejoins.
+	if (const ACalyxCharacter* Wearer = Cast<ACalyxCharacter>(GetOwner()); Wearer && Wearer->Seat != DyedSeat) Dye(Wearer->Seat);
+	if (!Drape->WasRecentlyRendered(0.5f)) { Swing = SwingSpeed = FVector::ZeroVector; return; }
+
+	// Loose hems trail the run on a damped spring. The material moves them by this much at the hem and not at all where they are pinned.
+	const FVector Velocity = GetOwner()->GetVelocity(), Ahead = GetOwner()->GetActorForwardVector();
+	FVector Goal = (-0.034f * Velocity).GetClampedToMaxSize(20.f);
+	Goal.Z = FMath::Clamp(Goal.Z, -4.f, 8.f) + 0.25f * Goal.Size2D();
+	Goal -= Ahead * FMath::Max(0.f, float(Goal | Ahead) - 2.f); // backing away must not push the tails through her legs
+	const float Step = FMath::Min(Dt, 1.f / 30.f);
+	SwingSpeed += ((Goal - Swing) * 70.f - SwingSpeed * 9.f) * Step;
+	Swing = (Swing + SwingSpeed * Step).GetClampedToMaxSize(26.f);
+	Cloth->SetVectorParameterValue(TEXT("Swing"), FLinearColor(Swing));
+}
+
+USkeletalMeshComponent* USeekerAppearanceComponent::Wear(USkeletalMesh* Asset, FName Name)
+{
+	USkeletalMeshComponent* Part = NewObject<USkeletalMeshComponent>(GetOwner(), Name, RF_Transient);
+	Part->SetSkeletalMeshAsset(Asset);
+	Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Part->SetGenerateOverlapEvents(false);
+	Part->SetCanEverAffectNavigation(false);
+	Part->bIgnoreLeaderPoseComponentLOD = true; // the driver is pinned to its best level, this one may drop detail with distance
+	Part->SetupAttachment(Driver);
+	Part->RegisterComponent();
+	Part->SetLeaderPoseComponent(Driver);
+	return Part;
+}
+
+void USeekerAppearanceComponent::HidePlaceholderArmour()
+{
+	// The mannequin's stand-in shoulder guard would cut through the Seeker's own plates. Quiver, satchel and weapons stay.
+	TInlineComponentArray<UStaticMeshComponent*> Gear(GetOwner());
+	for (UStaticMeshComponent* Piece : Gear)
+		if (Piece->GetFName() == TEXT("Pauldron")) Piece->SetVisibility(false);
+}

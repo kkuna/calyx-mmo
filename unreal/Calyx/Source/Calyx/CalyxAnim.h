@@ -1,0 +1,110 @@
+#pragma once
+#include "CoreMinimal.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimInstanceProxy.h"
+#include "CalyxBattlePose.h"
+#include "CalyxCharacter.h"
+#include "CalyxFooting.h"
+#include "CalyxAnim.generated.h"
+
+class UAnimSequence;
+
+struct FSpring
+{
+	float X = 0, V = 0;
+	/** Damping 1 settles without overshoot, lower values swing past and back. */
+	void Step(float Target, float Omega, float Dt, float Damping = 1);
+};
+
+/** One foot. Everything is measured at the ball, the part that really stays on the ground. */
+struct FFootLock
+{
+	bool bLocked = false, bArmed = true;
+	FVector Pos = FVector::ZeroVector; // where the ball is held, world space
+	FSpring OffX, OffY;                // world offset from the clip: exact while locked, springs back in the air
+	FSpring Lift, Ground, Clear;       // a catch-up step, settling onto the ground, and the least height while it travels
+	float Pace = 0;                    // speed over the ground, cm/s
+	float HeldYaw = 0, Turn = 0;       // world heading kept while planted, and the turn that needs in body space
+	float SinceRelease = 1;
+
+	// The ground under it. Filled in on the game thread between evaluations.
+	FFootGround Under;
+	FVector2D Probe = FVector2D::ZeroVector, Reach = FVector2D::ZeroVector; // where to look next, and how far ahead
+	bool bProbe = false, bSettled = false; // settled: the ground under a planted foot is known and needs no more traces
+	// Height above the body's own level. Slopes are followed exactly, and only the jump at a step is eased.
+	float Rise = 0;
+	FSpring Ease, GradeX, GradeY;
+	double LastTop = 0;
+	FVector2D LastXY = FVector2D::ZeroVector;
+};
+
+/**
+ * Hand-written pose: eight-way walk and jog clips on one shared stride, then lean, torso lead, dodge, feet fitted to the ground and hands on the weapon.
+ * Runs on the animation worker threads for every visible character.
+ */
+struct FCalyxAnimProxy : public FAnimInstanceProxy
+{
+	using FAnimInstanceProxy::FAnimInstanceProxy;
+	virtual void PreUpdate(UAnimInstance* Instance, float Dt) override;
+	virtual bool Evaluate(FPoseContext& Output) override;
+	virtual void PostUpdate(UAnimInstance* Instance) const override;
+
+	FCalyxPoseInput In;
+	FCalyxPoseReport Report;
+	TArray<const UAnimSequence*, TInlineAllocator<16>> Jog; // 8 unarmed then 8 armed
+	TArray<const UAnimSequence*, TInlineAllocator<16>> Walk; // the same order
+	const FClipMarkers* WalkMarks = nullptr;
+	const UAnimSequence* Idle = nullptr;
+	const UAnimSequence* IdleArmed = nullptr;
+
+private:
+	void UpdateHeading(float Dt);
+	void UpdateGait(float Dt);
+	void UpdateTerrain(float Dt);
+	void UpdateRise(FFootLock& F, const FVector2D& XY, float Contact, float Dt);
+	void UpdateDodge(float Dt);
+	void SampleLocomotion(FPoseContext& Output);
+	void Shape(FCompactPose& Pose);
+	float Step = 0;
+	double Clock = 0;
+	float Phase = 0, MoveWeight = 0;
+	float DirWeight[8] = {1, 0, 0, 0, 0, 0, 0, 0};
+	FSpring DirEase[8], MoveEase, GaitEase, Pace; // springs, because a blend or stride rate that starts at full speed throws the swinging foot
+	FSpring Heading, Steady, Restless;            // where the visible body faces, how far a raised weapon pins it, and quick back-and-forth input
+	float FlipYaw = 0, SinceFlip = 9, CapsuleYaw = 0;
+	bool bShuffle = false;
+	float StrideScale = 1, PivotTime = 0;
+	FVector StrideDir = FVector(0, 1, 0); // mesh space
+	FVector LastVelocity = FVector::ZeroVector, LastBody = FVector::ZeroVector;
+	float LastYaw = 0, TurnSide = 1;
+	FSpring LeanX, LeanY, ChestX, ChestY, ArmX, ArmY; // world space, so a fast turn does not smear them
+	FSpring Twist, HeadYaw, Sprint, Drop;
+	FSpring DodgeX, DodgeY, DodgeLeg, Crouch;
+	FVector DodgeDir = FVector(1, 0, 0); // world space
+	float LastDodge = -1;
+	int32 LeadFoot = 0;
+	FFootLock Feet[2];
+	bool bFirst = true, bAir = false;
+	float Gait = 0, SlowTime = 0; // 1 is a walk, 0 a jog
+	bool bWalk = false;
+	float GroundNear = 0;         // how much the ground counts at this distance
+	FSpring Hips, HillX, HillY;   // hip height, and the climb along the path in world space
+	FBattleLayer Fight[2];        // spear and shield, then bow. See design/battle-pose.md
+	float Fighting = 0;           // the stronger of the two
+	bool bMoved = false, bWasAir = false; // moved: first pose, teleport or large correction
+};
+
+UCLASS(Transient, NotBlueprintable)
+class UCalyxAnimInstance : public UAnimInstance
+{
+	GENERATED_BODY()
+public:
+	UCalyxAnimInstance();
+	UPROPERTY() TArray<TObjectPtr<UAnimSequence>> Jog;
+	UPROPERTY() TArray<TObjectPtr<UAnimSequence>> Walk;
+	UPROPERTY() TObjectPtr<UAnimSequence> Idle;
+	UPROPERTY() TObjectPtr<UAnimSequence> IdleArmed;
+protected:
+	virtual FAnimInstanceProxy* CreateAnimInstanceProxy() override { return new FCalyxAnimProxy(this); }
+	virtual void DestroyAnimInstanceProxy(FAnimInstanceProxy* P) override { delete static_cast<FCalyxAnimProxy*>(P); }
+};

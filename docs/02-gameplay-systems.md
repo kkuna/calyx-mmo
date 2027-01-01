@@ -16,17 +16,17 @@
 
 ---
 
-## 1. Third-Person Pointer-Lock Controls & Feel
+## 1. Third-person controls and camera
 
-**Playable in Part 1** · Click or press Enter to start. Jog with WASD. Hold X to walk or Shift to sprint. Press E to jump and Space to dodge. Use the mouse or arrow keys to look, and Tab or Esc to free the cursor. Relays respond to proximity. Press C at the workshop loom to preview gear. V cycles through the full outfit, face and arms. E is a temporary jump binding until we introduce the interaction controls below.
+**Current Unreal hunt** · Move with WASD, look with the mouse, sprint with Shift, jump with E and dodge with Space. Attack with the left mouse button, aim with the right and swap spear and bow with Q. F claims or toggles the mantle. Esc exits. These are temporary bindings for the local hunt. The table below describes the intended full controls. The [browser reference](../README.md#threejs-reference) also has a walk modifier, relays and a workshop fitting view.
 
 ### Focused play and fullscreen (Part 7)
 
 Offer **Enter fullscreen** from the start screen and **Display** settings. The game world, HUD and dialogs fill the same display. Active play captures the mouse. Opening a menu leaves the world visible behind it and frees the pointer. Keep chat input separate from combat and movement keys.
 
-Give the player an **Exit fullscreen** action and leave the browser's Escape and window-switching shortcuts available. On focus loss, clear held actions, stop sending movement, release the mouse and suspend audio. Keep the online world running. When the player returns, show **Click to resume**. Let them choose when to capture the mouse again. If fullscreen is unavailable, keep windowed play and drag-to-look working.
+Give the player an **Exit fullscreen** action and keep Escape and the desktop window-switching shortcuts available. On focus loss, clear held actions, stop sending movement, release the mouse and suspend audio. Keep the online world running. When the player returns, show **Click to resume**. Let them choose when to capture the mouse again. If fullscreen is unavailable, keep windowed play and drag-to-look working.
 
-**Camera Mode:** Third-person over-the-shoulder with **Pointer-Lock Action-Camera** (*Horizon / Valheim* feel), plus smooth Rapier spring-arm raycast so the camera never clips behind walls or trees.
+**Camera** · Use an over-the-shoulder view with relative mouse input. A spring arm pulls the camera in at walls and trees. Smooth the return to the original distance while keeping the reticle steady.
 
 | Input | Action |
 | :--- | :--- |
@@ -38,8 +38,10 @@ Give the player an **Exit fullscreen** action and leave the browser's Escape and
 | `Shift` | Sprint (drains stamina slowly out of combat / faster in combat) |
 | `1` `2` `3` `4` | Active Weapon Abilities (4 skills per equipped weapon!) |
 | `Q` | **Swap Active Weapon** (Primary ↔ Secondary — short 0.5s swap, smooth combat flow) |
-| `5` / `F` | Quick Consumable (Healing Draught / Elemental Tonic) |
-| `E` | Interact (Talk to NPC, Gather node, Loot wreck, Activate Relay Tower, Enter Vault) |
+| `5` | Quick Consumable (Healing Draught / Elemental Tonic) |
+| `E` | Jump |
+| `F` | Interact with the focused NPC, resource, wreck, tower or vault. In the current hunt, F also toggles a claimed mantle. |
+| `C` at the loom | Fit equipment. Away from the loom, open the character sheet. |
 | `Tab` or `Alt` | Free the cursor. Inventory (`I`), Character (`C`), Quests (`J`), Map (`M`) and Chat (`Enter`) also release the mouse. Resume from an explicit in-game action. |
 
 ---
@@ -63,7 +65,7 @@ Every player has **one main Seeker character** (keeps all quests, professions, a
 
 ### Equipment on the character
 
-**Playable in Part 1.** The eastern workshop offers a woven reed crown and copper spool guards. Try either piece on the same moving character, turn to inspect it, then wear or cancel. Wearing a piece changes visible geometry for the run. It grants no stats, saved items or progression.
+**Workshop fitting in the Three.js reference.** The eastern workshop offers a woven reed crown and copper spool guards. Try either piece on the same moving character, turn to inspect it, then wear or cancel. Wearing a piece changes visible geometry for the run. It grants no stats, saved items or progression.
 
 **Planned for Part 6.** Each wearable changes the actual 3D Seeker. A player can wear a woven chest piece, salvaged metal gloves and a winter cloak from three different sets. Swapping just the gloves leaves the rest of that outfit in place. Friends see the same combination in the world.
 
@@ -98,7 +100,7 @@ The character screen, inventory preview and live player use the same outfit. Rot
    - **Red Line** → High-speed charge or piercing laser beam.
    - **Golden/Cyan Ring** → **Stack / Soak** (multiple friends stand inside to split damage or power a vault terminal!).
 5. **Latency Fairness:**  
-   Client predicts local movement & plays immediate swing/arrow feedback; server validates hits at 20–30 Hz with a generous **~100 ms grace window** and forgiving weakpoint hit spheres so 20–80 ms ping feels silky smooth.
+   Predict movement and give immediate swing and arrow feedback on the client. The server validates the hit. The development configuration requests up to 60 ticks per second. Tune validation using measured latency, including a candidate grace window of about 100 ms. Keep the aiming highlight consistent with the actual weakpoint.
 
 ---
 

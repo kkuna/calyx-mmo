@@ -1,0 +1,585 @@
+#include "CalyxWorld.h"
+#include "CalyxFitting.h"
+#include "CalyxCombatComponent.h"
+#include "CalyxTrainingDummy.h"
+#include "CalyxRouteCheck.h"
+#include "CalyxStrideCheck.h"
+#include "CalyxSocial.h"
+#include "CalyxGuestSession.h"
+#include "CalyxSocialPanel.h"
+#include "ReachTraversal.h"
+#include "ReachNavigation.h"
+#include "RelayLandmark.h"
+#include "CalyxCharacter.h"
+#include "CalyxPilot.h"
+#include "HuntPilot.h"
+#include "HuntClientGroup.h"
+#include "Misc/Paths.h"
+#include "ScrapHound.h"
+#include "ReachMachine.h"
+#include "ReachMachineCheck.h"
+#include "HuntPlayerComponent.h"
+#include "AssetCompilingManager.h"
+#include "UnrealClient.h"
+#include "Calyx.h"
+#include "Components/BoxComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/Engine.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "HAL/FileManager.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "Net/UnrealNetwork.h"
+#include "Serialization/Archive.h"
+#include "TimerManager.h"
+
+// ---------------------------------------------------------------- telemetry
+
+static TUniquePtr<FArchive>& LogFile()
+{
+	static TUniquePtr<FArchive> File;
+	static bool bTried = false;
+	if (!bTried)
+	{
+		bTried = true;
+		FString Path;
+		if (FParse::Value(FCommandLine::Get(), TEXT("CalyxLog="), Path)) File.Reset(IFileManager::Get().CreateFileWriter(*Path, FILEWRITE_AllowRead));
+	}
+	return File;
+}
+bool FCalyxTelemetry::On() { return LogFile().IsValid(); }
+static TMap<int32, TUniquePtr<FArchive>>& GuestLogs()
+{
+	static TMap<int32, TUniquePtr<FArchive>> Logs;
+	return Logs;
+}
+void FCalyxTelemetry::Close()
+{
+	GuestLogs().Reset();
+	LogFile().Reset();
+}
+
+static void WriteEvent(const UWorld* World, const FString& Text)
+{
+	FArchive* Out = LogFile().Get();
+	const int32 Guest = GetHuntGuestClientIndex(World);
+	if (Guest > 0)
+	{
+		// Each independent network world has its own timeline, even when clients share a process.
+		auto& Stream = GuestLogs().FindOrAdd(Guest);
+		if (!Stream)
+		{
+			FString Parent;
+			int32 First = 2;
+			FParse::Value(FCommandLine::Get(), TEXT("HuntFirstExtra="), First);
+			if (!FParse::Value(FCommandLine::Get(), TEXT("CalyxLog="), Parent)) return;
+			const FString File = FPaths::GetPath(Parent) / FString::Printf(TEXT("client%d.jsonl"), First + Guest - 1);
+			Stream.Reset(IFileManager::Get().CreateFileWriter(*File, FILEWRITE_AllowRead));
+		}
+		Out = Stream.Get();
+	}
+	if (!Out) return;
+	FTCHARToUTF8 U(*(Text + TEXT("\n")));
+	Out->Serialize((void*)U.Get(), U.Length());
+}
+void FCalyxTelemetry::Event(const UWorld* World, const TCHAR* Kind, const FString& Fields)
+{
+	if (!On() || !World) return;
+	const ACalyxGameState* G = World->GetGameState<ACalyxGameState>();
+	const double T = G && G->GoTime > 0 ? G->GetServerWorldTimeSeconds() - G->GoTime : -1;
+	// "wall" is the machine's performance counter, so all three processes share one clock.
+	WriteEvent(World, FString::Printf(TEXT("{\"ev\":\"%s\",\"t\":%.3f,\"wall\":%.4f,%s}"), Kind, T, FPlatformTime::Seconds(), *Fields));
+}
+
+static UStaticMesh* CalyxMesh(const TCHAR* Name) { return LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Game/Calyx/Meshes/%s.%s"), Name, Name)); }
+
+// ---------------------------------------------------------------- practice post
+
+ACalyxPost::ACalyxPost()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	bReplicates = true;
+	bAlwaysRelevant = true;
+	SetNetUpdateFrequency(30.f);
+	Solid = CreateDefaultSubobject<UCapsuleComponent>(TEXT("Solid"));
+	Solid->InitCapsuleSize(26.f, 100.f);
+	Solid->SetCollisionProfileName(TEXT("BlockAll"));
+	Solid->SetMobility(EComponentMobility::Movable);
+	SetRootComponent(Solid);
+	Hinge = CreateDefaultSubobject<USceneComponent>(TEXT("Hinge"));
+	Hinge->SetupAttachment(Solid);
+	Hinge->SetRelativeLocation(FVector(0, 0, -100));
+	Body = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Body"));
+	Body->SetupAttachment(Hinge);
+	Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+}
+
+void ACalyxPost::BeginPlay()
+{
+	Super::BeginPlay();
+	// The old map contains a placed training target. Keep it only for the baseline replay.
+	if (!FParse::Param(FCommandLine::Get(), TEXT("CalyxPilot")))
+	{
+		SetActorEnableCollision(false);
+		SetActorHiddenInGame(true);
+		SetActorTickEnabled(false);
+		if (HasAuthority()) Destroy();
+		return;
+	}
+	if (!IsNetMode(NM_DedicatedServer)) Body->SetStaticMesh(CalyxMesh(TEXT("SM_PracticePost")));
+}
+
+void ACalyxPost::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(ACalyxPost, Hp);
+	DOREPLIFETIME(ACalyxPost, HitDir);
+}
+
+void ACalyxPost::ServerHit(int32 Damage, const FVector& Dir, ACalyxCharacter* By)
+{
+	if (!HasAuthority() || Hp <= 0) return;
+	const int32 Old = Hp;
+	HitDir = Dir;
+	Hp = FMath::Max(0, Hp - Damage);
+	FCalyxTelemetry::Event(GetWorld(), TEXT("hp"), FString::Printf(TEXT("\"hp\":%d,\"by\":\"%s\""), Hp, *By->SeatName()));
+	React(Old);
+	ForceNetUpdate();
+	if (Hp == 0)
+		GetWorldTimerManager().SetTimer(ResetTimer, FTimerDelegate::CreateWeakLambda(this, [this]
+		{
+			Hp = 100;
+			FCalyxTelemetry::Event(GetWorld(), TEXT("hp"), TEXT("\"hp\":100,\"by\":\"reset\""));
+			ForceNetUpdate();
+		}), 3.f, false);
+}
+
+void ACalyxPost::OnRep_Hp(int32 Old)
+{
+	FCalyxTelemetry::Event(GetWorld(), TEXT("hp"), FString::Printf(TEXT("\"hp\":%d"), Hp));
+	React(Old);
+}
+
+void ACalyxPost::React(int32 Old)
+{
+	if (Hp >= Old) return;
+	LastHit = GetWorld()->GetTimeSeconds();
+	LastDamage = Old - Hp;
+}
+
+void ACalyxPost::Tick(float Dt)
+{
+	Super::Tick(Dt);
+	if (IsNetMode(NM_DedicatedServer)) return;
+	ShownHp = FMath::FInterpTo(ShownHp, Hp, Dt, 9.f);
+	Fall = FMath::FInterpTo(Fall, Hp <= 0 ? 1.f : 0.f, Dt, Hp <= 0 ? 5.f : 3.f);
+	const float T = GetWorld()->GetTimeSeconds() - LastHit;
+	const float Wobble = T < 1.2f ? 9.f * FMath::Exp(-T * 4.5f) * FMath::Sin(T * 26.f + 0.6f) : 0.f;
+	const FVector Axis = (FVector::UpVector ^ FVector(HitDir.X, HitDir.Y, 0).GetSafeNormal());
+	Hinge->SetWorldRotation(FQuat(Axis, FMath::DegreesToRadians(Wobble + Fall * 78.f)) * GetActorQuat());
+}
+
+// ---------------------------------------------------------------- arrow
+
+ACalyxArrow::ACalyxArrow()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	Mesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Mesh"));
+	Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	SetRootComponent(Mesh);
+}
+
+void ACalyxArrow::Fly(const FVector& A, const FVector& B, float Seconds)
+{
+	const FVector Dir = (B - A).GetSafeNormal();
+	From = A;
+	To = B - Dir * 58.f; // origin is the nock, so leave the head buried
+	Flight = FMath::Max(Seconds, 0.02f);
+	Mesh->SetStaticMesh(CalyxMesh(TEXT("SM_Arrow")));
+	SetActorLocation(From);
+	SetLifeSpan(Seconds + 7.f);
+}
+
+void ACalyxArrow::Tick(float Dt) { Super::Tick(Dt); if (Time >= Flight) return; Time += Dt; SetActorLocation(FMath::Lerp(From, To, FMath::Min(Time / Flight, 1.f))); }
+
+// ---------------------------------------------------------------- clearing
+
+ACalyxClearing::ACalyxClearing()
+{
+	Base = CreateDefaultSubobject<USceneComponent>(TEXT("Base"));
+	Base->SetMobility(EComponentMobility::Static);
+	SetRootComponent(Base);
+	CreateDefaultSubobject<UReachTraversalComponent>(TEXT("Traversal"));
+}
+
+// ---------------------------------------------------------------- session
+
+void ACalyxGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const { Super::GetLifetimeReplicatedProps(OutLifetimeProps); DOREPLIFETIME(ACalyxGameState, GoTime); }
+
+ACalyxGameMode::ACalyxGameMode()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	DefaultPawnClass = ACalyxCharacter::StaticClass();
+	PlayerControllerClass = ACalyxController::StaticClass();
+	PlayerStateClass = ACalyxPlayerState::StaticClass();
+	GameStateClass = ACalyxGameState::StaticClass();
+	HUDClass = ACalyxHUD::StaticClass();
+}
+
+namespace
+{
+float HuntDuration()
+{
+	float Seconds = 42.f;
+	FParse::Value(FCommandLine::Get(), TEXT("HuntSeconds="), Seconds);
+	return FMath::Clamp(Seconds, 8.f, 1200.f);
+}
+}
+
+namespace
+{
+// Leave the training court, loom path and starting ring open. A tree or authored rock
+// can move as the landscape changes, so require a body-width free patch at ground level.
+void PlaceMachine(UWorld& World, ECalMachine Kind, FVector2D Site, float Yaw)
+{
+	const float Radius = Kind == ECalMachine::Fanear ? 108.f : 120.f;
+	for (int32 I = 0; I < 25; ++I)
+	{
+		const double Angle = (I - 1) * UE_PI * 0.25;
+		const double R = I == 0 ? 0.0 : 175.0 * (1 + (I - 1) / 8);
+		const FVector2D P = Site + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * R;
+		const FVector At(P, ReachTraversal::SurfaceZ(P));
+		if (World.OverlapBlockingTestByChannel(At + FVector(0, 0, Radius + 32.f), FQuat::Identity,
+			ECC_Pawn, FCollisionShape::MakeSphere(Radius))) continue;
+		const FTransform Transform(FRotator(0, Yaw, 0), At);
+		AReachMachine* Animal = World.SpawnActorDeferred<AReachMachine>(AReachMachine::StaticClass(), Transform,
+			nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+		if (!Animal) break;
+		Animal->Configure(Kind);
+		Animal->FinishSpawning(Transform);
+		UE_LOG(LogCalyx, Display, TEXT("Wildlife: %s at %s"), Animal->DisplayName(), *Animal->GetActorLocation().ToString());
+		return;
+	}
+	UE_LOG(LogCalyx, Error, TEXT("No open ground for machine %d near %s"), int32(Kind), *Site.ToString());
+}
+}
+
+void ACalyxGameMode::StartPlay()
+{
+	bHuntTest = FParse::Param(FCommandLine::Get(), TEXT("HuntTest"));
+	bPostTest = FParse::Param(FCommandLine::Get(), TEXT("CalyxPilot"));
+	bAutomated = bHuntTest || bPostTest;
+	RequiredPlayers = bPostTest ? 2 : 1;
+	FParse::Value(FCommandLine::Get(), TEXT("HuntPlayers="), RequiredPlayers);
+	RequiredPlayers = FMath::Clamp(RequiredPlayers, 1, 20);
+	Super::StartPlay();
+	if (ReachMachineCheck::IsServerEnabled()) ReachMachineCheck::SpawnTestMachines(GetWorld());
+	else if (!bAutomated)
+	{
+		SpawnMachine();
+		// Across the path to the right of the starting party. The automaton faces the trailhead.
+		const FVector2D Court(-1110, 930);
+		const FVector Base(Court.X, Court.Y, ReachTraversal::SurfaceZ(Court));
+		const FRotator Face = (FVector(-950, 0, Base.Z) - Base).Rotation();
+		GetWorld()->SpawnActor<ACalyxTrainingDummy>(Base, Face);
+		PlaceMachine(*GetWorld(), ECalMachine::Fanear, FVector2D(280, 2770), -80.f);
+		PlaceMachine(*GetWorld(), ECalMachine::Sower, FVector2D(-2310, -1440), 20.f);
+		PlaceMachine(*GetWorld(), ECalMachine::Sower, FVector2D(-2750, -820), -10.f);
+	}
+}
+
+void ACalyxGameMode::SpawnMachine()
+{
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	GetWorld()->SpawnActor<AScrapHound>(FVector(300, 0, 0), FRotator(0, 180, 0), Params);
+}
+
+void ACalyxGameMode::RestartPlayer(AController* C)
+{
+	if (!IsValid(C) || C->GetPawn()) return;
+	if (const ACalyxController* PC = Cast<ACalyxController>(C); PC && PC->bAwaitingGuest) return;
+	// Reuse empty seats on disconnect. A joining friend must never rename another player.
+	uint32 Occupied = 0;
+	for (TActorIterator<ACalyxCharacter> It(GetWorld()); It; ++It)
+		if (It->Seat < 20) Occupied |= 1u << It->Seat;
+	int32 Seat = 0;
+	while (Seat < 20 && (Occupied & (1u << Seat))) ++Seat;
+	if (Seat >= 20) return;
+	// Every player starts with a clear line of sight. Alternate sides for the first pair.
+	const int32 Slot = Seat % 2 ? (Seat + 1) / 2 : -Seat / 2;
+	const FRotator Bearing(0, Slot * 18.f, 0);
+	const FVector Pos = FVector(300, 0, 95) - Bearing.Vector() * 1250.f;
+	FTransform At(FRotator(0, Bearing.Yaw, 0), Pos);
+	if (FParse::Param(FCommandLine::Get(), TEXT("CalyxPilot")))
+		At = Seat == 1 ? FTransform(FRotator(0, -130, 0), FVector(-470, 400, 95))
+			: FTransform(FRotator(0, 8, 0), FVector(-900, -150, 95));
+	RestartPlayerAtTransform(C, At);
+	if (ACalyxCharacter* P = Cast<ACalyxCharacter>(C->GetPawn()))
+	{
+		P->Seat = uint8(Seat);
+		FRotator View = At.Rotator();
+		if (!FParse::Param(FCommandLine::Get(), TEXT("CalyxPilot"))) View.Pitch = -6.f;
+		C->SetControlRotation(View);
+		C->ClientSetRotation(View);
+		FCalyxTelemetry::Event(GetWorld(), TEXT("joined"), FString::Printf(TEXT("\"who\":\"%s\""), *P->SeatName()));
+	}
+}
+
+void ACalyxGameMode::Tick(float Dt)
+{
+	Super::Tick(Dt);
+	if (Holds.Num()) ExpireGuests();
+#if WITH_EDITOR
+	ReachNavigation::TickDiagnostic(GetWorld(), Dt);
+	ReachMachineCheck::TickServer(GetWorld(), Dt);
+#endif
+	if (!bAutomated) return;
+	ACalyxGameState* G = GetGameState<ACalyxGameState>();
+	if (!G) return;
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (G->GoTime == 0 && Ready >= RequiredPlayers)
+	{
+		if (bHuntTest) SpawnMachine();
+		G->GoTime = Now + 1.5;
+		G->ForceNetUpdate();
+		QuitAt = G->GoTime + (bPostTest ? 30.0 : HuntDuration() + 4.0);
+	}
+	if (G->GoTime == 0) return;
+	const float T = float(Now - G->GoTime);
+	if (Now > QuitAt || (T > 4 && GetNumPlayers() == 0))
+	{
+		FCalyxTelemetry::Close();
+		FPlatformMisc::RequestExit(false);
+		return;
+	}
+	if (T < 0) return;
+	// User input and rendering run in other processes. Measure actual server cadence
+	// every tick during a test, independently of the 10 Hz encounter snapshots.
+	if (bHuntTest) FCalyxTelemetry::Event(GetWorld(), TEXT("server_tick"), FString::Printf(TEXT("\"dt\":%.6f"), Dt));
+	if (Now < NextSample) return;
+	NextSample = Now + (bHuntTest ? .095f : 1.f / 31.f);
+	if (bHuntTest)
+	{
+		SampleHuntServer(GetWorld(), T);
+		return;
+	}
+	for (TActorIterator<ACalyxCharacter> It(GetWorld()); It; ++It)
+	{
+		const FVector P = It->GetActorLocation(), V = It->GetVelocity();
+		FCalyxTelemetry::Event(GetWorld(), TEXT("s"), FString::Printf(TEXT("\"who\":\"%s\",\"p\":[%.1f,%.1f],\"v\":[%.0f,%.0f],\"yaw\":%.1f"), *It->SeatName(), P.X, P.Y, V.X, V.Y, It->GetActorRotation().Yaw));
+	}
+}
+
+void ACalyxController::ServerReady_Implementation()
+{
+	if (bCounted || !GetPawn()) return;
+	if (ACalyxGameMode* M = GetWorld()->GetAuthGameMode<ACalyxGameMode>())
+	{
+		bCounted = true;
+		++M->Ready;
+	}
+}
+
+void ACalyxController::BeginPlay()
+{
+	Super::BeginPlay();
+	if (!IsLocalController()) return;
+	SetInputMode(FInputModeGameOnly());
+	PlayerCameraManager->ViewPitchMin = -55.f;
+	PlayerCameraManager->ViewPitchMax = 40.f;
+	bHuntTest = FParse::Param(FCommandLine::Get(), TEXT("HuntTest"));
+	FParse::Value(FCommandLine::Get(), TEXT("HuntShots="), CaptureDir);
+	if (!bHuntTest && !FParse::Param(FCommandLine::Get(), TEXT("CalyxPilot")))
+	{
+		SocialPanel = MakeShared<FCalyxSocialPanel>();
+		SocialPanel->Initialize(*this);
+	}
+#if WITH_EDITOR
+	FString RouteDirectory;
+	if (FParse::Param(FCommandLine::Get(), TEXT("RenderOffscreen"))
+		&& FParse::Value(FCommandLine::Get(), TEXT("CalyxRouteShots="), RouteDirectory) && !RouteDirectory.IsEmpty())
+		RouteCheck = MakeShared<FCalyxRouteCheck>(RouteDirectory);
+	FString StrideDirectory;
+	if (FParse::Param(FCommandLine::Get(), TEXT("RenderOffscreen"))
+		&& FParse::Value(FCommandLine::Get(), TEXT("CalyxStrideCheck="), StrideDirectory) && !StrideDirectory.IsEmpty())
+	{
+		StrideCheck = MakeShared<FCalyxStrideCheck>();
+		StrideCheck->Directory = StrideDirectory;
+	}
+#endif
+	if (FParse::Param(FCommandLine::Get(), TEXT("CalyxPilot")))
+	{
+		UCalyxPilot* P = NewObject<UCalyxPilot>(this);
+		P->RegisterComponent();
+	}
+}
+
+void ACalyxController::PreProcessInput(const float Dt, const bool bPaused)
+{
+	Super::PreProcessInput(Dt, bPaused);
+	if (!IsLocalController() || bPaused) return;
+	if (ReachMachineCheck::IsClientEnabled())
+	{
+		ReachMachineCheck::TickClient(*this, Dt);
+		return;
+	}
+	if (!bHuntTest)
+	{
+		// Only the offscreen check exits after capture. Normal play has no timer.
+		if (bAwaitingOpeningFrame)
+		{
+			if (!FScreenshotRequest::IsScreenshotRequested()) FPlatformMisc::RequestExit(false);
+			return;
+		}
+		if (CaptureDir.IsEmpty() || !GetPawn()) return;
+#if WITH_EDITOR
+		if (FAssetCompilingManager::Get().GetNumRemainingAssets() > 0) return;
+#endif
+		Settled += Dt;
+		if (Settled >= 2.5f)
+		{
+			FScreenshotRequest::RequestScreenshot(CaptureDir / TEXT("opening.png"), true, false);
+			bAwaitingOpeningFrame = FParse::Param(FCommandLine::Get(), TEXT("CalyxOpeningOnly"))
+				&& FParse::Param(FCommandLine::Get(), TEXT("RenderOffscreen"));
+			CaptureDir.Reset();
+		}
+		return;
+	}
+	TickHuntClientGroup(this, Dt);
+	const ACalyxGameState* G = GetWorld()->GetGameState<ACalyxGameState>();
+	ACalyxCharacter* C = Cast<ACalyxCharacter>(GetPawn());
+	if (!G || !C) return;
+	if (G->GoTime == 0)
+	{
+#if WITH_EDITOR
+		if (FAssetCompilingManager::Get().GetNumRemainingAssets() > 0) return;
+#endif
+		Settled += Dt;
+		if (!bReadySent && Settled > 2.5f)
+		{
+			bReadySent = true;
+			ServerReady();
+		}
+		return;
+	}
+	const float Time = float(G->GetServerWorldTimeSeconds() - G->GoTime);
+	if (Time < 0) return;
+	if (Time > HuntDuration())
+	{
+		if (IsHuntGuestWorld(GetWorld())) return;
+		FCalyxTelemetry::Close();
+		FPlatformMisc::RequestExit(false);
+		return;
+	}
+	RunHuntPilot(this, Time, Dt);
+	if (FCalyxTelemetry::On())
+		FCalyxTelemetry::Event(GetWorld(), TEXT("frame"), FString::Printf(TEXT("\"dt\":%.5f,\"corrections\":%d,\"error\":%.2f"), Dt, C->Move()->Corrections, C->Move()->LargestCorrection));
+	if (!CaptureDir.IsEmpty() && Time >= CaptureAt && !IsHuntGuestWorld(GetWorld()))
+	{
+		const FString Path = CaptureDir / FString::Printf(TEXT("%s_%06d.png"), *C->SeatName(), FMath::RoundToInt(Time * 1000.f));
+		FScreenshotRequest::RequestScreenshot(Path, true, false);
+		CaptureAt = Time + (Time < 6.f ? .65f : 1.2f);
+	}
+}
+
+bool ACalyxController::IsSocialOpen() const
+{
+	return SocialPanel && SocialPanel->IsOpen();
+}
+
+void ACalyxController::SetCursorFree(bool bFree)
+{
+	if (bFree == bCursorFree) return;
+	bCursorFree = bFree;
+	bShowMouseCursor = bFree;
+	if (bFree)
+	{
+		if (ACalyxCharacter* C = Cast<ACalyxCharacter>(GetPawn()))
+		{
+			C->SetSprinting(false);
+			C->SetAiming(false);
+			C->StopJumping();
+			C->Combat->CancelInput();
+		}
+		SetInputMode(FInputModeGameAndUI().SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock).SetHideCursorDuringCapture(false));
+	}
+	else SetInputMode(FInputModeGameOnly());
+	FlushPressedKeys();
+}
+
+void ACalyxController::PostProcessInput(const float Dt, const bool bPaused)
+{
+	Super::PostProcessInput(Dt, bPaused);
+	ACalyxCharacter* C = Cast<ACalyxCharacter>(GetPawn());
+	if (bPaused || !IsLocalController()) return;
+#if WITH_EDITOR
+	// A scripted client supplied its input in PreProcessInput. A physical mouse
+	// button release from an empty viewport would undo its bow zoom here.
+	if (ReachMachineCheck::IsClientEnabled()) return;
+	if (C && StrideCheck)
+	{
+		StrideCheck->Step(*this, *C, Dt);
+		return;
+	}
+	if (C && RouteCheck)
+	{
+		RouteCheck->Step(*this, *C, Dt);
+		return;
+	}
+#endif
+	if (UCalyxGuestSession* Session = GetGameInstance<UCalyxGuestSession>())
+	{
+		if (Session->CanRetry() && WasInputKeyJustPressed(EKeys::F5)) { Session->Retry(); return; }
+		if (Session->IsWaiting() || Session->CanRetry())
+		{
+			if (WasInputKeyJustPressed(EKeys::Escape)) FPlatformMisc::RequestExit(false);
+			return;
+		}
+	}
+	// The active panel owns keyboard focus. Typing a name containing C must never open the loom.
+	if (SocialPanel && SocialPanel->HandleInput(*this, Dt, !C || C->Fitting->IsPreviewing())) return;
+	if (!bHuntTest && C && C->Fitting->HandleInput(*this, Dt)) return;
+	if (!bHuntTest && WasInputKeyJustPressed(EKeys::Escape)) { FPlatformMisc::RequestExit(false); return; }
+	if (WasInputKeyJustPressed(EKeys::Tab)) { SetCursorFree(!bCursorFree); return; }
+	if (bCursorFree)
+	{
+		if (WasInputKeyJustPressed(EKeys::LeftMouseButton)) SetCursorFree(false);
+		return;
+	}
+	if (!C) return;
+	if (WasInputKeyJustPressed(EKeys::H)) bShowNames = !bShowNames;
+	if (WasInputKeyJustPressed(EKeys::Home)) { ServerResetTrail(); return; }
+	float X = 0, Y = 0;
+	GetInputMouseDelta(X, Y);
+	const float Sensitivity = C->bAiming ? 0.6f : 1.f;
+	C->Look(X * Sensitivity, -Y * Sensitivity);
+	if (!C->CanAct()) { C->SetSprinting(false); C->SetAiming(false); return; }
+	const FRotator Flat(0, GetControlRotation().Yaw, 0);
+	const float F = (IsInputKeyDown(EKeys::W) ? 1 : 0) - (IsInputKeyDown(EKeys::S) ? 1 : 0);
+	const float R = (IsInputKeyDown(EKeys::D) ? 1 : 0) - (IsInputKeyDown(EKeys::A) ? 1 : 0);
+	const FVector Move = Flat.RotateVector(FVector(F, R, 0)).GetSafeNormal();
+	// Scale analog movement intent so Unreal predicts the same walk on the client and server.
+	const bool bWalk = IsInputKeyDown(EKeys::X);
+	if (!Move.IsNearlyZero()) C->AddMovementInput(Move, bWalk ? 185.f / 550.f : 1.f);
+	const bool bSecondary = IsInputKeyDown(EKeys::RightMouseButton);
+	if (!C->IsPracticePilot() && bSecondary != C->bAiming) C->Combat->Guard(bSecondary);
+	C->SetAiming(bSecondary);
+	C->SetSprinting(!bWalk && IsInputKeyDown(EKeys::LeftShift));
+	if (WasInputKeyJustPressed(EKeys::SpaceBar)) C->Dodge(Move);
+	if (WasInputKeyJustPressed(EKeys::Q)) C->SwapWeapon();
+	if (WasInputKeyJustPressed(EKeys::LeftMouseButton)) C->Attack();
+	if (!C->IsPracticePilot())
+	{
+		if (WasInputKeyJustReleased(EKeys::LeftMouseButton)) C->Combat->PrimaryReleased();
+		const FKey Skills[] = { EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four };
+		for (int32 Slot = 0; Slot < UE_ARRAY_COUNT(Skills); ++Slot)
+			if (WasInputKeyJustPressed(Skills[Slot])) C->Combat->SkillPressed(Slot);
+	}
+	if (WasInputKeyJustPressed(EKeys::F)) C->Hunt->ServerInteract();
+	if (WasInputKeyJustPressed(EKeys::E) && !C->IsDodging()) C->Jump();
+	if (WasInputKeyJustReleased(EKeys::E)) C->StopJumping();
+}

@@ -1,0 +1,875 @@
+{
+ "units": "cm",
+ "axes": "+X nose, +Y right, +Z up (Unreal)",
+ "parts": {
+  "FrontL_Upper": {
+   "pivot": [
+    42.395,
+    -24.123,
+    118.34
+   ],
+   "sections": [
+    {
+     "material": "Hound",
+     "vertices": 13965,
+     "triangles": 23999,
+     "offset": 0
+    },
+    {
+     "material": "Dark",
+     "vertices": 612,
+     "triangles": 521,
+     "offset": 734868
+    }
+   ],
+   "min": [
+    -12.67,
+    -19.12,
+    -39.7
+   ],
+   "max": [
+    27.83,
+    0.34,
+    15.9
+   ],
+   "triangles": 24520
+  },
+  "FrontL_Lower": {
+   "pivot": [
+    58.209,
+    -36.995,
+    73.2
+   ],
+   "sections": [
+    {
+     "material": "Hound",
+     "vertices": 9014,
+     "triangles": 15000,
+     "offset": 760704
+    },
+    {
+     "material": "Dark",
+     "vertices": 640,
+     "triangles": 554,
+     "offset": 1229152
+    }
+   ],
+   "min": [
+    -11.3,
+    -11.91,
+    -40.86
+   ],
+   "max": [
+    16.1,
+    6.71,
+    9.06
+   ],
+   "triangles": 15554
+  },
+  "FrontL_Foot": {
+   "pivot": [
+    70.746,
+    -46.67,
+    27.45
+   ],
+   "sections": [
+    {
+     "material": "Hound",
+     "vertices": 10671,
+     "triangles": 17999,
+     "offset": 1256280
+    },
+    {
+     "material": "Dark",
+     "vertices": 457,
+     "triangles": 373,
+     "offset": 1813740
+    }
+   ],
+   "min": [
+    -13.27,
+    -14.75,
+    -25.8
+   ],
+   "max": [
+    35.43,
+    8.17,
+    8.05
+   ],
+   "triangles": 18372
+  },
+  "FrontR_Upper": {
+   "pivot": [
+    42.395,
+    24.123,
+    118.34
+   ],
+   "sections": [
+    {
+     "material": "Hound",
+     "vertices": 13965,
+     "triangles": 23999,
+     "offset": 1832840
+    },
+    {
+     "material": "Dark",
+     "vertices": 612,
+     "triangles": 521,
+     "offset": 2567708
+    }
+   ],
+   "min": [
+    -12.67,
+    -0.34,
+    -39.7
+   ],
+   "max": [
+    27.83,
+    19.12,
+    15.9
+   ],
+   "triangles": 24520
+  },
+  "FrontR_Lower": {
+   "pivot": [
+    58.209,
+    36.995,
+    73.2
+   ],
+   "sections": [
+    {
+     "material": "Hound",
+     "vertices": 9014,
+     "triangles": 15000,
+     "offset": 2593544
+    },
+    {
+     "material": "Dark",
+     "vertices": 640,
+     "triangles": 554,
+     "offset": 3061992
+    }
+   ],
+   "min": [
+    -11.3,
+    -6.71,
+    -40.86
+   ],
+   "max": [
+    16.1,
+    11.91,
+    9.06
+   ],
+   "triangles": 15554
+  },
+  "FrontR_Foot": {
+   "pivot": [
+    70.746,
+    46.67,
+    27.45
+   ],
+   "sections": [
+    {
+     "material": "Hound",
+     "vertices": 10671,
+     "triangles": 17999,
+     "offset": 3089120
+    },
+    {
+     "material": "Dark",
+     "vertices": 457,
+     "triangles": 373,
+     "offset": 3646580
+    }
+   ],
+   "min": [
+    -13.27,
+    -8.17,
+    -25.8
+   ],
+   "max": [
+    35.43,
+    14.75,
+    8.05
+   ],
+   "triangles": 18372
+  },
+  "RearL_Upper": {
+   "pivot": [
+    -50.325,
+    -12.515,
+    118.188
+   ],
+   "sections": [
+    {
+     "material": "Hound",
+     "vertices": 14495,
+     "triangles": 23999,
+     "offset": 3665680
+    },
+    {
+     "material": "Dark",
+     "vertices": 599,
+     "triangles": 509,
+     "offset": 4417508
+    }
+   ],
+   "min": [
+    -14.6,
+    -33.87,
+    -47.38
+   ],
+   "max": [
+    27.33,
+    0.38,
+    21.22
+   ],
+   "triangles": 24508
+  },
+  "RearL_Lower": {
+   "pivot": [
+    -60.204,
+    -37.941,
+    71.218
+   ],
+   "sections": [
+    {
+     "material": "Hound",
+     "vertices": 8901,
+     "triangles": 15000,
+     "offset": 4442784
+    },
+    {
+     "material": "Dark",
+     "vertices": 638,
+     "triangles": 554,
+     "offset": 4907616
+    }
+   ],
+   "min": [
+    -8.46,
+    -12.82,
+    -41.37
+   ],
+   "max": [
+    15.47,
+    8.8,
+    7.72
+   ],
+   "triangles": 15554
+  },
+  "RearL_Foot": {
+   "pivot": [
+    -56.295,
+    -48.633,
+    23.637
+   ],
+   "sections": [
+    {
+     "material": "Hound",
+     "vertices": 10575,
+     "triangles": 18000,
+     "offset": 4934680
+    },
+    {
+     "material": "Dark",
+     "vertices": 449,
+     "triangles": 366,
+     "offset": 5489080
+    }
+   ],
+   "min": [
+    -18.42,
+    -15.86,
+    -25.94
+   ],
+   "max": [
+    31.24,
+    7.64,
+    8.05
+   ],
+   "triangles": 18366
+  },
+  "RearR_Upper": {
+   "pivot": [
+    -50.325,
+    12.515,
+    118.188
+   ],
+   "sections": [
+    {
+     "material": "Hound",
+     "vertices": 14495,
+     "triangles": 23999,
+     "offset": 5507840
+    },
+    {
+     "material": "Dark",
+     "vertices": 599,
+     "triangles": 509,
+     "offset": 6259668
+    }
+   ],
+   "min": [
+    -14.6,
+    -0.38,
+    -47.38
+   ],
+   "max": [
+    27.33,
+    33.87,
+    21.22
+   ],
+   "triangles": 24508
+  },
+  "RearR_Lower": {
+   "pivot": [
+    -60.204,
+    37.941,
+    71.218
+   ],
+   "sections": [
+    {
+     "material": "Hound",
+     "vertices": 8901,
+     "triangles": 15000,
+     "offset": 6284944
+    },
+    {
+     "material": "Dark",
+     "vertices": 638,
+     "triangles": 554,
+     "offset": 6749776
+    }
+   ],
+   "min": [
+    -8.46,
+    -8.8,
+    -41.37
+   ],
+   "max": [
+    15.47,
+    12.82,
+    7.72
+   ],
+   "triangles": 15554
+  },
+  "RearR_Foot": {
+   "pivot": [
+    -56.295,
+    48.633,
+    23.637
+   ],
+   "sections": [
+    {
+     "material": "Hound",
+     "vertices": 10575,
+     "triangles": 18000,
+     "offset": 6776840
+    },
+    {
+     "material": "Dark",
+     "vertices": 449,
+     "triangles": 366,
+     "offset": 7331240
+    }
+   ],
+   "min": [
+    -18.42,
+    -7.64,
+    -25.94
+   ],
+   "max": [
+    31.24,
+    15.86,
+    8.05
+   ],
+   "triangles": 18366
+  },
+  "Body": {
+   "pivot": [
+    0.0,
+    -0.0,
+    120.17
+   ],
+   "sections": [
+    {
+     "material": "Hound",
+     "vertices": 44019,
+     "triangles": 69998,
+     "offset": 7350000
+    },
+    {
+     "material": "Dark",
+     "vertices": 4718,
+     "triangles": 5850,
+     "offset": 9598584
+    },
+    {
+     "material": "Steel",
+     "vertices": 7747,
+     "triangles": 7520,
+     "offset": 9819760
+    },
+    {
+     "material": "Copper",
+     "vertices": 1460,
+     "triangles": 2480,
+     "offset": 10157904
+    }
+   ],
+   "min": [
+    -84.29,
+    -23.92,
+    -31.05
+   ],
+   "max": [
+    61.54,
+    24.84,
+    41.14
+   ],
+   "triangles": 85848
+  },
+  "Plate": {
+   "pivot": [
+    -6.71,
+    -0.0,
+    136.335
+   ],
+   "sections": [
+    {
+     "material": "Hound",
+     "vertices": 8864,
+     "triangles": 13999,
+     "offset": 10234384
+    },
+    {
+     "material": "Dark",
+     "vertices": 621,
+     "triangles": 615,
+     "offset": 10686020
+    }
+   ],
+   "min": [
+    -3.51,
+    -22.52,
+    -7.07
+   ],
+   "max": [
+    59.44,
+    24.71,
+    29.0
+   ],
+   "triangles": 14614
+  },
+  "Tail1": {
+   "pivot": [
+    -83.174,
+    -0.0,
+    132.522
+   ],
+   "sections": [
+    {
+     "material": "Hound",
+     "vertices": 3477,
+     "triangles": 6000,
+     "offset": 10713272
+    },
+    {
+     "material": "Dark",
+     "vertices": 410,
+     "triangles": 348,
+     "offset": 10896536
+    }
+   ],
+   "min": [
+    -27.0,
+    -9.99,
+    -8.67
+   ],
+   "max": [
+    3.2,
+    7.91,
+    7.04
+   ],
+   "triangles": 6348
+  },
+  "Tail2": {
+   "pivot": [
+    -109.495,
+    -0.0,
+    133.895
+   ],
+   "sections": [
+    {
+     "material": "Hound",
+     "vertices": 2601,
+     "triangles": 4500,
+     "offset": 10913832
+    },
+    {
+     "material": "Dark",
+     "vertices": 456,
+     "triangles": 394,
+     "offset": 11051064
+    }
+   ],
+   "min": [
+    -20.31,
+    -7.84,
+    -7.64
+   ],
+   "max": [
+    3.2,
+    6.34,
+    7.29
+   ],
+   "triangles": 4894
+  },
+  "Tail3": {
+   "pivot": [
+    -129.198,
+    -0.0,
+    137.86
+   ],
+   "sections": [
+    {
+     "material": "Hound",
+     "vertices": 2684,
+     "triangles": 4500,
+     "offset": 11070384
+    },
+    {
+     "material": "Dark",
+     "vertices": 333,
+     "triangles": 274,
+     "offset": 11210272
+    }
+   ],
+   "min": [
+    -20.5,
+    -5.86,
+    -7.04
+   ],
+   "max": [
+    3.2,
+    5.49,
+    7.41
+   ],
+   "triangles": 4774
+  },
+  "Neck": {
+   "pivot": [
+    53.68,
+    -0.0,
+    126.88
+   ],
+   "sections": [
+    {
+     "material": "Rubber",
+     "vertices": 3444,
+     "triangles": 3280,
+     "offset": 11224216
+    },
+    {
+     "material": "Hound",
+     "vertices": 5202,
+     "triangles": 9000,
+     "offset": 11373784
+    },
+    {
+     "material": "Dark",
+     "vertices": 412,
+     "triangles": 404,
+     "offset": 11648248
+    },
+    {
+     "material": "Copper",
+     "vertices": 3366,
+     "triangles": 5904,
+     "offset": 11666280
+    },
+    {
+     "material": "Steel",
+     "vertices": 504,
+     "triangles": 480,
+     "offset": 11844840
+    }
+   ],
+   "min": [
+    -5.48,
+    -19.8,
+    -16.05
+   ],
+   "max": [
+    37.58,
+    19.8,
+    16.05
+   ],
+   "triangles": 19068
+  },
+  "Head": {
+   "pivot": [
+    71.98,
+    -0.0,
+    136.945
+   ],
+   "sections": [
+    {
+     "material": "Hound",
+     "vertices": 35551,
+     "triangles": 56000,
+     "offset": 11866728
+    },
+    {
+     "material": "Dark",
+     "vertices": 2202,
+     "triangles": 2031,
+     "offset": 13676360
+    },
+    {
+     "material": "Steel",
+     "vertices": 780,
+     "triangles": 608,
+     "offset": 13771196
+    }
+   ],
+   "min": [
+    -7.18,
+    -37.41,
+    -24.47
+   ],
+   "max": [
+    77.5,
+    36.11,
+    28.98
+   ],
+   "triangles": 58639
+  },
+  "Jaw": {
+   "pivot": [
+    93.025,
+    -0.0,
+    129.472
+   ],
+   "sections": [
+    {
+     "material": "Hound",
+     "vertices": 12794,
+     "triangles": 21999,
+     "offset": 13803452
+    },
+    {
+     "material": "Dark",
+     "vertices": 810,
+     "triangles": 723,
+     "offset": 14476848
+    },
+    {
+     "material": "Steel",
+     "vertices": 994,
+     "triangles": 1152,
+     "offset": 14511444
+    }
+   ],
+   "min": [
+    -7.43,
+    -18.36,
+    -34.0
+   ],
+   "max": [
+    52.68,
+    20.12,
+    6.2
+   ],
+   "triangles": 23874
+  },
+  "Spring": {
+   "pivot": [
+    0.0,
+    -0.0,
+    0.0
+   ],
+   "sections": [
+    {
+     "material": "Spring",
+     "vertices": 2892,
+     "triangles": 5376,
+     "offset": 14557076
+    },
+    {
+     "material": "Steel",
+     "vertices": 198,
+     "triangles": 128,
+     "offset": 14714132
+    }
+   ],
+   "min": [
+    -0.01,
+    -6.67,
+    -6.63
+   ],
+   "max": [
+    34.2,
+    6.66,
+    6.64
+   ],
+   "triangles": 5504
+  },
+  "SpringStub": {
+   "pivot": [
+    0.0,
+    -0.0,
+    0.0
+   ],
+   "sections": [
+    {
+     "material": "Spring",
+     "vertices": 947,
+     "triangles": 1708,
+     "offset": 14722004
+    }
+   ],
+   "min": [
+    -0.01,
+    -8.11,
+    -6.6
+   ],
+   "max": [
+    14.36,
+    6.67,
+    6.6
+   ],
+   "triangles": 1708
+  },
+  "Eye": {
+   "pivot": [
+    113.308,
+    -28.821,
+    143.533
+   ],
+   "sections": [
+    {
+     "material": "Eye",
+     "vertices": 592,
+     "triangles": 540,
+     "offset": 14772804
+    }
+   ],
+   "min": [
+    0.0,
+    -4.1,
+    -4.1
+   ],
+   "max": [
+    1.25,
+    4.1,
+    4.1
+   ],
+   "triangles": 540
+  },
+  "PistonSleeve": {
+   "pivot": [
+    0.0,
+    -0.0,
+    0.0
+   ],
+   "sections": [
+    {
+     "material": "Dark",
+     "vertices": 500,
+     "triangles": 432,
+     "offset": 14798228
+    }
+   ],
+   "min": [
+    -2.2,
+    -2.5,
+    -2.5
+   ],
+   "max": [
+    20.5,
+    2.5,
+    2.5
+   ],
+   "triangles": 432
+  },
+  "PistonRod": {
+   "pivot": [
+    0.0,
+    -0.0,
+    0.0
+   ],
+   "sections": [
+    {
+     "material": "Steel",
+     "vertices": 252,
+     "triangles": 200,
+     "offset": 14819412
+    }
+   ],
+   "min": [
+    -2.0,
+    -2.1,
+    -2.1
+   ],
+   "max": [
+    22.0,
+    2.1,
+    2.1
+   ],
+   "triangles": 200
+  },
+  "Spark": {
+   "pivot": [
+    0.0,
+    -0.0,
+    0.0
+   ],
+   "sections": [
+    {
+     "material": "Spark",
+     "vertices": 44,
+     "triangles": 48,
+     "offset": 14829876
+    }
+   ],
+   "min": [
+    -0.5,
+    -0.5,
+    -0.43
+   ],
+   "max": [
+    0.5,
+    0.5,
+    0.43
+   ],
+   "triangles": 48
+  }
+ },
+ "eyes": [
+  [
+   113.308,
+   -28.821,
+   143.533
+  ],
+  [
+   113.308,
+   27.419,
+   144.082
+  ]
+ ],
+ "springAt": [
+  92.11,
+  -0.0,
+  156.068
+ ],
+ "springLength": 35.005,
+ "springDir": [
+  0.97151,
+  -0.0,
+  -0.237
+ ],
+ "neckLength": 34.0,
+ "triangles": 460239
+}

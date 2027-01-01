@@ -1,0 +1,403 @@
+{
+  "sample_rate": 48000,
+  "source_dir": "game/apps/client/public/sfx",
+  "target_ue_folder": "/Game/Hunt/Sound",
+  "assets": [
+    {
+      "asset_name": "SW_AmbienceForest",
+      "ue_path": "/Game/Hunt/Sound/SW_AmbienceForest",
+      "wav_file": "SW_AmbienceForest.wav",
+      "category": "ambience",
+      "description": "Quiet forest wind and distant birds stereo loop",
+      "channels": 2,
+      "sample_rate": 48000,
+      "duration_s": 26.0,
+      "looping": true,
+      "rms_dbfs": -28.0,
+      "peak_dbfs": -13.04,
+      "sources": [
+        "ambience_forest.ogg"
+      ]
+    },
+    {
+      "asset_name": "SW_StepGrass_0",
+      "ue_path": "/Game/Hunt/Sound/SW_StepGrass_0",
+      "wav_file": "SW_StepGrass_0.wav",
+      "category": "footstep_grass",
+      "description": "Real outdoor short-grass boot step variant 0",
+      "channels": 1,
+      "sample_rate": 48000,
+      "duration_s": 0.344,
+      "looping": false,
+      "rms_dbfs": -23.5,
+      "peak_dbfs": -6.39,
+      "sources": [
+        "step_grass_0.ogg"
+      ]
+    },
+    {
+      "asset_name": "SW_StepGrass_1",
+      "ue_path": "/Game/Hunt/Sound/SW_StepGrass_1",
+      "wav_file": "SW_StepGrass_1.wav",
+      "category": "footstep_grass",
+      "description": "Real outdoor short-grass boot step variant 1",
+      "channels": 1,
+      "sample_rate": 48000,
+      "duration_s": 0.387,
+      "looping": false,
+      "rms_dbfs": -23.5,
+      "peak_dbfs": -3.25,
+      "sources": [
+        "step_grass_1.ogg"
+      ]
+    },
+    {
+      "asset_name": "SW_StepGrass_2",
+      "ue_path": "/Game/Hunt/Sound/SW_StepGrass_2",
+      "wav_file": "SW_StepGrass_2.wav",
+      "category": "footstep_grass",
+      "description": "Real outdoor short-grass boot step variant 2",
+      "channels": 1,
+      "sample_rate": 48000,
+      "duration_s": 0.368,
+      "looping": false,
+      "rms_dbfs": -23.5,
+      "peak_dbfs": -4.45,
+      "sources": [
+        "step_grass_2.ogg"
+      ]
+    },
+    {
+      "asset_name": "SW_StepGrass_3",
+      "ue_path": "/Game/Hunt/Sound/SW_StepGrass_3",
+      "wav_file": "SW_StepGrass_3.wav",
+      "category": "footstep_grass",
+      "description": "Real outdoor short-grass boot step variant 3",
+      "channels": 1,
+      "sample_rate": 48000,
+      "duration_s": 0.404,
+      "looping": false,
+      "rms_dbfs": -23.5,
+      "peak_dbfs": -8.6,
+      "sources": [
+        "step_grass_3.ogg"
+      ]
+    },
+    {
+      "asset_name": "SW_StepGrass_4",
+      "ue_path": "/Game/Hunt/Sound/SW_StepGrass_4",
+      "wav_file": "SW_StepGrass_4.wav",
+      "category": "footstep_grass",
+      "description": "Real outdoor short-grass boot step variant 4",
+      "channels": 1,
+      "sample_rate": 48000,
+      "duration_s": 0.339,
+      "looping": false,
+      "rms_dbfs": -23.5,
+      "peak_dbfs": -4.84,
+      "sources": [
+        "step_grass_4.ogg"
+      ]
+    },
+    {
+      "asset_name": "SW_StepTrail_0",
+      "ue_path": "/Game/Hunt/Sound/SW_StepTrail_0",
+      "wav_file": "SW_StepTrail_0.wav",
+      "category": "footstep_trail",
+      "description": "Packed dirt and gravel trail step variant 0",
+      "channels": 1,
+      "sample_rate": 48000,
+      "duration_s": 0.332,
+      "looping": false,
+      "rms_dbfs": -24.66,
+      "peak_dbfs": -2.22,
+      "sources": [
+        "step_trail_0.ogg"
+      ]
+    },
+    {
+      "asset_name": "SW_StepTrail_1",
+      "ue_path": "/Game/Hunt/Sound/SW_StepTrail_1",
+      "wav_file": "SW_StepTrail_1.wav",
+      "category": "footstep_trail",
+      "description": "Packed dirt and gravel trail step variant 1",
+      "channels": 1,
+      "sample_rate": 48000,
+      "duration_s": 0.332,
+      "looping": false,
+      "rms_dbfs": -24.5,
+      "peak_dbfs": -2.75,
+      "sources": [
+        "step_trail_1.ogg"
+      ]
+    },
+    {
+      "asset_name": "SW_StepTrail_2",
+      "ue_path": "/Game/Hunt/Sound/SW_StepTrail_2",
+      "wav_file": "SW_StepTrail_2.wav",
+      "category": "footstep_trail",
+      "description": "Packed dirt and gravel trail step variant 2",
+      "channels": 1,
+      "sample_rate": 48000,
+      "duration_s": 0.332,
+      "looping": false,
+      "rms_dbfs": -24.56,
+      "peak_dbfs": -2.29,
+      "sources": [
+        "step_trail_2.ogg"
+      ]
+    },
+    {
+      "asset_name": "SW_WeaponSwap",
+      "ue_path": "/Game/Hunt/Sound/SW_WeaponSwap",
+      "wav_file": "SW_WeaponSwap.wav",
+      "category": "weapon",
+      "description": "Quiet shoulder-strap leather and latch weapon swap",
+      "channels": 1,
+      "sample_rate": 48000,
+      "duration_s": 0.25,
+      "looping": false,
+      "rms_dbfs": -22.6,
+      "peak_dbfs": -2.23,
+      "sources": [
+        "cloth_1.ogg",
+        "relay_catch.ogg"
+      ]
+    },
+    {
+      "asset_name": "SW_SpearAttack_0",
+      "ue_path": "/Game/Hunt/Sound/SW_SpearAttack_0",
+      "wav_file": "SW_SpearAttack_0.wav",
+      "category": "weapon",
+      "description": "Crisp spear forward thrust air/leather whoosh (variant 0)",
+      "channels": 1,
+      "sample_rate": 48000,
+      "duration_s": 0.22,
+      "looping": false,
+      "rms_dbfs": -21.53,
+      "peak_dbfs": -2.2,
+      "sources": [
+        "cloth_0.ogg"
+      ]
+    },
+    {
+      "asset_name": "SW_SpearAttack_1",
+      "ue_path": "/Game/Hunt/Sound/SW_SpearAttack_1",
+      "wav_file": "SW_SpearAttack_1.wav",
+      "category": "weapon",
+      "description": "Crisp spear forward thrust air/leather whoosh (variant 1)",
+      "channels": 1,
+      "sample_rate": 48000,
+      "duration_s": 0.21,
+      "looping": false,
+      "rms_dbfs": -21.01,
+      "peak_dbfs": -2.58,
+      "sources": [
+        "cloth_2.ogg"
+      ]
+    },
+    {
+      "asset_name": "SW_BowDraw",
+      "ue_path": "/Game/Hunt/Sound/SW_BowDraw",
+      "wav_file": "SW_BowDraw.wav",
+      "category": "weapon",
+      "description": "Soft bowstring tension and glove creak on entering aim/draw",
+      "channels": 1,
+      "sample_rate": 48000,
+      "duration_s": 0.26,
+      "looping": false,
+      "rms_dbfs": -24.5,
+      "peak_dbfs": -4.1,
+      "sources": [
+        "cloth_3.ogg"
+      ]
+    },
+    {
+      "asset_name": "SW_BowRelease_0",
+      "ue_path": "/Game/Hunt/Sound/SW_BowRelease_0",
+      "wav_file": "SW_BowRelease_0.wav",
+      "category": "weapon",
+      "description": "Bowstring snap and arrow fletching loose (variant 0)",
+      "channels": 1,
+      "sample_rate": 48000,
+      "duration_s": 0.15,
+      "looping": false,
+      "rms_dbfs": -20.5,
+      "peak_dbfs": -2.58,
+      "sources": [
+        "cloth_2.ogg",
+        "relay_catch.ogg"
+      ]
+    },
+    {
+      "asset_name": "SW_BowRelease_1",
+      "ue_path": "/Game/Hunt/Sound/SW_BowRelease_1",
+      "wav_file": "SW_BowRelease_1.wav",
+      "category": "weapon",
+      "description": "Bowstring snap and arrow fletching loose (variant 1)",
+      "channels": 1,
+      "sample_rate": 48000,
+      "duration_s": 0.15,
+      "looping": false,
+      "rms_dbfs": -20.52,
+      "peak_dbfs": -2.39,
+      "sources": [
+        "cloth_3.ogg",
+        "relay_catch.ogg"
+      ]
+    },
+    {
+      "asset_name": "SW_HoundTelegraph",
+      "ue_path": "/Game/Hunt/Sound/SW_HoundTelegraph",
+      "wav_file": "SW_HoundTelegraph.wav",
+      "category": "machine",
+      "description": "Clear ScrapHound attack windup mechanical servo spool",
+      "channels": 1,
+      "sample_rate": 48000,
+      "duration_s": 0.617,
+      "looping": false,
+      "rms_dbfs": -19.0,
+      "peak_dbfs": -2.62,
+      "sources": [
+        "reedbinder_lift.ogg"
+      ]
+    },
+    {
+      "asset_name": "SW_HoundHit_0",
+      "ue_path": "/Game/Hunt/Sound/SW_HoundHit_0",
+      "wav_file": "SW_HoundHit_0.wav",
+      "category": "machine",
+      "description": "Solid strike on ScrapHound armor chassis (variant 0)",
+      "channels": 1,
+      "sample_rate": 48000,
+      "duration_s": 0.268,
+      "looping": false,
+      "rms_dbfs": -19.59,
+      "peak_dbfs": -2.27,
+      "sources": [
+        "step_stone_0.ogg",
+        "relay_catch.ogg"
+      ]
+    },
+    {
+      "asset_name": "SW_HoundHit_1",
+      "ue_path": "/Game/Hunt/Sound/SW_HoundHit_1",
+      "wav_file": "SW_HoundHit_1.wav",
+      "category": "machine",
+      "description": "Solid strike on ScrapHound armor chassis (variant 1)",
+      "channels": 1,
+      "sample_rate": 48000,
+      "duration_s": 0.233,
+      "looping": false,
+      "rms_dbfs": -19.62,
+      "peak_dbfs": -2.22,
+      "sources": [
+        "step_stone_2.ogg",
+        "relay_catch.ogg"
+      ]
+    },
+    {
+      "asset_name": "SW_HoundJawHit",
+      "ue_path": "/Game/Hunt/Sound/SW_HoundJawHit",
+      "wav_file": "SW_HoundJawHit.wav",
+      "category": "machine",
+      "description": "Crisp high-contrast weakpoint hit on ScrapHound jaw",
+      "channels": 1,
+      "sample_rate": 48000,
+      "duration_s": 0.188,
+      "looping": false,
+      "rms_dbfs": -18.8,
+      "peak_dbfs": -3.01,
+      "sources": [
+        "relay_catch.ogg",
+        "step_stone_3.ogg"
+      ]
+    },
+    {
+      "asset_name": "SW_HoundJawBreak",
+      "ue_path": "/Game/Hunt/Sound/SW_HoundJawBreak",
+      "wav_file": "SW_HoundJawBreak.wav",
+      "category": "machine",
+      "description": "Distinct ScrapHound jaw weakpoint break and scrap scatter",
+      "channels": 1,
+      "sample_rate": 48000,
+      "duration_s": 0.365,
+      "looping": false,
+      "rms_dbfs": -18.5,
+      "peak_dbfs": -2.72,
+      "sources": [
+        "relay_catch.ogg",
+        "reedbinder_lift.ogg",
+        "step_trail_1.ogg"
+      ]
+    },
+    {
+      "asset_name": "SW_HoundDown",
+      "ue_path": "/Game/Hunt/Sound/SW_HoundDown",
+      "wav_file": "SW_HoundDown.wav",
+      "category": "machine",
+      "description": "ScrapHound mechanical power-down and grounded collapse",
+      "channels": 1,
+      "sample_rate": 48000,
+      "duration_s": 0.716,
+      "looping": false,
+      "rms_dbfs": -19.01,
+      "peak_dbfs": -2.34,
+      "sources": [
+        "reedbinder_lift.ogg",
+        "step_stone_4.ogg"
+      ]
+    },
+    {
+      "asset_name": "SW_PlayerHurt",
+      "ue_path": "/Game/Hunt/Sound/SW_PlayerHurt",
+      "wav_file": "SW_PlayerHurt.wav",
+      "category": "player",
+      "description": "Restrained muffled impact and cloth recoil on player damage",
+      "channels": 1,
+      "sample_rate": 48000,
+      "duration_s": 0.333,
+      "looping": false,
+      "rms_dbfs": -21.41,
+      "peak_dbfs": -2.22,
+      "sources": [
+        "step_stone_1.ogg",
+        "cloth_0.ogg"
+      ]
+    },
+    {
+      "asset_name": "SW_MantleDrop",
+      "ue_path": "/Game/Hunt/Sound/SW_MantleDrop",
+      "wav_file": "SW_MantleDrop.wav",
+      "category": "drop",
+      "description": "Tactile woven mantle pickup and bright clasp catch",
+      "channels": 1,
+      "sample_rate": 48000,
+      "duration_s": 0.34,
+      "looping": false,
+      "rms_dbfs": -21.07,
+      "peak_dbfs": -2.21,
+      "sources": [
+        "cloth_1.ogg",
+        "relay_catch.ogg"
+      ]
+    },
+    {
+      "asset_name": "SW_MantleEquip",
+      "ue_path": "/Game/Hunt/Sound/SW_MantleEquip",
+      "wav_file": "SW_MantleEquip.wav",
+      "category": "drop",
+      "description": "Warm fabric settle and quiet clasp when equipping or removing mantle",
+      "channels": 1,
+      "sample_rate": 48000,
+      "duration_s": 0.36,
+      "looping": false,
+      "rms_dbfs": -22.0,
+      "peak_dbfs": -3.96,
+      "sources": [
+        "cloth_2.ogg",
+        "relay_catch.ogg"
+      ]
+    }
+  ]
+}

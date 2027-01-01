@@ -1,142 +1,68 @@
-# 03 — Technical Architecture Specification
+# 03 — Calyx technical architecture
 
-> **Target Scale:** ≤20 concurrent players + ~150–300 active world machines/NPCs  
-> **Key Advantage:** Everything runs cleanly on **one single authoritative server process + SQLite** (<5% of 1 CPU core, <400 MB RAM, <2 Mbps total egress) — zero microservices, zero Kubernetes, zero Redis/Kafka bloat.  
-> **Reference Baseline:** Informed by [mmorpg-research/01-system-architecture.md](../../mmorpg-research/01-system-architecture.md), [02-engines-and-tech-stacks.md](../../mmorpg-research/02-engines-and-tech-stacks.md), and [03-networking-and-multiplayer.md](../../mmorpg-research/03-networking-and-multiplayer.md).
+**Unreal Engine 5.9 is the desktop runtime.** Keep 20 friends together on one authoritative world server. Everyone can see the same machine lose a jaw, join in after the fight starts and receive the rewards they earned. The larger population of 150–300 active machines and NPCs is a later target to measure.
 
----
+[Migration status](08-unreal-migration.md) · [Build and play](../unreal/README.md) · [Private hosting](07-platform-and-hosting.md) · [Build plan](04-master-build-plan.md)
 
-## 1. End-to-End Runtime Topology
+## 1. What runs today
 
-```mermaid
-flowchart LR
-    subgraph Clients["Browser Clients (1–20 Friends · Win/Mac/Linux)"]
-        T3["Three.js World Renderer (WebGL2)<br/>Rapier3D Prediction · Entity Interp · VFX"]
-        UI["React + Tailwind + Zustand HUD<br/>Bags · Quests · Hotbar · Chat · Minimap"]
-        T3 <--> UI
-    end
+| Piece | Implementation | Current limit |
+| --- | --- | --- |
+| Desktop game | [Calyx](../unreal/Calyx/Calyx.uproject), C++ runtime module, one Emerald Reach map, Unreal animation, lighting and audio | A staged Win64 Shipping client can play solo. The local server uses editor game mode. |
+| World authority | [Game mode and controller](../unreal/Calyx/Source/Calyx/CalyxWorld.cpp), character movement, replicated players and machines | The launcher's solo mode runs in one process. Two local windows can connect to a headless editor process on loopback. |
+| Hunt | [Scrap-Hound](../unreal/Calyx/Source/Calyx/ScrapHound.cpp), [Fanear and Sower](../unreal/Calyx/Source/Calyx/ReachMachine.cpp), breakable parts, elemental effects and [participant loot](../unreal/Calyx/Source/Calyx/HuntPlayerComponent.cpp) | The [SQLite ledger](../unreal/Calyx/Source/Calyx/CalyxHuntLedger.cpp) records each guest’s mantle and salvage claims in memory for this world. Restarting the server clears it. |
+| Valley | [Shared ground and solids](../unreal/Calyx/Source/Calyx/ReachTraversal.cpp), [relay trail](../unreal/Calyx/Source/Calyx/RelayTrail.cpp), workshop, ford and a peaceful Reedbinder | The player route spans the clearing, creek and terrace. The valley rim bounds the playable area. |
+| Guests | [World admission](../unreal/Calyx/Source/Calyx/CalyxGuestWorld.cpp), [roster and chat](../unreal/Calyx/Source/Calyx/CalyxSocial.cpp), chat for matching party labels, mute and [reconnect](../unreal/Calyx/Source/Calyx/CalyxGuestSession.cpp) | A reservation lasts 12 seconds on the same running server. The local client holds its return handle in memory. |
+| Appearance | [Seeker variants](../unreal/Calyx/Source/Calyx/SeekerKin.cpp), [loom](../unreal/Calyx/Source/Calyx/CalyxFitting.cpp), shoulder drape, weapon attachments and mantle | Assigned by seat for development. Saved customization and item ownership come later. |
+| Combat | [Weapon simulation](../unreal/Calyx/Source/Calyx/CalyxCombatComponent.cpp), [server strikes](../unreal/Calyx/Source/Calyx/CalyxStrikes.cpp), [Training Automaton](../unreal/Calyx/Source/Calyx/CalyxTrainingDummy.cpp) and [HUD](../unreal/Calyx/Source/Calyx/HuntHUD.cpp) | Two weapon kits. Each impact receipt is delivered to the player who dealt it. |
+| Deployment | [Game](../unreal/Calyx/Source/Calyx.Target.cs), [editor](../unreal/Calyx/Source/CalyxEditor.Target.cs) and [server](../unreal/Calyx/Source/CalyxServer.Target.cs) build targets | [Win64 packaging](../unreal/scripts/package.ps1) stages and tests the desktop client. The separate server target still needs an engine source build and host verification. |
 
-    subgraph VPS["Single VPS ($0–$5/mo: Hetzner CX22 / Oracle Free)"]
-        CADDY["Caddy Reverse Proxy<br/>Auto-HTTPS · Static Client · /ws Proxy"]
-        subgraph NodeSrv["Single Node.js 22 Process (Colyseus 0.16)"]
-            AUTH["Discord OAuth2 + Allowlist<br/>(+ Localhost Dev Guest Login)"]
-            WORLD["WorldRoom (20 Hz Fixed Tick)<br/>Rapier3D · Recast NavMesh · Combat/AI"]
-            DUNG["DungeonRoom Instances (3–5p)<br/>Forge-Vault Alpha · Cradle Bunker 09"]
-            GM["Colyseus Monitor + In-Browser GM Tools"]
-        end
-        DB[("SQLite (WAL Mode)<br/>Drizzle ORM · ACID Trades/Saves")]
-    end
+The [Three.js client](../apps/client/src/main.ts), [Colyseus world](../apps/server/src/rooms/WorldRoom.ts) and [shared simulation](../packages/shared/src/index.ts) remain a playable reference. The Unreal launcher works independently of the browser server and Node. Use a second client to check what another player sees.
 
-    T3 <-->|"Binary WebSocket (WSS)<br/>(+ Optional WebTransport)"| CADDY
-    CADDY --> AUTH
-    CADDY <--> WORLD
-    CADDY <--> DUNG
-    WORLD --> DB
-    DUNG --> DB
-    AUTH --> DB
-```
+## 2. Ownership and data flow
 
----
-
-## 2. Monorepo Workspace Layout (`game/`)
-
-The repository uses npm workspaces. Part 1 shares a deterministic terrain mesh, collision map, and 60 Hz Rapier controller across the Vite client, server, and Node traversal check. Part 2 adds the pure TypeScript [multiplayer protocol](../packages/shared/src/protocol.ts), lazy-loaded client [session networking](../apps/client/src/net/session.ts) and [remote guests](../apps/client/src/entities/Guests.ts), and the localhost Colyseus 0.16 [world room](../apps/server/src/rooms/WorldRoom.ts). The client renders interpolated poses between 60 Hz fixed steps and publishes HUD updates at 20 Hz. [Run and test the current build](../README.md).
-
-The tree below shows the target layout as the later parts add shared content, networking and persistence.
+The following describes the intended private release. Accounts, durable saves and a hosted server remain planned. Short local reconnects already work with guest identities.
 
 ```text
-game/
-├── package.json                  # Workspace root scripts (dev, build, typecheck, test)
-├── tsconfig.base.json
-├── docs/                         # Planning & design docs (01–05)
-├── content/                      # Data-driven JSON definitions (shared by client & server!)
-│   ├── weapons.json              # 5 weapon kits, abilities, multipliers, cooldowns
-│   ├── items.json                # Gear, mod coils, materials, consumables
-│   ├── machines.json             # Stats, weakpoint local offsets/radii, elements, drops
-│   ├── quests.json               # Story chapters & bounty templates
-│   ├── recipes.json              # Relic-Forging & Brewing/Cooking recipes
-│   └── zones/
-│       ├── valley.json           # Spawn points, NPCs, gathering nodes, relay towers, props
-│       └── vault_alpha.json      # Dungeon layout, triggers, boss arena
-├── assets/                       # Source & compressed .glb models, palette textures, .navmesh
-├── packages/
-│   └── shared/                   # Pure TS (ZERO DOM, ZERO Node fs!)
-│       ├── math/                 # Fixed-step movement, stamina, dodge, arc/ray hit math
-│       ├── combat/               # Damage, weakpoint crits, elemental buildup, tear formulas
-│       ├── protocol/             # Typed client->server message payloads & constants
-│       └── schemas/              # Content Zod validators & shared interfaces
-└── apps/
-    ├── client/                   # Vite + TypeScript
-    │   ├── src/engine/           # Vanilla Three.js loop, CameraRig, InputManager, Audio
-    │   ├── src/world/            # Terrain/Zone loader, InstancedMesh props, VFX, Telegraphs
-    │   ├── src/entities/         # LocalPlayer (Rapier prediction), RemotePlayer/Machine (interp)
-    │   ├── src/net/              # Colyseus client wrapper + Zustand state bridge
-    │   ├── src/ui/               # React + Tailwind MMO HUD (Hotbar, Bags, Quests, Map, Chat)
-    │   └── src/editor/           # Toggleable In-Browser GM / Placement Editor
-    └── server/                   # Node.js 22 + Colyseus 0.16
-        ├── src/rooms/            # WorldRoom (persistent valley) & DungeonRoom (instanced)
-        ├── src/sim/              # Fixed 20 Hz loop: Rapier3D physics, Combat, AI, Recast, Events
-        ├── src/systems/          # Quests, Inventory, Crafting, GuildVault, Trade, TownUpgrades
-        ├── src/db/               # SQLite (better-sqlite3 WAL) + Drizzle schema & migrations
-        └── src/auth/             # Discord OAuth2 + Allowlist + Dev Guest Login
+Desktop client  ── sign-in ──> Private login service ── allowlisted identity
+       │                                     │
+       └── input and session admission ──> Unreal dedicated server ──> SQLite WAL
+               <── replicated world ──────┘             │                   │
+               <── private inventory and journal ──────┘              offsite backup
 ```
 
----
+- **One simulation.** Use a single headless Unreal process for game time, movement validation, damage, AI, objectives and rewards. Parties are social groups within the same world. The person who starts a hunt can leave. Reserve party-isolated dungeon areas in this world. [Server travel](https://dev.epicgames.com/documentation/en-us/unreal-engine/travelling-in-multiplayer-in-unreal-engine) would move everyone. Test five inside and fifteen outside with both groups active.
+- **Client.** Send movement and action intent. Use Unreal character movement for local prediction, server corrections and smoothing remote characters. Predict responsive animations and let the server confirm the outcome. Keep foliage, presentation, audio, hit reactions and UI on the rendering clients.
+- **Server.** Validate action sequence, cooldown, resource cost, range, direction, line of sight and invulnerability against the authoritative pose and time. Drive active attacks and machine phases from server state. Carry durable outcomes in replicated properties and transient effects in events. A dropped effect must never erase a hit or reward.
+- **Rates.** The [local config](../unreal/Calyx/Config/DefaultEngine.ini) requests a 60 Hz server tick. Profile actual frame time, outbound traffic and corrections with 20 simultaneous players before setting production rates. Prioritize nearby enemies, party members and projectiles. Sleep distant actors where appropriate. Keep all 20 visible and relevant in the same encounter.
+- **Persistence.** Give the game server one ordered writer for durable changes. Keep database and backup I/O off the simulation thread. Publish economic results after commit. The login service supplies identity and admission only.
 
-## 3. Client Architecture (Three.js + React Clean Split)
+## 3. Migrating gameplay
 
-**Golden Rule:** React **never** runs inside `requestAnimationFrame`. Three.js owns the 60–144 FPS loop; React subscribes only to throttled/discrete HUD state in **Zustand** (HP/stamina bars, cooldown timers, inventory, quests, chat, target info).
+| Existing design and evidence | Unreal implementation and check |
+| --- | --- |
+| [Valley layout and relay coordinates](../packages/shared/src/arena.ts) | Landmarks use Unreal centimetres and Z up. Both ends load the same ground and physical solids. The [connected route](../unreal/scripts/check_route.py) traverses the workshop stairs, creek crossing and relay terrace. |
+| [Movement rules](../packages/shared/src/movement.ts) | Tune the [character](../unreal/Calyx/Source/Calyx/CalyxCharacter.cpp) and [animation](../unreal/Calyx/Source/Calyx/CalyxAnim.cpp) together. Check starts, stops, reversals, slope contact, dodge distance and aim from both cameras. |
+| [Weapon tuning](../packages/shared/src/content/weapons.json) and [combat simulation](../packages/shared/src/combat/simulation.ts) | A [versioned catalog](../unreal/Calyx/Config/Weapons.json) generates native tuning for 13 actions. Compare the baseline with [weapon_data.py](../unreal/scripts/weapon_data.py) and check the live fight with [check_combat.py](../unreal/scripts/check_combat.py). |
+| [Guest sessions](../apps/server/src/rooms/WorldRoom.ts) | The server assigns a guest ID independent of the seat and display name. A returning guest reclaims the held pawn, including its equipment, position and combat state. The client keeps recent messages and mutes. [Short-disconnect test](../unreal/scripts/check_guests.py). |
+| [Fitting](../apps/client/src/engine/fitting.ts) | Only the wearer sees the preview. The server checks proximity and item choices, then replicates the confirmed crown and guards. A future inventory will also need to check ownership. |
+| [Local audio library](../unreal/assets/sound/CREDITS.md) | Reuse the recordings, align footfalls with planted feet and prioritize nearby warnings over remote footsteps. See [craft targets](05-craft-visuals-and-game-feel.md). |
 
-### Key Client Subsystems
-1. **Third-Person Camera Rig (`CameraRig.ts`):**
-   - Pointer-Lock yaw/pitch orbit anchored slightly over the character's right shoulder (smoothly shifts closer when holding RMB to aim bow!).
-   - **Camera-Wall Collision:** Every frame, casts a Rapier sphere/ray from player pivot to desired camera position; pulls camera smoothly forward on hit so walls/cliffs never block your view.
-2. **Local Player Prediction & Reconciliation:**
-   - Local client runs the exact same **`@dimforge/rapier3d-compat`** `KinematicCharacterController` + shared movement/dodge math from `packages/shared`.
-   - Buffers `(seq, input, predictedPos)` in a ring buffer; reconciles smoothly when server acks arrive (blending tiny <0.25m drift visually over 80 ms instead of snapping).
-3. **Remote Entity Interpolation:**
-   - Buffers incoming 20 Hz server snapshots for other players & machines and renders **~80–100 ms in the past** (`lerp` position, `slerp` yaw, blend walk/run/attack/dodge animations).
-4. **Weakpoints, Telegraphs & VFX:**
-   - Machine `.glb` rigs expose named weakpoint nodes (or JSON local offsets) rendered with high-contrast emissive shaders (`UnrealBloomPass` or selective bloom) and hidden/burst when broken.
-   - Boss AoE telegraphs are lightweight custom shader meshes (growing fill-ring/cone/beam from `0% → 100%` synced to server `castEndTick`).
-   - Pooled particle bursts & floating 3D→2D projected damage numbers (regular white, weakpoint gold crit, Fire orange, Shock cyan, Frost blue, Heal green).
-5. **In-Browser GM / Placement Editor:**
-   - Pressing a GM hotkey (`F9`, admin role only) unlocks a lightweight Three.js `TransformControls` overlay to place/move mob spawners, NPCs, gathering nodes, relay towers, and props live in the 3D world and export clean JSON straight into `content/zones/`.
+Use stable content IDs for weapons, parts, gear, NPCs, quests and zones. Weapon and machine definitions are versioned JSON that generate immutable C++ tables. Run both generators with `--check` after a tuning change. Separate definitions from individual item IDs and per-character quest runs. Exchange gameplay outcomes in tests across engines, leaving timing and wire formats specific to each implementation.
 
----
+Keep guest names and party tags readable and single-line (1–20 characters). Preserve the browser chat limits of 200 characters, five messages per four seconds and 60 lines of history. Keep party chat private to members. A display name or outfit is never proof of identity.
 
-## 4. Server Architecture (Colyseus 0.16 + Rapier3D + Recast)
+## 4. Accounts, characters and persistence
 
-### Rooms & Simulation Loop
-- **`WorldRoom` (1 persistent singleton room):** Holds Sunreach + all 4 valley zones in one seamless coordinate space (e.g., `1,200 m × 1,200 m`), ticking at a **fixed 20 Hz (`dt = 50 ms`)** — easily upgraded to 30 Hz if profiling shows ample headroom.
-- **`DungeonRoom` (on-demand instanced rooms):** Spawned when a 3–5 player party enters *Forge-Vault Alpha* or *Cradle Bunker 09*; auto-disposes cleanly after completion/exit and transfers characters back to `WorldRoom` via a signed handoff token.
-- **State Sync (`@colyseus/schema` + `StateView`):**
-  - Public player state includes position, yaw, animation, active weapon, HP, buffs and the [visible outfit](#rendering-equipment). Other public state includes machine positions, health, elements, breakable parts, telegraphs, loot orbs, town tier and dynamic events.
-  - Private per-client state (`StateView`): full inventory, equipped gear & coils, quest progress, cooldowns, shards, guild vault sync.
-- **Authoritative Physics & AI:**
-  - Server loads the exact same simplified collision meshes into **`@dimforge/rapier3d-compat`** for player movement validation, line-of-sight checks, projectile raycasts, and weakpoint sphere checks.
-  - **`recast-navigation-js`** loads pre-baked `.navmesh` files per zone/dungeon so machines path cleanly around rocks, ruins, and vault pillars, maintain aggro/leash radii, and run clean behavior state machines (`Idle/Graze → Alert → Combat/Telegraph → Stunned → Leash/Return`).
-- **Two-Lane Persistence (Crash-Safe & Dupe-Free):**
-  - **Lane A (Periodic Dirty Checkpoints — every 30s + clean disconnect):** Character `(x, y, z)`, HP/stamina, XP, quest progress.
-  - **Lane B (Immediate SQLite `BEGIN IMMEDIATE` ACID Transactions):** Loot pickup, P2P trade, Guild Vault deposit/withdraw, Relic-Forging craft, Town Upgrade turn-in, Relay Tower unlock. Every unique gear/coil item has a stable UUID (`item_uid`) logged in `audit_log`.
+Private release sign-in uses the planned Discord allowlist and a system browser. Bind a short-lived admission grant to the account and the world. Verify it on the server, authorize character ownership and keep service credentials out of the player build. Guests stay local during development.
 
-### Part 2 localhost world room
-
-The current Part 2 implementation runs [the localhost server](../apps/server/src/server.ts) on `127.0.0.1` (`PORT`, default `2567`) using `@colyseus/ws-transport` and registers the `world` room type (`WorldRoom`) capped at 20 guests per room across spaced overlook spawn slots. Opening the plain client URL keeps the build in offline solo mode and skips loading multiplayer chunks. Opting in with `?guest=Name` (and optional `&party=Name`) connects to `VITE_WORLD_URL` (default `ws://127.0.0.1:2567`) for desktop keyboard and mouse play, with no combat, accounts, or SQLite persistence yet.
-
-- **Rates and movement authority** · The client predicts locally at 60 Hz and sends batches of 3 input frames per world tick. `WorldRoom` simulates and patches `@colyseus/schema` state at 20 Hz (50 ms ticks), validates finite movement axes, contiguous sequence numbers, and bounded queues (up to 12 frames per batch and 30 queued frames), consumes up to 3 frames per tick, and sends private `self` checkpoints each tick. After 4 empty ticks, idle guests settle gently to rest. On material drift, the client restores the checkpoint and replays unacknowledged frames, smoothing minor offsets and snapping on resets, rejoins, or displacements past 2.5 m. Remote peers interpolate 100 ms behind received snapshots and clamp at the latest state. Development and test builds accept `&lag=ms` (capped at 2000 ms RTT, split evenly across inbound and outbound gameplay traffic).
-- **Session identity, reconnect, and chat** · Each tab gets an opaque server `sessionId` separate from its display name. Guest and party names allow 1 to 20 plain single-line characters, with numeric suffixes assigned to duplicate guest names. Brief drops mark the guest away and hold their identity, pose, and outfit for 12 seconds (`allowReconnection`) while the client retries its reconnection token before offering manual reconnect. Chat accepts plain single-line messages up to 200 characters, rate-limited to 5 messages per 4 seconds and capped at 60 HUD lines. `/say` broadcasts to all online guests, `/party` scopes delivery to online guests with a matching non-empty case-insensitive party tag, and per-player chat mute lives in memory for the current tab keyed by session ID.
-- **Loom outfits and reset** · Confirmed loom choices send a `wear` message that the server validates against workshop terrace proximity before replicating cosmetic crown and spool guard flags across guests. Sending `reset` returns the guest to their spawn slot with default outfit and increments the input epoch. Trail beacons, Reedbinder reactions, and browser preferences remain local per tab, and remote guests emit no audio.
-
----
-
-## 5. SQLite (WAL) + Drizzle Database Schema (Core Tables)
+The first proposed backend is SQLite in [WAL mode](https://www.sqlite.org/wal.html) on a local disk on the world host. Measure write latency, concurrent claims and recovery before adopting it. Checkpoint position, vitals, experience and ordinary journal changes about every 30 seconds and on orderly exit. Track the last safe location separately. Commit loot, quest rewards, trades, crafts, equipment moves, vault transfers, shared upgrades and relay unlocks immediately with their audit entries. Use a unique grant key for retries. A stale checkpoint cannot overwrite a later committed grant.
 
 | Table | Purpose |
 | :--- | :--- |
 | `accounts` | `id`, `discord_id` (unique), `display_name`, `avatar_url`, `role` (`player` / `gm`), `allowlisted`, `preferences_json` |
 | `sessions` | `token_digest`, `account_id`, `issued_at`, `expires_at`, `revoked_at` |
-| `characters` | `id`, `account_id` (unique for the first release), `name`, `name_key` (normalized, unique), `appearance_version`, `appearance_json`, `level`, `xp`, `shards`, `zone_id`, `pos_x/y/z`, `primary_weapon_uid`, `secondary_weapon_uid`, `armor_slots_json` |
+| `characters` | `id`, `account_id` (unique for the first release), `name`, `name_key` (normalized, unique), `appearance_version`, `appearance_json`, `level`, `xp`, `shards`, `hp`, `stamina`, `zone_id`, `pos_x/y/z`, `safe_zone`, `safe_pos_x/y/z`, `checkpoint_revision`, `primary_weapon_uid`, `secondary_weapon_uid`, `armor_slots_json` |
 | `weapon_mastery` | `(character_id, weapon_type)` → `level`, `xp` |
 | `professions` | `(character_id, profession_type)` → `level`, `xp` |
 | `items` | `uid` (UUID), `owner_type` (`inventory` / `equipped` / `guild_vault`), `owner_id`, `template_id`, `rarity`, `quantity`, `coils_json`, `slot_index` |
@@ -152,36 +78,32 @@ The current Part 2 implementation runs [the localhost server](../apps/server/src
 - Give each breakable machine component a stable part ID, model joint, collider, break threshold, affected attacks and salvage rule. Update the intact-parts mask, targetable colliders and allowed moves on the same server tick. A late joiner sees the damaged pose and missing geometry without replaying the detachment or awarding salvage again.
 - Store objective progress per character. Complete a quest run, grant its rewards, unlock the next objective, and record the grant in one immediate transaction keyed by character, quest and run.
 
+## 5. Art, equipment and source control
+
 ### 3D asset pipeline
 
 Start with the [art notes](../art/README.md). The existing Seeker rig, workshop building tools and machine parts give artists and agents a local starting point. Reuse a compatible mesh, derive a variant or build in Blender when the design is already understood. Reserve Tripo Studio for a new design whose form is difficult to establish locally.
 
 1. **Prepare a whole-model reference.** Show the complete original design, head to toe or nose to tail, with room around the silhouette and gaps between moving parts. A neutral rest pose helps with rigging. Keep inspiration screenshots private.
 2. **Generate the entire model in one job.** Use [Tripo Studio MCP](https://github.com/Tripo-Developer/Tripo-Studio-MCP) through OAuth. Keep job identifiers and raw exports local. Record the input, settings and cost estimate. Retrying a dropped response uses the original request key. The Studio subscription and [API balance](https://www.tripo3d.ai/help/api-plugins/tripo-studiotripo-api) are separate.
-3. **Separate and fit in Blender.** Preserve the complete reference, then split a working copy into the base, removable equipment, rigid mechanisms and breakable parts. Build hidden surfaces and attachment points. Use metres, the existing rest pose and explicit collision shapes. Check every part through a turn, stride, jump and roll.
+3. **Separate and fit in Blender.** Preserve the complete reference, then split a working copy into the base, removable equipment, rigid mechanisms and breakable parts. Build hidden surfaces and attachment points. Preserve the source units and document the conversion to Unreal centimetres, the rest pose and explicit collision shapes. Check every part through a turn, stride, jump and roll.
 4. **Keep what the next artist needs.** Document measured proportions, material response, pivots, weights and repairs. Save reusable tools under `art/`. A later variation should start from that work locally.
-5. **Ship locally.** Put optimized models under `apps/client/public/models/`. Include all textures in the asset or its local manifest. Check both desktop browsers, the real third-person camera and the production download budget. Players need no modeling service or account.
+5. **Import the optimized version.** Keep reusable Blender tools under `art/` or `unreal/scripts/`, prepared inputs under `unreal/assets/` and game packages under `unreal/Calyx/Content/`. Check material channels, texture streaming, skinning and collision at the actual camera distance. Test packaged assets on a second desktop. Players need no modeling service or account.
 
 ### Rendering equipment
 
-The [slot rules](02-gameplay-systems.md#equipment-on-the-character) guide the Part 6 equipment system. The [Part 1 fitting](../apps/client/src/engine/fitting.ts) keeps worn and preview choices separate, binding the reed crown and spool guards to the Seeker's existing joints. A cancelled preview restores the previous pieces, a confirmed one lasts for the current run, and in Part 2 guest sessions the server checks loom proximity before replicating those cosmetic flags to other tabs without changing colliders or stats.
+The [slot rules](02-gameplay-systems.md#equipment-on-the-character) guide the Part 6 equipment system. The [browser fitting](../apps/client/src/engine/fitting.ts) keeps worn and preview choices separate, binding the reed crown and spool guards to the Seeker's existing joints. A cancelled preview restores the previous pieces, a confirmed one lasts for the current run, and in Part 2 guest sessions the server checks loom proximity before replicating those cosmetic flags to other tabs without changing colliders or stats.
 
 1. **Define each piece.** A wearable item template references a visual ID. The client catalog maps that ID to a slot, geometry, material and dye masks, covered body regions, attachment joints and simpler distant models. Validate every wearable against its slot and supported body builds at content build time.
 2. **Dress one skeleton.** Bind fitted garments to the existing skeleton and attach hard plates, weapons and accessories to named joints. Swap only affected parts. Hide covered pieces of the base outfit, choose a hair variant compatible with the headgear, and fit the cloak behind the weapon harness. Recompute coverage on removal. Animation, colliders and movement stay unchanged.
 3. **Preview locally.** Dress a separate preview copy with the same rendering code. Cancelling a preview or rejecting a change leaves the live model and inventory untouched.
 4. **Confirm on the server.** Validate ownership, slot, level and bag capacity. Commit the inventory move, equipped item IDs and audit entry together in a SQLite `BEGIN IMMEDIATE` transaction. Derive stats and visible parts from committed equipment. A failed move changes neither.
-5. **Show the outfit to the party.** On join, reconnect or room transfer send the character's appearance, five visual armor IDs, two weapon visuals, active hand, dye choices and helmet visibility together. Send changes only on revision. Ignore late asset loads from older revisions and reuse cached meshes and materials across characters. Fall back to the clothed base for a missing piece.
+5. **Show the outfit to the party.** On join, reconnect or zone transfer send the character's appearance, five visual armor IDs, two weapon visuals, active hand, dye choices and helmet visibility together. Send changes only on revision. Ignore late asset loads from older revisions and reuse cached meshes and materials across characters. Fall back to the clothed base for a missing piece.
 
----
+Keep source art, optimized exports and engine packages separate. Track project-owned binary assets with Git LFS. Restore the matching Unreal template skeleton and animations from the local 5.9 installation using [the template manifest](../unreal/scripts/mannequins.json). Raw generation jobs, paid source downloads, private images, caches, engine binaries, build products and local logs stay outside Git.
 
-## 6. Auth, Hosting & Zero-Friction Ops (~$0–$5/mo)
+## 6. Delivery and recovery
 
-- **Auth:**
-  - **Production:** Discord OAuth2 (`identify` scope) checked against a simple `ALLOWLIST_DISCORD_IDS` env list (or Discord server role). Zero passwords to manage or reset.
-  - **Local Dev** · Opt-in `?guest=Alice` and optional `&party=Reach` guest URLs (or the HUD **Join friends** dialog) connect to the localhost `127.0.0.1:2567` world server in Part 2, while the plain URL remains offline solo.
-- **Hosting:**
-  - **1× Hetzner Cloud CX22** (~€4.35/mo: 2 vCPU, 4 GB RAM, 40 GB NVMe, 20 TB traffic) — or **Oracle Cloud Always Free ARM** ($0/mo).
-  - **Caddy** handles automatic Let's Encrypt HTTPS/WSS and serves the static Vite client from disk.
-  - **Backups:** Cron runs `sqlite3 game.db ".backup ..."` every 6 hours and uploads compressed snapshots off-box (Cloudflare R2 free tier or encrypted local backup).
-- **Patching Workflow:**  
-  `git push` → build & graceful restart (flushes all dirty Lane A positions in <1s) → friends hit **F5** in Chrome/Firefox/Edge and immediately load the new patch.
+Prepare the packaged client and [dedicated server](https://dev.epicgames.com/documentation/en-us/unreal-engine/setting-up-dedicated-servers-in-unreal-engine) from compatible source and content revisions. Package the client for Windows first. The development script builds Win64. A Linux host would require a separate toolchain and server package. Check the source-built server on the proposed host before deciding its size. Keep account and world data outside build directories. Test build mismatch handling, an update and a rollback before inviting friends.
+
+Use the [SQLite backup API](https://www.sqlite.org/backup.html) for a consistent snapshot with a trial interval of six hours, plus a snapshot before each schema change. Store a copy away from the host. Rehearse restoring characters, item ownership and quest rewards into a separate world. Measure the recovery time and possible progress loss before committing to that interval.

@@ -1,0 +1,36 @@
+# 08 — Moving Calyx to Unreal
+
+**Decision** · Build Calyx for desktop in [Unreal Engine 5.9](../unreal/Calyx/Calyx.uproject). Keep the [Three.js build](../README.md#threejs-reference) playable as a reference. The goal is still one living world where all 20 friends can meet and fight together.
+
+## What the move costs us
+
+We have playable examples from the first three parts of a [14-part plan](04-master-build-plan.md). Those parts established movement, a social world and training combat. They also concentrated much of the engine-specific work. The local Unreal hunt already supplies foundations for those areas and a working enemy. There are no production accounts, persistent characters, quest saves or inventory records to transfer.
+
+The first pass restored the valley route, social play and training combat. The main risk has shifted to keeping a busy shared fight responsive across different PCs. Each milestone has a playable test.
+
+## What carries over
+
+| Keep | Adapt for Unreal |
+| --- | --- |
+| [World and art direction](01-vision-world-and-zones.md) | A late-summer valley, sunlit stones and a creek framed by layers of grass, colored flowers, dark trees and distant ridges. Keep the broken ring legible from spawn. |
+| [Seeker and combat rules](02-gameplay-systems.md) | Preserve personal faces, hair, markings, layered cloth, salvaged details and visible gear. Use Unreal lighting and grounded motion. Keep the two-weapon swap and the meaning of each ability. |
+| [Story draft](06-story-and-quests-draft.md) | Give players a simple shared reason to care about the road and machines from level 1 to 20. Let friends join late. The raid stays optional. The story remains a proposal. |
+| [Craft guide](05-craft-visuals-and-game-feel.md) | Check the gameplay camera, directional changes, landing, foot contact, material response and audio priorities. Preserve recordings and original art tools. |
+| [Private world for 20](07-platform-and-hosting.md) | Use Unreal server authority, movement prediction and replication. Preserve identity, contribution credit and reconnect rules. Plan for a separate login boundary and durable saves. |
+
+## First playable milestones
+
+| Area | What is playable and what remains |
+| --- | --- |
+| A desktop game | [Play Standalone](../Play-Standalone.cmd) runs the staged Windows client on this PC. [Play Together](../Play-Together.cmd) connects two development clients to a separate local world. See [setup and controls](../unreal/README.md) for a fresh checkout. |
+| A shared place | The creek, crossing, relay terrace and workshop use shared collision. The connected route covered 29 waypoints, including both loom pieces and all three beacons. Look for the Reedbinder working at the water. |
+| Friends | Change your name, join a chat group, mute another guest and return to the same outfit and hunt after a short drop. The local server reserves your place for 12 seconds. See the [20-person test and its limits](07-platform-and-hosting.md#evidence-so-far). |
+| Combat | Swap the two weapons, try the eight abilities against the shared automaton and hunt the Scrap-Hound for a wearable mantle. The Fanear and Sower introduce new parts to aim for, changing attacks and personal salvage. |
+| Next shared encounter | The Alpha Bellow-Bull, its attack warnings, parties and revives are the next group test. The desktop client still needs a matching standalone dedicated server and a second PC test before hosting. |
+| Durable progress | Later parts add accounts, a character creator, visible armor slots and persistent quests. Today’s local loot records live only in the running world. |
+
+## What changed in the first view
+
+The early trial used a different clearing, a tighter camera and one mostly undifferentiated outfit. Changing renderer alone would leave those differences intact. The migration uses the original ring and pennant geometry, brighter layers of grass and flowers, the existing articulated Seeker rig, a dyed shoulder drape and a wider exploration camera. Facial features, hair and cloth now vary across Seekers. The workshop lets you fit a crown and guards. Choosing the rest of your appearance and keeping it between sessions comes later.
+
+The [technical plan](03-technical-architecture.md) records implementation and ownership. The [build plan](04-master-build-plan.md) sets the order and playable checks. The local trial's measurements are evidence for the decision, with their original limits preserved in the [hosting notes](07-platform-and-hosting.md).

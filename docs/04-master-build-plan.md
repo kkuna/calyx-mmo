@@ -1,18 +1,22 @@
 # 04 — Master Build Plan (14 Playable Parts)
 
-> **Build Philosophy:** Never disappear into "architecture darkness" for months. Every single part below ends with a **concrete, playable browser verification gate** you can open in Chrome/Firefox and test immediately before starting the next part.
+> **Build Philosophy** · Every part ends with a concrete, playable desktop verification gate in `unreal/Calyx/Calyx.uproject` before the next part begins. Local development always stays runnable on one PC without external accounts, remote servers, or extra hardware.
 >
-> **Craft Standard:** Bake the lighting, game-feel, UX, audio, and performance rules from [05-craft-visuals-and-game-feel.md](./05-craft-visuals-and-game-feel.md) directly into each part as we build it — never treat "game feel" or "frame pacing" as an afterthought.
+> **Craft Standard** · Bake the lighting, game feel, UX, audio, and performance rules from [05-craft-visuals-and-game-feel.md](./05-craft-visuals-and-game-feel.md) directly into each part as we build it.
 >
-> **Current status** · [The Emerald Reach and local multiplayer](../README.md) passed the desktop browser checks for Parts 1 and 2. Combat begins in Part 3. Accounts and saved gear follow in Part 6, optional fullscreen in Part 7, and quests in Part 9. Each feature gets its first usable interface alongside its underlying system, then a second pass in Part 7.
+> **Current status** · The [main Unreal project](../unreal/README.md) opens directly into the Emerald Reach. Its shared ground, three beacons, workshop, loom and Training Automaton are playable. Parts 1–4 have passed local gameplay checks. The Foundry group fight is next. The paused [Three.js reference](../README.md#threejs-reference) stays available for comparisons. See the [migration notes](08-unreal-migration.md) for verified scope.
+>
+> **Delivery order** · Verify the player route, movement, identity and gear (Part 1), social play and return after a drop (Part 2), then the two weapon kits and their effects (Part 3). Finish machine behavior and part breaking (Part 4). Prove a packaged multiplayer build on a second PC before testing private hosting (Part 5). Preserve the remaining order through accounts, visible gear, group play and world expansion.
+>
+> **Desktop Keybinds** · Keep consistent bindings with zero conflicts across all parts — `E` jumps, `F` performs contextual interactions (loot, mantle claim/toggle, NPC talk, gathering, Relay activation, dungeon entry), `5` triggers the quick consumable, and `C` opens the character sheet outside the workshop or contextual loom fitting nearby.
 
 ---
 
 ```mermaid
 flowchart LR
-    P1["Phase 1: Foundation & Feel<br/>Parts 1–3"] --> P2["Phase 2: Horizon Combat & Persistence<br/>Parts 4–7"]
-    P2 --> P3["Phase 3: WoW-Lite World & Systems<br/>Parts 8–11"]
-    P3 --> P4["Phase 4: Dungeons, Endgame & Launch<br/>Parts 12–14"]
+    P1["Phase 1 — Foundation & Feel<br/>Parts 1–3"] --> P2["Phase 2 — Horizon Combat & Persistence<br/>Parts 4–7"]
+    P2 --> P3["Phase 3 — WoW-Lite World & Systems<br/>Parts 8–11"]
+    P3 --> P4["Phase 4 — Dungeons, Endgame & Launch<br/>Parts 12–14"]
 ```
 
 ---
@@ -20,146 +24,145 @@ flowchart LR
 ## Phase 1 — Core Foundation & Movement Feel (Parts 1–3)
 
 ### Part 1 — The Emerald Reach, Seeker and third-person camera
-- **Status** · Complete.
-- Walk, sprint and dodge through a sunlit clearing with a responsive shoulder camera. Use the [five reference views](01-vision-world-and-zones.md#5-visual-direction) to judge the result from normal play distance.
-- **Deliverables:**
-  - Root workspace setup (`packages/shared`, `apps/client`, `apps/server`) + Vite + TypeScript + Tailwind.
-  - A Three.js valley with directional sunlight, atmospheric depth, natural vegetation, weathered ruins, a shallow creek and a layered Seeker outfit. Keep the weapon harness, forearms and boots visible from behind. Use efficient geometry, instancing and distance-based detail.
-  - `@dimforge/rapier3d-compat` integrated in `packages/shared` + client `KinematicCharacterController`.
-  - Third-person over-the-shoulder **Pointer-Lock Camera** with smooth **wall-collision spring-arm** and `Tab`/`Esc` cursor toggle.
-  - A short, replayable trail through three relay beacons for testing traversal. Trail progress lasts for the current run and has no effect on future quest saves.
-  - A peaceful Reedbinder at the creek as the first visual test of [machine anatomy and behavior](01-vision-world-and-zones.md#4-machine-bestiary). Approach it from the bank, walk around it and watch it resume work. The first combat encounters come in Part 4.
-  - Three travel speeds on a shared rig. Inspect walk, jog and sprint from the front, side and back. Match planted feet to ground travel and trigger each surface sound and dust effect from the same foot contact.
-  - A weaver’s workshop with a fitting at the loom. Try on the crown and guards individually and together. Turn, wear, cancel and check both parts while moving and dodging. Saved ownership and item stats arrive in Part 6.
-- **Playable Exit Gate:** Run around, jump/slide cleanly off walls and rocks, spin the camera near obstacles without clipping, and hold 60+ FPS in the browser.
-- **Verification** · The [run guide](../README.md#verify-the-build) covers both browsers, the headless walk and sprint routes, full camera orbits near obstacles, and a repeatable frame-time test. Record the browser, GPU, resolution and graphics preset with each performance result.
+- **Status** · The connected route passed 29 waypoints with a loom preview, cancel, equip and all three beacons. The moving Seeker, terrain, workshop, Reedbinder, distant woods and waterfalls run in Unreal. The reversal test measured a maximum foot jump of 6.9 cm across 1,603 samples. Inspect cosmetic variations with the loom camera.
+- **Goal** · Replace the flat trial floor with shared terrain collision, preserve the working Scrap-Hound patch, and recover the full walkable Emerald Reach clearing, character identity, Reedbinder, and loom fitting.
+- **Scope**
+  - **Shared terrain** · Keep the full ground surface and solids present on the client and headless server. The original 21 m circular fight boundary has been replaced by the 48.5 m valley rim. Check both workshop steps and the relay crossing whenever the collision mesh changes.
+  - **Emerald Reach Layout** · Recover the lush creek and stepping-stone ford, terraced relay outcrop, climbable aqueduct ruins, weaver's workshop, natural vegetation, and distant ridges, matching the [visual direction](01-vision-world-and-zones.md#5-visual-direction) at normal play distance.
+  - **Seeker Identity and Grounded Motion** · Preserve the inherited UE Seeker rig, lighting, foot locks, and torso motion while restoring browser-reference trait variety — facial proportions, complexion, eyes, freckles, markings, hair, and cloth palette. Inspect front, side, and back walk, jog, and sprint motion with surface footsteps and dust only where terrain or outfits change.
+  - **Exploration and Loom Fitting** · Recover the local replayable three-beacon relay trail (independent of future quest saves), the peaceful creek **Reedbinder** from the [bestiary](01-vision-world-and-zones.md#4-machine-bestiary), and contextual workshop loom fitting (`C` nearby) to preview, rotate, wear, or cancel the cosmetic reed crown and copper spool guards while moving and dodging.
+- **Playable Exit Gate** · Launch `unreal/Calyx/Calyx.uproject` locally. Walk, jog, sprint, jump (`E`), and dodge across the sloped creek, ford, stairs, and workshop without snagging or camera clipping while the existing Scrap-Hound stays grounded on its flat patch. Wake all three relay beacons, observe the Reedbinder pause and resume work, inspect distinct Seeker traits, and fit both loom pieces cleanly at 60+ FPS.
 
-### Part 2 — Colyseus 0.16 Multiplayer Sync, Prediction, Interpolation & Chat
-- **Status** · Passed in Chrome and Firefox. The plain URL opens the offline solo clearing. Guests share a local world.
-- **Goal** · Multiple desktop browser tabs see and interact with each other cleanly in real time.
-- **Deliverables**
-  - Localhost Colyseus 0.16 `WorldRoom` (`127.0.0.1`, default port `2567` via `PORT`, up to 20 guests) running a fixed **20 Hz** authoritative simulation and schema patch loop with server-side Rapier3D movement validation consuming up to 3 `60 Hz` input frames per tick.
-  - Client-side 60 Hz movement prediction with server reconciliation and replay on material drift, 100 ms snapshot interpolation for remote Seekers, and dev/test `&lag=100` simulated round-trip latency.
-  - Floating overhead DOM nameplates (hidden with `H`, offscreen, or behind the camera), deterministic cloth tints, server-checked cosmetic loom outfits (reed crown and spool guards), opt-in guest URLs (`?guest=Name` and optional `&party=Name`, or **Join friends** from solo), and a translucent React/Tailwind chat box (`/say` room-wide and `/party` scoped by matching case-insensitive tag).
-  - Opaque server session IDs separate from displayed names (with numeric suffixes for duplicates), connecting/online/reconnecting/disconnected status with a 12-second reconnection window to rejoin without duplicate characters, a **Players** roster with session-local mute controls, and server-backed **Reset Trail**.
-- **Playable Exit Gate** · Open 3 desktop browser tabs simultaneously, sprint and dodge around each other smoothly under simulated 100 ms latency, exchange `/say` and `/party` messages, and reconnect without duplicates.
-- **Verification** · Three guest sessions passed the movement, chat, mute and reconnect checks in each desktop browser with 100 ms simulated round-trip latency. A separate local load check sustained 20 server updates per second with 20 simulated guests and no input queue resets. See the [run guide](../README.md#verify-the-build).
+### Part 2 — Unreal Multiplayer Sync, Prediction, Interpolation & Chat
+- **Status** · Three local clients passed chat, duplicate names, mute and a brief disconnect at 100 ms simulated round-trip delay. All 20 contributed, claimed and equipped a mantle during a separate [local hunt](07-platform-and-hosting.md#evidence-so-far). A separate two-client check restored the outfit and personal loot rights after a mid-fight drop.
+- **Goal** · Up to 20 desktop clients share one authoritative Unreal server smoothly under latency with stable reconnect ownership, readable identity, and chat.
+- **Scope**
+  - **Authoritative Local Server Sync** · Keep one headless Unreal server for up to 20 players using `UCharacterMovementComponent` prediction, server reconciliation, and remote interpolation under simulated network lag and packet loss. Fix the 20-client claim reliability gap observed in the archived trial.
+  - **Stable Identity and Reconnect Ownership** · Use stable server-assigned guest identities separate from display names (adding numeric suffixes to duplicates). Hold a player's seat, combat state, appearance, and encounter participation/claim entitlements for 12 seconds across brief disconnects so rejoins restore state without duplicate characters.
+  - **Social UI and Reset** · Show visible connection states (connecting, online, reconnecting, disconnected), overhead nameplates (toggleable with `H`, hidden offscreen or behind terrain), deterministic guest traits, server-validated workshop loom outfits, a **Players** roster with session-local mute, and server-backed **Reset Trail**.
+  - **Desktop Chat** · Add a translucent chat box supporting `/say` (world-wide) and `/party` (matching case-insensitive party tag) with single-line sanitization, rate limiting, and bounded history.
+- **Playable Exit Gate** · Connect 3 desktop clients to one local Unreal server under simulated 100 ms round-trip latency. Sprint and dodge smoothly, exchange `/say` and `/party` messages, mute a peer, wear loom pieces, trigger Reset Trail, and survive a brief disconnect and reconnect with combat state, outfit, and encounter entitlements intact. Confirm 20/20 claim agreement and steady ticks in a targeted local rerun.
 
-### Part 3 — Core Combat Engine: Weapon Swap, Melee Arcs, Bow Aim & Dodge i-Frames
-- **Goal:** Make pressing buttons feel *genuinely great* (the 3-second Micro Loop!).
-- **Deliverables:**
-  - Data-driven `content/weapons.json` starting with **2 contrasting weapons**: **Arc-Spear & Kinetic Shield** (melee combo + shield block + 4 skills) and **Hunter Bow** (RMB aim zoom + aimed projectile + elemental arrows + 4 skills).
-  - `Q` weapon-swap system, stamina bar, `Space` dodge roll with server-tracked `iFramesUntilTick`.
-  - Show a swap on the character. Move the selected weapon from its mount into the correct grip, stow the previous weapon and show its accessories. Verify both views in a second client while walking and rolling.
-  - Client visual/audio polish: glowing cyan sword/spear swing arcs, arrow trails, hitstop/screen-shake micro-juice, and a **Training Dummy** in the test clearing showing floating damage numbers.
-  - Show immediate reticle hit markers, server-confirmed damage, distinct critical hits, blocks and misses. Add the player's health bar and a directional cue when damage comes from offscreen. Treat a predicted hit and its confirmation as one event.
-- **Playable Exit Gate:** Swap seamlessly between Spear+Shield and Bow, draw & shoot arrows with crisp aiming, dodge-roll through test hazards using i-frames, and see synchronized swings/arrows across 2 browser tabs.
+### Part 3 — Core Combat Engine, Weapon Swap, Melee Arcs, Bow Aim & Dodge i-Frames
+- **Status** · The shield, bow, spear, eight skills, hit feedback and training target are implemented in the main Unreal project. A two-client test covers the combo, guard, shield charge, ally protection, dodge, bow draw and elements. The rendered check measured a 1.86 m Shock Lunge with one impact.
+- **Goal** · Recover the complete two-weapon, eight-skill combat kit, shared Training Automaton outcomes, and usable combat HUD driven by shared data definitions.
+- **Scope**
+  - **Data-Driven Weapon Kits** · Keep the shared rules from `weapons.json` in [versioned native tables](../unreal/Calyx/Config/Weapons.json) for **2 contrasting weapons** — **Arc-Spear & Kinetic Shield** (3-hit thrust combo, RMB kinetic block building charge, *Shock Lunge*, *Pulse Taunt* with brief shield, charge-powered *Arc Slam* applying exposed/stagger, and *Aegis Dome* allied damage protection) and **Hunter Bow** (RMB aim zoom, draw scaling, weakpoint crit bonus, *Fire Arrow* with burn DoT, *Frost Arrow* applying exposure/chill, *Tearblast Shot* delayed sonic blast and stagger, and *Volley Rain*).
+  - **Combat Feel and Sync** · Verify stamina consumption and regen, `Q` weapon swaps with visible hand-to-back stowing and shield/quiver accessories on all clients, 180 ms input buffering, dodge recovery canceling, and server-tracked dodge i-frames.
+  - **Training Automaton and Usable Combat UI** · Test an active shared **Training Automaton** (replacing the pilot-only post) with a crown weakpoint, telegraphed radial hazard pulse, and nonlethal player recovery. Ship usable Part 3 combat UI alongside the systems — health and stamina bars, skill cooldowns, reticle hit markers, server-confirmed floating damage numbers (distinct crits, blocks, and misses), and offscreen damage bearing cues — with a visual polish pass scheduled for Part 7.
+- **Playable Exit Gate** · Across 2 desktop clients on one local server, swap visibly between Spear with Shield and Bow, chain combos, block to empower Arc Slam, shield an ally inside Aegis Dome, trigger Frost exposure and delayed Tearblast, dodge-roll through the Training Automaton's radial pulse, and verify synchronized animations, projectiles, cooldowns, and single-event damage numbers.
 
 ---
 
 ## Phase 2 — Signature Horizon Combat & Persistence (Parts 4–7)
 
-### Part 4 — First Machines, Recast NavMesh AI, Weakpoints & Elemental Reactions
-- **Goal:** Prove the signature *Horizon* combat magic (weakpoints + elemental blasts + part breaking).
-- **Deliverables:**
-  - `recast-navigation-js` server-side navmesh loading & machine AI state machine (`Graze/Patrol → Aggro → Attack/Telegraph → Stunned → Leash`).
-  - First two hostile encounters from `content/machines.json`. A **Fanear** surveys the terrain with paired folding fans. A herd of **Sowers** lays seed in visible rows. Give each a working routine, alert posture, attack cue and damaged state from the [bestiary](01-vision-world-and-zones.md#4-machine-bestiary).
-  - Server-authoritative weakpoint hit spheres (2× crit), **Fire / Shock / Frost** elemental buildup meters (Fire + Blaze Canister = AoE explosion; Shock = 4s stun; Frost = Brittle +50% damage), and visual **Part Breaking**.
-  - Enemy nameplates show level, health, alert state, and status icons on target or in combat. Give damaged parts separate feedback. Fade labels at range, hide them behind terrain, and prioritize the current target in a crowd.
-- **Playable Exit Gate** · Identify both machines from a distance with the HUD off. In two tabs, knock off a fan, verify the focused pulse stops and dodge the remaining lunge. Remove a Sower's plow, observe its retreat and ignite the exposed canister. Compare HP, hit feedback, missing parts and changed attacks on both clients and after reconnect. Verify the target bar clears on death.
+### Part 4 — First Machines, NavMesh AI, Weakpoints & Elemental Reactions
+- **Status** · The Hound hunt passed with twenty local clients. The two-player machine test confirmed an exact single-fan break, a late join, the remaining lunge, an interrupted Sower charge, one fuel blast from two Fire Arrows and four salvage per player. Navigation passed 12 of 12 checks.
+- **Goal** · Deliver signature *Horizon*-style hunts with Unreal Navigation AI on sloped terrain, elemental reactions, and replicated behavioral part breaking.
+- **Scope**
+  - **Slope-Safe NavMesh AI** · Move machine locomotion onto server-authoritative Unreal Navigation Mesh (`Graze/Patrol → Alert/Chase → Attack/Telegraph → Stagger/Stunned → Leash → Dead/Respawn`) so encounters traverse sloped terrain cleanly.
+  - **Three Valley Machines** · Keep the **Scrap-Hound** (snapping the jaw spring shortens reach and removes the second swipe) and add the **Fanear** (tearing off a fan stops the focused pulse while leaving the close lunge) and **Sower** herd (removing the plow stops the charge and triggers retreat, exposing the fuel canister) from data-driven machine tables matching the [bestiary](01-vision-world-and-zones.md#4-machine-bestiary). Include the signal receiver as a separate breakable component if the [story proposal](06-story-and-quests-draft.md) is approved.
+  - **Weakpoints, Elements, and Part Breaking** · Implement server-authoritative weakpoint colliders (1.75×–2.0× crit), **Fire / Shock / Frost** elemental buildup and reactions (Fire + Blaze Canister = AoE explosion, Shock = 3–4 s stun, Frost = Brittle +50% weapon damage), once-only bonus salvage per detached part bound to stable guest identity, matching visual and hit volumes, and accurate late-join replication of damaged state without replaying detachment.
+  - **Enemy Nameplates** · Show level, health, alert state, status icons, and damaged-part feedback, fading at range, hiding behind terrain, and prioritizing the active target.
+- **Playable Exit Gate** · Identify Scrap-Hound, Fanear, and Sower from a distance with the HUD off. Across 2 desktop clients, verify the Scrap-Hound loses its second swipe and reach on jaw break, knock off a Fanear fan to stop its focused pulse while dodging the remaining lunge, and strip a Sower plow to watch it retreat and ignite the exposed canister. Confirm once-only salvage, matching late-join damage state, and clean target-bar clearing on death.
 
 ### Part 5 — First Mini-Boss Encounter with Telegraphs & Party Scaling
-- **Goal:** Validate the group boss-fight fantasy (the exact scene from our concept mockup!).
-- **Deliverables:**
-  - Standardized ground telegraph shader system (Red Circle smash, Red Cone sweep, Red Line laser, Gold Stack/Soak ring) driven by server `castEndTick`.
-  - An **Alpha Bellow-Bull** with two breakable pressure valves and dynamic HP scaling for 1–20 players. Breaking a valve opens a safe side. Losing both disables the vapor sweep and forces a charge.
-  - Party system (`/invite`, accept/decline, shared party frames, downed 20s revive window, soft Relay respawn).
-  - Show a shared boss health bar, phase and cast timer, threat indicator, party health, downed countdown, and revive progress. Let the party recover from a wipe and retry.
-- **Playable Exit Gate** · Fight the boss solo and with a party in 3–4 browser tabs. Dodge the sweep, break one valve, use the safe side to revive a teammate and finish the fight.
+- **Status** · A standalone Windows client runs locally. The boss, party invitations and rescues are in development. The packaged dedicated server and remote 20-player check remain open.
+- **Goal** · Prove a 1–20 player group boss encounter locally and then validate a packaged dedicated server on an external host and weaker PC before hosting persistence.
+- **Scope**
+  - **Telegraphs and Alpha Bellow-Bull** · Build standardized ground telegraphs (Red Circle smash, Red Cone sweep, Red Line charge or laser, Gold Stack/Soak ring) driven by server cast timestamps. Implement the **Alpha Bellow-Bull** with two breakable pressure valves and smooth 1–20 player HP/damage scaling (breaking a valve opens a safe side, and removing both disables the vapor sweep and forces ramming).
+  - **Party Basics, Basic Threat, and Safe Respawn** · Add `/invite`, accept/decline, shared party frames, 20-second downed revive window, basic boss threat targeting (full threat tuning follows in Part 8), a temporary safe respawn point for wipe recovery, and a shared boss bar with phase and cast timer.
+  - **Local Dev Check (Unblocked)** · Verify the full Alpha Bellow-Bull solo and 3–4 client party fight locally on one PC using the local editor/server workflow. Local development of Parts 6+ continues without waiting on remote hosting or extra hardware.
+  - **Hosted Packaged Gate (Required Before External Hosting)** · Build the standalone Unreal dedicated server (`CalyxServer.Target.cs` via a UE 5.9 engine source build) and packaged desktop client (`Calyx` Win64). Combine a second, less powerful PC with scripted clients to reach **20 active players attacking the same boss** over a real network ([hosting criteria](07-platform-and-hosting.md)). Measure client p99 frame time, server tick duration, movement corrections, outbound traffic, and memory, then lock the target server tick rate (reconciling the current 60 Hz UE config against the 20–30 Hz budget) and hardware budget from those numbers.
+- **Playable Exit Gate** · First pass the solo and 3–4 client Alpha Bellow-Bull fight locally (dodge sweep, break valve, revive ally on safe side, recover from wipe). Before opening any hosted friend server, run the packaged 20-player boss test with the weaker second PC and record passing tick, p99, traffic, correction, and memory measurements.
 
 ### Part 6 — Accounts, Character Creation, Persistence & Equipment
-- **Goal:** Real persistent MMO progression that survives server restarts with zero dupe bugs.
-- **Deliverables:**
-  - SQLite (WAL) + Drizzle ORM schema (`accounts`, `characters`, `items`, `weapon_mastery`, `audit_log`), Lane A periodic checkpointing (30s) + Lane B immediate ACID transactions.
-  - **User accounts** with Discord sign-in, allowlist, session expiry, logout, and a return-to-character screen. Keep development guests on localhost with separate saves. Make cancelled sign-in and denied access recoverable.
-  - **Create a Seeker** on first sign-in. Reserve a valid name, preview the rotating 3D character with body, skin tone, face, hair, markings, and cloth color choices, then confirm. Save appearance independently of equipment. Returning players can inspect their character and resume. Let them revisit cosmetics in Sunreach.
-  - Personal instanced loot drops (glowing rarity beams on machine wrecks), Inventory grid, Equipment paperdoll (2 weapons + 5 armor slots), **Mod Coil socketing**, XP & Level 1–20 stat curve, and Metal Shards.
-  - Implement [piece-by-piece equipment](02-gameplay-systems.md#equipment-on-the-character) on the [shared skeleton](03-technical-architecture.md#rendering-equipment). Provide at least two visibly different designs per armor slot for mixing. Let players rotate the equipped and candidate outfits, compare stats, check requirements, cancel, equip or remove a piece. Handle full bags, consumable stacks and level-up feedback.
-  - **Outfit check** · Mix headgear, chest, gloves, legs and cloak or charm across sets. Change one at a time. A second player and a late joiner must see each change, including weapon swaps. Check hair restoration, hidden helmets, dye and covered layers while running, aiming and rolling. Repeat on different builds and on low graphics. A cancelled preview or failed equip leaves both players' views intact.
-- **Playable Exit Gate:** Create two differently styled Seekers on two accounts. Check duplicate name handling, equip a boss drop and socket a coil. Verify both players see the new appearance and combat reflects the stats. Log out, restart the server, and resume each account with its own appearance, gear, XP, shards, and last checkpoint intact.
+- **Status** · Planned.
+- **Goal** · Deliver durable accounts, character creation, mastery, progression, and visible modular equipment backed by server-owned persistence.
+- **Scope**
+  - **Persistence and Small Sunreach Camp** · Build server-owned SQLite (WAL mode) persistence (`accounts`, `sessions`, `characters`, `weapon_mastery`, `professions`, UUID `items`, `audit_log`) with Lane A 30-second periodic checkpoints and Lane B immediate `BEGIN IMMEDIATE` ACID transactions. Place a small usable **Sunreach Camp** in the valley (styling station, basic stash/forge anchor, safe respawn) to support Parts 6–10 ahead of the full Part 11 hub.
+  - **User Accounts** · Support Discord sign-in, allowlist checks, session expiry, logout, and a return-to-character screen for hosted play while keeping local dev accounts runnable offline/localhost with isolated saves and recoverable sign-in errors.
+  - **Create a Seeker** · On first sign-in, reserve a unique valid name and preview the rotating 3D Seeker with build, complexion, facial proportions, eyes, freckles, hair, markings, and cloth dye choices. Save appearance independently of equipment and allow cosmetic updates at the Sunreach styling station.
+  - **Progression, Gear, and Mastery** · Add personal instanced loot drops (rarity beams on wrecks, claimed with `F`), Inventory grid, Equipment paperdoll (2 weapons and 5 armor slots with **Light / Medium / Heavy** armor weights), **Mod Coil socketing** (1–3 sockets restricted to weapons and chest armor), **Weapon Mastery** progression (Levels 1–20 unlocking skills and passives), XP and Level 1–20 stat curve, consumable quick-slot (`5`), and Metal Shards.
+  - **Modular Visible Equipment** · Implement [piece-by-piece equipment](02-gameplay-systems.md#equipment-on-the-character) on the shared UE skeleton ([rendering equipment](03-technical-architecture.md#rendering-equipment)) with at least two visibly distinct designs per armor slot. Support rotatable preview (`C` outside workshop), stat comparison, requirement checks, full bags, consumable stacks, level-up feedback, and clean rollback on cancelled previews or failed server equips leaving both local and remote views intact.
+  - **Outfit Check** · Mix headgear, chest, gloves, legs, and cloak or charm across sets one piece at a time. Confirm a second player and a late joiner see every change, weapon swap, hair restoration, hidden helmet, dye, and covered layer while running, aiming, and rolling across builds and the lowest graphics preset.
+- **Playable Exit Gate** · Create two differently styled Seekers on two accounts, test duplicate name rejection, earn XP and weapon mastery, equip a boss drop, socket a Mod Coil into a weapon or chest piece, and verify cancelled preview rollback. Confirm both clients see the updated silhouette and combat reflects the stats. Log out, restart the server, and resume both accounts with appearance, gear, mastery, XP, shards, and checkpoint intact.
 
-### Part 7 — Complete Web-MMO HUD & UX Polish
-- **Goal:** Bring the interface up to the clean look of our concept mockup.
-- **Deliverables:**
-  - Crisp React + Tailwind HUD: 4-slot weapon hotbar + swap indicator + cooldown sweeps, HP/Stamina/XP bars, Top-Center Boss Bar with elemental status icons, Top-Left Party Frames, Top-Right Circular Minimap with player/party/objective markers, Inventory/Equipment tooltips with stat comparisons, and keybind/sensitivity settings panel.
-  - Character sheet with a rotatable preview of the equipped outfit, derived stats and weapon mastery, recent combat log, level-up and loot notices. Save UI scale, sound, keybinds, reduced shake, and visibility options for nameplates and floating numbers. Check the full login → creation → play → settings → logout flow with keyboard and mouse.
-  - **Optional fullscreen** with [focused play](02-gameplay-systems.md#focused-play-and-fullscreen-part-7). Include the canvas, HUD, chat and menus. Treat fullscreen, focus and pointer capture as independent states. Follow the browser's [Fullscreen API](https://developer.mozilla.org/en-US/docs/Web/API/Element/requestFullscreen) and [Pointer Lock API](https://developer.mozilla.org/en-US/docs/Web/API/Element/requestPointerLock) events so the controls reflect the actual state.
-  - Verify in desktop Chrome and Firefox. Enter from the start screen, open inventory, type in chat, switch windows while sprinting, return, resume, then exit with Escape or the display control. Check for a stuck key, background audio, accidental recapture, or a missing HUD. Test declined fullscreen and pointer capture separately.
-- **Playable Exit Gate:** Play a 15-minute loop entirely comfortably with zero debug clutter, clean pointer-lock toggling for every menu, and smooth 60+ FPS with HUD open/closed.
+### Part 7 — Complete Desktop HUD & UX Polish
+- **Status** · Planned.
+- **Goal** · Polish the desktop HUD into a clean, clutter-free interface with dependable display modes, focus behavior, and saved player settings.
+- **Scope**
+  - **Native Desktop HUD Pass** · Build on the existing Slate UI module (treating CommonUI as an optional future adoption choice rather than a requirement) to polish the 4-slot weapon hotbar with swap indicator and cooldown sweeps, consumable slot (`5`), HP/Stamina/XP bars, top-center Boss Bar with elemental icons, top-left Party Frames, top-right Circular Minimap with player/party/objective markers, Inventory/Equipment stat-comparison tooltips, and combat log.
+  - **Character Sheet and Saved Settings** · Add the Character sheet (`C` outside workshop) with rotatable 3D outfit preview, derived stats, weapon mastery, level-up notices, and loot notices. Persist UI scale, audio volumes, remappable keybinds, mouse sensitivity, reduced camera shake, and toggles for nameplates and floating numbers.
+  - **Display Modes and Focus Handling** · Implement Windowed, Borderless Fullscreen, and Exclusive Fullscreen modes, resolution controls, all **four graphics presets** from [05-craft-visuals-and-game-feel.md](./05-craft-visuals-and-game-feel.md), clean cursor capture/release for menus and chat, and safe focus-loss handling ([focused play](02-gameplay-systems.md#focused-play-and-fullscreen-part-7) — `Alt+Tab` clears held inputs, halts movement commands, releases the cursor, and suspends audio while keeping the live connection active until the player clicks to resume).
+- **Playable Exit Gate** · Play a 15-minute desktop loop through login, character load, combat, menus, settings, and logout with zero debug clutter. Cycle all four graphics presets, switch display modes, `Alt+Tab` while sprinting, open chat and character sheet (`C`), and confirm zero stuck keys, clean audio suspend/resume, and smooth 60+ FPS with HUD open or hidden.
 
 ---
 
 ## Phase 3 — The WoW-Lite World & Social Loop (Parts 8–11)
 
 ### Part 8 — All 5 Weapon Archetypes, Threat/Aggro & Healing/Support
-- **Goal:** Complete the full flexible role roster so any 3–20 friends can form balanced parties effortlessly.
-- **Deliverables:**
-  - Add the remaining 3 weapon kits to `content/weapons.json` + client VFX:
-    - **Shock-Maul / Heavy Blade** (Bruiser cleaves, leap slam, armor shred)
-    - **Elemental Sling / Pulse-Staff** (elemental ground pools, **Shock Tether** root trap, piercing beam)
-    - **Mender's Staff / Nanite Beacon** (Verdant healing circle, cleanse, Hunter's Mark weakpoint buff, Revive Beacon)
-  - Proper server-side **Threat/Aggro Table** (tanks hold boss facing; healers pull manageable healing threat; threat-meter hint on HUD).
-- **Playable Exit Gate:** Run a 4-tab boss fight with Tank + Bruiser + Bow + Mender — tank holds aggro and faces red cones away while Mender drops healing circles and cleanses Burn.
+- **Status** · Planned.
+- **Goal** · Complete the full 5-weapon role roster and server threat tuning so any 3–20 friends can form balanced parties without creating alternate characters.
+- **Scope**
+  - **Remaining Three Weapon Kits** · Add to the UE weapon data tables with animations, VFX, and audio — **Shock-Maul / Scrap-Greatblade** (*Rending Cleave*, *Whirlwind Surge*, *Breaker Leap*, and *Overdrive*), **Elemental Sling / Pulse-Staff** (*Blaze Bomb*, *Shock Tether* root trap, *Cryo Nova*, and *Overload Beam*), and **Mender's Staff / Nanite Beacon** (*Verdant Circle* AoE heal, *Purge Pulse* cleanse, *Hunter's Mark* weakpoint buff, and *Revive Beacon*).
+  - **Full Threat/Aggro Table** · Expand Part 5's basic targeting into a full server-authoritative threat table so Vanguard tanks hold boss facing reliably, healers generate manageable healing threat, and the HUD surfaces clear threat cues.
+- **Playable Exit Gate** · Run a 4-client boss fight with Vanguard (Spear + Shield), Bruiser (using all 4 abilities including Whirlwind Surge), Bow, and Mender. Confirm the tank holds aggro and turns cone attacks away while the Mender deploys healing circles, cleanses Burn, and marks weakpoints.
 
 ### Part 9 — Quest Engine (Solo & Party), Bounty Board & Relay Towers
-- **Goal:** Give players clear direction every time they log in — solo or grouped.
-- **Deliverables:**
-  - Data-driven quest engine (`content/quests.json`) supporting `kill`, `break_part`, `collect`, `interact`, `activate_relay`, and `clear_vault` with **party-shared progress** and overhead `!` / `?` NPC markers.
-  - Quest tracker HUD, Journal (`J`), NPC dialogue panel, and the **Hunter's Lodge Bounty Board** (rotating repeatable contracts).
-  - Quest prerequisites, accept/decline, pin/unpin, abandon and retry, ready-to-turn-in state, reward preview, and completed history. Save each player's objectives and grant rewards exactly once in the same transaction as turn-in. Introduce the first hunt with short tasks for moving, dodging, aiming, and equipping the reward.
-  - **Relay Tower** interaction (clear/climb → dramatic pulse VFX → unfogs zone on World Map `M` + unlocks Fast Travel!).
-- **Playable Exit Gate:** Accept a story quest and a bounty. Reconnect halfway through, continue with a friend, activate a Relay Tower and return to town. Verify nearby party credit, individual turn-ins, a single reward per completion, and the next quest unlocking.
+- **Status** · Planned.
+- **Goal** · Deliver simple, reliable solo and party-shared quest progression from Level 1 to 20 that respects late starters and server-wide world changes.
+- **Scope**
+  - **Data-Driven Quest Engine** · Build a lightweight quest system (UE DataTables / JSON definitions) supporting `kill`, `break_part`, `collect`, `interact`, `reach_zone`, `activate_relay`, and `clear_vault` across Levels 1–20 with nearby **party-shared progress** and overhead `!` / `?` NPC markers. Keep the [story and quests draft](06-story-and-quests-draft.md) marked as a proposal until its details are approved.
+  - **Journal, Bounties, and Solo-Safe Progress** · Add the Quest tracker HUD, Journal (`J`), concise NPC dialogue panel, and **Hunter's Lodge Bounty Board** at Sunreach Camp. Support prerequisites, accept/decline, pin/unpin, abandon/retry, ready-to-turn-in state, reward preview, and completed history. Save objective progress per character and commit turn-in, rewards, and next-quest unlock in one immediate SQLite transaction keyed by character, quest, and run. Keep the opening hunt short and preserve **late-arrival objectives** so friends joining after a server-wide milestone still complete their own objectives.
+  - **Relay Towers and Living Routines** · Implement **Relay Tower** interaction (`F`) separating **personal Relay discoveries** (unfogging your own World Map `M` and Fast Travel unlock) from **world restoration**. Add simple ordinary-life salvage cart and patrol routines along valley routes between scheduled events.
+- **Playable Exit Gate** · Accept a story quest and a bounty, reconnect halfway through, continue with a friend, activate a Relay Tower, and follow or assist a road cart patrol. Confirm nearby party credit, personal map/travel unlock for a late visitor at an already restored Relay, individual turn-ins, single reward grants per completion, and persistence across a server restart.
 
 ### Part 10 — Gathering, Crafting, Shared Guild Vault, ACID Trade & Town Upgrades
-- **Goal:** Deliver the addictive *WoW-lite* social & crafting economy for 20 friends.
-- **Deliverables:**
-  - **Salvaging & Foraging** interactive world nodes with respawn timers & profession XP (Lv 1–20).
-  - **Relic-Forging** (craft weapons, armor, Mod Coils) & **Brewing/Cooking** (potions, tonics, deployable **Party Campfire Feasts**!).
-  - **Shared Sunreach Guild Vault** (multi-tab shared stash + activity log) and **Direct P2P Trade** (two-step confirm in one SQLite ACID transaction).
-  - **Server-Wide Sunreach Town Upgrades (Tiers 1 → 2 → 3):** Group turn-in board that visibly upgrades town props, lighting, crafting tiers, and Vault tabs for all 20 players.
-- **Playable Exit Gate:** Gather ore/herbs/cores, craft a weapon, trade an item between 2 tabs (test mid-trade disconnect = zero dupes!), deposit into the Guild Vault, and trigger Sunreach Tier 1 → Tier 2 visibly in real time.
+- **Status** · Planned.
+- **Goal** · Deliver the cooperative gathering, crafting, trading, and server-wide town-upgrade systems at Sunreach Camp.
+- **Scope**
+  - **Professions** · Add **Salvaging & Foraging** interactive world nodes (`F`) with respawn timers and profession XP (Levels 1–20), plus **Relic-Forging** (weapons, armor, Mod Coils) and **Brewing & Campfire Cooking** (healing draughts, elemental tonics, and deployable **Party Campfire Feasts**).
+  - **Guild Vault and ACID Trade** · Add the **Shared Sunreach Guild Vault** (1–3 expandable tabs with activity log) and **Direct P2P Trade** (two-step confirmation committed inside one SQLite `BEGIN IMMEDIATE` ACID transaction).
+  - **Town Upgrade Pipeline (Dev Fixture Verification)** · Build the **Server-Wide Sunreach Town Upgrade** system (Tiers 1 → 2 → 3) tracking shared contributions, Vault tab unlocks, crafting tier unlocks, and replicated town visuals. Verify the Tier 1 → Tier 2 transaction and visual swap in Part 10 using a **development fixture** for the Forge-Vault Alpha Core (the real Core drops in Part 12).
+- **Playable Exit Gate** · Gather salvage and herbs (`F`), craft a weapon and consumable (`5`), trade an item between 2 clients (including a mid-trade disconnect test with zero duplication), deposit into the Guild Vault, and trigger the Tier 1 → Tier 2 upgrade cleanly via the development fixture.
 
-### Part 11 — World Building: Sunreach + Zones 1 & 2, GM Editor & Dynamic Valley Events
-- **Goal:** Turn the test clearing into a real, gorgeous, explorable world worth inviting friends into for Alpha Playtest #1!
-- **Deliverables:**
-  - Toggleable **In-Browser GM Placement Editor (`F9`)** for placing spawners, NPCs, gathering nodes, ruins, and landmarks directly into `content/zones/*.json`.
-  - Build **Sunreach Outpost**, **Zone 1 (*The Emerald Reach*, Lv 1–6)**, and **Zone 2 (*Redrock Ruins*, Lv 6–12)** with distinct palettes, landmarks, local inhabitants (*Reedbinder, Fanear, Sower, Scrap-Hound, Bellow-Bull, Veil Lynx, Raiders*), Acts 1–3 of the Main Story, and 2 Relay Towers.
-  - **Dynamic Valley Event Scheduler** (every ~25 min: sky-flare + server announcement for *Orbital Supply Pod* or *Corrupted Herd Stampede*).
-- **Playable Exit Gate:** **First Real Friend Playtest (5–20 friends)!** Explore Sunreach + 2 full zones, quest from Lv 1 → 12, upgrade Sunreach to Tier 2, and chase dynamic valley events together.
+### Part 11 — Sunreach, Zones 1 & 2, Editor World Tools & Dynamic Valley Events
+- **Status** · Planned.
+- **Goal** · Build the full Sunreach Outpost and first two zones ready for Alpha Playtest #1 with friends.
+- **Scope**
+  - **Unreal Editor World Authoring** · Establish data layers, spawner actors, and lightweight admin debug commands to author and version NPCs, machine spawners, gathering nodes, ruins, and landmarks cleanly.
+  - **Sunreach Outpost and Zones 1–2** · Replace the Part 6 camp stub with the full **Sunreach Outpost**, **Zone 1 (*The Emerald Reach*, Lv 1–6)**, and **Zone 2 (*Redrock Ruins*, Lv 6–12)** featuring distinct palettes, landmarks, ordinary road cart/patrol routines, local inhabitants (*Reedbinder, Fanear, Sower, Scrap-Hound, Bellow-Bull, Veil Lynx, Raiders*), Acts I–III of the Main Story (per the approved story spec), and Relay Towers 1–2. Collect real salvage and Relay 1–2 contributions toward Sunreach Tier 2 (completed once the Forge-Vault Alpha Core arrives in Part 12).
+  - **Dynamic Valley Event Scheduler** · Run occasional valley-wide events (~25 minutes) with sky-flares and map markers (*Orbital Supply Pod*, *Corrupted Herd Stampede*) while keeping ordinary road routines and town services running between events.
+- **Playable Exit Gate** · Run **Alpha Playtest #1** with 5–20 friends. Explore Sunreach and Zones 1–2, quest from Level 1 to 12, restore Relays 1–2, bank salvage toward Sunreach Tier 2, and converge on dynamic valley events together.
 
 ---
 
 ## Phase 4 — Dungeons, Endgame & Launch Night (Parts 12–14)
 
 ### Part 12 — Instanced Dungeons, Forge-Vault Alpha & Town Sparring Duels
-- **Goal:** Add true *WoW* 3–5 player dungeon runs + friendly PvP bragging rights.
-- **Deliverables:**
-  - Colyseus `DungeonRoom` instancing + clean party transfer & return handoff back to `WorldRoom`.
-  - **Dungeon 1: Forge-Vault Alpha (3–5p, Lv 10–12)** — sleek geometric cyan/obsidian underground machine factory, laser corridors, assembly-line encounter, and the **Forge-Warden** boss dropping Tier 2 Vault Cores & Rare gear.
-  - **Opt-In Town Duels & Sunreach Sparring Ring** (1v1 / 2v2 friendly PvP with 1 HP stop + auto-heal).
-- **Playable Exit Gate:** Form a 3–5 friend party, enter Forge-Vault Alpha from Redrock Ruins, clear the boss cleanly, loot a Vault Core, return seamlessly to Sunreach, and settle a duel in the Sparring Ring.
+- **Status** · Planned.
+- **Goal** · Add party-isolated 3–5 player dungeons on the shared server, unlock real Sunreach Tier 2 progression, and add opt-in town sparring.
+- **Scope**
+  - **Party-Isolated Dungeon Architecture** · Implement reserved, party-isolated dungeon spaces on the **same authoritative Unreal server** (avoiding `ServerTravel`, which moves all connected players) so other friends remain active in the open valley during a dungeon run. Keep any future move to a separate dungeon process explicitly gated on character ownership transfer, reconnect recovery, and a single durable database writer.
+  - **Dungeon 1 — Forge-Vault Alpha (3–5p, Lv 10–12)** · Build the sleek geometric cyan/obsidian underground machine factory, laser corridors, assembly-line encounter, and the **Forge-Warden** boss dropping Rare gear and the **Forge-Vault Alpha Core**. Keep story clues accessible outside the dungeon so solo players never hit a wall. Turning in the Core alongside Relays 1–2 and salvage earns the real **Sunreach Tier 2** upgrade.
+  - **Opt-In Town Duels & Sunreach Sparring Ring** · Add 1v1 and 2v2 friendly PvP inside the Sparring Ring stopping at 1 HP with automatic full heal.
+- **Playable Exit Gate** · Form a 3–5 friend party, enter Forge-Vault Alpha (`F`) while another player stays active outside in Redrock Ruins, defeat the Forge-Warden, loot the Forge-Vault Alpha Core, return to Sunreach to earn the real Tier 2 town upgrade, and complete a Sparring Ring duel.
 
 ### Part 13 — Zones 3 & 4, Cradle Bunker 09 & The 8–20 Player Apex Titan Raid
-- **Goal:** Complete the full Level 1–20 arc and Friday-night endgame raid!
-- **Deliverables:**
-  - **Zone 3 (*Frostveil Ridge*, Lv 12–17)** with the frozen ancient Titan silhouette on the ridge, *Icebreakers* and *Storm-Gulls*, Relay Tower 3, and **Dungeon 2: Cradle Bunker 09 (5p)** with Old-World lore holograms.
-  - **Zone 4 (*The Signal Crater*, Lv 17–20)** with Relay Tower 4, Acts 4–6 of the Main Story, and **Aegis-Zero, the Apex Titan** (8–20 player multi-phase raid boss with breakable pylons, laser sweeps, group soak rings, Epic loot and the Sunreach Tier 3 unlock).
-- **Playable Exit Gate:** Full Lv 1 → 20 playthrough possible with both dungeons and a full-guild raid night boss kill.
+- **Status** · Planned.
+- **Goal** · Complete the Level 1–20 solo-or-shared story arc, earn Sunreach Tier 3 from Relays 3–4 and Bunker 09, and add Aegis-Zero as the optional Epic raid encounter.
+- **Scope**
+  - **Zone 3 (*Frostveil Ridge*, Lv 12–17)** · Build the alpine snowfields, frozen Titan ridge silhouette, *Icebreakers*, *Storm-Gulls*, Relay Tower 3, and **Acts IV–V** of the Main Story (retaining proposal status on [06-story-and-quests-draft.md](06-story-and-quests-draft.md) until approved). Add **Dungeon 2 — Cradle Bunker 09 (5p)** with Old-World lore holograms and the **Sentinel Prime** boss dropping the **Cradle Bunker 09 Core** while keeping story clues readable outside for solo players.
+  - **Zone 4 (*The Signal Crater*, Lv 17–20) and Tier 3 Unlock** · Build the scorched obsidian crater, Relay Tower 4, and **Act VI** culminating in a **solo-or-shared transmitter finale** that late starters can also clear independently. Turning in Relays 3–4, the Cradle Bunker 09 Core, and salvage unlocks **Sunreach Tier 3** ahead of the raid.
+  - **Optional Endgame Raid — Aegis-Zero (8–20p)** · Build **Aegis-Zero, the Apex Titan** as a separate optional group encounter with breakable pylons, laser sweeps, group soak rings, and Epic loot rewards.
+- **Playable Exit Gate** · Complete the Level 1–20 main story arc solo and with a late-starting friend without entering a raid, earn Sunreach Tier 3 from Relays 3–4 and Cradle Bunker 09, and separately clear the optional 8–20 player Aegis-Zero raid for Epic rewards.
 
-### Part 14 — Audio/Feel Polish, 20-Bot Soak Test & Production VPS Launch
-- **Goal:** Harden everything so Launch Night with all 20 friends in Discord is buttery smooth.
-- **Deliverables:**
-  - Ambient biome soundscapes (wind/birds/pine creaks above ground, low metallic hum in Forge-Vaults), crisp combat SFX (bow twang, weakpoint metallic ping, elemental burst, dodge whoosh).
-  - Lightweight **20-headless-bot stress script** verifying 20 simulated players + active boss fight stay well under 50% of the 50 ms tick budget with zero memory leaks or DB lock stalls.
-  - Production deployment on Hetzner CX22 / Oracle Free Tier + Caddy auto-HTTPS + Discord OAuth2 + automated 6-hour SQLite backup cron + `@colyseus/monitor` GM panel.
-- **Playable Exit Gate:** Drop `https://your-domain.com` in Discord, watch all 20 friends log in with one click, and run your first live launch night!
+### Part 14 — Audio/Feel Polish, 20-Client Soak Test & Production Server Launch
+- **Status** · Planned.
+- **Goal** · Harden audio, long-run server stability, tested backups, Unreal telemetry, and desktop distribution for Launch Night with 20 friends.
+- **Scope**
+  - **Audio and Feel Polish** · Finish ambient biome soundscapes (wind, birds, creek, pine creaks above ground, low metallic hum in Forge-Vaults) and spatial combat SFX polish (bow twang, weakpoint ping, elemental bursts, dodge whoosh, voice limiting).
+  - **Sustained 20-Client Soak Test** · Run a multi-hour 20-client headless soak test combining active boss combat with background zone AI and road routines, confirming stable tick duration within the Part 5 budget, flat memory usage, and zero SQLite lock stalls.
+  - **Production Server, Monitoring, and Verified Backups** · Deploy the Linux dedicated server (European VPS sized from measured Part 5 and Part 14 data) with Discord OAuth2 allowlist, Unreal-compatible operational telemetry and health monitoring, crash restart supervision, a repeatable desktop client patch workflow, and automated 6-hour SQLite backups. Define the maximum recovery point window (up to 6 hours between scheduled snapshots plus clean shutdown flushes) and test a full restore directly from a backup snapshot.
+- **Playable Exit Gate** · Share the packaged desktop client and server address with all 20 friends in Discord, sign in cleanly, run Launch Night with live telemetry healthy, and verify restoring a real 6-hour backup snapshot recovers characters and world state to the expected checkpoint.

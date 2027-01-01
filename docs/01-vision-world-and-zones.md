@@ -1,7 +1,7 @@
 # 01 — Vision, World Bible & Zones
 
 > **Title:** *Calyx*  
-> **Genre** · Third-person browser action MMORPG for up to 20 friends
+> **Genre** · Third-person desktop action MMORPG for 20 friends in one shared world
 > **Creative North Star:** *Horizon Zero Dawn* — **"The world kept moving, with or without us."**
 
 ---
@@ -137,4 +137,4 @@ Calyx aims for a believable, lived-in world with a clear sense of place. The fiv
 
 **The Seeker** carries the history of the valley. Layer woven textiles, tied cords, weathered leather and salvaged ceramic plates over a fitted base. Keep room for the bow, quiver and the [individual equipment pieces](02-gameplay-systems.md#equipment-on-the-character) to read from behind. Give machines a recognizable purpose and a plausible way to move. Separate breakable parts from the frame.
 
-**Browser budget** · Spend detail on the character and nearby surfaces first. Use shared materials, instancing, distance-based simplification and compressed meshes or textures where useful. Keep the compressed opening build below 10 MB. Stream later zones and uncommon outfits on demand. Check the result in motion using the [visual review](05-craft-visuals-and-game-feel.md#visual-review) before accepting a new asset.
+**Desktop performance** · Preserve the thin edges of the relay, individual pieces of clothing and nearby grasses at the normal play distance. Reuse materials, instance plants and simplify distant meshes. Stream terrain, textures and uncommon outfits as needed. Compare gameplay at 1080p on a second PC as well as the development machine. Use the [visual review](05-craft-visuals-and-game-feel.md#visual-review) to check clarity in motion.

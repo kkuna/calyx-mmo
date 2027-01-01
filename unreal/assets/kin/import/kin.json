@@ -1,0 +1,620 @@
+{
+ "tone": {
+  "skin": [
+   0.4969330132007599,
+   0.2073696106672287,
+   0.11560925096273422
+  ],
+  "hair": 0.009693054482340813,
+  "lip": 0.1340867429971695
+ },
+ "tile": 5.0,
+ "meshes": {
+  "SKM_KinBody": {
+   "slots": [
+    "M_Seeker_Outfit",
+    "M_KinSkin"
+   ],
+   "levels": [
+    {
+     "file": "SKM_KinBody",
+     "triangles": 68676,
+     "box": [
+      [
+       -56.19,
+       -28.91,
+       0.0
+      ],
+      [
+       55.81,
+       13.8,
+       159.93
+      ]
+     ]
+    },
+    {
+     "file": "SKM_KinBody_LOD1",
+     "triangles": 23348,
+     "box": [
+      [
+       -56.24,
+       -28.94,
+       -0.04
+      ],
+      [
+       55.83,
+       13.84,
+       159.91
+      ]
+     ]
+    },
+    {
+     "file": "SKM_KinBody_LOD2",
+     "triangles": 8240,
+     "box": [
+      [
+       -56.17,
+       -28.87,
+       -0.01
+      ],
+      [
+       55.82,
+       13.78,
+       159.77
+      ]
+     ]
+    }
+   ]
+  },
+  "SKM_KinHead_Broad": {
+   "slots": [
+    "M_KinHead"
+   ],
+   "levels": [
+    {
+     "file": "SKM_KinHead_Broad",
+     "triangles": 28092,
+     "box": [
+      [
+       -9.08,
+       -13.33,
+       151.7
+      ],
+      [
+       8.45,
+       9.25,
+       181.08
+      ]
+     ]
+    },
+    {
+     "file": "SKM_KinHead_Broad_LOD1",
+     "triangles": 10112,
+     "box": [
+      [
+       -9.08,
+       -13.34,
+       151.7
+      ],
+      [
+       8.45,
+       9.25,
+       181.07
+      ]
+     ]
+    },
+    {
+     "file": "SKM_KinHead_Broad_LOD2",
+     "triangles": 3370,
+     "box": [
+      [
+       -9.06,
+       -13.36,
+       151.7
+      ],
+      [
+       8.46,
+       9.25,
+       181.06
+      ]
+     ]
+    }
+   ]
+  },
+  "SKM_KinHead_Long": {
+   "slots": [
+    "M_KinHead"
+   ],
+   "levels": [
+    {
+     "file": "SKM_KinHead_Long",
+     "triangles": 28092,
+     "box": [
+      [
+       -9.08,
+       -13.77,
+       151.7
+      ],
+      [
+       8.45,
+       9.25,
+       181.08
+      ]
+     ]
+    },
+    {
+     "file": "SKM_KinHead_Long_LOD1",
+     "triangles": 10112,
+     "box": [
+      [
+       -9.08,
+       -13.77,
+       151.7
+      ],
+      [
+       8.45,
+       9.25,
+       181.07
+      ]
+     ]
+    },
+    {
+     "file": "SKM_KinHead_Long_LOD2",
+     "triangles": 3370,
+     "box": [
+      [
+       -9.06,
+       -13.78,
+       151.7
+      ],
+      [
+       8.46,
+       9.25,
+       181.06
+      ]
+     ]
+    }
+   ]
+  },
+  "SKM_KinHead_Square": {
+   "slots": [
+    "M_KinHead"
+   ],
+   "levels": [
+    {
+     "file": "SKM_KinHead_Square",
+     "triangles": 28092,
+     "box": [
+      [
+       -9.08,
+       -13.49,
+       151.7
+      ],
+      [
+       8.45,
+       9.25,
+       181.08
+      ]
+     ]
+    },
+    {
+     "file": "SKM_KinHead_Square_LOD1",
+     "triangles": 10112,
+     "box": [
+      [
+       -9.08,
+       -13.48,
+       151.7
+      ],
+      [
+       8.45,
+       9.25,
+       181.07
+      ]
+     ]
+    },
+    {
+     "file": "SKM_KinHead_Square_LOD2",
+     "triangles": 3370,
+     "box": [
+      [
+       -9.06,
+       -13.45,
+       151.7
+      ],
+      [
+       8.46,
+       9.25,
+       181.06
+      ]
+     ]
+    }
+   ]
+  },
+  "SKM_KinHead_Almond": {
+   "slots": [
+    "M_KinHead"
+   ],
+   "levels": [
+    {
+     "file": "SKM_KinHead_Almond",
+     "triangles": 28092,
+     "box": [
+      [
+       -9.08,
+       -12.98,
+       151.7
+      ],
+      [
+       8.45,
+       9.25,
+       181.08
+      ]
+     ]
+    },
+    {
+     "file": "SKM_KinHead_Almond_LOD1",
+     "triangles": 10112,
+     "box": [
+      [
+       -9.08,
+       -12.99,
+       151.7
+      ],
+      [
+       8.45,
+       9.25,
+       181.07
+      ]
+     ]
+    },
+    {
+     "file": "SKM_KinHead_Almond_LOD2",
+     "triangles": 3370,
+     "box": [
+      [
+       -9.06,
+       -12.99,
+       151.7
+      ],
+      [
+       8.46,
+       9.25,
+       181.06
+      ]
+     ]
+    }
+   ]
+  },
+  "SKM_KinHead_Heart": {
+   "slots": [
+    "M_KinHead"
+   ],
+   "levels": [
+    {
+     "file": "SKM_KinHead_Heart",
+     "triangles": 28092,
+     "box": [
+      [
+       -9.08,
+       -13.35,
+       151.7
+      ],
+      [
+       8.45,
+       9.25,
+       181.08
+      ]
+     ]
+    },
+    {
+     "file": "SKM_KinHead_Heart_LOD1",
+     "triangles": 10112,
+     "box": [
+      [
+       -9.08,
+       -13.35,
+       151.7
+      ],
+      [
+       8.45,
+       9.25,
+       181.07
+      ]
+     ]
+    },
+    {
+     "file": "SKM_KinHead_Heart_LOD2",
+     "triangles": 3370,
+     "box": [
+      [
+       -9.06,
+       -13.38,
+       151.7
+      ],
+      [
+       8.46,
+       9.25,
+       181.06
+      ]
+     ]
+    }
+   ]
+  },
+  "SKM_KinHair_Puff": {
+   "slots": [
+    "M_KinHair"
+   ],
+   "levels": [
+    {
+     "file": "SKM_KinHair_Puff",
+     "triangles": 5584,
+     "box": [
+      [
+       -4.58,
+       7.59,
+       164.69
+      ],
+      [
+       4.78,
+       15.3,
+       173.24
+      ]
+     ]
+    },
+    {
+     "file": "SKM_KinHair_Puff_LOD1",
+     "triangles": 2512,
+     "box": [
+      [
+       -4.58,
+       7.59,
+       164.68
+      ],
+      [
+       4.78,
+       15.29,
+       173.24
+      ]
+     ]
+    },
+    {
+     "file": "SKM_KinHair_Puff_LOD2",
+     "triangles": 1116,
+     "box": [
+      [
+       -4.59,
+       7.57,
+       164.67
+      ],
+      [
+       4.77,
+       15.33,
+       173.26
+      ]
+     ]
+    }
+   ]
+  },
+  "SKM_KinHair_Coil": {
+   "slots": [
+    "M_KinHair"
+   ],
+   "levels": [
+    {
+     "file": "SKM_KinHair_Coil",
+     "triangles": 2240,
+     "box": [
+      [
+       -4.62,
+       7.75,
+       164.86
+      ],
+      [
+       4.82,
+       11.91,
+       172.39
+      ]
+     ]
+    },
+    {
+     "file": "SKM_KinHair_Coil_LOD1",
+     "triangles": 1008,
+     "box": [
+      [
+       -4.61,
+       7.75,
+       164.86
+      ],
+      [
+       4.8,
+       11.93,
+       172.34
+      ]
+     ]
+    },
+    {
+     "file": "SKM_KinHair_Coil_LOD2",
+     "triangles": 448,
+     "box": [
+      [
+       -4.58,
+       7.82,
+       164.82
+      ],
+      [
+       4.76,
+       11.89,
+       172.34
+      ]
+     ]
+    }
+   ]
+  },
+  "SKM_KinHair_Plait": {
+   "slots": [
+    "M_KinHair"
+   ],
+   "levels": [
+    {
+     "file": "SKM_KinHair_Plait",
+     "triangles": 4334,
+     "box": [
+      [
+       -1.98,
+       7.82,
+       158.14
+      ],
+      [
+       2.19,
+       12.42,
+       170.96
+      ]
+     ]
+    },
+    {
+     "file": "SKM_KinHair_Plait_LOD1",
+     "triangles": 1950,
+     "box": [
+      [
+       -1.98,
+       7.82,
+       158.14
+      ],
+      [
+       2.19,
+       12.42,
+       170.96
+      ]
+     ]
+    },
+    {
+     "file": "SKM_KinHair_Plait_LOD2",
+     "triangles": 866,
+     "box": [
+      [
+       -2.0,
+       7.79,
+       158.12
+      ],
+      [
+       2.22,
+       12.42,
+       171.03
+      ]
+     ]
+    }
+   ]
+  },
+  "SKM_KinHair_Crop": {
+   "slots": [
+    "M_KinHair"
+   ],
+   "levels": [
+    {
+     "file": "SKM_KinHair_Crop",
+     "triangles": 15508,
+     "box": [
+      [
+       -9.35,
+       -9.27,
+       162.01
+      ],
+      [
+       8.73,
+       9.64,
+       181.4
+      ]
+     ]
+    },
+    {
+     "file": "SKM_KinHair_Crop_LOD1",
+     "triangles": 6978,
+     "box": [
+      [
+       -9.35,
+       -9.27,
+       162.01
+      ],
+      [
+       8.73,
+       9.64,
+       181.4
+      ]
+     ]
+    },
+    {
+     "file": "SKM_KinHair_Crop_LOD2",
+     "triangles": 3100,
+     "box": [
+      [
+       -9.36,
+       -9.27,
+       162.01
+      ],
+      [
+       8.75,
+       9.63,
+       181.39
+      ]
+     ]
+    }
+   ]
+  },
+  "SKM_KinHair_Knot": {
+   "slots": [
+    "M_KinHead"
+   ],
+   "levels": [
+    {
+     "file": "SKM_KinHair_Knot",
+     "triangles": 1552,
+     "box": [
+      [
+       -5.25,
+       4.77,
+       159.48
+      ],
+      [
+       7.8,
+       14.63,
+       175.0
+      ]
+     ]
+    },
+    {
+     "file": "SKM_KinHair_Knot_LOD1",
+     "triangles": 698,
+     "box": [
+      [
+       -5.25,
+       4.77,
+       159.6
+      ],
+      [
+       7.67,
+       14.64,
+       175.0
+      ]
+     ]
+    },
+    {
+     "file": "SKM_KinHair_Knot_LOD2",
+     "triangles": 310,
+     "box": [
+      [
+       -5.25,
+       4.77,
+       159.62
+      ],
+      [
+       7.62,
+       14.64,
+       175.0
+      ]
+     ]
+    }
+   ]
+  }
+ }
+}

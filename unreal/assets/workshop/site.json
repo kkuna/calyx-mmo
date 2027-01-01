@@ -1,0 +1,13 @@
+{
+ "floor": [
+  200.0,
+  -2850.0,
+  165.0
+ ],
+ "ground": {
+  "DrumGround": 4.664,
+  "StoneGroundA": 144.944,
+  "StoneGroundB": 120.212,
+  "StoneGroundC": 3.751
+ }
+}

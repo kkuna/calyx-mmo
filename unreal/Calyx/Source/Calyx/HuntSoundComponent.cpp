@@ -1,0 +1,1669 @@
+#include "HuntSoundComponent.h"
+
+#include "Calyx.h"
+#include "CalyxCombatComponent.h"
+#include "CalyxFooting.h"
+#include "CalyxTrainingDummy.h"
+#include "CalyxWorld.h"
+#include "HuntPlayerComponent.h"
+#include "ReachMachine.h"
+#include "ScrapHound.h"
+
+#include "Components/AudioComponent.h"
+#include "Components/PrimitiveComponent.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundAttenuation.h"
+#include "Sound/SoundConcurrency.h"
+#include "Sound/SoundWave.h"
+
+namespace
+{
+	// Matches EmeraldReach.cpp water plane (Z = -95 cm) and walkable clearing edge.
+	constexpr float CreekWaterLevelZ = -95.f;
+	constexpr float CreekWadeSurfaceZ = CreekWaterLevelZ + 3.f;
+	constexpr float CreekBankGravelZ = -45.f;
+	constexpr float ClearingFlatRadiusSq = 2100.f * 2100.f;
+
+	// Redrock court sits far from Emerald Reach; silence forest ambience and use dry stone footfalls there.
+	const FVector2D RedrockCourtCenter(180000.0, 0.0);
+	constexpr double RedrockCourtRadiusSq = 3200.0 * 3200.0;
+
+	bool IsInRedrockCourt(const FVector& WorldLoc)
+	{
+		return FVector2D::DistSquared(FVector2D(WorldLoc.X, WorldLoc.Y), RedrockCourtCenter) <= RedrockCourtRadiusSq;
+	}
+
+	float SegmentDistance2D(const FVector2D& P, const FVector2D& A, const FVector2D& B)
+	{
+		const FVector2D D = B - A;
+		const double LenSq = D.X * D.X + D.Y * D.Y;
+		if (LenSq <= 1e-6) return (float)(P - A).Size();
+		const FVector2D Q = P - A;
+		const double T = FMath::Clamp((Q.X * D.X + Q.Y * D.Y) / LenSq, 0.0, 1.0);
+		return (float)(Q - D * T).Size();
+	}
+
+	// Matches EmeraldReach.cpp Worn(P) and Paths() so trail grit follows the real approach path,
+	// trampled hound ring, and trodden ways to the ford, workshop gate, and aqueduct steps.
+	float ReachTrailWeight(const FVector2D& P)
+	{
+		// 1. Approach trail entering from -X into the clearing
+		float Trail = 0.f;
+		if (P.X < 200.f && P.X > -3400.f)
+		{
+			const float Side = FMath::Abs((float)P.Y - 90.f * FMath::Sin((float)P.X * 0.0031f));
+			Trail = 1.f - FMath::SmoothStep(55.f, 150.f, Side);
+		}
+
+		// 2. Worn scuff center around the Scrap-Hound grazing spot (260, 0)
+		const float Scuff = 1.f - FMath::SmoothStep(240.f, 560.f, (float)(P - FVector2D(260.0, 0.0)).Size());
+
+		// 3. Trodden paths out of the clearing (ford, broken gate -> workshop, relay -> aqueduct steps)
+		float PathDist = SegmentDistance2D(P, FVector2D(1740.0, 60.0), FVector2D(2780.0, 180.0));
+		PathDist = FMath::Min(PathDist, SegmentDistance2D(P, FVector2D(330.0, -1540.0), FVector2D(330.0, -1880.0)));
+		PathDist = FMath::Min(PathDist, SegmentDistance2D(P, FVector2D(330.0, -1880.0), FVector2D(215.0, -2240.0)));
+		PathDist = FMath::Min(PathDist, SegmentDistance2D(P, FVector2D(4450.0, 275.0), FVector2D(4560.0, 500.0)));
+		const float PathWeight = 1.f - FMath::SmoothStep(70.f, 150.f, PathDist);
+
+		return FMath::Max3(Trail * 0.95f, Scuff * 0.75f, PathWeight * 0.95f);
+	}
+
+	constexpr float AmbienceCalmVol = 0.14f;
+	constexpr float AmbienceCombatVol = 0.068f;
+	constexpr int32 MaxAmbienceAttempts = 3;
+	constexpr float AmbienceRetryIntervalSec = 1.0f;
+	constexpr float PossessionSyncGraceSec = 0.35f;
+
+	constexpr float MaxHoundAudibleDistSq = 3000.f * 3000.f;
+	constexpr float MaxHoundDownDistSq = 3600.f * 3600.f;
+	constexpr float MaxMachineFocusWarnDistSq = 2600.f * 2600.f;
+	constexpr float MaxMachineLungeWarnDistSq = 1800.f * 1800.f;
+	constexpr float MaxMachineHitDistSq = 2600.f * 2600.f;
+	constexpr float MaxMachineLocalShotDistSq = 3400.f * 3400.f;
+	constexpr float MaxMachineMajorEventDistSq = 3400.f * 3400.f;
+	constexpr float MaxDummyTelegraphDistSq = 1550.f * 1550.f;
+	constexpr float MaxDummyPulseDistSq = 1850.f * 1850.f;
+	constexpr float MaxDummyHitDistSq = 2000.f * 2000.f;
+	constexpr float MaxDummyLocalShotDistSq = 3400.f * 3400.f;
+	constexpr float MaxPostAudibleDistSq = 2400.f * 2400.f;
+	constexpr float MaxRemoteAttackDistSq = 1200.f * 1200.f;
+	constexpr float MaxFreshEventAgeSec = 0.55f;
+}
+
+int32 UHuntSoundComponent::FShuffleBag::Next(int32 Count, FRandomStream& InRng)
+{
+	if (Count <= 1) return 0;
+	if (Order.Num() != Count || Cursor >= Count)
+	{
+		Order.SetNum(Count);
+		for (int32 I = 0; I < Count; ++I) Order[I] = I;
+		for (int32 I = Count - 1; I > 0; --I)
+		{
+			const int32 J = InRng.RandRange(0, I);
+			Order.Swap(I, J);
+		}
+		if (Order[0] == Last)
+		{
+			Order.Swap(0, 1);
+		}
+		Cursor = 0;
+	}
+	Last = Order[Cursor++];
+	return Last;
+}
+
+UHuntSoundComponent::UHuntSoundComponent()
+{
+	PrimaryComponentTick.bCanEverTick = true;
+	PrimaryComponentTick.bStartWithTickEnabled = true;
+	// Run after pose evaluation so PoseReport foot contacts and combat pose state are fresh.
+	PrimaryComponentTick.TickGroup = TG_PostUpdateWork;
+	Rng.Initialize(73419);
+}
+
+void UHuntSoundComponent::BeginPlay()
+{
+	Super::BeginPlay();
+	if (IsNetMode(NM_DedicatedServer) || IsRunningDedicatedServer())
+	{
+		SetComponentTickEnabled(false);
+		return;
+	}
+	// Never disable tick on non-dedicated clients: a returned guest pawn may gain
+	// local possession after BeginPlay once reconnect handshake completes.
+}
+
+void UHuntSoundComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	ResetSessionState();
+	Super::EndPlay(EndPlayReason);
+}
+
+USoundWave* UHuntSoundComponent::LoadWave(const TCHAR* AssetName)
+{
+	const FString Path = FString::Printf(TEXT("/Game/Hunt/Sound/%s.%s"), AssetName, AssetName);
+	return LoadObject<USoundWave>(nullptr, *Path);
+}
+
+void UHuntSoundComponent::LoadAssetsAndMix()
+{
+	if (bAssetsAttempted) return;
+	bAssetsAttempted = true;
+
+	// Use strictly the 24 approved SoundWave assets prepared in unreal/assets/sound/.
+	AmbienceForest = LoadWave(TEXT("SW_AmbienceForest"));
+	for (int32 I = 0; I < 5; ++I)
+	{
+		if (USoundWave* W = LoadWave(*FString::Printf(TEXT("SW_StepGrass_%d"), I))) StepGrass.Add(W);
+	}
+	for (int32 I = 0; I < 3; ++I)
+	{
+		if (USoundWave* W = LoadWave(*FString::Printf(TEXT("SW_StepTrail_%d"), I))) StepTrail.Add(W);
+	}
+
+	WeaponSwap = LoadWave(TEXT("SW_WeaponSwap"));
+	for (int32 I = 0; I < 2; ++I)
+	{
+		if (USoundWave* W = LoadWave(*FString::Printf(TEXT("SW_SpearAttack_%d"), I))) SpearAttacks.Add(W);
+		if (USoundWave* W = LoadWave(*FString::Printf(TEXT("SW_BowRelease_%d"), I))) BowReleases.Add(W);
+		if (USoundWave* W = LoadWave(*FString::Printf(TEXT("SW_HoundHit_%d"), I))) HoundHits.Add(W);
+	}
+	BowDraw = LoadWave(TEXT("SW_BowDraw"));
+	HoundTelegraph = LoadWave(TEXT("SW_HoundTelegraph"));
+	HoundJawHit = LoadWave(TEXT("SW_HoundJawHit"));
+	HoundJawBreak = LoadWave(TEXT("SW_HoundJawBreak"));
+	HoundDown = LoadWave(TEXT("SW_HoundDown"));
+	PlayerHurt = LoadWave(TEXT("SW_PlayerHurt"));
+	MantleDrop = LoadWave(TEXT("SW_MantleDrop"));
+	MantleEquip = LoadWave(TEXT("SW_MantleEquip"));
+
+	const int32 LoadedCount =
+		(AmbienceForest ? 1 : 0) + StepGrass.Num() + StepTrail.Num() +
+		(WeaponSwap ? 1 : 0) + SpearAttacks.Num() + (BowDraw ? 1 : 0) + BowReleases.Num() +
+		(HoundTelegraph ? 1 : 0) + HoundHits.Num() + (HoundJawHit ? 1 : 0) +
+		(HoundJawBreak ? 1 : 0) + (HoundDown ? 1 : 0) + (PlayerHurt ? 1 : 0) +
+		(MantleDrop ? 1 : 0) + (MantleEquip ? 1 : 0);
+	if (LoadedCount == 0)
+	{
+		UE_LOG(LogCalyx, Warning, TEXT("HuntSoundComponent: no SoundWave assets found under /Game/Hunt/Sound/. Run scripts/sound_import.py."));
+	}
+
+	// Natural 3D falloff with gentle high-frequency air absorption for distant cues.
+	WorldAttenuation = NewObject<USoundAttenuation>(this);
+	WorldAttenuation->Attenuation.bAttenuate = true;
+	WorldAttenuation->Attenuation.bSpatialize = true;
+	WorldAttenuation->Attenuation.DistanceAlgorithm = EAttenuationDistanceModel::NaturalSound;
+	WorldAttenuation->Attenuation.AttenuationShapeExtents = FVector(320.f, 0.f, 0.f);
+	WorldAttenuation->Attenuation.FalloffDistance = 2600.f;
+	WorldAttenuation->Attenuation.bAttenuateWithLPF = true;
+	WorldAttenuation->Attenuation.LPFRadiusMin = 500.f;
+	WorldAttenuation->Attenuation.LPFRadiusMax = 2600.f;
+	WorldAttenuation->Attenuation.LPFFrequencyAtMin = 18000.f;
+	WorldAttenuation->Attenuation.LPFFrequencyAtMax = 1400.f;
+
+	// Hard voice caps prevent rapid footstep drumming or crowded combat audio.
+	FootstepConcurrency = NewObject<USoundConcurrency>(this);
+	FootstepConcurrency->Concurrency.MaxCount = 2;
+	FootstepConcurrency->Concurrency.ResolutionRule = EMaxConcurrentResolutionRule::StopOldest;
+
+	// Keep local foreground cues isolated from busy world/co-op combat voices.
+	LocalCombatConcurrency = NewObject<USoundConcurrency>(this);
+	LocalCombatConcurrency->Concurrency.MaxCount = 3;
+	LocalCombatConcurrency->Concurrency.ResolutionRule = EMaxConcurrentResolutionRule::StopOldest;
+
+	CombatConcurrency = NewObject<USoundConcurrency>(this);
+	CombatConcurrency->Concurrency.MaxCount = 4;
+	CombatConcurrency->Concurrency.ResolutionRule = EMaxConcurrentResolutionRule::StopFarthestThenOldest;
+}
+
+void UHuntSoundComponent::StartAmbience(UWorld* World, const FVector& ListenerLoc, float Now)
+{
+	if (!World || !AmbienceForest || IsInRedrockCourt(ListenerLoc)) return;
+	if (AmbienceAttempts >= MaxAmbienceAttempts || Now < NextAmbienceRetryTime) return;
+	if (AmbienceComponent && AmbienceComponent->IsPlaying()) return;
+	++AmbienceAttempts;
+	NextAmbienceRetryTime = Now + AmbienceRetryIntervalSec;
+	AmbienceForest->bLooping = true;
+	AmbienceCurrentVol = 0.001f;
+	AmbienceComponent = UGameplayStatics::SpawnSound2D(World, AmbienceForest, AmbienceCurrentVol, 1.f, 0.f, nullptr, false, false);
+}
+
+void UHuntSoundComponent::StopAmbience()
+{
+	AmbienceAttempts = 0;
+	NextAmbienceRetryTime = -10.f;
+	if (AmbienceComponent)
+	{
+		AmbienceComponent->Stop();
+		AmbienceComponent->DestroyComponent();
+		AmbienceComponent = nullptr;
+	}
+	AmbienceCurrentVol = 0.f;
+}
+
+void UHuntSoundComponent::UpdateAmbience(float Dt, const FVector& ListenerLoc, float Now)
+{
+	if (!AmbienceComponent) return;
+	if (IsInRedrockCourt(ListenerLoc))
+	{
+		AmbienceCurrentVol = FMath::FInterpTo(AmbienceCurrentVol, 0.f, Dt, 8.f);
+		if (AmbienceCurrentVol <= 0.002f)
+		{
+			StopAmbience();
+		}
+		else
+		{
+			AmbienceComponent->SetVolumeMultiplier(AmbienceCurrentVol);
+		}
+		return;
+	}
+	const float TargetVol = (Now < AmbienceDuckUntil) ? AmbienceCombatVol : AmbienceCalmVol;
+	const float Speed = (TargetVol < AmbienceCurrentVol) ? 6.f : 1.2f;
+	AmbienceCurrentVol = FMath::FInterpTo(AmbienceCurrentVol, TargetVol, Dt, Speed);
+	AmbienceComponent->SetVolumeMultiplier(AmbienceCurrentVol);
+}
+
+void UHuntSoundComponent::DuckAmbience(float Now, float DurationSec)
+{
+	AmbienceDuckUntil = FMath::Max(AmbienceDuckUntil, Now + DurationSec);
+}
+
+void UHuntSoundComponent::StartBowDrawAudio(UWorld* World)
+{
+	StopBowDrawAudio(0.03f);
+	if (!World || !BowDraw) return;
+	const float Pitch = Rng.FRandRange(0.96f, 1.02f);
+	UAudioComponent* Comp = UGameplayStatics::SpawnSound2D(World, BowDraw, 0.21f, Pitch, 0.f, LocalCombatConcurrency, false, true);
+	ActiveBowDrawAudio = Comp;
+}
+
+void UHuntSoundComponent::StopBowDrawAudio(float FadeSec)
+{
+	if (UAudioComponent* Comp = Cast<UAudioComponent>(ActiveBowDrawAudio.Get()))
+	{
+		if (Comp->IsPlaying())
+		{
+			if (FadeSec > 0.f)
+			{
+				Comp->FadeOut(FadeSec, 0.f);
+			}
+			else
+			{
+				Comp->Stop();
+			}
+		}
+	}
+	ActiveBowDrawAudio.Reset();
+}
+
+void UHuntSoundComponent::ResetSessionState()
+{
+	if (ActorSpawnedHandle.IsValid())
+	{
+		if (UWorld* World = GetWorld())
+		{
+			World->RemoveOnActorSpawnedHandler(ActorSpawnedHandle);
+		}
+		ActorSpawnedHandle.Reset();
+	}
+	StopAmbience();
+	StopBowDrawAudio(0.f);
+	bWasLocallyControlled = false;
+	bInitialized = false;
+	bPlayerCompSeeded = false;
+	bPrevBowDraw = false;
+	bFullDrawCued = false;
+	PeakDrawAlpha = 0.f;
+	bPrevGuarding = false;
+	PrevCombatCharge = 0;
+	bPendingPilotBowRelease = false;
+	bPrevDodging = false;
+	AirTime = 0.f;
+	PrevPlayerSalvage = 0;
+	CachedPlayerComp.Reset();
+	TrackedHounds.Reset();
+	TrackedMachines.Reset();
+	TrackedDummies.Reset();
+	TrackedPosts.Reset();
+	TrackedRemotes.Reset();
+}
+
+void UHuntSoundComponent::OnWorldActorSpawned(AActor* SpawnedActor)
+{
+	if (!bWasLocallyControlled || !SpawnedActor) return;
+	if (Cast<AReachMachine>(SpawnedActor))
+	{
+		// Leave bSeeded = false so the first tick after initial property replication seeds
+		// current state silently and skips any late-join combat history.
+		TrackedMachines.FindOrAdd(SpawnedActor);
+	}
+}
+
+void UHuntSoundComponent::Play2DCue(UWorld* World, USoundWave* Wave, float Volume, float Pitch, USoundConcurrency* Concurrency)
+{
+	if (!World || !Wave || Volume <= 0.001f) return;
+	UGameplayStatics::PlaySound2D(World, Wave, Volume, Pitch, 0.f, Concurrency, GetOwner(), false);
+}
+
+void UHuntSoundComponent::PlaySpatialCue(UWorld* World, USoundWave* Wave, const FVector& Location, float Volume, float Pitch, USoundConcurrency* Concurrency)
+{
+	if (!World || !Wave || Volume <= 0.001f) return;
+	UGameplayStatics::PlaySoundAtLocation(World, Wave, Location, Volume, Pitch, 0.f, WorldAttenuation, Concurrency);
+}
+
+float UHuntSoundComponent::ComputeWorldOverlapScale(float Now) const
+{
+	// Gently trim gain (~-1.4 dB) when world combat cues arrive back-to-back so crowded fights stay calm.
+	return (Now - LastWorldCombatCueTime) < 0.25f ? 0.85f : 1.0f;
+}
+
+bool UHuntSoundComponent::HasRecentLocalImpactOn(const ACalyxCharacter* OwnerChar, const AActor* Target, float Now) const
+{
+	if (!OwnerChar || !Target) return false;
+	const TArray<FCalyxImpact>& Impacts = OwnerChar->RecentImpacts();
+	for (int32 I = Impacts.Num() - 1; I >= 0; --I)
+	{
+		const FCalyxImpact& Imp = Impacts[I];
+		if ((Now - Imp.When) > 0.22f) break;
+		if (Imp.Target.Get() == Target) return true;
+	}
+	return false;
+}
+
+void UHuntSoundComponent::PlayDropCueAt(const FVector& WorldLocation)
+{
+	UWorld* World = GetWorld();
+	if (!World || World->GetNetMode() == NM_DedicatedServer || IsRunningDedicatedServer()) return;
+	const ACalyxCharacter* OwnerChar = Cast<ACalyxCharacter>(GetOwner());
+	if (!OwnerChar || !OwnerChar->IsLocallyControlled()) return;
+	LoadAssetsAndMix();
+	const float Now = World->GetTimeSeconds();
+	if (Now - LastMantleDropTime < 0.25f) return;
+	LastMantleDropTime = Now;
+	PlaySpatialCue(World, MantleDrop, WorldLocation, 0.40f, Rng.FRandRange(0.97f, 1.03f), CombatConcurrency);
+}
+
+UHuntSoundComponent::EStepSurface UHuntSoundComponent::DetectStepSurface(const ACalyxCharacter* OwnerChar) const
+{
+	if (!OwnerChar) return EStepSurface::Grass;
+
+	const FVector Loc = OwnerChar->GetActorLocation();
+
+	// 0. Redrock court far east of the Reach: dry dressed stone everywhere inside the 32 m court.
+	if (IsInRedrockCourt(Loc))
+	{
+		return EStepSurface::WorkshopStone;
+	}
+
+	const FVector2D XY(Loc.X, Loc.Y);
+	const UCharacterMovementComponent* Move = OwnerChar->GetCharacterMovement();
+
+	float FeetZ = static_cast<float>(Loc.Z) - OwnerChar->GetSimpleCollisionHalfHeight();
+	const UPrimitiveComponent* FloorComp = nullptr;
+	if (Move && Move->CurrentFloor.bBlockingHit)
+	{
+		FeetZ = static_cast<float>(Move->CurrentFloor.HitResult.ImpactPoint.Z);
+		FloorComp = Move->CurrentFloor.HitResult.GetComponent();
+	}
+
+	const bool bOutsideClearing = XY.SizeSquared() > ClearingFlatRadiusSq;
+
+	// 1. Creek shallow water (bed dips below WaterLevel = -95 cm; ford stone tops sit at -68 cm so stay dry).
+	if (bOutsideClearing && FeetZ <= CreekWadeSurfaceZ)
+	{
+		return EStepSurface::Creek;
+	}
+
+	// 2. Workshop stone terrace, stairs, ford blocks, relay plinth, and aqueduct masonry.
+	if (FloorComp)
+	{
+		if (FloorComp->ComponentHasTag(CalyxFooting::TreadTag()))
+		{
+			return EStepSurface::WorkshopStone;
+		}
+		const FString CompName = FloorComp->GetName();
+		if (CompName.StartsWith(TEXT("WeaverSolid")) || CompName.StartsWith(TEXT("ReachSolid")))
+		{
+			return EStepSurface::WorkshopStone;
+		}
+	}
+
+	// 3. Creek shingle banks just above water level use packed gravel trail grit.
+	if (bOutsideClearing && FeetZ < CreekBankGravelZ)
+	{
+		return EStepSurface::Trail;
+	}
+
+	// 4. Approach trail, worn clearing ring, and trodden paths to ford / workshop / aqueduct.
+	if (ReachTrailWeight(XY) > 0.48f)
+	{
+		return EStepSurface::Trail;
+	}
+
+	// 5. Meadow turf everywhere else on ReachGround.
+	return EStepSurface::Grass;
+}
+
+void UHuntSoundComponent::PlayStepForSurface(UWorld* World, EStepSurface Surface, bool bLanding, float IntensityAlpha)
+{
+	USoundWave* Wave = nullptr;
+	float BaseVol = 0.22f;
+	float BasePitch = 1.0f;
+
+	switch (Surface)
+	{
+	case EStepSurface::Creek:
+		if (StepGrass.Num() > 0)
+		{
+			// Soft damped swish for creek wading using approved short-grass waves (no drum thumps).
+			Wave = StepGrass[GrassBag.Next(StepGrass.Num(), Rng)];
+			BaseVol = bLanding ? FMath::Lerp(0.23f, 0.31f, IntensityAlpha) : FMath::Lerp(0.18f, 0.24f, IntensityAlpha);
+			BasePitch = bLanding ? FMath::Lerp(0.80f, 0.74f, IntensityAlpha) : FMath::Lerp(0.79f, 0.85f, IntensityAlpha);
+		}
+		break;
+
+	case EStepSurface::WorkshopStone:
+		if (StepTrail.Num() > 0)
+		{
+			// Crisp, light grit on dressed stone (workshop, masonry, Redrock court) without low-end drumminess.
+			Wave = StepTrail[TrailBag.Next(StepTrail.Num(), Rng)];
+			BaseVol = bLanding ? FMath::Lerp(0.22f, 0.28f, IntensityAlpha) : FMath::Lerp(0.17f, 0.24f, IntensityAlpha);
+			BasePitch = bLanding ? FMath::Lerp(1.10f, 1.03f, IntensityAlpha) : FMath::Lerp(1.12f, 1.19f, IntensityAlpha);
+		}
+		break;
+
+	case EStepSurface::Trail:
+		if (StepTrail.Num() > 0)
+		{
+			Wave = StepTrail[TrailBag.Next(StepTrail.Num(), Rng)];
+			BaseVol = bLanding ? FMath::Lerp(0.23f, 0.31f, IntensityAlpha) : FMath::Lerp(0.19f, 0.26f, IntensityAlpha);
+			BasePitch = bLanding ? FMath::Lerp(0.95f, 0.88f, IntensityAlpha) : FMath::Lerp(0.95f, 1.03f, IntensityAlpha);
+		}
+		break;
+
+	case EStepSurface::Grass:
+	default:
+		if (StepGrass.Num() > 0)
+		{
+			Wave = StepGrass[GrassBag.Next(StepGrass.Num(), Rng)];
+			BaseVol = bLanding ? FMath::Lerp(0.24f, 0.32f, IntensityAlpha) : FMath::Lerp(0.19f, 0.27f, IntensityAlpha);
+			BasePitch = bLanding ? FMath::Lerp(0.96f, 0.89f, IntensityAlpha) : FMath::Lerp(0.96f, 1.03f, IntensityAlpha);
+		}
+		break;
+	}
+
+	if (!Wave)
+	{
+		if (StepGrass.Num() > 0) Wave = StepGrass[GrassBag.Next(StepGrass.Num(), Rng)];
+		else if (StepTrail.Num() > 0) Wave = StepTrail[TrailBag.Next(StepTrail.Num(), Rng)];
+	}
+	if (!Wave) return;
+
+	const float Vol = BaseVol * Rng.FRandRange(0.94f, 1.06f);
+	const float Pitch = BasePitch * Rng.FRandRange(0.97f, 1.03f);
+	Play2DCue(World, Wave, Vol, Pitch, FootstepConcurrency);
+}
+
+void UHuntSoundComponent::SeedInitialState(UWorld* World, ACalyxCharacter* OwnerChar, float Now)
+{
+	bInitialized = true;
+	LocalControlGraceUntil = Now + PossessionSyncGraceSec;
+
+	bPrevLeftPlanted = OwnerChar->PoseReport.bLeftPlanted;
+	bPrevRightPlanted = OwnerChar->PoseReport.bRightPlanted;
+	bPrevFalling = OwnerChar->GetCharacterMovement() ? OwnerChar->GetCharacterMovement()->IsFalling() : false;
+	bPrevDodging = OwnerChar->IsDodging();
+	AirTime = 0.f;
+
+	PrevWeapon = OwnerChar->Weapon;
+	PrevLocalAttackSerial = OwnerChar->LastAttack.Serial;
+	PrevAttackTime = OwnerChar->PoseInput.AttackTime;
+	bPendingPilotBowRelease = false;
+
+	if (!OwnerChar->IsPracticePilot() && OwnerChar->Combat)
+	{
+		bPrevBowDraw = OwnerChar->Combat->IsDrawing();
+		PeakDrawAlpha = bPrevBowDraw ? OwnerChar->Combat->Draw01() : 0.f;
+		bFullDrawCued = PeakDrawAlpha >= 0.98f;
+		bPrevGuarding = OwnerChar->Combat->IsGuarding();
+		PrevCombatCharge = OwnerChar->Combat->Charge();
+	}
+	else
+	{
+		bPrevBowDraw = (OwnerChar->Weapon == ECalyxWeapon::Bow) && (OwnerChar->bAiming || OwnerChar->PoseInput.Draw > 0.25f);
+		PeakDrawAlpha = 0.f;
+		bFullDrawCued = false;
+		bPrevGuarding = false;
+		PrevCombatCharge = 0;
+	}
+
+	bPlayerCompSeeded = false;
+	CachedPlayerComp.Reset();
+	if (UHuntPlayerComponent* PlayerComp = OwnerChar->FindComponentByClass<UHuntPlayerComponent>())
+	{
+		CachedPlayerComp = PlayerComp;
+		PrevPlayerHp = PlayerComp->Hp;
+		PrevPlayerSalvage = PlayerComp->Salvage;
+		bPrevHasMantle = PlayerComp->bHasMantle;
+		bPrevEquipped = PlayerComp->bEquipped;
+		bPlayerCompSeeded = true;
+	}
+
+	TrackedHounds.Reset();
+	for (TActorIterator<AScrapHound> It(World); It; ++It)
+	{
+		AScrapHound* Hound = *It;
+		if (!Hound) continue;
+		FHoundAudioState& S = TrackedHounds.FindOrAdd(Hound);
+		S.Hp = Hound->Hp;
+		S.JawHp = Hound->JawHp;
+		S.bDead = Hound->IsDead();
+		S.bWindupPlayed = Hound->Windup01() >= 0.08f;
+	}
+
+	// Seed existing Fanear / Sower machines once, then receive late-replicated ones via OnWorldActorSpawned
+	// so TickReachMachines never runs a per-frame TActorIterator.
+	TrackedMachines.Reset();
+	for (TActorIterator<AReachMachine> It(World); It; ++It)
+	{
+		AReachMachine* Machine = *It;
+		if (!Machine) continue;
+		FReachMachineAudioState& S = TrackedMachines.FindOrAdd(Machine);
+		S.bSeeded = true;
+		S.LastHitSerial = Machine->LastHitSerial();
+		S.LastFuelBurstSerial = Machine->FuelBurstSerial();
+		S.Epoch = Machine->Epoch();
+		S.BrokenMask = Machine->BrokenMask();
+		S.PrevPhase = static_cast<uint8>(Machine->Phase());
+		S.bDead = Machine->IsDead();
+		S.bFuelFuseLit = Machine->IsFuelFuseLit();
+	}
+	if (!ActorSpawnedHandle.IsValid())
+	{
+		ActorSpawnedHandle = World->AddOnActorSpawnedHandler(
+			FOnActorSpawned::FDelegate::CreateUObject(this, &UHuntSoundComponent::OnWorldActorSpawned));
+	}
+
+	TrackedDummies.Reset();
+	for (TActorIterator<ACalyxTrainingDummy> It(World); It; ++It)
+	{
+		ACalyxTrainingDummy* Dummy = *It;
+		if (!Dummy) continue;
+		FDummyAudioState& S = TrackedDummies.FindOrAdd(Dummy);
+		S.LastHitId = Dummy->GetLastHitId();
+		S.LastPulseSerial = Dummy->GetLastPulseSerial();
+		S.Epoch = Dummy->Epoch();
+		S.bDown = Dummy->IsDown();
+		S.bWindupPlayed = Dummy->IsWindingUp();
+	}
+
+	TrackedPosts.Reset();
+	for (TActorIterator<ACalyxPost> It(World); It; ++It)
+	{
+		if (ACalyxPost* Post = *It)
+		{
+			TrackedPosts.FindOrAdd(Post).Hp = Post->Hp;
+		}
+	}
+
+	TrackedRemotes.Reset();
+	for (TActorIterator<ACalyxCharacter> It(World); It; ++It)
+	{
+		ACalyxCharacter* Other = *It;
+		if (!Other || Other == OwnerChar) continue;
+		TrackedRemotes.FindOrAdd(Other).AttackSerial = Other->LastAttack.Serial;
+	}
+}
+
+void UHuntSoundComponent::TickComponent(float Dt, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+	Super::TickComponent(Dt, TickType, ThisTickFunction);
+
+	UWorld* World = GetWorld();
+	if (!World || World->GetNetMode() == NM_DedicatedServer || IsRunningDedicatedServer())
+	{
+		SetComponentTickEnabled(false);
+		return;
+	}
+
+	ACalyxCharacter* OwnerChar = Cast<ACalyxCharacter>(GetOwner());
+	const bool bNowLocal = OwnerChar && OwnerChar->IsLocallyControlled();
+	if (!bNowLocal)
+	{
+		// Only the single locally controlled character plays audio (prevents 20-layer crowd audio).
+		// Reset cleanly if we lose control so a returning guest re-seeds cleanly on re-possession.
+		if (bWasLocallyControlled || AmbienceComponent || bInitialized)
+		{
+			ResetSessionState();
+		}
+		return;
+	}
+
+	LoadAssetsAndMix();
+	const float Now = World->GetTimeSeconds();
+	const FVector ListenerLoc = OwnerChar->GetActorLocation();
+
+	if (!bWasLocallyControlled || !bInitialized)
+	{
+		bWasLocallyControlled = true;
+		SeedInitialState(World, OwnerChar, Now);
+		StartAmbience(World, ListenerLoc, Now);
+		return;
+	}
+
+	if (!AmbienceComponent && AmbienceForest && !IsInRedrockCourt(ListenerLoc)
+		&& AmbienceAttempts < MaxAmbienceAttempts && Now >= NextAmbienceRetryTime)
+	{
+		StartAmbience(World, ListenerLoc, Now);
+	}
+
+	// Local locomotion and foreground cues always evaluate before world/remote audio.
+	TickLocalLocomotion(World, OwnerChar, Dt, Now);
+	TickLocalWeapons(World, OwnerChar, Now);
+	TickPlayerComponent(World, OwnerChar, Now);
+	TickScrapHounds(World, OwnerChar, ListenerLoc, Now);
+	TickReachMachines(World, OwnerChar, ListenerLoc, Now);
+	TickTrainingDummies(World, OwnerChar, ListenerLoc, Now);
+	TickPracticePosts(World, ListenerLoc, Now);
+	TickRemotePlayers(World, OwnerChar, ListenerLoc, Now);
+	UpdateAmbience(Dt, ListenerLoc, Now);
+
+	if (Now >= NextPruneTime)
+	{
+		NextPruneTime = Now + 5.f;
+		for (auto It = TrackedHounds.CreateIterator(); It; ++It)
+		{
+			if (!It.Key().IsValid()) It.RemoveCurrent();
+		}
+		for (auto It = TrackedMachines.CreateIterator(); It; ++It)
+		{
+			if (!It.Key().IsValid()) It.RemoveCurrent();
+		}
+		for (auto It = TrackedDummies.CreateIterator(); It; ++It)
+		{
+			if (!It.Key().IsValid()) It.RemoveCurrent();
+		}
+		for (auto It = TrackedPosts.CreateIterator(); It; ++It)
+		{
+			if (!It.Key().IsValid()) It.RemoveCurrent();
+		}
+		for (auto It = TrackedRemotes.CreateIterator(); It; ++It)
+		{
+			if (!It.Key().IsValid()) It.RemoveCurrent();
+		}
+	}
+}
+
+void UHuntSoundComponent::TickLocalLocomotion(UWorld* World, ACalyxCharacter* OwnerChar, float Dt, float Now)
+{
+	const UCharacterMovementComponent* Move = OwnerChar->GetCharacterMovement();
+	const bool bFalling = Move ? Move->IsFalling() : false;
+	const bool bDodging = OwnerChar->IsDodging();
+	const float Speed2D = OwnerChar->GetVelocity().Size2D();
+	const FCalyxPoseReport& Pose = OwnerChar->PoseReport;
+
+	// Single understated cloth burst on dodge start; suppress footsteps during the dodge roll.
+	if (bDodging && !bPrevDodging && (Now - LastDodgeTime) >= 0.55f)
+	{
+		LastDodgeTime = Now;
+		LastStepTime = Now;
+		Play2DCue(World, BowDraw, 0.20f, Rng.FRandRange(1.22f, 1.30f), FootstepConcurrency);
+	}
+
+	if (bFalling)
+	{
+		AirTime += Dt;
+	}
+	else if (bPrevFalling)
+	{
+		// Single soft landing when touching down from a real jump/drop.
+		if (AirTime >= 0.16f && (Now - LastLandTime) >= 0.34f)
+		{
+			LastLandTime = Now;
+			LastStepTime = Now;
+			const float AirScale = FMath::Clamp((AirTime - 0.16f) / 0.55f, 0.f, 1.f);
+			PlayStepForSurface(World, DetectStepSurface(OwnerChar), true, AirScale);
+		}
+		AirTime = 0.f;
+	}
+	else
+	{
+		AirTime = 0.f;
+	}
+
+	const bool bLeftPlant = Pose.bLeftPlanted && !bPrevLeftPlanted;
+	const bool bRightPlant = Pose.bRightPlanted && !bPrevRightPlanted;
+
+	// Trigger steps only on clear moving foot contacts, with generous cooldown to prevent drumming.
+	if (!bFalling && !bDodging && (bLeftPlant || bRightPlant) && Speed2D >= 90.f && Pose.MoveWeight >= 0.32f)
+	{
+		const EStepSurface Surface = DetectStepSurface(OwnerChar);
+		const float SpeedAlpha = FMath::Clamp((Speed2D - 180.f) / 480.f, 0.f, 1.f);
+		const float MinGap = (Surface == EStepSurface::Creek)
+			? FMath::Lerp(0.38f, 0.30f, SpeedAlpha)
+			: FMath::Lerp(0.34f, 0.25f, SpeedAlpha);
+		if ((Now - LastStepTime) >= MinGap)
+		{
+			LastStepTime = Now;
+			PlayStepForSurface(World, Surface, false, SpeedAlpha);
+		}
+	}
+
+	bPrevFalling = bFalling;
+	bPrevDodging = bDodging;
+	bPrevLeftPlanted = Pose.bLeftPlanted;
+	bPrevRightPlanted = Pose.bRightPlanted;
+}
+
+void UHuntSoundComponent::PlayLocalCombatAction(UWorld* World, ECalAction Action, float DrawAlpha, bool bEmpowered, float Now)
+{
+	switch (Action)
+	{
+	case ECalAction::Thrust1:
+		if (SpearAttacks.Num() > 0)
+		{
+			USoundWave* Wave = SpearAttacks[SpearBag.Next(SpearAttacks.Num(), Rng)];
+			Play2DCue(World, Wave, 0.29f, Rng.FRandRange(1.00f, 1.06f), LocalCombatConcurrency);
+			DuckAmbience(Now, 0.85f);
+		}
+		break;
+
+	case ECalAction::Thrust2:
+		if (SpearAttacks.Num() > 0)
+		{
+			USoundWave* Wave = SpearAttacks[SpearBag.Next(SpearAttacks.Num(), Rng)];
+			Play2DCue(World, Wave, 0.31f, Rng.FRandRange(1.06f, 1.12f), LocalCombatConcurrency);
+			DuckAmbience(Now, 0.85f);
+		}
+		break;
+
+	case ECalAction::Thrust3:
+		if (SpearAttacks.Num() > 0)
+		{
+			USoundWave* Wave = SpearAttacks[SpearBag.Next(SpearAttacks.Num(), Rng)];
+			Play2DCue(World, Wave, 0.36f, Rng.FRandRange(0.87f, 0.93f), LocalCombatConcurrency);
+			DuckAmbience(Now, 1.05f);
+		}
+		break;
+
+	case ECalAction::Lunge:
+		if (SpearAttacks.Num() > 0)
+		{
+			USoundWave* Wave = SpearAttacks[SpearBag.Next(SpearAttacks.Num(), Rng)];
+			Play2DCue(World, Wave, 0.36f, Rng.FRandRange(0.90f, 0.96f), LocalCombatConcurrency);
+			DuckAmbience(Now, 1.0f);
+		}
+		break;
+
+	case ECalAction::Taunt:
+		if (HoundHits.Num() > 0)
+		{
+			// Grounded low brace/pulse; intentionally avoids HoundTelegraph so it never mimics an enemy warning.
+			Play2DCue(World, HoundHits[0], 0.28f, Rng.FRandRange(0.72f, 0.78f), LocalCombatConcurrency);
+			DuckAmbience(Now, 1.0f);
+		}
+		break;
+
+	case ECalAction::Slam:
+		if (SpearAttacks.Num() > 0)
+		{
+			USoundWave* Wave = SpearAttacks[SpearBag.Next(SpearAttacks.Num(), Rng)];
+			const float Vol = bEmpowered ? 0.42f : 0.37f;
+			Play2DCue(World, Wave, Vol, Rng.FRandRange(0.76f, 0.82f), LocalCombatConcurrency);
+			DuckAmbience(Now, 1.15f);
+		}
+		break;
+
+	case ECalAction::Dome:
+		if (MantleDrop)
+		{
+			Play2DCue(World, MantleDrop, 0.30f, Rng.FRandRange(0.78f, 0.84f), LocalCombatConcurrency);
+			DuckAmbience(Now, 1.05f);
+		}
+		break;
+
+	case ECalAction::Arrow:
+		if (BowReleases.Num() > 0)
+		{
+			const float T = FMath::Clamp(DrawAlpha, 0.f, 1.f);
+			const float Vol = FMath::Lerp(0.27f, 0.36f, T);
+			const float Pitch = FMath::Lerp(1.07f, 0.95f, T) * Rng.FRandRange(0.97f, 1.03f);
+			USoundWave* Wave = BowReleases[BowBag.Next(BowReleases.Num(), Rng)];
+			Play2DCue(World, Wave, Vol, Pitch, LocalCombatConcurrency);
+			DuckAmbience(Now, 0.95f);
+		}
+		break;
+
+	case ECalAction::Fire:
+		if (BowReleases.Num() > 0)
+		{
+			USoundWave* Wave = BowReleases[BowBag.Next(BowReleases.Num(), Rng)];
+			Play2DCue(World, Wave, 0.36f, Rng.FRandRange(0.88f, 0.94f), LocalCombatConcurrency);
+			DuckAmbience(Now, 1.0f);
+		}
+		break;
+
+	case ECalAction::Frost:
+		if (BowReleases.Num() > 0)
+		{
+			USoundWave* Wave = BowReleases[BowBag.Next(BowReleases.Num(), Rng)];
+			Play2DCue(World, Wave, 0.34f, Rng.FRandRange(1.08f, 1.14f), LocalCombatConcurrency);
+			DuckAmbience(Now, 1.0f);
+		}
+		break;
+
+	case ECalAction::Tear:
+		if (BowReleases.Num() > 0)
+		{
+			USoundWave* Wave = BowReleases[BowBag.Next(BowReleases.Num(), Rng)];
+			Play2DCue(World, Wave, 0.38f, Rng.FRandRange(0.96f, 1.02f), LocalCombatConcurrency);
+			DuckAmbience(Now, 1.1f);
+		}
+		break;
+
+	case ECalAction::Volley:
+		if (BowReleases.Num() > 0)
+		{
+			// Single crisp loose for the 3-arrow fan instead of 3 stacked snaps.
+			USoundWave* Wave = BowReleases[BowBag.Next(BowReleases.Num(), Rng)];
+			Play2DCue(World, Wave, 0.36f, Rng.FRandRange(1.02f, 1.08f), LocalCombatConcurrency);
+			DuckAmbience(Now, 1.05f);
+		}
+		break;
+
+	default:
+		break;
+	}
+}
+
+void UHuntSoundComponent::TickLocalWeapons(UWorld* World, ACalyxCharacter* OwnerChar, float Now)
+{
+	if (OwnerChar->IsPracticePilot() || !OwnerChar->Combat)
+	{
+		TickLegacyPilotWeapons(World, OwnerChar, Now);
+		return;
+	}
+
+	const UCalyxCombatComponent* Combat = OwnerChar->Combat;
+	const bool bInGrace = (Now < LocalControlGraceUntil);
+
+	// 1. Weapon swap
+	bool bSwappedThisTick = false;
+	if (OwnerChar->Weapon != PrevWeapon)
+	{
+		PrevWeapon = OwnerChar->Weapon;
+		bSwappedThisTick = true;
+		StopBowDrawAudio(0.04f);
+		PeakDrawAlpha = 0.f;
+		bFullDrawCued = false;
+		if (!bInGrace && (Now - LastSwapTime) >= 0.25f)
+		{
+			LastSwapTime = Now;
+			Play2DCue(World, WeaponSwap, 0.24f, Rng.FRandRange(0.97f, 1.04f), LocalCombatConcurrency);
+		}
+	}
+
+	// 2. Real bow draw start and quiet single full-draw settle (never repeats while held).
+	const bool bDrawing = Combat->IsDrawing();
+	const float CurDraw = bDrawing ? Combat->Draw01() : 0.f;
+	if (bDrawing && !bPrevBowDraw)
+	{
+		PeakDrawAlpha = CurDraw;
+		bFullDrawCued = (CurDraw >= 0.98f);
+		if ((Now - LastBowDrawTime) >= 0.30f)
+		{
+			LastBowDrawTime = Now;
+			StartBowDrawAudio(World);
+		}
+	}
+	else if (bDrawing && bPrevBowDraw)
+	{
+		PeakDrawAlpha = FMath::Max(PeakDrawAlpha, CurDraw);
+		if (!bFullDrawCued && CurDraw >= 0.98f)
+		{
+			bFullDrawCued = true;
+			Play2DCue(World, BowDraw, 0.11f, Rng.FRandRange(1.18f, 1.23f), LocalCombatConcurrency);
+		}
+	}
+
+	// 3. Authoritative local combat moves:
+	//    UCalyxCombatComponent invokes ACalyxCharacter::CombatPose once per move on authority
+	//    and once via OnRep_ActionState on clients, incrementing LastAttack.Serial exactly once.
+	//    Observing LastAttack.Serial directly avoids any delayed timer or AttackTime wrap double-firing.
+	bool bActionFiredThisTick = false;
+	const uint8 CurSerial = OwnerChar->LastAttack.Serial;
+	const bool bSerialChanged = (CurSerial != PrevLocalAttackSerial);
+	PrevLocalAttackSerial = CurSerial;
+
+	if (bSerialChanged)
+	{
+		bActionFiredThisTick = true;
+		ECalAction Action = Combat->Action();
+		if (Action == ECalAction::None)
+		{
+			Action = (OwnerChar->LastAttack.Weapon == ECalyxWeapon::Bow) ? ECalAction::Arrow : ECalAction::Thrust1;
+		}
+		const float ReleaseDraw = FMath::Max(PeakDrawAlpha, CalyxWeapons::Draw().MinTapDraw);
+		const bool bEmpowered = Combat->IsActionEmpowered();
+
+		if (CalyxWeapons::IsBow(Action))
+		{
+			StopBowDrawAudio(0.03f);
+			PeakDrawAlpha = 0.f;
+			bFullDrawCued = false;
+		}
+
+		if ((Now - LastLocalAttackCueTime) >= 0.16f)
+		{
+			LastLocalAttackCueTime = Now;
+			PlayLocalCombatAction(World, Action, ReleaseDraw, bEmpowered, Now);
+		}
+	}
+
+	// 4. Bow draw cancel: quiet string let-down when leaving draw without shooting, swapping, or dodging.
+	if (!bDrawing && bPrevBowDraw)
+	{
+		StopBowDrawAudio(0.05f);
+		const bool bEndedByOtherMove = bActionFiredThisTick || bSwappedThisTick || Combat->IsSwapping() || OwnerChar->IsDodging();
+		if (!bEndedByOtherMove && PeakDrawAlpha >= 0.15f && (Now - LastBowCancelTime) >= 0.30f)
+		{
+			LastBowCancelTime = Now;
+			Play2DCue(World, BowDraw, 0.14f, Rng.FRandRange(0.78f, 0.84f), LocalCombatConcurrency);
+		}
+		PeakDrawAlpha = 0.f;
+		bFullDrawCued = false;
+	}
+	bPrevBowDraw = bDrawing;
+
+	// 5. Spear Kinetic Guard raise and blocked-hit catch.
+	const bool bGuarding = Combat->IsGuarding();
+	const int32 CurCharge = Combat->Charge();
+	if (bGuarding && !bPrevGuarding && (Now - LastGuardCueTime) >= 0.30f)
+	{
+		LastGuardCueTime = Now;
+		Play2DCue(World, WeaponSwap, 0.20f, Rng.FRandRange(0.84f, 0.90f), LocalCombatConcurrency);
+	}
+	if (bGuarding && (CurCharge - PrevCombatCharge) >= 20 && (Now - LastBlockCueTime) >= 0.20f)
+	{
+		LastBlockCueTime = Now;
+		Play2DCue(World, HoundJawHit, 0.32f, Rng.FRandRange(0.74f, 0.80f), LocalCombatConcurrency);
+		DuckAmbience(Now, 0.9f);
+	}
+	bPrevGuarding = bGuarding;
+	PrevCombatCharge = CurCharge;
+	PrevAttackTime = OwnerChar->PoseInput.AttackTime;
+}
+
+void UHuntSoundComponent::TickLegacyPilotWeapons(UWorld* World, ACalyxCharacter* OwnerChar, float Now)
+{
+	if (OwnerChar->Weapon != PrevWeapon)
+	{
+		PrevWeapon = OwnerChar->Weapon;
+		bPendingPilotBowRelease = false;
+		if ((Now - LastSwapTime) >= 0.25f)
+		{
+			LastSwapTime = Now;
+			Play2DCue(World, WeaponSwap, 0.24f, Rng.FRandRange(0.97f, 1.04f), LocalCombatConcurrency);
+		}
+	}
+
+	const bool bDrawingBow = (OwnerChar->Weapon == ECalyxWeapon::Bow) &&
+		(OwnerChar->bAiming || OwnerChar->PoseInput.Draw > 0.25f);
+	if (bDrawingBow && !bPrevBowDraw && (Now - LastBowDrawTime) >= 0.45f)
+	{
+		LastBowDrawTime = Now;
+		Play2DCue(World, BowDraw, 0.21f, Rng.FRandRange(0.96f, 1.04f), LocalCombatConcurrency);
+	}
+	bPrevBowDraw = bDrawingBow;
+
+	const float AttackTime = OwnerChar->PoseInput.AttackTime;
+	const bool bPoseAttackStarted = AttackTime >= 0.f && (PrevAttackTime < 0.f || AttackTime + 0.05f < PrevAttackTime);
+	const bool bSerialChanged = OwnerChar->LastAttack.Serial != PrevLocalAttackSerial;
+	const ECalyxWeapon AttackWep = bSerialChanged ? OwnerChar->LastAttack.Weapon : OwnerChar->PoseInput.Held;
+	PrevLocalAttackSerial = OwnerChar->LastAttack.Serial;
+
+	if ((bPoseAttackStarted || bSerialChanged) && (Now - LastLocalAttackCueTime) >= 0.24f)
+	{
+		if (AttackWep == ECalyxWeapon::Spear)
+		{
+			LastLocalAttackCueTime = Now;
+			bPendingPilotBowRelease = false;
+			if (SpearAttacks.Num() > 0)
+			{
+				USoundWave* Wave = SpearAttacks[SpearBag.Next(SpearAttacks.Num(), Rng)];
+				Play2DCue(World, Wave, 0.33f, Rng.FRandRange(0.95f, 1.05f), LocalCombatConcurrency);
+				DuckAmbience(Now, 1.0f);
+			}
+		}
+		else if (AttackTime >= 0.f && AttackTime < 0.22f)
+		{
+			bPendingPilotBowRelease = true;
+		}
+		else if (BowReleases.Num() > 0)
+		{
+			LastLocalAttackCueTime = Now;
+			bPendingPilotBowRelease = false;
+			USoundWave* Wave = BowReleases[BowBag.Next(BowReleases.Num(), Rng)];
+			Play2DCue(World, Wave, 0.35f, Rng.FRandRange(0.96f, 1.04f), LocalCombatConcurrency);
+			DuckAmbience(Now, 1.0f);
+		}
+	}
+
+	if (bPendingPilotBowRelease)
+	{
+		if (AttackTime < 0.f)
+		{
+			bPendingPilotBowRelease = false;
+		}
+		else if (AttackTime >= 0.24f)
+		{
+			bPendingPilotBowRelease = false;
+			LastLocalAttackCueTime = Now;
+			if (BowReleases.Num() > 0)
+			{
+				USoundWave* Wave = BowReleases[BowBag.Next(BowReleases.Num(), Rng)];
+				Play2DCue(World, Wave, 0.35f, Rng.FRandRange(0.96f, 1.04f), LocalCombatConcurrency);
+				DuckAmbience(Now, 1.0f);
+			}
+		}
+	}
+
+	PrevAttackTime = AttackTime;
+}
+
+void UHuntSoundComponent::TickPlayerComponent(UWorld* World, ACalyxCharacter* OwnerChar, float Now)
+{
+	UHuntPlayerComponent* PlayerComp = Cast<UHuntPlayerComponent>(CachedPlayerComp.Get());
+	if (!PlayerComp)
+	{
+		PlayerComp = OwnerChar->FindComponentByClass<UHuntPlayerComponent>();
+		if (!PlayerComp) return;
+		CachedPlayerComp = PlayerComp;
+	}
+
+	if (!bPlayerCompSeeded)
+	{
+		PrevPlayerHp = PlayerComp->Hp;
+		PrevPlayerSalvage = PlayerComp->Salvage;
+		bPrevHasMantle = PlayerComp->bHasMantle;
+		bPrevEquipped = PlayerComp->bEquipped;
+		bPlayerCompSeeded = true;
+		return;
+	}
+
+	const bool bInGrace = (Now < LocalControlGraceUntil);
+
+	// Player took damage (during possession grace, only play if a live MulticastDamaged hit just arrived).
+	const bool bFreshHitEvent = (Now - PlayerComp->LastHitTime) < 0.25f;
+	if (PlayerComp->Hp < PrevPlayerHp && (!bInGrace || bFreshHitEvent) && (Now - LastHurtTime) >= 0.25f)
+	{
+		LastHurtTime = Now;
+		Play2DCue(World, PlayerHurt, 0.38f, Rng.FRandRange(0.94f, 1.04f), LocalCombatConcurrency);
+		DuckAmbience(Now, 1.3f);
+	}
+
+	// Mantle drop acquired (first Scrap-Hound kill). Suppresses separate salvage cue on the same tick.
+	bool bMantleAcquiredThisTick = false;
+	if (!bInGrace && PlayerComp->bHasMantle && !bPrevHasMantle && (Now - LastMantleDropTime) >= 0.30f)
+	{
+		bMantleAcquiredThisTick = true;
+		LastMantleDropTime = Now;
+		LastSalvageCueTime = Now;
+		Play2DCue(World, MantleDrop, 0.38f, Rng.FRandRange(0.98f, 1.03f), LocalCombatConcurrency);
+	}
+
+	// Salvage claimed from Fanear, Sower, or repeat Scrap-Hound wrecks.
+	if (!bInGrace && !bMantleAcquiredThisTick && PlayerComp->Salvage > PrevPlayerSalvage && (Now - LastSalvageCueTime) >= 0.30f)
+	{
+		LastSalvageCueTime = Now;
+		const int32 Gain = PlayerComp->Salvage - PrevPlayerSalvage;
+		const float Pitch = (Gain >= 2) ? Rng.FRandRange(1.09f, 1.13f) : Rng.FRandRange(1.03f, 1.07f);
+		Play2DCue(World, MantleDrop, 0.32f, Pitch, LocalCombatConcurrency);
+	}
+
+	// Mantle equipped / unequipped
+	if (!bInGrace && PlayerComp->bEquipped != bPrevEquipped && (Now - LastMantleEquipTime) >= 0.25f)
+	{
+		LastMantleEquipTime = Now;
+		const float Pitch = PlayerComp->bEquipped ? Rng.FRandRange(1.01f, 1.06f) : Rng.FRandRange(0.88f, 0.93f);
+		Play2DCue(World, MantleEquip, 0.30f, Pitch, LocalCombatConcurrency);
+	}
+
+	PrevPlayerHp = PlayerComp->Hp;
+	PrevPlayerSalvage = PlayerComp->Salvage;
+	bPrevHasMantle = PlayerComp->bHasMantle;
+	bPrevEquipped = PlayerComp->bEquipped;
+}
+
+void UHuntSoundComponent::TickScrapHounds(UWorld* World, const ACalyxCharacter* OwnerChar, const FVector& ListenerLoc, float Now)
+{
+	for (TActorIterator<AScrapHound> It(World); It; ++It)
+	{
+		AScrapHound* Hound = *It;
+		if (!Hound) continue;
+
+		const bool bDead = Hound->IsDead();
+		const int32 CurHp = Hound->Hp;
+		const int32 CurJawHp = Hound->JawHp;
+		const float Windup = Hound->Windup01();
+
+		FHoundAudioState* Existing = TrackedHounds.Find(Hound);
+		if (!Existing)
+		{
+			FHoundAudioState& Fresh = TrackedHounds.Add(Hound);
+			Fresh.Hp = CurHp;
+			Fresh.JawHp = CurJawHp;
+			Fresh.bDead = bDead;
+			Fresh.bWindupPlayed = Windup >= 0.08f;
+			continue;
+		}
+
+		const FVector Loc = Hound->GetActorLocation();
+		const float DistSq = FVector::DistSquared(ListenerLoc, Loc);
+
+		// 1. Clear attack telegraph windup
+		if (!bDead && Windup >= 0.08f)
+		{
+			if (!Existing->bWindupPlayed && (Now - Existing->LastTelegraphTime) >= 0.85f && DistSq <= MaxHoundAudibleDistSq)
+			{
+				Existing->LastTelegraphTime = Now;
+				LastWorldCombatCueTime = Now;
+				PlaySpatialCue(World, HoundTelegraph, Loc, 0.52f, Rng.FRandRange(0.96f, 1.04f), CombatConcurrency);
+				DuckAmbience(Now, 1.7f);
+			}
+			Existing->bWindupPlayed = true;
+		}
+		else if (Windup < 0.03f || bDead)
+		{
+			Existing->bWindupPlayed = false;
+		}
+
+		// 2. Machine down / killed
+		const bool bJustDied = (!Existing->bDead && bDead) || (Existing->Hp > 0 && CurHp <= 0);
+		if (bJustDied)
+		{
+			if (DistSq <= MaxHoundDownDistSq)
+			{
+				LastWorldCombatCueTime = Now;
+				PlaySpatialCue(World, HoundDown, Loc, 0.50f, Rng.FRandRange(0.95f, 1.03f), CombatConcurrency);
+				DuckAmbience(Now, 1.6f);
+			}
+		}
+		else if (DistSq <= MaxHoundAudibleDistSq && (Now - Existing->LastHitTime) >= 0.11f)
+		{
+			const float Overlap = ComputeWorldOverlapScale(Now);
+			// 3. Damage hierarchy: Jaw break > Jaw weakpoint hit > Body hit (one clear cue per impact).
+			if (Existing->JawHp > 0 && CurJawHp <= 0)
+			{
+				Existing->LastHitTime = Now;
+				LastWorldCombatCueTime = Now;
+				LastWorldHitCueTime = Now;
+				PlaySpatialCue(World, HoundJawBreak, Loc, 0.54f * Overlap, Rng.FRandRange(0.96f, 1.04f), CombatConcurrency);
+				DuckAmbience(Now, 1.5f);
+			}
+			else if (CurJawHp < Existing->JawHp && CurJawHp > 0)
+			{
+				Existing->LastHitTime = Now;
+				LastWorldCombatCueTime = Now;
+				LastWorldHitCueTime = Now;
+				PlaySpatialCue(World, HoundJawHit, Loc, 0.46f * Overlap, Rng.FRandRange(0.96f, 1.05f), CombatConcurrency);
+				DuckAmbience(Now, 1.2f);
+			}
+			else if (CurHp < Existing->Hp && !bDead && (Now - LastWorldHitCueTime) >= 0.10f)
+			{
+				Existing->LastHitTime = Now;
+				LastWorldCombatCueTime = Now;
+				LastWorldHitCueTime = Now;
+				if (HoundHits.Num() > 0)
+				{
+					const int32 DeltaHp = Existing->Hp - CurHp;
+					const bool bBurnTick = OwnerChar && !OwnerChar->IsPracticePilot() && DeltaHp <= 14;
+					const float Vol = (bBurnTick ? 0.22f : 0.40f) * Overlap;
+					USoundWave* Wave = HoundHits[HoundHitBag.Next(HoundHits.Num(), Rng)];
+					PlaySpatialCue(World, Wave, Loc, Vol, Rng.FRandRange(0.94f, 1.06f), CombatConcurrency);
+					if (!bBurnTick)
+					{
+						DuckAmbience(Now, 1.0f);
+					}
+				}
+			}
+		}
+
+		Existing->Hp = CurHp;
+		Existing->JawHp = CurJawHp;
+		Existing->bDead = bDead;
+	}
+}
+
+void UHuntSoundComponent::TickReachMachines(UWorld* World, const ACalyxCharacter* OwnerChar, const FVector& ListenerLoc, float Now)
+{
+	// Iterates only the cached TrackedMachines map (seeded once + updated via OnWorldActorSpawned).
+	for (auto& Pair : TrackedMachines)
+	{
+		AReachMachine* Machine = Cast<AReachMachine>(Pair.Key.Get());
+		if (!Machine) continue;
+
+		FReachMachineAudioState& State = Pair.Value;
+		const ECalMachine Kind = Machine->Kind();
+		const EReachMachinePhase CurPhase = Machine->Phase();
+		const uint8 CurPhaseByte = static_cast<uint8>(CurPhase);
+		const uint8 CurBrokenMask = Machine->BrokenMask();
+		const uint32 CurHitSerial = Machine->LastHitSerial();
+		const uint32 CurFuelBurstSerial = Machine->FuelBurstSerial();
+		const uint32 CurEpoch = Machine->Epoch();
+		const bool bDead = Machine->IsDead();
+		const bool bFuseLit = Machine->IsFuelFuseLit();
+
+		// First tick after late replication: absorb current state silently to skip late-join history.
+		if (!State.bSeeded)
+		{
+			State.bSeeded = true;
+			State.LastHitSerial = CurHitSerial;
+			State.LastFuelBurstSerial = CurFuelBurstSerial;
+			State.Epoch = CurEpoch;
+			State.BrokenMask = CurBrokenMask;
+			State.PrevPhase = CurPhaseByte;
+			State.bDead = bDead;
+			State.bFuelFuseLit = bFuseLit;
+			continue;
+		}
+
+		// Encounter reset to fresh life: re-sync cleanly without emitting stale transition cues.
+		if (CurEpoch != State.Epoch)
+		{
+			State.LastHitSerial = CurHitSerial;
+			State.LastFuelBurstSerial = CurFuelBurstSerial;
+			State.Epoch = CurEpoch;
+			State.BrokenMask = CurBrokenMask;
+			State.PrevPhase = CurPhaseByte;
+			State.bDead = bDead;
+			State.bFuelFuseLit = bFuseLit;
+			continue;
+		}
+
+		const FVector CenterLoc = Machine->TargetCenter();
+		const float DistSq = FVector::DistSquared(ListenerLoc, CenterLoc);
+		const bool bIsFanear = (Kind == ECalMachine::Fanear);
+		const bool bIsSower = (Kind == ECalMachine::Sower);
+
+		// 1. Restrained spatial warnings:
+		//    - Fanear Focused Pulse (Windup): taut high optical/fan focus spool
+		//    - Fanear Close Lunge (SecondaryWindup): short coiled latch-spring
+		//    - Sower Plow Charge (Windup): deep heavy charge warning
+		const bool bPhaseChanged = (CurPhaseByte != State.PrevPhase);
+		const bool bFreshPhase = (Machine->PhaseElapsedSec() < MaxFreshEventAgeSec);
+		if (!bDead && bPhaseChanged && bFreshPhase)
+		{
+			if (CurPhase == EReachMachinePhase::Windup
+				&& (Now - State.LastWarningTime) >= 0.90f
+				&& DistSq <= MaxMachineFocusWarnDistSq)
+			{
+				State.LastWarningTime = Now;
+				LastWorldCombatCueTime = Now;
+				const float Vol = bIsSower ? 0.46f : 0.42f;
+				const float Pitch = bIsSower ? Rng.FRandRange(0.72f, 0.78f) : Rng.FRandRange(1.24f, 1.30f);
+				PlaySpatialCue(World, HoundTelegraph, CenterLoc, Vol, Pitch, CombatConcurrency);
+				DuckAmbience(Now, 1.6f);
+			}
+			else if (bIsFanear && CurPhase == EReachMachinePhase::SecondaryWindup
+				&& (Now - State.LastWarningTime) >= 0.55f
+				&& DistSq <= MaxMachineLungeWarnDistSq)
+			{
+				State.LastWarningTime = Now;
+				LastWorldCombatCueTime = Now;
+				PlaySpatialCue(World, WeaponSwap, CenterLoc, 0.34f, Rng.FRandRange(1.18f, 1.26f), CombatConcurrency);
+				DuckAmbience(Now, 1.1f);
+			}
+		}
+
+		// 2. Discrete combat outcomes in strict single-cue priority order (never stack multiple cues on one tick):
+		//    Fuel Blast > Yield/Down > Part Tear > Fuel Fuse > One Worthwhile Hit.
+		const bool bFuelBurst = (CurFuelBurstSerial != State.LastFuelBurstSerial)
+			&& (Machine->FuelBurstAge() >= 0.f && Machine->FuelBurstAge() < MaxFreshEventAgeSec);
+		const bool bJustDied = (!State.bDead && bDead && bFreshPhase);
+		// Bit 1 on Sower is the ruptured Fuel Cartridge (handled by bFuelBurst); tear bits are Fans (0x03) / Plow (0x01).
+		const uint8 TearBits = bIsFanear ? 0x03u : 0x01u;
+		const uint8 NewlyTornBits = (CurBrokenMask & ~State.BrokenMask) & TearBits;
+		const float HitAge = Machine->LastHitAge();
+		const bool bFreshHit = (HitAge >= 0.f && HitAge < MaxFreshEventAgeSec);
+		const bool bHitChanged = (CurHitSerial != State.LastHitSerial);
+		const bool bJustTorePart = (NewlyTornBits != 0u) && (!bHitChanged || bFreshHit);
+		const bool bJustLitFuse = (!State.bFuelFuseLit && bFuseLit && !bDead);
+
+		if (bFuelBurst)
+		{
+			if (DistSq <= MaxMachineMajorEventDistSq)
+			{
+				LastWorldCombatCueTime = Now;
+				LastWorldHitCueTime = Now;
+				LastFuelBlastCueTime = Now;
+				// Deep rupture burst + debris scatter (clearly distinct from part tear and power-down).
+				PlaySpatialCue(World, HoundJawBreak, CenterLoc, 0.54f, Rng.FRandRange(0.68f, 0.74f), CombatConcurrency);
+				DuckAmbience(Now, 1.8f);
+			}
+		}
+		else if (bJustDied)
+		{
+			if (DistSq <= MaxMachineMajorEventDistSq)
+			{
+				LastWorldCombatCueTime = Now;
+				const float Vol = bIsSower ? 0.46f : 0.44f;
+				const float Pitch = bIsSower ? Rng.FRandRange(0.82f, 0.88f) : Rng.FRandRange(1.04f, 1.10f);
+				PlaySpatialCue(World, HoundDown, CenterLoc, Vol, Pitch, CombatConcurrency);
+				DuckAmbience(Now, 1.5f);
+			}
+		}
+		else if (bJustTorePart)
+		{
+			const bool bLocalHit = HasRecentLocalImpactOn(OwnerChar, Machine, Now);
+			const float MaxRangeSq = bLocalHit ? MaxMachineLocalShotDistSq : MaxMachineHitDistSq;
+			if (DistSq <= MaxRangeSq)
+			{
+				State.LastHitTime = Now;
+				LastWorldCombatCueTime = Now;
+				LastWorldHitCueTime = Now;
+				const int32 TornBit = (NewlyTornBits & 0x01u) ? 0 : 1;
+				const FVector TearLoc = Machine->PartCenter(TornBit);
+				const float Overlap = ComputeWorldOverlapScale(Now);
+				const float Vol = (bIsSower ? 0.50f : 0.48f) * Overlap;
+				const float Pitch = bIsSower ? Rng.FRandRange(0.82f, 0.88f) : Rng.FRandRange(1.06f, 1.14f);
+				PlaySpatialCue(World, HoundJawBreak, TearLoc, Vol, Pitch, CombatConcurrency);
+				DuckAmbience(Now, 1.4f);
+			}
+		}
+		else if (bJustLitFuse)
+		{
+			const bool bLocalHit = HasRecentLocalImpactOn(OwnerChar, Machine, Now);
+			const float MaxRangeSq = bLocalHit ? MaxMachineLocalShotDistSq : MaxMachineHitDistSq;
+			if (DistSq <= MaxRangeSq)
+			{
+				State.LastHitTime = Now;
+				LastWorldCombatCueTime = Now;
+				const FVector FuelLoc = Machine->PartCenter(1);
+				// Single crisp ignition hiss+catch on the exposed cartridge (never loops).
+				PlaySpatialCue(World, MantleDrop, FuelLoc, 0.36f, Rng.FRandRange(1.28f, 1.34f), CombatConcurrency);
+				DuckAmbience(Now, 1.2f);
+			}
+		}
+		else if (bHitChanged && bFreshHit && !bDead)
+		{
+			const FReachMachineHitRep& Hit = Machine->LastHitInfo();
+			// Skip secondary splash hit echoes immediately after a fuel detonation.
+			const bool bRecentBlastSplash = Hit.WasFuelBlast() && (Now - LastFuelBlastCueTime) < 0.18f;
+			const bool bLocalHit = HasRecentLocalImpactOn(OwnerChar, Machine, Now);
+			const float MaxRangeSq = bLocalHit ? MaxMachineLocalShotDistSq : MaxMachineHitDistSq;
+
+			if (!bRecentBlastSplash && DistSq <= MaxRangeSq)
+			{
+				const FVector HitLoc = Hit.HitLocation.IsNearlyZero() ? CenterLoc : FVector(Hit.HitLocation);
+				const float Overlap = ComputeWorldOverlapScale(Now);
+				const bool bBurnTick = (Hit.Action == ECalAction::None && !Hit.IsWeak() && !Hit.WasFuelBlast() && Hit.Damage <= 15);
+
+				if (Hit.IsWeak())
+				{
+					if ((Now - State.LastHitTime) >= 0.09f)
+					{
+						State.LastHitTime = Now;
+						LastWorldCombatCueTime = Now;
+						LastWorldHitCueTime = Now;
+						const float Pitch = bIsSower ? Rng.FRandRange(0.88f, 0.95f) : Rng.FRandRange(1.04f, 1.12f);
+						PlaySpatialCue(World, HoundJawHit, HitLoc, 0.40f * Overlap, Pitch, CombatConcurrency);
+						DuckAmbience(Now, 1.0f);
+					}
+				}
+				else if (bBurnTick)
+				{
+					if ((Now - State.LastBurnTickTime) >= 0.45f && (Now - State.LastHitTime) >= 0.20f && StepTrail.Num() > 0)
+					{
+						State.LastBurnTickTime = Now;
+						USoundWave* Wave = StepTrail[TrailBag.Next(StepTrail.Num(), Rng)];
+						PlaySpatialCue(World, Wave, HitLoc, 0.14f * Overlap, Rng.FRandRange(1.15f, 1.25f), CombatConcurrency);
+					}
+				}
+				else if ((Now - State.LastHitTime) >= 0.13f && (Now - LastWorldHitCueTime) >= 0.10f && HoundHits.Num() > 0)
+				{
+					State.LastHitTime = Now;
+					LastWorldCombatCueTime = Now;
+					LastWorldHitCueTime = Now;
+					const float BaseVol = bIsSower ? 0.36f : 0.34f;
+					const float Pitch = bIsSower ? Rng.FRandRange(0.82f, 0.90f) : Rng.FRandRange(1.00f, 1.08f);
+					USoundWave* Wave = HoundHits[HoundHitBag.Next(HoundHits.Num(), Rng)];
+					PlaySpatialCue(World, Wave, HitLoc, BaseVol * Overlap, Pitch, CombatConcurrency);
+					DuckAmbience(Now, 0.95f);
+				}
+			}
+		}
+
+		State.LastHitSerial = CurHitSerial;
+		State.LastFuelBurstSerial = CurFuelBurstSerial;
+		State.Epoch = CurEpoch;
+		State.BrokenMask = CurBrokenMask;
+		State.PrevPhase = CurPhaseByte;
+		State.bDead = bDead;
+		State.bFuelFuseLit = bFuseLit;
+	}
+}
+
+void UHuntSoundComponent::TickTrainingDummies(UWorld* World, const ACalyxCharacter* OwnerChar, const FVector& ListenerLoc, float Now)
+{
+	for (TActorIterator<ACalyxTrainingDummy> It(World); It; ++It)
+	{
+		ACalyxTrainingDummy* Dummy = *It;
+		if (!Dummy) continue;
+
+		const bool bDown = Dummy->IsDown();
+		const bool bWindingUp = Dummy->IsWindingUp();
+		const uint32 CurHitId = Dummy->GetLastHitId();
+		const uint32 CurPulseSerial = Dummy->GetLastPulseSerial();
+		const uint32 CurEpoch = Dummy->Epoch();
+
+		FDummyAudioState* Existing = TrackedDummies.Find(Dummy);
+		if (!Existing)
+		{
+			FDummyAudioState& Fresh = TrackedDummies.Add(Dummy);
+			Fresh.LastHitId = CurHitId;
+			Fresh.LastPulseSerial = CurPulseSerial;
+			Fresh.Epoch = CurEpoch;
+			Fresh.bDown = bDown;
+			Fresh.bWindupPlayed = bWindingUp;
+			continue;
+		}
+
+		const FVector BaseLoc = Dummy->GetActorLocation();
+		const float DistSq = FVector::DistSquared(ListenerLoc, BaseLoc);
+
+		// 1. Practice target telegraph windup (kept scoped to practice court so Scrap-Hound fight stays uncluttered).
+		if (!bDown && bWindingUp)
+		{
+			if (!Existing->bWindupPlayed && (Now - Existing->LastTelegraphTime) >= 0.90f && DistSq <= MaxDummyTelegraphDistSq)
+			{
+				Existing->LastTelegraphTime = Now;
+				LastWorldCombatCueTime = Now;
+				PlaySpatialCue(World, HoundTelegraph, BaseLoc + FVector(0.f, 0.f, 140.f), 0.42f, Rng.FRandRange(0.84f, 0.90f), CombatConcurrency);
+				DuckAmbience(Now, 1.4f);
+			}
+			Existing->bWindupPlayed = true;
+		}
+		else
+		{
+			Existing->bWindupPlayed = false;
+		}
+
+		// 2. Radial pulse release (weighted stones hitting the ground).
+		if (CurPulseSerial != Existing->LastPulseSerial)
+		{
+			const float Age = Dummy->PulseAge();
+			if (Age >= 0.f && Age < MaxFreshEventAgeSec && (Now - Existing->LastPulseTime) >= 0.35f && DistSq <= MaxDummyPulseDistSq)
+			{
+				Existing->LastPulseTime = Now;
+				LastWorldCombatCueTime = Now;
+				PlaySpatialCue(World, PlayerHurt, BaseLoc + FVector(0.f, 0.f, 40.f), 0.46f, Rng.FRandRange(0.82f, 0.88f), CombatConcurrency);
+				DuckAmbience(Now, 1.2f);
+			}
+		}
+
+		// 3. Practice target defeated or hit feedback (strict cooldown prevents 20-player pounding).
+		const bool bJustDowned = (!Existing->bDown && bDown);
+		const bool bHitChanged = (CurHitId != Existing->LastHitId);
+		if (bJustDowned)
+		{
+			const float MaxRangeSq = HasRecentLocalImpactOn(OwnerChar, Dummy, Now) ? MaxDummyLocalShotDistSq : MaxDummyHitDistSq;
+			if (DistSq <= MaxRangeSq)
+			{
+				LastWorldCombatCueTime = Now;
+				PlaySpatialCue(World, HoundDown, BaseLoc + FVector(0.f, 0.f, 110.f), 0.42f, Rng.FRandRange(0.96f, 1.02f), CombatConcurrency);
+				DuckAmbience(Now, 1.3f);
+			}
+		}
+		else if (bHitChanged)
+		{
+			const float Age = Dummy->HitAge();
+			const bool bLocalHit = HasRecentLocalImpactOn(OwnerChar, Dummy, Now);
+			const float MaxRangeSq = bLocalHit ? MaxDummyLocalShotDistSq : MaxDummyHitDistSq;
+			if (Age >= 0.f && Age < MaxFreshEventAgeSec && DistSq <= MaxRangeSq)
+			{
+				const FTrainingHitFeedback& Hit = Dummy->GetLastHit();
+				const FVector HitLoc = Hit.HitLocation.IsNearlyZero() ? (BaseLoc + FVector(0.f, 0.f, 116.f)) : FVector(Hit.HitLocation);
+				const float Overlap = ComputeWorldOverlapScale(Now);
+				const bool bBurnTick = (Hit.Action == ECalAction::None && !Hit.IsWeak() && Hit.Damage <= 18);
+
+				if (Hit.IsWeak())
+				{
+					if ((Now - Existing->LastHitTime) >= 0.09f)
+					{
+						Existing->LastHitTime = Now;
+						LastWorldCombatCueTime = Now;
+						LastWorldHitCueTime = Now;
+						PlaySpatialCue(World, HoundJawHit, HitLoc, 0.42f * Overlap, Rng.FRandRange(0.94f, 1.02f), CombatConcurrency);
+						DuckAmbience(Now, 0.95f);
+					}
+				}
+				else if (Hit.Action == ECalAction::Tear || (Hit.Action == ECalAction::Slam && Hit.IsEmpowered()))
+				{
+					if ((Now - Existing->LastHitTime) >= 0.10f)
+					{
+						Existing->LastHitTime = Now;
+						LastWorldCombatCueTime = Now;
+						LastWorldHitCueTime = Now;
+						PlaySpatialCue(World, HoundJawBreak, HitLoc, 0.40f * Overlap, Rng.FRandRange(0.90f, 0.98f), CombatConcurrency);
+						DuckAmbience(Now, 1.05f);
+					}
+				}
+				else if (bBurnTick)
+				{
+					// Quiet ember tick with wide spacing so Fire Arrow DoT never pounds rhythmically.
+					if ((Now - Existing->LastBurnTickTime) >= 0.45f && (Now - Existing->LastHitTime) >= 0.20f && StepTrail.Num() > 0)
+					{
+						Existing->LastBurnTickTime = Now;
+						USoundWave* Wave = StepTrail[TrailBag.Next(StepTrail.Num(), Rng)];
+						PlaySpatialCue(World, Wave, HitLoc, 0.15f * Overlap, Rng.FRandRange(1.15f, 1.25f), CombatConcurrency);
+					}
+				}
+				else if ((Now - Existing->LastHitTime) >= 0.13f && (Now - LastWorldHitCueTime) >= 0.10f && HoundHits.Num() > 0)
+				{
+					Existing->LastHitTime = Now;
+					LastWorldCombatCueTime = Now;
+					LastWorldHitCueTime = Now;
+					const float BaseVol = Hit.IsExposed() ? 0.36f : 0.32f;
+					USoundWave* Wave = HoundHits[HoundHitBag.Next(HoundHits.Num(), Rng)];
+					PlaySpatialCue(World, Wave, HitLoc, BaseVol * Overlap, Rng.FRandRange(0.86f, 0.95f), CombatConcurrency);
+				}
+			}
+		}
+
+		// 4. Subtle latch when the training automaton winds back upright after respawn.
+		if (CurEpoch != Existing->Epoch && Existing->bDown && !bDown && DistSq <= MaxDummyTelegraphDistSq)
+		{
+			PlaySpatialCue(World, WeaponSwap, BaseLoc + FVector(0.f, 0.f, 110.f), 0.22f, Rng.FRandRange(0.88f, 0.94f), CombatConcurrency);
+		}
+
+		Existing->LastHitId = CurHitId;
+		Existing->LastPulseSerial = CurPulseSerial;
+		Existing->Epoch = CurEpoch;
+		Existing->bDown = bDown;
+	}
+}
+
+void UHuntSoundComponent::TickPracticePosts(UWorld* World, const FVector& ListenerLoc, float Now)
+{
+	for (TActorIterator<ACalyxPost> It(World); It; ++It)
+	{
+		ACalyxPost* Post = *It;
+		if (!Post) continue;
+
+		FPostAudioState* Existing = TrackedPosts.Find(Post);
+		if (!Existing)
+		{
+			TrackedPosts.Add(Post).Hp = Post->Hp;
+			continue;
+		}
+
+		if (Post->Hp < Existing->Hp && (Now - Existing->LastHitTime) >= 0.12f)
+		{
+			const FVector Loc = Post->GetActorLocation();
+			if (FVector::DistSquared(ListenerLoc, Loc) <= MaxPostAudibleDistSq && HoundHits.Num() > 0)
+			{
+				Existing->LastHitTime = Now;
+				USoundWave* Wave = HoundHits[HoundHitBag.Next(HoundHits.Num(), Rng)];
+				PlaySpatialCue(World, Wave, Loc, 0.32f, Rng.FRandRange(0.85f, 0.94f), CombatConcurrency);
+			}
+		}
+
+		Existing->Hp = Post->Hp;
+	}
+}
+
+void UHuntSoundComponent::TickRemotePlayers(UWorld* World, ACalyxCharacter* OwnerChar, const FVector& ListenerLoc, float Now)
+{
+	// At most ONE nearby remote weapon cue per tick with strict global cooldown (prevents 20-player crowd piling).
+	ACalyxCharacter* ClosestActor = nullptr;
+	ECalyxWeapon ClosestWeapon = ECalyxWeapon::Spear;
+	float BestDistSq = MaxRemoteAttackDistSq;
+
+	for (TActorIterator<ACalyxCharacter> It(World); It; ++It)
+	{
+		ACalyxCharacter* Other = *It;
+		if (!Other || Other == OwnerChar) continue;
+
+		FRemoteAudioState* Existing = TrackedRemotes.Find(Other);
+		if (!Existing)
+		{
+			TrackedRemotes.Add(Other).AttackSerial = Other->LastAttack.Serial;
+			continue;
+		}
+
+		if (Other->LastAttack.Serial != Existing->AttackSerial)
+		{
+			Existing->AttackSerial = Other->LastAttack.Serial;
+			const float DistSq = FVector::DistSquared(ListenerLoc, Other->GetActorLocation());
+			if (DistSq < BestDistSq)
+			{
+				BestDistSq = DistSq;
+				ClosestActor = Other;
+				ClosestWeapon = Other->LastAttack.Weapon;
+			}
+		}
+	}
+
+	// Keep local foreground clear and enforce strict global spacing so 20 players never form a chorus.
+	if (!ClosestActor || (Now - LastRemoteAttackTime) < 0.42f || (Now - LastLocalAttackCueTime) < 0.25f) return;
+	LastRemoteAttackTime = Now;
+
+	USoundWave* Wave = nullptr;
+	if (ClosestWeapon == ECalyxWeapon::Spear && SpearAttacks.Num() > 0)
+	{
+		Wave = SpearAttacks[SpearBag.Next(SpearAttacks.Num(), Rng)];
+	}
+	else if (BowReleases.Num() > 0)
+	{
+		Wave = BowReleases[BowBag.Next(BowReleases.Num(), Rng)];
+	}
+
+	if (Wave)
+	{
+		PlaySpatialCue(World, Wave, ClosestActor->GetActorLocation(), 0.18f, Rng.FRandRange(0.95f, 1.05f), CombatConcurrency);
+	}
+}

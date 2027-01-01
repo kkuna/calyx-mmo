@@ -1,5 +1,15 @@
 # Calyx
 
+**Calyx is a desktop action MMORPG in Unreal Engine 5.9.** Explore Emerald Reach, restore the old relays and hunt three kinds of machine with friends. Break the Scrap-Hound’s jaw spring, dodge its lunge and claim a wearable mantle.
+
+[Play standalone on this PC](Play-Standalone.cmd) · [Try two local windows](Play-Together.cmd) · [Development build](Play-Calyx.cmd) · [Setup and controls](unreal/README.md)
+
+[Unreal project](unreal/Calyx/Calyx.uproject) · [Migration status](docs/08-unreal-migration.md) · [14-part plan](docs/04-master-build-plan.md) · [One world for 20 friends](docs/07-platform-and-hosting.md)
+
+## Three.js reference
+
+The previous browser build stays playable. It supplies the original landscape, character, social and combat reference for Unreal. The instructions below describe that browser version.
+
 In the Emerald Reach, a ruined aqueduct crosses a shallow creek and an enormous broken ring stands above the meadow. Wake the three smaller relays to bring the ring back to life.
 
 **Parts 1 and 2 are playable in Chrome and Firefox.** Open the clearing solo or explore it with local guests. You can see each other sprint, dodge and change outfits at the loom. Use a desktop browser with WebGL 2, a keyboard and a mouse. Combat, accounts, saved equipment, fullscreen and quests are on the [build plan](docs/04-master-build-plan.md).

@@ -1,0 +1,202 @@
+"""Run only the isolated, loopback-only editor build. No system policy changes."""
+from pathlib import Path
+import ctypes
+import ipaddress
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+
+import psutil
+
+ROOT = Path(__file__).resolve().parents[1]
+CACHE = ROOT / "cache"
+SHADOW = CACHE / "local/Engine/Binaries/Win64"
+BASE = Path(os.environ.get("CALYX_UE", "C:/Program Files/Epic Games/UE_5.9")) / "Engine/Binaries/Win64"
+PROJECT = ROOT / "Calyx/Calyx.uproject"
+PORT = 17857
+QUIET = [
+    "-BaseFromWorkingDir", "-NoSplash", "-NoLiveCoding", "-notraceserver", "-traceautostart=0",
+    "-NoZenAutoLaunch", "-NoMessaging", "-NoP4", "-NoSourceControl", "-unattended", "-NoCrashDialog",
+    "-NoSendAnalytics", "-multihome=127.0.0.1", "-NoAutoRecompile",
+    "-DDC=(ProjectPak,EnginePak=InstalledEnginePak,Local)",
+    "-ini:EditorSettings:[/Script/UnrealEd.AnalyticsPrivacySettings]:bSendUsageData=False,[/Script/UnrealEd.CrashReportsPrivacySettings]:bSendUnattendedBugReports=False",
+]
+
+
+class MemoryStatus(ctypes.Structure):
+    _fields_ = [("length", ctypes.c_uint32), ("load", ctypes.c_uint32)] + [
+        (name, ctypes.c_uint64) for name in (
+            "total_phys", "available_phys", "commit_limit", "commit_available",
+            "total_address", "available_address", "reserved")]
+
+
+def commit_headroom_mib():
+    # Physical RAM can look healthy when Windows cannot commit another allocation.
+    status = MemoryStatus()
+    status.length = ctypes.sizeof(status)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        raise ctypes.WinError()
+    return status.commit_available // 1024**2
+
+
+class LocalRuntime:
+    def __init__(self, out):
+        self.out = Path(out)
+        self.children = {}
+        self.observed = set()
+        self.next_check = 0
+        self.checks = 0
+        self.min_commit_mib = None
+        self.peak_private_mib = {}
+        self.next_memory_check = 0
+        self.lock = None
+        self.play_signal = CACHE / "play-request"
+        self.scripted = self.out.parent == ROOT / "results"
+        self.interactive = self.out.parent == CACHE / "play"
+        self.last_signal = None
+
+    def __enter__(self):
+        import msvcrt
+        self.out.mkdir(exist_ok=True, parents=True)
+        (CACHE / "ddc").mkdir(exist_ok=True, parents=True)
+        self.lock = (CACHE / "editor.lock").open("a+b")
+        self.last_signal = self.play_signal.stat().st_mtime_ns if self.play_signal.exists() else None
+        try:
+            msvcrt.locking(self.lock.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError as busy:
+            # Interactive play takes priority over our own scripted tests.
+            # Never interrupt another player, a running editor or an import.
+            if not self.interactive:
+                self.lock.close()
+                raise RuntimeError("Calyx is already running.") from busy
+            self.play_signal.touch()
+            deadline = time.monotonic() + 6
+            while True:
+                try:
+                    msvcrt.locking(self.lock.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        self.lock.close()
+                        raise RuntimeError("Calyx is busy. Check for an existing game window or an asset import.") from busy
+                    time.sleep(.15)
+        trace = "UnrealEditor-TraceLog.dll"
+        if not SHADOW.resolve().is_relative_to(CACHE.resolve()) or (SHADOW / trace).read_bytes() != (CACHE / "trace-build" / trace).read_bytes():
+            raise RuntimeError("Prepare the local runtime with local_editor.py first.")
+        if (SHADOW / trace).read_bytes() == (BASE / trace).read_bytes():
+            raise RuntimeError("The local runtime must have tracing TCP control excluded.")
+        return self
+
+    def check_memory(self, reserve_mib=1152):
+        # Never interrupt an interactive game for a measurement. Give the OS room
+        # to commit memory for apps outside these background test processes.
+        if not self.scripted:
+            return
+        available = commit_headroom_mib()
+        self.min_commit_mib = min(self.min_commit_mib, available) if self.min_commit_mib is not None else available
+        now = time.monotonic()
+        if now >= self.next_memory_check:
+            self.next_memory_check = now + .5
+            for name, child in self.children.items():
+                if child.poll() is None:
+                    try:
+                        private = psutil.Process(child.pid).memory_info().private
+                        self.peak_private_mib[name] = max(self.peak_private_mib.get(name, 0), round(private / 1024**2))
+                    except psutil.NoSuchProcess:
+                        pass
+        if available < reserve_mib or psutil.virtual_memory().available < 2.5 * 1024**3:
+            raise RuntimeError(f"Playtest stopped to preserve system memory ({available} MiB commit free). "
+                               "Use fewer Unreal processes or reduce rendered views and captures.")
+
+    def start(self, name, args, *, render=False, visible=False, sound=False):
+        self.check_memory(3400 if render else 2050)
+        if name in self.children:
+            raise ValueError(f"Repeated child name {name}")
+        exe = SHADOW / ("UnrealEditor.exe" if render else "UnrealEditor-Cmd.exe")
+        cmd = [str(exe), str(PROJECT), *args, *QUIET, "-abslog=" + str(self.out / (name + ".log"))]
+        if not sound:
+            cmd.append("-nosound")
+        si = subprocess.STARTUPINFO()
+        si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        si.wShowWindow = 1 if visible else subprocess.SW_HIDE
+        env = dict(os.environ, **{"UE-LocalDataCachePath":str(CACHE / "ddc")})
+        child = subprocess.Popen(cmd, env=env, cwd=BASE, startupinfo=si, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 creationflags=0 if visible else subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS)
+        self.children[name] = child
+        self.next_check = 0
+        self.started = time.monotonic()
+        print(name, child.pid, flush=True)
+        return child
+
+    def check(self):
+        now = time.monotonic()
+        if now < self.next_check:
+            return
+        if self.scripted and self.play_signal.exists() and self.play_signal.stat().st_mtime_ns != self.last_signal:
+            raise InterruptedError("Scripted hunt stopped to let the player open Calyx.")
+        self.check_memory()
+        self.checks += 1
+        self.next_check = now + (0.045 if now - self.started < 5 else 0.55)
+        for role, p in self.children.items():
+            if p.poll() is not None:
+                continue
+            try:
+                for s in psutil.Process(p.pid).net_connections(kind="inet"):
+                    if not s.laddr or (s.type == socket.SOCK_STREAM and s.status != psutil.CONN_LISTEN):
+                        continue
+                    ip, port = s.laddr
+                    rec = (role, "udp" if s.type == socket.SOCK_DGRAM else "tcp", ip, port)
+                    self.observed.add(rec)
+                    if not ipaddress.ip_address(ip).is_loopback:
+                        raise RuntimeError("Stopped trial due to a non-local endpoint: " + str(rec))
+            except psutil.NoSuchProcess:
+                continue
+
+    def until(self, predicate, limit, message):
+        deadline = time.monotonic() + limit
+        while True:
+            self.check()
+            if predicate():
+                return
+            if time.monotonic() > deadline:
+                raise TimeoutError(message)
+            time.sleep(.05 if time.monotonic() - self.started < 5 else .2)
+
+    def __exit__(self, *args):
+        for child in reversed(list(self.children.values())):
+            if child.poll() is None:
+                child.terminate()
+        for child in self.children.values():
+            child.wait(timeout=20)
+        if self.scripted:
+            (self.out / "memory.json").write_text(json.dumps({
+                "minCommitHeadroomMiB": self.min_commit_mib, "peakPrivateMiB": self.peak_private_mib}, indent=2))
+        (self.out / "endpoints.json").write_text(json.dumps({"samples":self.checks, "bound":sorted(self.observed)}, indent=2))
+        self.lock.close()
+
+
+def editor_script(file):
+    script = Path(__file__).resolve().parent / file
+    if script.resolve().parent != Path(__file__).resolve().parent or not script.is_file() or script.suffix != ".py":
+        raise ValueError("Expected a script under scripts/")
+    out = CACHE / "imports" / (script.stem + "-" + time.strftime("%Y%m%d-%H%M%S"))
+    print("Report:", out, flush=True)
+    with LocalRuntime(out) as rt:
+        render = script.stem.endswith("_import") or script.stem == "bake"
+        mode = ["-AllowCommandletRendering","-RenderOffscreen"] if render else ["-nullrhi"]
+        p = rt.start("editor", ["-run=pythonscript", "-script="+str(script), *mode])
+        rt.until(lambda: p.poll() is not None, 1200, f"Timed out, see {out}")
+    log = out / "editor.log"
+    lines = log.read_text(encoding="utf-8", errors="replace").splitlines() if log.exists() else []
+    print("\n".join([s for s in lines if "LogPython:" in s or "Error:" in s][-20:]))
+    if p.returncode != 0 or not any("Python script executed successfully" in s for s in lines):
+        raise SystemExit(f"{file} failed with exit code {p.returncode}. See {log}")
+
+
+if __name__ == "__main__":
+    for f in sys.argv[1:]:
+        editor_script(f)
