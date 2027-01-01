@@ -1,15 +1,13 @@
-# Scrap-Hound Hunt Encounter Specification
+# The Scrap-Hound fight
 
-> **Trial notes.** These describe the first engine comparison. See the current [machine data](../Calyx/Config/Machines.json), [shared hunt](../Calyx/Source/Calyx/ReachMachine.cpp) and [Hound](../Calyx/Source/Calyx/ScrapHound.cpp).
-
-Authoritative UE 5.9 C++ encounter design for `AScrapHound` and `UHuntPlayerComponent` in `Calyx`. Aligned with [01-vision-world-and-zones.md](../../docs/01-vision-world-and-zones.md) (Machine Bestiary: Scrap-Hound) and [02-gameplay-systems.md](../../docs/02-gameplay-systems.md) (weakpoints, part breaking, dynamic 1–20 player scaling, personal participation loot).
+How the fight works for guests and saved Seekers. The tuning numbers live in [Machines.json](../Calyx/Config/Machines.json), which wins if it disagrees with this note. The code is [ScrapHound.cpp](../Calyx/Source/Calyx/ScrapHound.cpp). Levels and groups are being added, following the [roster](../../docs/10-enemy-roster.md) and [level rules](../../docs/11-levels-and-experience.md).
 
 ---
 
 ## 1. Arena, Spawn & Collider Geometry
 
-- **Actor spawn**: Parent spawns `AScrapHound` at `(300, 0, 0)`, yaw `180°`, ground pivot `Z = 0`, local `+X` forward (facing `-X` toward player spawns at `(-900, -150, 95)` and `(-470, 400, 95)`).
-- **Open arena radius**: `1400 cm` (14 m) centered on `HomeLocation` captured in `BeginPlay()`. Movement is clamped inside `ArenaRadius`, keeping a 4 m buffer inside the 21 m clearing boundary walls.
+- **Home**: the first Hound stands at `(300, 0, 0)` in the hunting ground, yaw `180°`, pivot on the ground, local `+X` forward.
+- **Open arena radius**: `1400 cm` (14 m) centered on `HomeLocation` captured in `BeginPlay()`. Movement is clamped inside `ArenaRadius`.
 - **Collision volumes (both traceable on `ECC_Visibility`, `ECC_Camera` ignored)**:
   - `TorsoCollider` (`UBoxComponent`, tag `"Torso"`): local `(0, 0, 95)`, half-extent `(84, 44, 56)` → local X `[-84, +84]`, Y `[-44, +44]`, Z `[39, 151]`. `QueryAndPhysics`, blocks `ECC_Visibility` and `ECC_Pawn` while alive; `NoCollision` while dead so players walk cleanly up to claim loot.
   - `JawCollider` (`USphereComponent`, tag `"JawSpring"`): local `(112, 0, 90)`, radius `34 cm` → local X `[78, +146]`, Y `[-34, +34]`, Z `[56, 124]`. `QueryOnly`, blocks `ECC_Visibility` while alive; `NoCollision` while dead. Protrudes ahead of `TorsoCollider` (`+84`) so frontal, angled, and side traces aimed at the jaw hit `JawCollider` cleanly and unambiguously (`IsJawHit(Hit)` checks `Hit.GetComponent() == JawCollider`).
@@ -34,9 +32,9 @@ Authoritative UE 5.9 C++ encounter design for `AScrapHound` and `UHuntPlayerComp
 
 ## 3. Damage, Weakpoint & 1–20 Player Scaling
 
-- **Base player weapons** (from parent `ACalyxCharacter`): Spear = `18` (`0.62 s` CD), Bow = `12` (`0.85 s` CD).
+- **Player damage** comes from [Weapons.json](../Calyx/Config/Weapons.json), gear and mastery.
 - **Jaw Spring weakpoint**:
-  - While `JawHp > 0`, hits with `bJaw == true` deal `1.75×` damage (Spear `32`, Bow `21`) to both `Hp` and `JawHp` (`bLastWeak = true`).
+  - While `JawHp > 0`, hits with `bJaw == true` deal `1.75×` damage to both `Hp` and `JawHp` (`bLastWeak = true`).
   - Reaching `JawHp == 0` breaks the jaw spring: emits `break` telemetry, triggers `3.20 s` `Stagger` (unless the same hit kills the hound), shortens `Swipe1` reach (`290 -> 220 cm`), reduces `Swipe1` damage (`18 -> 14`), and permanently disables `Swipe2` for the rest of the encounter.
   - Subsequent hits to `JawCollider` after the break still register as normal `1.0×` hits (`bLastWeak = false`) rather than whiffing.
 - **Dynamic 1–20 player HP scaling**:
@@ -53,16 +51,16 @@ Authoritative UE 5.9 C++ encounter design for `AScrapHound` and `UHuntPlayerComp
 
 ## 4. Player State, Loot Claim, Mantle Equip & Defeat (`UHuntPlayerComponent`)
 
-- Attached by parent via `CreateDefaultSubobject<UHuntPlayerComponent>` on `ACalyxCharacter` (`SetIsReplicatedByDefault(true)`, non-ticking).
+- Attached via `CreateDefaultSubobject<UHuntPlayerComponent>` on `ACalyxCharacter` (`SetIsReplicatedByDefault(true)`, non-ticking).
 - **Replicated state**: `Hp` (`0..100`, max `100`), `bHasMantle`, `bEquipped`, `bInvulnerable`.
-- **Interact (`ServerInteract()`)**:
+- **Interact (`ServerInteract()`)**. This is the guest path. A saved Seeker gets items, shards and experience in the save and wears the mantle from the gear screen:
   1. Searches for the nearest defeated `AScrapHound` within `420 cm` where the caller participated in the kill (`Participants`) and has not yet claimed (`!ClaimedBy`).
   2. On valid claim: records one-time claim on that kill, sets `bHasMantle = true`, auto-equips `bEquipped = true`, emits `claim` and `equip`, and applies visual via `USeekerAppearanceComponent::SetMantleEquipped(true)`.
   3. Otherwise, if `bHasMantle == true`: toggles `bEquipped = !bEquipped`, emits `equip`, and applies visual on listen server + all clients via `OnRep_Mantle` calling `FindComponentByClass<USeekerAppearanceComponent>()->SetMantleEquipped(bEquipped)`.
   4. Ownership and equipped state are replicated independently per player and persist across defeat/respawn.
 - **Defeat & safe respawn**:
   - Reaching `Hp == 0` sets `bInvulnerable = true`, stops movement immediately, emits `player_defeat`, and schedules `ServerRespawn()` after `1.50 s`.
-  - `ServerRespawn()` restores `Hp = 100`, teleports to the player's captured spawn point (or an arena-safe offset `1100 cm` away from a living hound if the hound is camping spawn), grants `3.00 s` temporary invulnerability (`bInvulnerable`), and emits `player_respawn`.
+  - `ServerRespawn()` restores `Hp = 100`, teleports a saved Seeker to Sunreach and a guest to their spawn point (or an arena-safe offset `1100 cm` away from a living hound if the hound is camping spawn), grants `3.00 s` temporary invulnerability (`bInvulnerable`), and emits `player_respawn`.
 
 ---
 

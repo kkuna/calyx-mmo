@@ -1,8 +1,8 @@
-# UnrealHunt Deterministic Test Contract
+# The scripted hunt test
 
-> **Trial notes.** These describe the first engine comparison. The [hunt runner](../scripts/hunt.py) and [test player](../Calyx/Source/Calyx/HuntPilot.cpp) define the current checks.
+The [hunt runner](../scripts/hunt.py) and [test player](../Calyx/Source/Calyx/HuntPilot.cpp) define the checks. Where this note disagrees with them, they are right.
 
-This document defines the runtime integration hooks, mutual telemetry schema, CLI/timing expectations, and offline acceptance criteria for the isolated UE5.9 Calyx ScrapHound hunt (`-HuntTest`).
+This document defines the runtime integration hooks, mutual telemetry schema, CLI/timing expectations, and pass criteria for the Scrap-Hound hunt (`-HuntTest`).
 
 ## 1. Owned Files & Integration Hooks
 
@@ -13,7 +13,7 @@ This document defines the runtime integration hooks, mutual telemetry schema, CL
 | `scripts/check-hunt.mjs` | Test harness | Offline JSONL verifier (zero external deps, nonzero exit on failure) |
 | `design/test-contract.md` | Test harness | This contract |
 
-### Required Parent Integration Calls
+### Where it is called
 
 1. **Client (`ACalyxController::PreProcessInput`)**
    - Guarded by `-HuntTest` and `GameState && GameState->GoTime > 0`.
@@ -55,7 +55,7 @@ Every client runs the same deterministic state machine parameterized by its repl
 
 ## 3. Running the test on this PC
 
-Run the launcher in the UnrealHunt directory. It uses the private engine runtime and UDP port 17857 on 127.0.0.1. A scripted test yields if the player opens the interactive launcher. Opening a second copy of the same single-player session is unnecessary.
+Run the launcher from `game/unreal`. It uses the private engine runtime and UDP port 17857 on 127.0.0.1. A scripted test yields if the player opens the interactive launcher. Opening a second copy of the same single-player session is unnecessary.
 
 | Scenario | Command |
 | --- | --- |
@@ -137,4 +137,4 @@ node scripts/check-hunt.mjs <run-dir> [--players=N] [--out=<path>] [--all-claim]
 10. `mantle_claim_and_toggle_agreement` checks personal reward claims, removal and re-equipping on the server and every client, including exact final states. The launcher always requests all claims.
 11. `respawn_agreement` checks the scheduled restart, full health and spring, and retained personal gear when the test reaches a respawn.
 12. `distinct_client_endpoints` requires a server socket and at least one distinct UDP client endpoint per player in strict mode.
-13. `sockets_loopback` checks that every sampled UDP binding and TCP listener used by the trial is local to this PC.
+13. `sockets_loopback` checks that every sampled UDP binding and TCP listener used by the test is local to this PC.

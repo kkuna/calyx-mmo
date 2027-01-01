@@ -4,7 +4,7 @@
 
 ## Why the runtime is separate
 
-The installed 5.9 editor can start the TraceLog TCP control listener before game code runs. Disabling trace capture alone left that listener available in the first trial. [local_editor.py](../scripts/local_editor.py) builds the trace module from the local engine sources with TCP control disabled, checks that its exports match the installed module and stages it alongside the local editor executable. Normal resources still resolve from the installed engine. Rerun setup after engine or compiler changes.
+The installed 5.9 editor can start the TraceLog TCP control listener before game code runs. Disabling trace capture alone leaves that listener available. [local_editor.py](../scripts/local_editor.py) builds the trace module from the local engine sources with TCP control disabled, checks that its exports match the installed module and stages it alongside the local editor executable. Normal resources still resolve from the installed engine. Rerun setup after engine or compiler changes.
 
 ## One game session at a time
 

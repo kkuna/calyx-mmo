@@ -1,18 +1,16 @@
-# HuntClientGroup: Multi-World Loopback Clients in One UE 5.9 Process
+# Many test clients in one process
 
-> **Trial notes.** These describe the first engine comparison. Current limits and results are in the [hosting plan](../../docs/07-platform-and-hosting.md).
+`HuntClientGroup` lets one process hold up to 20 separate client worlds, so a 20-player check fits on one PC. The checks in `hunt.py` use it with `--worlds-per-process`. Results and limits are in [platform and hosting](../../docs/07-platform-and-hosting.md#evidence-so-far).
 
-**Scope:** Isolated desktop-only UE 5.9 trial (`game/unreal/Calyx/`).
 **Files:**
 - `Calyx/Source/Calyx/HuntClientGroup.h`
 - `Calyx/Source/Calyx/HuntClientGroup.cpp`
-- `design/group.md` (this document)
 
-## 1. Motivation & Feasibility Verdict
+## 1. Why
 
 On a 32 GB host, launching 20 separate headless `UnrealEditor-Cmd -game -nullrhi` processes consumes ~1.5 GB each (~30 GB), leaving almost no headroom for the server and OS.
 
-**Verdict (verified directly against local UE 5.9 Installed Engine source):** Running up to 19 additional **truly independent client worlds** (`UGameInstance` + `FWorldContext` + `UWorld` + `UIpNetDriver` + loopback UDP socket) inside a single `-game -nullrhi` (or rendered `-game`) process is **supported by UE 5.9 APIs** without modifying engine code, global settings, or gameplay/input paths.
+Running up to 19 additional **truly independent client worlds** (`UGameInstance` + `FWorldContext` + `UWorld` + `UIpNetDriver` + loopback UDP socket) inside a single `-game -nullrhi` (or rendered `-game`) process is **supported by UE 5.9 APIs** without modifying engine code, global settings, or gameplay/input paths.
 
 Each guest client:
 - Has its own `UGameInstance`, `FWorldContext(EWorldType::Game)`, `UWorld`, physics scene, `UIpNetDriver`, and ephemeral loopback UDP socket (`127.0.0.1:<ephemeral>`).
@@ -64,13 +62,13 @@ Each guest client:
 - Optional fallback port: **`-HuntPort=17857`** (used only if the main client's active `UNetDriver` has no valid remote port; actual port from the main world's driver takes precedence so guests always join the same server).
 - Always pass `-multihome=127.0.0.1` on the client process as in existing `local_runtime.py`.
 
-### 3.2 Parent Integration Hooks
+### 3.2 Where it is called
 1. **Top of `ACalyxController::PreProcessInput(const float Dt, const bool bPaused)`:**
    ```cpp
    TickHuntClientGroup(this, Dt);
    ```
    - Guest controllers hit `IsHuntGuestWorld(GetWorld())` and return immediately; only the main client initializes and advances the group.
-2. **World-specific telemetry, screenshots, and shutdown (owned by parent):**
+2. **World-specific telemetry, screenshots and shutdown:**
    - Use `IsHuntGuestWorld(World)` (and optional `GetHuntGuestClientIndex(World)` returning `1..19` for guests, `0` for main) to:
      - Route each world's `FCalyxTelemetry::Event(World, ...)` to its own `.jsonl` file (e.g., `client1.jsonl` for main, `client2..20.jsonl` for guest indices `1..19`, or tag/filter as needed).
      - Gate `FScreenshotRequest::RequestScreenshot(...)` so only `!IsHuntGuestWorld(GetWorld())` requests screenshots.
@@ -88,18 +86,11 @@ Each guest client:
 
 ---
 
-## 4. Runtime Verification Checklist & Known Trade-Offs
+## 4. Limits
 
-Because this implementation was audited against UE 5.9 source without building or launching binaries, the parent integration step should verify:
-1. **Build:** Compile `CalyxEditor` with `HuntClientGroup.{h,cpp}` and verify zero warnings/errors.
-2. **Socket isolation:** Run with `-HuntTest -HuntPlayers=4 -HuntExtraClients=3` first, then scale to `-HuntPlayers=20 -HuntExtraClients=19`. Confirm `sockets.txt` / `endpoints.json` shows 1 server UDP socket on `127.0.0.1:17857` and `N` independent ephemeral client UDP sockets on `127.0.0.1:<ephemeral>`, with zero non-loopback sockets and zero extra listening ports.
-3. **Replication & movement:** Confirm server and client logs contain no `Unable to resolve default guid from client` warnings and `check-hunt.mjs` passes all agreement checks (`logs_complete`, `spawn_and_spread`, `hound_health_agreement`, `jaw_break_agreement`, `hound_death_agreement`, `weapon_swap_agreement`, `mantle_claim_and_toggle_agreement`, `sockets_loopback`).
-4. **CPU / memory scaling:** Note that `ACalyxClearing::BeginPlay()` still registers foliage/rock HISM components on `NM_Client` even under `-nullrhi` (assets are shared and no GPU resources are created, but each world still holds its own scene/physics/actor state). If a single process running 20 worlds becomes CPU-bound (low tick rate / frame hitches), the **recommended scaling configuration** is **2–4 processes × 5–10 clients each** (e.g., 1 rendered main client + 3 headless processes each with `-HuntExtraClients=5..6`, using ~4–6 GB total RAM instead of ~30 GB while preserving 20 truly independent client worlds and 20 independent loopback UDP connections).
+- Every guest world still registers the clearing's collision and holds its own scene and actors. If one process with 20 worlds runs slowly, use 2 to 4 processes with 5 to 10 worlds each.
+- The server and client logs should contain no `Unable to resolve default guid from client` warnings.
 
----
+## 5. Not split screen
 
-## 5. Plan B Note (Not Used Here — Clearly Labeled)
-
-If a future UE runtime edge case ever blocked independent `FWorldContext`s inside one process:
-- **Do NOT present UE splitscreen (`CreateLocalPlayer` + `ULocalPlayer::SendSplitJoin`) as independent client connections.** Splitscreen players share a single `UWorld`, a single `UIpNetDriver`, and a single UDP socket (`UChildConnection` multiplexed over one `UNetConnection`). That does not exercise 20 independent loopback sockets, 20 independent `UWorld` replication graphs, or independent packet loss/latency per client.
-- If a single-process split-connection fallback were ever explicitly requested as a separate non-independent stress mode, it would be labeled `split-connection (shared socket/world)` rather than independent clients. For true independent loopback connections on a 32 GB host, **multi-world grouping (`HuntClientGroup`) across 1–4 processes** is the right architecture.
+Split-screen players share one world, one network driver and one socket. They do not test 20 separate connections, so do not use them in place of this.

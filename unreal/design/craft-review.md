@@ -1,8 +1,6 @@
 # What to look for when playing the Emerald Reach hunt
 
-> **Trial notes.** These describe the first engine comparison. Use the [local checks](../README.md#local-checks) and [craft guide](../../docs/05-craft-visuals-and-game-feel.md) for the current build.
-
-This is the Unreal playtest companion to the [Calyx craft guide](../../docs/05-craft-visuals-and-game-feel.md). Compare the same camera positions at 1920 × 1080 with a keyboard and mouse. Keep the normal HUD and sound for the first run.
+A list for judging the hunting ground by eye and ear. It goes with the [craft guide](../../docs/05-craft-visuals-and-game-feel.md). A guest starts here with the spear and bow. Compare the same camera positions at 1920 × 1080 with a keyboard and mouse. Keep the normal HUD and sound for the first run.
 
 ## First minute
 
@@ -11,7 +9,7 @@ This is the Unreal playtest companion to the [Calyx craft guide](../../docs/05-c
 | Start still, then pan across the arches and turn back toward the trees. | The broken span draws the eye past the Hound. The face, dark cloth and green sleeves stay distinct in shade. Leaves keep their color against the sun. | Atmospheric perspective, indirect light, color grading and highlight control |
 | Run along the stone path, step into the grass, then quickly alternate A and D. | Feet plant under the body before it changes direction. The shoulders turn with the stride. Steps change with the surface without playing a constant beat. | Foot locking, weight transfer, animation blending and sound variation |
 | Switch to the bow and aim at the marked coil while the Hound turns. | The reticle, moving target and damage response agree. The jaw and legs signal the lunge before it hurts. | Hitboxes, anticipation, contact timing and feedback |
-| Dodge once, then tap dodge just before recovery ends. | An early tap should survive a brief recovery window. A press long before recovery ends should expire. | Input buffering. The project target is 180 ms. The first Unreal version tests a key on the frame it is pressed and can drop an early tap. |
+| Dodge once, then tap dodge just before recovery ends. | An early tap should survive a brief recovery window. A press long before recovery ends should expire. | Input buffering. Attacks, skills and swaps are held for 180 ms. Dodge is still tested on the frame it is pressed and can drop an early tap. |
 | Break the coil and stay nearby. | The machine recoils, loses the second bite and reaches less far. The warning remains audible over a teammate firing. | Breakable parts, attack readability, spatial audio and competing sounds |
 | Claim the mantle with F. Turn and toggle it in front of a friend. | Both players can see the shoulder plates appear and disappear independently. The bow clears the armor. The next Hound arrives with its spring intact. | Equipment fit, silhouettes and replicated state |
 
