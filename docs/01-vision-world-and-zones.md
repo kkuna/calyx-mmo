@@ -70,7 +70,7 @@ Sunreach has two gates, Nell's forge, the loom, the Lodge, a bunkhouse, a well, 
 | Town Tier | Unlock Milestone (Group Contribution) | Visible World Changes & Unlocks |
 | :---: | :--- | :--- |
 | **Tier 2 — Outpost** | Restore Relay 1 & 2 + turn in Forge-Vault Alpha Core + salvage | Upgraded **Relic-Forge** recipes (Tier 2 Mod Coils), **Apothecary Tent**, **Sparring Arena Ring**, shared Guild Vault. |
-| **Tier 3 — Bastion** | Restore Relay 3 & 4 + Cradle Bunker 09 Core + salvage | Powered Old-World dish glowing softly at dusk, **Master Relic-Forge** recipes (Tier 3 Coils), Raid Preparation Banquet Table, Fast-Travel Network hub to all 4 Relays, a larger Guild Vault. |
+| **Tier 3 — Bastion** | Restore Relay 3 & 4 + Cradle Bunker 09 Core + salvage | Powered Old-World dish glowing softly at dusk, **Master Relic-Forge** recipes (Tier 3 Coils), Raid Preparation Banquet Table, a larger Guild Vault. Travel between Relays is not a town reward: each Relay opens its own travel point when a player tunes it. |
 
 ---
 

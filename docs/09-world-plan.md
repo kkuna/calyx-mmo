@@ -62,12 +62,12 @@ Aqueduct piers run from the ring to the Foundry. Follow them and you can't miss 
 | Levels | Places | Hunts and work | Story |
 | --- | --- | --- | --- |
 | **1–3** | Sunreach, hunting ground, West Depot, Sower Fields | Scrap-Hound, Sower, first gathering | Meet Nell and Sella. Follow the cart |
-| **3–6** | Surveyor's Hill, Reed Lake, Broken Overpass, Aqueduct Gate | Fanear, Alpha Scrap-Hound, Relay 1 | Act I. Find the beacon under a cart |
+| **3–6** | Surveyor's Hill, Reed Lake, Broken Overpass, Aqueduct Gate | Fanear, a Scrap-Hound pack at the overpass, the Alpha Scrap-Hound at the West Depot, Relay 1 | Act I. Find the beacon under a cart |
 | **6–9** | Sunk Street, Relay 2, Raider Yard | Veil Lynx, Raiders | Act II. Reopen the road, learn what the fans do |
 | **9–12** | Foundry, Forge-Vault Alpha | Bellow-Bull, group dungeon | Act III. Restore the fan, see the hunters being made |
 | **12–15** | Snowshed Camp, Frozen Channel, Relay 3 | Icebreaker, corrupted Sowers | Act IV. Cross below the Titan |
 | **15–17** | Bunker 09, Storm Crossing | Storm-Gull, group dungeon | Act V. Learn which pylons carry the order |
-| **17–20** | Relay 4, Transmitter | Ravager-Walker, then the optional raid | Act VI. Silence the Signal |
+| **17–20** | Relay 4, Transmitter | The Walker, then the optional raid | Act VI. Silence the Signal |
 
 ### Where today's jobs go
 
@@ -75,7 +75,7 @@ Aqueduct piers run from the ring to the Foundry. Follow them and you can't miss 
 | --- | --- | --- |
 | The Empty Cart | Road and creek by town | Stays |
 | The Last Shift | West Depot, cart, lookout | Stays. The depot becomes the start of the High road |
-| Scrap-Hound Bounty | Hunting ground | Stays near town. The Alpha goes to the Broken Overpass |
+| Scrap-Hound Bounty | Hunting ground | Stays near town. The Alpha lives in the wreck at the West Depot, and a pack holds the Broken Overpass |
 | Quiet the Fanear | Just south of the clearing | Surveyor's Hill, so you can see what it surveys |
 | One Cart, Two Signals | By town | Sower Fields |
 | An Answer in Redrock | Through the ring to a yard 1.8 km away | Walk the East road. The same yard sits at the end of it |

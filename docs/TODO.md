@@ -12,7 +12,8 @@ Last updated: 1 January 2027
   - [ ] Is ten Bellow-Bulls an evening about right? A commission costs 30 valves, which is 1.5 to 3 evenings at that rate
   - [ ] Is a large single temper price acceptable? One press can now cover several levels: 264 shards for an Uncommon Reed Crown at level 20, 726 at the extreme
 - [ ] **The main readme.** Four fifths of it describes the paused browser build, and the owner's own uncommitted edits are in that part. Recommended: move the browser material to its own file so the readme is about the Unreal game
-- [ ] **Retire the research repository.** Its nine documents are now in `docs/research/background`, checked, with an index at `docs/research/README.md`. Two links in documents 06 and 07 are still being moved over by the alignment helper. After that, archive or delete `kkuna/mmorpg-research` on GitHub and remove the local folder
+- [ ] **Retire the research repository.** Safe to do now. Its nine documents are in `docs/research/background` and nothing in this repository links to the old one. Archive or delete `kkuna/mmorpg-research` on GitHub and remove the local folder
+- [ ] **Boar and deer.** The world bible names them sharing the Reach with the machines; no plan or code has them. Recommended: keep them, as harmless animals that run from players and machines, added with world stage 3
 - [ ] **Enemy roster.** The [plan](10-enemy-roster.md) is written. Three choices in it are still yours; all have a recommendation:
   - [ ] Add the Lantern Crane, a machine that calls others and is not in the world bible? Recommended: yes
   - [ ] A beaten Raider drops their weapon and runs? Recommended: yes
@@ -35,13 +36,17 @@ Settled on 1 January 2027, all as recommended.
 - **Fab listings claimed:** the owner added the first batch to the Fab library on 1 January 2027: four ground scans, two rocks, DZ Sample Trees, the Medieval Village sample, and the two limited-time listings. Every contributor has to claim the same free listings on their own account.
 - **Names:** "Ravager-Walker" becomes "the Walker" until it has its own name, and the "Alpha Stalker" bounty becomes a Veil Lynx bounty. Both borrowed another game's machine names. (Decided by Claude, as recommended in the roster plan.)
 - **Research lives in this repository:** the nine background documents move to `docs/research/background`, cleaned of claims about the old browser architecture. All documents are being aligned with the game as it is, for new contributors.
+- **Alpha Scrap-Hound:** lives in the wreck at the West Depot. A pack holds the Broken Overpass. The world plan said the overpass; the roster, the world bible and the placement table said the depot. (Settled by Claude.)
+- **Relay travel:** each Relay opens its own travel point when tuned, as the game does today. It is no longer a town tier 3 reward. (Settled by Claude.)
+- **Coil sockets:** the intent stays one to three by quality. The game has one today, two on the Foundry Cuirass. (Settled by Claude.)
+- **Town tiers and cores:** the later town tiers still ask for a dungeon core each. "Cheap" covers their shard and salvage price. (Settled by Claude.)
 - **Glancing blows, not misses:** agreed by the owner.
 - **Weapon pace:** attacks go at the weapon's pace, skills share a one-second cooldown, a bow must be drawn, and aiming slows you to a walk instead of rooting you. See [Combat pacing](12-combat-pacing.md). The owner asked for the idea to be thought through; the no-rooting choice is Claude's, say so to change it.
 - **Tempering small pieces:** a temper never charges for a level that adds nothing. One press goes to the next level that improves a stat, at the summed price. Power is unchanged. (Decided by Claude while the owner was away; say so to change it.)
 
 ## In progress
 
-Six helpers are working. Each line below is marked **(now)** further down.
+Five helpers are working. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. Bull valve commissions, choose-after-you-see retuning and the temper rule are done and committed. Save format 6
 2. **World stage 2:** done and committed
@@ -50,7 +55,7 @@ Six helpers are working. Each line below is marked **(now)** further down.
 8. **Combat pacing:** weapon pace, shared skill cooldown, bow draw and movement, following [the rules](12-combat-pacing.md)
 9. **Debug menu:** F9 opens a panel for testing: set level, give gear, teleport, spawn machines, change combat numbers live
 7. **Levels and experience:** building to [the rules](11-levels-and-experience.md)
-10. **Documents:** the background research is in and cleaned. Documents 01 to 08, the setup guide and the design notes are being aligned with the game as it is. A new `docs/README.md` will be the way in
+10. **Documents:** done. The background research is in and cleaned; documents 01 to 08, the setup guide, the art notes and 18 design notes agree with the game; [docs/README.md](README.md) is the way in; `check_links.py` found 618 links and none broken
 3. **Gear looks:** done and committed for all five weapons, the helm and the pauldrons
 4. **Screens and small fixes:** done and committed
 
@@ -128,12 +133,12 @@ Six helpers are working. Each line below is marked **(now)** further down.
   - [ ] Party sharing within 60 m, measured from the highest level near the kill
   - [ ] Jobs re-priced in kills' worth; small experience for crafting, gathering, landmarks and Relays
   - [ ] Experience log and report by source and level, like the shard one
-  - [ ] Update section 4 of [gameplay systems](02-gameplay-systems.md), which still says 15–25 hours and full experience for everyone
+  - [x] Section 4 of [gameplay systems](02-gameplay-systems.md) now gives the current rule and links here
 - [ ] The rest of the level 1–20 campaign. Thirty hours of levels needs jobs and machines in every region
 - [ ] Further routes and relays
 - [ ] Full party and restart verification
 
-**Part 10 — Gathering, crafting, vault, trade and town upgrades.** Gathering, four recipes and four skills work.
+**Part 10 — Gathering, crafting, vault, trade and town upgrades.** Gathering, five recipes and four skills work.
 - [x] Spending at Nell's forge: temper, retune, her shelf, and scrapping
 - [x] Nell's shelf restocks on a new level or every 1,000 Salvaging XP, and stays sold after scrapping
 - [ ] In-game check of Nell's shelf
@@ -142,6 +147,7 @@ Six helpers are working. Each line below is marked **(now)** further down.
 - [x] Shard income log: every shard change records its source, and `shard_report.py` totals income and spending by source and level
 - [ ] Collect a few real evenings of income, then revisit late prices. A shelf piece costs about one Bull at level 1 and about five at level 20
 - [x] First town project: a notice board by the lane with "Lanterns over the lane" (4,500 shards, 150 salvage, 60 Sunleaf). Finishing it lights the lane for everyone and unlocks Kettle of Salve at Nell's forge
+- [ ] Coil sockets by quality: one on Common and Uncommon, two on Rare, three on Epic. Today every piece has one, and the Foundry Cuirass two
 - [ ] Town board follow-ups: a marker on the map, a check with more than two givers, a second project once real income data exists
 - [x] Bellow-Bull valve commissions: each broken valve gives one Bull valve to everyone who earns loot from the kill. Nell makes any of 15 pieces for 30 valves, 40 salvage and 300 to 1,440 shards; two item levels above you, 75% Rare and 25% Epic. Save format 6
   - [ ] Not yet tested: mouse clicks on the commission page and retune buttons; the valve card at the end of a real fight
@@ -267,7 +273,8 @@ From a checklist of rendering terms the owner shared on 1 January 2027. Most of 
 - [x] Commit this round locally
 - [x] New playable build, verified: loot, gear screen, new Sunreach and the lag fix together
 - [ ] **(now)** Debug menu on F9 for testing: character (level, experience, shards, gear, no damage, no cooldowns), world (teleport, time of day), machines (spawn, clear, freeze, show level and health), live combat numbers, and readouts. Only where the server allows it, and every change to a saved character is logged
-- [ ] **(now)** Documents for new contributors: bring the background research into `docs/research/background` and clean it; align documents 01 to 08, the setup guide and the design notes with the game; add `docs/README.md` as the way in and a link check
+- [x] Documents for new contributors: the background research is in `docs/research/background`, cleaned; documents 01 to 08, the setup guide, the art notes and 18 design notes agree with the game; [docs/README.md](README.md) is the way in; `unreal/scripts/check_links.py` checks every link
+- [ ] Second document pass when the current builds land: `valley.md` still says no machines stand past the first region, and the new notes on machine placement and the debug menu are not committed yet
 - [ ] Combined build and full checks of `main`. Several helpers now commit and push their own pieces, and no single commit has been built on its own
 - [ ] New playable build with everything since: town board, gear looks, valley, frame-limit row, commissions, populated Reach, level rule, combat pacing, debug menu
 - [ ] Let more than one Unreal run at a time, now that the page file allows it
