@@ -23,18 +23,23 @@ def _read_text(path):
 
 
 def _release_view_matches(client, server):
-    """Role 1 fires at fuel first. Role 2 may fire again once the fuse lights."""
+    """Each Fire Arrow of role 1 leaves along the aim it had as the draw ended, not the aim from when the key went down.
+
+    Role 1 fires at fuel first. Role 2 may fire again once the fuse lights.
+    """
     pattern = r" pitch=(-?\d+\.\d+) yaw=(-?\d+\.\d+)"
-    sent = re.findall("MACHINECHECK LEAD" + pattern, client)
+    aims = {}
+    for attempt, *aim in re.findall(r"MACHINECHECK LEAD attempt=(\d+)" + pattern, client):
+        aims.setdefault(int(attempt), []).append(aim)
     fired = re.findall("MACHINECHECK SERVER shot" + pattern, server)
-    if not sent or len(fired) < len(sent):
+    if not aims or len(fired) < len(aims):
         return False
+
     # Each axis is quantized to 16 bits. Include rounding to four log decimals.
-    return all(
-        abs((float(a) - float(b) + 180) % 360 - 180) <= 0.004
-        for request, release in zip(sent, fired)
-        for a, b in zip(request, release)
-    )
+    def same(aim, shot):
+        return all(abs((float(a) - float(b) + 180) % 360 - 180) <= 0.004 for a, b in zip(aim, shot))
+
+    return all(any(same(aim, shot) for aim in aims[attempt]) for attempt, shot in zip(sorted(aims), fired))
 
 
 def run(lag=50, render=False):

@@ -1551,7 +1551,6 @@ namespace
 								TEXT("MACHINECHECK SHOT role=1 stage=43 attempt=%d action=Fire target=Sower part=1 probePart=%d dist=%.0f sowerSpeed=%.0f sowerTurn=%.1f align=%.2f selfSpeed=%.0f zoom=%d hp=%d"),
 								FuelIgniteAttempts, ProbePart, Dist, Speed2D, TurnRate, VelAlign, SelfSpeed,
 								Self->Combat->IsZoomAiming() ? 1 : 0, Sower->Hp());
-							UE_LOG(LogCalyx, Display, TEXT("MACHINECHECK LEAD pitch=%.4f yaw=%.4f"), LeadAim.Pitch, LeadAim.Yaw);
 							Self->Combat->SkillPressed(0); // Fire Arrow
 							ActionTime = Now;
 							SubStep = 2;
@@ -1563,8 +1562,12 @@ namespace
 					{
 						// The arrow leaves along the aim at the end of its draw, so keep leading the fuel until then.
 						const bool bStillDrawing = Self->Combat->IsSkillDrawing() || Now - ActionTime < 0.1;
-						PC.SetControlRotation(bStillDrawing && Speed2D > 100.f
-							? SolveOverShoulderAim(Self->GetActorLocation(), FuelAimBase + SowerVel * FuelLeadSeconds()) : StaticAim);
+						const FRotator DrawAim = bStillDrawing && Speed2D > 100.f
+							? SolveOverShoulderAim(Self->GetActorLocation(), FuelAimBase + SowerVel * FuelLeadSeconds()) : StaticAim;
+						PC.SetControlRotation(DrawAim);
+						// The half second of drawing, give or take the delay: the script wants the arrow to match one of these.
+						if (Now - ActionTime >= 0.35 && Now - ActionTime <= 0.65)
+							UE_LOG(LogCalyx, Display, TEXT("MACHINECHECK LEAD attempt=%d pitch=%.4f yaw=%.4f"), FuelIgniteAttempts, DrawAim.Pitch, DrawAim.Yaw);
 						if (Now - ActionTime >= 1.2)
 						{
 							if (LastReportedAttempt != FuelIgniteAttempts)
@@ -1843,7 +1846,8 @@ namespace
 										ActionTime = Now;
 										SubStep = 1;
 									}
-									else if (SubStep == 1 && Now - ActionTime >= 0.10)
+									// Let go sooner and the arrow waits on the string, then leaves along an older aim.
+									else if (SubStep == 1 && (Self->Combat->Draw01() >= CalyxWeapons::Draw().MinTapDraw + 0.05f || Now - ActionTime >= 0.8))
 									{
 										++Role2FuseShots;
 										UE_LOG(LogCalyx, Display,
