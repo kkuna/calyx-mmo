@@ -24,11 +24,11 @@ Settled on 1 January 2027, all as recommended.
 
 ## In progress
 
-Four helpers are working in parallel. Each line below is marked **(now)** further down.
+Five helpers are working in parallel. Each line below is marked **(now)** further down.
 
 1. **Economy:** shard income log, loot follow-ups, first town project
 2. **World stage 2:** rough ground for the whole valley
-3. **Gear looks:** shoulder rules, and quality shown on the spear, helm and pauldrons in real play
+3. **Gear looks:** spear, helm and pauldrons are done and waiting for the combined build. Two helpers are now making looks for the other four weapons
 4. **Screens and small fixes:** painted map, relay cleanup, gear-screen checks, frame-limit setting
 
 ## The plan, part by part
@@ -172,12 +172,20 @@ The game lagged at 2560×1440 on Epic. Measured cause: the graphics card is the 
 ### Gear art and asset packs
 
 - [x] Tripo test: Arc-Spear in common, rare and epic looks. About 230 credits. Quality reads well on the back, weakly in hand from behind. Not wired into loot
-- [ ] **(now)** Roll the spear looks out: wire quality to the look, and move the quality cues to the upper shaft, collar and butt, where the camera sees them
+- [x] Arc-Spear shows its quality in real play: in hand, on the back and on the gear screen, for the wearer, friends and late joiners. Uncommon is the common spear with green bands; Rare has blue wraps; Epic has its own blade. Cues sit at both ends, where the camera looks. No credits spent
 - [x] Tripo test: helm and pauldrons from a single design ([notes](../art/armor-looks.md)). About 115 credits. Fits the Seeker's look and reads at play distance. The helm doesn't clip. Not wired into gear
-- [ ] **(now)** Shoulder rules before pauldrons ship: they hide the cape, and come off under the mantle. The cape cuts through the left pauldron, worst with the bow drawn
+- [x] Shoulder rules: shoulder pieces hide the cape, and the mantle hides shoulder pieces
 - [ ] Next plate shoulders: split each between collarbone and upper arm, so the shoulder isn't bared on a backswing
-- [ ] **(now)** Make the helm and pauldrons wearable gear that other players see
-- [ ] Looks for the other four weapons, once the spear is wired in and the naming is settled
+- [x] Helm and pauldrons are wearable gear that other players see: a Rare or Epic Forge Visor shows the helm, and a Rare or Epic Foundry Cuirass shows the pauldrons. Epic has violet and gilded trim
+- [x] One look table ([CalyxGearLooks.cpp](../unreal/Calyx/Source/Calyx/CalyxGearLooks.cpp)) and a recipe for adding a weapon ([art notes](../art/README.md))
+- [ ] Gear-look follow-ups:
+  - [ ] Rerun the look checks once the valley's navigation is rebuilt; they last stopped on a stale navigation file, not on the looks
+  - [ ] The left shoulder still opens at the furthest backswing. Needs a new split of the pauldron or an extra bone
+  - [ ] The quiver's arrows touch the right pauldron
+  - [ ] Uncommon heavy armour looks like Common. Gloves, legs, back and the light pieces don't show quality yet
+  - [ ] Helm and pauldrons on the gear screen, and with the maul and staffs, climbing and being rescued
+  - [ ] Frame time with 20 players in Epic gear (about 230,000 triangles at middle distance, calculated, not measured)
+- [ ] **(now)** Looks for the other four weapons: Hunter Bow and Shock-Maul (one helper), Pulse Staff and Mender Staff (another). Up to 500 Tripo credits each helper
 - [ ] Gear models per quality for the full set, if the tests hold up
 - [ ] Looks: dyes, appearance over gear, trophies
 - [ ] Look on Fab for Nanite pines and oaks (trees are most of the remaining shadow cost), a timber village kit, sandstone cliffs for Redrock, and snow and ice rocks for Frostveil
