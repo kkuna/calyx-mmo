@@ -14,13 +14,10 @@ Read the relevant planning documents in `docs/` before implementing a subsystem.
 - `docs/04-master-build-plan.md` — 14 playable parts with desktop checks
 - `docs/05-craft-visuals-and-game-feel.md` — Mandatory lighting, game-feel, UX, audio, performance standards, and Gemini API offline asset pipeline
 
-## Multi-Model Parallel Execution & Routing Policy
-- **Main Driver:** **GPT-6.3 Astra** (`providerInstanceId: "codex"`, `model: "gpt-6.3-astra"`) drives orchestration, integration, and core architecture coordination.
-- **Priorities:** Keep the current milestone in focus. Answer questions directly and collect suggestions for review at a natural checkpoint. Leave ideas marked “for later” on the backlog until their planned part. Route implementation to the specialists below and use the main thread to review their work, integrate it and verify the result in game.
-- **3D Work (Unreal Engine, materials, lighting, camera rig, procedural/low-poly 3D models, animations, VFX, telegraphs, terrain, water, foliage):** Delegate to **Claude Opus 5.6 (High)** (`providerInstanceId: "claudeAgent"`, `model: "claude-opus-5-6"`, `options: { "effort": "high" }`).
-- **Gameplay and quests** can also go to **Claude Opus 5.6 (High)**. Use Claude for these workstreams when Neon is at its limit. Include the connected HUD, game data, replication and saves in the same division of work.
-- **Other workstreams** such as navigation, audio and icon batch scripts, tests and reviews normally go to **Gemini Neon (High)** (`providerInstanceId: "antigravity"`, `model: "gemini-4-neon"`, `options: { "thought_level": "high" }`).
-- **Default to parallelism:** Whenever a build part splits into independent workstreams, fan them out in parallel across the routed models above with strict file-ownership boundaries so execution stays fast and non-blocking.
+## Parallel execution
+- **Priorities:** Keep the current milestone in focus. Answer questions directly and collect suggestions for review at a natural checkpoint. Leave ideas marked “for later” on the backlog until their planned part. Route implementation to delegates and use the main thread to review their work, integrate it and verify the result in game.
+- **Which model does what** is set by the user per session and changes with usage limits. It is not recorded here.
+- **Default to parallelism:** Whenever a build part splits into independent workstreams, fan them out in parallel with strict file-ownership boundaries so execution stays fast and non-blocking.
 - **Avoid bottlenecks:** Favor autonomous end-to-end execution of each planned part (implement → build → verify the changed behavior → commit cleanly) and only pause to ask the user when a major creative or irreversible decision is needed.
 
 ## Asset sourcing
@@ -28,8 +25,8 @@ Read the relevant planning documents in `docs/` before implementing a subsystem.
 - **Choose by medium.** Audition sounds at the current mix level. Retarget motion against the Seeker and preserve server timing. For a missing or distinctive 3D model, use the Tripo workflow below. Keep asset generation and external tools out of the running game.
 
 ## 3D assets
-- **Tripo generates an original design. Claude prepares it for Unreal.** Assign each new design to one Claude Opus 5.6 High agent. This includes standalone weapons and wearable gear. Use game-resolution mesh and texture settings by default. Prioritize a clear silhouette and good fit in motion. Reuse the same mesh for wear, dye, ornament and material variants.
-- **One complete model per Tripo generation.** Send the whole design in one job with the full silhouette in view. Claude checks proportions, repairs geometry and materials, fits the rig in Blender, separates wearables and breakable parts, builds collision and LODs, and checks the result at gameplay distance. Do not submit separate generation jobs for individual body parts, armor plates, accessories or components of the same design. The first Seeker portrait was an earlier experiment.
+- **Tripo generates an original design. An agent prepares it for Unreal.** Assign each new design to one agent. This includes standalone weapons and wearable gear. Use game-resolution mesh and texture settings by default. Prioritize a clear silhouette and good fit in motion. Reuse the same mesh for wear, dye, ornament and material variants.
+- **One complete model per Tripo generation.** Send the whole design in one job with the full silhouette in view. The agent checks proportions, repairs geometry and materials, fits the rig in Blender, separates wearables and breakable parts, builds collision and LODs, and checks the result at gameplay distance. Do not submit separate generation jobs for individual body parts, armor plates, accessories or components of the same design. The first Seeker portrait was an earlier experiment.
 - After inspecting a model, record its useful proportions, material choices, joint placements, cleanup decisions and reusable techniques under `art/`. Turn repeated work into local tools and pass the notes to future delegates.
 - Use the [Tripo Studio skill](https://github.com/Tripo-Developer/Tripo-Studio-MCP) and the Studio MCP server at `https://msapi.tripo3d.ai/mcp`. Verify the connection with a read-only list call in each provider before submitting a job. Sign in with OAuth outside the game. Never store credentials, signed download links or private references in Git.
 - The project's Studio subscription has a stated 12,000-credit allowance. Check the estimated cost first. Assign each asset to one agent and use a stable idempotency key for that request. Check outstanding tasks before retrying. The [Tripo CLI uses a separate API balance](https://www.tripo3d.ai/help/api-plugins/tripo-studiotripo-api).
