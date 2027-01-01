@@ -804,12 +804,13 @@
 		if (bDead)
 		{
 			const float ResetRem = FMath::Max(0.f, Bull->RemainingResetSec());
-			CastTitle = bSalvageWaiting ? TEXT("SALVAGE WAITING") : TEXT("ENCOUNTER CLEARED");
+			const bool bHeld = Bull->IsWreckHeld();
+			CastTitle = bSalvageWaiting ? TEXT("SALVAGE WAITING") : bHeld ? TEXT("WRECK HELD") : TEXT("ENCOUNTER CLEARED");
 			CastCue = bSalvageWaiting
 				? (bCanSalvageNow ? FString::Printf(TEXT("[%s] SALVAGE WRECK"), *CalyxPrefs::Get(Bull->GetWorld()).KeyLabel(ECalBind::Interact)) : TEXT("APPROACH WRECK"))
-				: TEXT("NEXT BULL");
+				: bHeld ? TEXT("SOMEBODY'S BAG IS FULL") : TEXT("NEXT BULL");
 			CastTimerStr = FString::Printf(TEXT("%.0fs"), FMath::CeilToFloat(ResetRem));
-			CastFill01 = FMath::Clamp(1.f - ResetRem / FMath::Max(1.f, BellowBullRules::ResetDelaySec), 0.f, 1.f);
+			CastFill01 = FMath::Clamp(1.f - ResetRem / (bHeld ? float(FCalyxHuntCredit::FullBagHoldSec) : FMath::Max(1.f, BellowBullRules::ResetDelaySec)), 0.f, 1.f);
 			CastAccent = P.AmberBright;
 			CastFillL = P.Copper;
 			CastFillR = P.AmberBright;

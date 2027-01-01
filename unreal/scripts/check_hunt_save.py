@@ -7,7 +7,7 @@ with zero server-side fixtures or cheats via scripts/local_runtime.py:
   the real Reach Scrap-Hound using real player inputs only, loots via F, verifies
   salvage/XP/BowXP/Shards/HoundMantle, verifies duplicate F leaves totals unchanged, equips
   HoundMantle out of combat, verifies live relogin persistence, and signs out cleanly. Captures a
-  read-only SQLite v4 baseline snapshot (user_version=4, all 5 weapon_mastery tracks, checkpoint
+  read-only SQLite v5 baseline snapshot (user_version=5, all 5 weapon_mastery tracks, checkpoint
   revision, safe position, 2 starter weapons + mantle, zero active sessions).
 - Phase 2: Restarts a fresh dedicated server on the same isolated -CalyxProfileTest=<id> (or on a
   verified backup restore when --recover is passed), re-opens Slot 1 into Ready -> Playing, verifies
@@ -57,7 +57,7 @@ UNSELECTED_PART8_WEAPONS = frozenset({18, 19, 20})  # ShockMaul, PulseStaff, Men
 PRIMARY_SLOT_ID = 1            # ECalSlot::Primary
 SECONDARY_SLOT_ID = 2          # ECalSlot::Secondary
 BACK_SLOT_ID = 7               # ECalSlot::Back
-EXPECTED_SCHEMA_VERSION = 4
+EXPECTED_SCHEMA_VERSION = 5
 V2_WEAPON_TRACKS = ("spear", "bow", "maul", "pulse", "mender")
 MANTLE_SHOT = "hunt_save_mantle.png"
 
@@ -193,7 +193,7 @@ def _common_flags(test_id, lag):
     return flags
 
 
-def _run_phase(out, phase, test_id, lag, render=False):
+def _run_phase(out, phase, test_id, lag, render=False, plain_loot=False):
     out.mkdir(parents=True, exist_ok=False)
     run_started = time.time()
     print(f"[phase{phase}] Report: {out}", flush=True)
@@ -223,7 +223,7 @@ def _run_phase(out, phase, test_id, lag, render=False):
             [
                 "/Game/Calyx/Clearing",
                 "-server",
-                "-CalyxPlainLoot",
+                *(["-CalyxPlainLoot"] if plain_loot else []),
                 f"-port={PORT}",
                 *headless,
             ],
@@ -317,8 +317,8 @@ def _run_phase(out, phase, test_id, lag, render=False):
     return metrics, quit_pose, restored_pose
 
 
-def _verify_sqlite_snapshot(db_file, snapshot_dir, expected, label="snapshot"):
-    """Read from a verified, consistent SQLite v4 snapshot including committed WAL records."""
+def _verify_sqlite_snapshot(db_file, snapshot_dir, expected, label="snapshot", plain_loot=False):
+    """Read from a verified, consistent SQLite v5 snapshot including committed WAL records."""
     from profile_backup import backup_database
     snapshot_dir.mkdir(parents=True, exist_ok=True)
     snap_db = snapshot_dir / "Reach.sqlite"
@@ -394,8 +394,8 @@ def _verify_sqlite_snapshot(db_file, snapshot_dir, expected, label="snapshot"):
             )
 
         items = {}
-        for uid, owner_type, template_id, qty, coils_json, equipped_slot in cur.execute(
-            "SELECT uid, owner_type, template_id, quantity, coils_json, equipped_slot "
+        for uid, owner_type, template_id, qty, coils_json, equipped_slot, rarity, roll in cur.execute(
+            "SELECT uid, owner_type, template_id, quantity, coils_json, equipped_slot, rarity, roll "
             "FROM items WHERE owner_id = ?;",
             (char_id,),
         ).fetchall():
@@ -404,7 +404,10 @@ def _verify_sqlite_snapshot(db_file, snapshot_dir, expected, label="snapshot"):
                 raise SystemExit(
                     f"SQLite item owner_type mismatch ({label}) uid={uid}: {owner_type} vs slot={equipped_slot}"
                 )
-            if int(template_id) in UNSELECTED_PART8_WEAPONS:
+            if roll and plain_loot:
+                raise SystemExit(f"SQLite rolled piece in a plain run ({label}): template_id={template_id} roll={roll!r}")
+            # The dice may hand out any weapon.
+            if int(template_id) in UNSELECTED_PART8_WEAPONS and not roll:
                 raise SystemExit(
                     f"SQLite unexpected unselected Part 8 weapon ({label}): template_id={template_id}"
                 )
@@ -413,6 +416,8 @@ def _verify_sqlite_snapshot(db_file, snapshot_dir, expected, label="snapshot"):
                 int(equipped_slot),
                 int(qty),
                 tuple(int(c) for c in json.loads(coils_json)),
+                int(rarity),
+                roll,
             )
 
         equipped_by_slot = {row[1]: row[0] for row in items.values() if row[1] > 0}
@@ -422,7 +427,9 @@ def _verify_sqlite_snapshot(db_file, snapshot_dir, expected, label="snapshot"):
             )
 
         mantles = [row for row in items.values() if row[0] == HOUND_MANTLE_TEMPLATE_ID]
-        if len(mantles) != 1 or mantles[0][:3] != (HOUND_MANTLE_TEMPLATE_ID, BACK_SLOT_ID, 1):
+        worn_mantles = [row for row in mantles if row[:3] == (HOUND_MANTLE_TEMPLATE_ID, BACK_SLOT_ID, 1)]
+        # The Hound can also drop a second one. The first is its signature piece, and is rolled as well.
+        if len(worn_mantles) != 1 or len(mantles) > (1 if plain_loot else 2) or bool(worn_mantles[0][5]) == plain_loot:
             raise SystemExit(f"SQLite HoundMantle row mismatch ({label}): {mantles}")
 
         grants = cur.execute(
@@ -463,7 +470,7 @@ def _verify_sqlite_snapshot(db_file, snapshot_dir, expected, label="snapshot"):
             "actions": actions,
         }
         print(
-            f"SQLite v4 snapshot verified ({label}): char='{name}' xp={xp} bowXp={snap['bowXp']} "
+            f"SQLite v5 snapshot verified ({label}): char='{name}' xp={xp} bowXp={snap['bowXp']} "
             f"(5 mastery tracks, other=0) salvage={salvage} shards={shards} rev={rev} cpRev={cp_rev} "
             f"pos=[{sx:.1f},{sy:.1f},{sz:.1f}] mantle=equipped(Back) grants=1",
             flush=True,
@@ -550,7 +557,7 @@ def _verify_fresh_world_restore(sql1, sql2, sql3, quit_pose, restored_pose):
     )
 
 
-def run(lag=50, render=False, test_id=None, recover=False):
+def run(lag=50, render=False, test_id=None, recover=False, plain_loot=False):
     _verify_real_asset_declarations()
 
     if test_id is None:
@@ -573,11 +580,11 @@ def run(lag=50, render=False, test_id=None, recover=False):
     if lag:
         print(f"Simulated lag: {lag} ms outgoing on each side", flush=True)
 
-    m1, _, _ = _run_phase(out1, phase=1, test_id=test_id, lag=lag, render=False)
+    m1, _, _ = _run_phase(out1, phase=1, test_id=test_id, lag=lag, render=False, plain_loot=plain_loot)
     if not db_file.is_file() or db_file.stat().st_size == 0:
         raise SystemExit(f"Expected isolated SQLite DB missing after Phase 1: {db_file}")
 
-    sql1 = _verify_sqlite_snapshot(db_file, out1 / "db_inspect_phase1", m1, label="phase1")
+    sql1 = _verify_sqlite_snapshot(db_file, out1 / "db_inspect_phase1", m1, label="phase1", plain_loot=plain_loot)
 
     if recover:
         # Exercise the game reader on a freshly restored world. The original remains intact.
@@ -589,7 +596,7 @@ def run(lag=50, render=False, test_id=None, recover=False):
         restored.mkdir(exist_ok=False)
         db_file = restored / "Reach.sqlite"
         restore_database(snapshot, db_file)
-        sql_restored = _verify_sqlite_snapshot(db_file, out1 / "db_inspect_restored", m1, label="restored")
+        sql_restored = _verify_sqlite_snapshot(db_file, out1 / "db_inspect_restored", m1, label="restored", plain_loot=plain_loot)
         if (
             sql_restored["checkpointRev"] != sql1["checkpointRev"]
             or _dist2d(sql_restored["pos"], sql1["pos"]) > 1.0
@@ -598,19 +605,19 @@ def run(lag=50, render=False, test_id=None, recover=False):
             raise SystemExit(f"Restored DB diverged from Phase 1 baseline: orig={sql1} restored={sql_restored}")
         print(f"Recovered inventory into a new isolated world: {test_id}", flush=True)
 
-    m2, quit_pose, _ = _run_phase(out2, phase=2, test_id=test_id, lag=lag, render=render)
+    m2, quit_pose, _ = _run_phase(out2, phase=2, test_id=test_id, lag=lag, render=render, plain_loot=plain_loot)
     if m1 != m2:
         raise SystemExit(f"Persisted metrics changed across server restart: phase1={m1} phase2={m2}")
 
-    sql2 = _verify_sqlite_snapshot(db_file, out2 / "db_inspect_phase2", m2, label="phase2")
+    sql2 = _verify_sqlite_snapshot(db_file, out2 / "db_inspect_phase2", m2, label="phase2", plain_loot=plain_loot)
     _verify_quit_checkpoint_change(sql1, sql2, quit_pose)
 
     # Fresh process/world read after Phase 2 shutdown (no redundant fight) confirming changed restored position.
-    m3, _, restored_pose = _run_phase(out3, phase=3, test_id=test_id, lag=lag, render=False)
+    m3, _, restored_pose = _run_phase(out3, phase=3, test_id=test_id, lag=lag, render=False, plain_loot=plain_loot)
     if m3 != m1:
         raise SystemExit(f"Persisted metrics changed on Phase 3 fresh read: phase1={m1} phase3={m3}")
 
-    sql3 = _verify_sqlite_snapshot(db_file, out3 / "db_inspect_phase3", m3, label="phase3")
+    sql3 = _verify_sqlite_snapshot(db_file, out3 / "db_inspect_phase3", m3, label="phase3", plain_loot=plain_loot)
     _verify_fresh_world_restore(sql1, sql2, sql3, quit_pose, restored_pose)
 
     print("Part 6 live Scrap-Hound fight + quit-while-playing checkpoint persistence check passed:", out1, out2, out3, flush=True)
@@ -630,5 +637,6 @@ if __name__ == "__main__":
         help="Optional unique alphanumeric ID for -CalyxProfileTest=<id> (default: auto-generated)",
     )
     parser.add_argument("--recover", action="store_true", help="Start the second server on a separate verified restore")
+    parser.add_argument("--plain-loot", action="store_true", help="No dice: every wreck gives its catalogue piece. The default rolls loot like the real game.")
     opts = parser.parse_args()
-    run(lag=opts.lag, render=opts.render, test_id=opts.test_id, recover=opts.recover)
+    run(lag=opts.lag, render=opts.render, test_id=opts.test_id, recover=opts.recover, plain_loot=opts.plain_loot)

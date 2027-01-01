@@ -1,6 +1,7 @@
 #include "CalyxProfileStore.h"
 
 #include "CalyxGear.h"
+#include "CalyxTown.h"
 #include "CalyxCraft.h"
 #include "CalyxJobs.h"
 #include "CalyxProfileComponent.h"
@@ -558,11 +559,12 @@ bool FCalyxProfileStoreLifecycleTest::RunTest(const FString& Parameters)
 
 		// Verify WAL mode, schema version 3, normalized tables, and hashed session token (raw Guid never persisted).
 		TestEqual(TEXT("SQLite journal_mode is WAL"), QueryScalarString(TempDb.Path, TEXT("PRAGMA journal_mode;")).ToLower(), FString(TEXT("wal")));
-		TestEqual(TEXT("Fresh DB schema user_version is 4"), QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(4));
+		TestEqual(TEXT("Fresh DB schema user_version is 5"), QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(5));
 		static const TCHAR* RequiredTables[] = {
 			TEXT("accounts"), TEXT("sessions"), TEXT("characters"),
 			TEXT("weapon_mastery"), TEXT("professions"), TEXT("items"),
-			TEXT("grant_receipts"), TEXT("audit_log"), TEXT("journals"), TEXT("journal_jobs"), TEXT("world_state")
+			TEXT("grant_receipts"), TEXT("audit_log"), TEXT("journals"), TEXT("journal_jobs"), TEXT("world_state"),
+			TEXT("town_projects"), TEXT("town_gifts")
 		};
 		for (const TCHAR* Table : RequiredTables)
 		{
@@ -1715,7 +1717,7 @@ bool FCalyxProfileStoreV1MigrationAndFiveTrackRoundTripTest::RunTest(const FStri
 				.Contains(TEXT("'maul'"), ESearchCase::CaseSensitive));
 
 		// Verify migrated live DB schema, version, and indexes.
-		TestEqual(TEXT("Migrated DB user_version is 4"), QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(4));
+		TestEqual(TEXT("Migrated DB user_version is 5"), QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(5));
 		const FString MigratedMasterySql = QueryScalarString(TempDb.Path, TEXT("SELECT sql FROM sqlite_master WHERE type='table' AND name='weapon_mastery';"));
 		TestTrue(TEXT("Migrated weapon_mastery CHECK allows maul/pulse/mender"),
 			MigratedMasterySql.Contains(TEXT("'maul'"), ESearchCase::CaseSensitive)
@@ -1921,8 +1923,8 @@ bool FCalyxProfileStoreFailedMigrationRollbackTest::RunTest(const FString& Param
 			RecoveredStore.Open(1, FGuid::NewGuid(), [&](FCalSaveResult Res) { RetryOpen = MoveTemp(Res); });
 			RecoveredStore.Flush();
 			TestTrue(TEXT("Retry migration succeeded cleanly after rollback"), RetryOpen.bOk && RetryOpen.bExists);
-			TestEqual(TEXT("Recovered DB user_version is now 4"),
-				QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(4));
+			TestEqual(TEXT("Recovered DB user_version is now 5"),
+				QueryScalarInt(TempDb.Path, TEXT("PRAGMA user_version;")), static_cast<int64>(5));
 			TestEqual(TEXT("Recovered SpearXP=210"), RetryOpen.State.SpearXP, 210);
 			TestEqual(TEXT("Recovered BowXP=95"), RetryOpen.State.BowXP, 95);
 			TestEqual(TEXT("Recovered MaulXP=0"), RetryOpen.State.MaulXP, 0);
@@ -2060,7 +2062,7 @@ bool FCalyxProfileStoreStrictStoredIdentityVerificationTest::RunTest(const FStri
 			Db.Close();
 		}
 		{
-			AddExpectedMessage(TEXT("FCalyxProfileStore schema initialization failed: Unsupported profile database schema version 99 (max supported 4)"),
+			AddExpectedMessage(TEXT("FCalyxProfileStore schema initialization failed: Unsupported profile database schema version 99 (max supported 5)"),
 				ELogVerbosity::Error, EAutomationExpectedMessageFlags::Contains, 1, false);
 			FCalyxProfileStore Store(TempDb.Path);
 			FCalSaveResult Res;
@@ -2107,6 +2109,8 @@ bool FCalyxProfileStoreRollTest::RunTest(const FString&)
 			&& ExecRawSql(Db, TEXT("INSERT INTO old SELECT uid, owner_type, owner_id, template_id, MAX(0, rarity - 1), quantity, coils_json, equipped_slot, slot_index FROM items;"))
 			&& ExecRawSql(Db, TEXT("DROP TABLE items;"))
 			&& ExecRawSql(Db, TEXT("ALTER TABLE old RENAME TO items;"))
+			&& ExecRawSql(Db, TEXT("DROP TABLE town_gifts;"))
+			&& ExecRawSql(Db, TEXT("DROP TABLE town_projects;"))
 			&& ExecRawSql(Db, TEXT("PRAGMA user_version = 3;")))) return false;
 	}
 	FCalProgress P;
@@ -2179,6 +2183,8 @@ bool FCalyxRoadJobSaveTest::RunTest(const FString& Parameters)
 		FCalSqlDatabase Db;
 		if (!TestTrue(TEXT("Reproduce the previous schema in the fixture"),
 			Db.Open(*Temp.Path, ECalSqlOpenMode::ReadWrite)
+			&& ExecRawSql(Db, TEXT("DROP TABLE town_gifts;"))
+			&& ExecRawSql(Db, TEXT("DROP TABLE town_projects;"))
 			&& ExecRawSql(Db, TEXT("DROP TABLE journal_jobs;"))
 			&& ExecRawSql(Db, TEXT("DROP TABLE journals;"))
 			&& ExecRawSql(Db, TEXT("DROP TABLE world_state;"))
@@ -2572,6 +2578,21 @@ bool FCalyxSmithSaveTest::RunTest(const FString& Parameters)
 			TestFalse(Action + TEXT(": the client's old revision is refused first"),
 				UCalyxProfileComponent::AcceptsPress(Seen.Revision, After.Revision, After.Revision));
 		}
+		// The shard report needs to know what each change was worth, and which machine paid.
+		const int32 Had = Last.State.Shards;
+		FCalProgress P = Last.State;
+		TestTrue(TEXT("Claim a wreck"), CalyxGear::Award(P, TEXT("hound"), 0, ECalyxWeapon::Spear, 21, Error));
+		Store.Commit(1, Session, P, TEXT("award"), TEXT("wreck-21"), Receive, TEXT("two words"));
+		Store.Flush();
+		TestFalse(TEXT("A source is one plain word"), Last.bOk);
+		Store.Commit(1, Session, P, TEXT("award"), TEXT("wreck-21"), Receive, TEXT("hound"));
+		Store.Flush();
+		if (!TestTrue(TEXT("Claim is saved"), Last.bOk)) return false;
+		const FString Note = QueryScalarString(Temp.Path, TEXT("SELECT summary FROM audit_log WHERE action = 'award';"));
+		TestTrue(TEXT("The audit log names the machine"), Note.EndsWith(TEXT(" from:hound"), ESearchCase::CaseSensitive));
+		TestTrue(TEXT("And the change"), Note.Contains(FString::Printf(TEXT("shards:%d:%d "), Had, Last.State.Shards), ESearchCase::CaseSensitive));
+		TestEqual(TEXT("Every press that moved shards says so"), QueryScalarInt(Temp.Path,
+			TEXT("SELECT COUNT(*) FROM audit_log WHERE summary LIKE '%shards:%';")), int64(6));
 		Final = Last.State;
 		Store.Close(1, Session);
 		Store.Flush();
@@ -2586,6 +2607,164 @@ bool FCalyxSmithSaveTest::RunTest(const FString& Parameters)
 	FCalProgress Again = Last.State;
 	TestFalse(TEXT("Nell does not sell it twice"), CalyxGear::Buy(Again, 0, Bought, Error));
 	Store.Close(1, Session);
+	Store.Flush();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCalyxTownSaveTest, "Calyx.ProfileStore.Town",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxTownSaveTest::RunTest(const FString& Parameters)
+{
+	using S = ECalTownSupply;
+	constexpr int32 Id = CalyxTown::Lanterns;
+	const FCalTownSum Bill = CalyxTown::Find(Id)->Bill;
+	FTempProfileDb Temp;
+	FString Error;
+	FRandomStream Dice(11);
+	FCalSaveResult Last;
+	auto Receive = [&Last](FCalSaveResult Result) { Last = MoveTemp(Result); };
+	auto Count = [&Temp](const TCHAR* Sql) { return QueryScalarInt(Temp.Path, Sql); };
+
+	FCalProgress First = CalyxGear::Starter(TEXT("Ada"), FCalLook());
+	First.Shards = Bill.Shards + 1000;
+	First.Salvage = Bill.Salvage + 10;
+	FCalItemRow Row = CalyxGear::Roll(ECalItem::ForgeVisor, 9, ECalRarity::Epic, Dice);
+	Row.Id = FGuid::NewGuid();
+	First.Items.Add(Row);
+	Row = FCalItemRow();
+	Row.Id = FGuid::NewGuid();
+	Row.Kind = ECalItem::Sunleaf;
+	Row.Quantity = CalyxGear::MaxSunleaf;
+	First.Items.Add(Row);
+	FCalProgress Second = CalyxGear::Starter(TEXT("Bram"), FCalLook());
+	Second.Shards = 5000;
+	Second.Items.Add(Row);
+	Second.Items.Last().Id = FGuid::NewGuid();
+	{
+		FCalyxProfileStore Store(Temp.Path);
+		const FGuid Session = FGuid::NewGuid();
+		Store.Open(1, Session, Receive);
+		Store.Flush();
+		TestTrue(TEXT("A new world has an untouched board"), Last.Town.IsSet() && Last.Town->bKnown && Last.Town->Works.IsEmpty());
+		Store.Create(1, Session, First, Receive);
+		Store.Flush();
+		if (!TestTrue(TEXT("Create"), Last.bOk)) return false;
+		First = Last.State;
+		Store.Close(1, Session);
+		Store.Flush();
+	}
+	{
+		FCalSqlDatabase Db;
+		if (!TestTrue(TEXT("Put version 4 back"), Db.Open(*Temp.Path, ECalSqlOpenMode::ReadWrite)
+			&& ExecRawSql(Db, TEXT("DROP TABLE town_gifts;"))
+			&& ExecRawSql(Db, TEXT("DROP TABLE town_projects;"))
+			&& ExecRawSql(Db, TEXT("PRAGMA user_version = 4;")))) return false;
+	}
+
+	FCalProgress BramEnd;
+	{
+		FCalyxProfileStore Store(Temp.Path);
+		const FGuid Ada = FGuid::NewGuid(), Bram = FGuid::NewGuid();
+		Store.Open(1, Ada, Receive);
+		Store.Flush();
+		if (!TestTrue(TEXT("A version 4 save keeps every item, quality and roll"), Last.bOk && Last.State == First)) return false;
+		TestEqual(TEXT("It is version 5 now"), Count(TEXT("PRAGMA user_version;")), int64(5));
+		TestEqual(TEXT("A version 4 copy is kept"), QueryScalarInt(Temp.Path + TEXT(".pre-v5.bak.sqlite"), TEXT("PRAGMA user_version;")), int64(4));
+		Store.Open(2, Bram, Receive);
+		Store.Create(2, Bram, Second, Receive);
+		Store.Flush();
+		if (!TestTrue(TEXT("A second Seeker"), Last.bOk)) return false;
+		Second = Last.State;
+
+		// What a press does: take it from the giver, and put the same on the board.
+		auto Give = [&](int32 Slot, FGuid Session, const FCalProgress& From, S Supply, int32 Amount, int32 Claim, const FString& Receipt)
+		{
+			FCalProgress P = From;
+			CalyxTown::Take(P, Supply, Amount, Error);
+			FCalTownGift Gift;
+			Gift.Project = Id;
+			Gift.Sum.Of(Supply) = Claim;
+			Store.Commit(Slot, Session, P, TEXT("town_give"), Receipt, Receive, FString(), Gift);
+			Store.Flush();
+			return P;
+		};
+
+		const FCalProgress Paid = Give(1, Ada, First, S::Shards, 500, 500, TEXT("town_give:1:a"));
+		if (!TestTrue(TEXT("The first gift is saved"), Last.bOk && !Last.bDuplicate && Last.State.Shards == First.Shards - 500)) return false;
+		First = Last.State;
+		TestTrue(TEXT("And is on the board under the giver's name"), Last.Town.IsSet() && Last.Town->Works.Num() == 1
+			&& Last.Town->Works[0].Given == FCalTownSum(500, 0, 0) && Last.Town->Works[0].Givers.Num() == 1 && Last.Town->Works[0].Givers[0].Name == TEXT("Ada"));
+		TestTrue(TEXT("The audit log says where the shards went"), QueryScalarString(Temp.Path,
+			TEXT("SELECT summary FROM audit_log WHERE action = 'town_give';")).EndsWith(TEXT(" town:1"), ESearchCase::CaseSensitive));
+
+		FCalTownGift Same;
+		Same.Project = Id;
+		Same.Sum.Shards = 500;
+		Store.Commit(1, Ada, Paid, TEXT("town_give"), TEXT("town_give:1:a"), Receive, FString(), Same);
+		Store.Flush();
+		TestTrue(TEXT("The same press again pays nothing and adds nothing"), Last.bOk && Last.bDuplicate && Last.State == First
+			&& Count(TEXT("SELECT shards FROM town_projects;")) == 500);
+
+		Give(1, Ada, First, S::Shards, 10, 400, TEXT("town_give:1:lie"));
+		TestTrue(TEXT("The board cannot be given more than was paid"), !Last.bOk && Last.State == First);
+		Give(1, Ada, First, S::Shards, 400, 10, TEXT("town_give:1:loss"));
+		TestTrue(TEXT("Nor less"), !Last.bOk && Last.State == First);
+		FCalProgress Quiet = First;
+		Quiet.Shards -= 50;
+		Store.Commit(1, Ada, Quiet, TEXT("town_give"), TEXT("town_give:1:none"), Receive);
+		Store.Flush();
+		TestFalse(TEXT("A gift has to name its project"), Last.bOk);
+		Store.Commit(1, Ada, Quiet, TEXT("craft"), TEXT("craft:x"), Receive, FString(), Same);
+		Store.Flush();
+		TestFalse(TEXT("Nothing else can put a gift on the board"), Last.bOk);
+
+		Give(2, Bram, Second, S::Sunleaf, 30, 30, TEXT("town_give:1:b"));
+		if (!TestTrue(TEXT("Somebody else gives Sunleaf"), Last.bOk)) return false;
+		Second = Last.State;
+		Give(1, Ada, First, S::Sunleaf, 30, 30, TEXT("town_give:1:c"));
+		First = Last.State;
+		TestTrue(TEXT("Both are on the same bill"), Last.bOk && Last.Town->Works[0].Given == FCalTownSum(500, 0, 60) && Last.Town->Works[0].Givers.Num() == 2);
+
+		// Two people press for the last shards at once. The first is taken; the second keeps theirs.
+		Give(1, Ada, First, S::Shards, Bill.Shards - 600, Bill.Shards - 600, TEXT("town_give:1:d"));
+		First = Last.State;
+		Give(1, Ada, First, S::Shards, 100, 100, TEXT("town_give:1:e"));
+		First = Last.State;
+		TestTrue(TEXT("The shards are all there"), Last.bOk && CalyxTown::Left(*Last.Town, Id) == FCalTownSum(0, Bill.Salvage, 0) && !Last.Town->Works[0].bDone);
+		const int64 Receipts = Count(TEXT("SELECT COUNT(*) FROM grant_receipts;")), Audits = Count(TEXT("SELECT COUNT(*) FROM audit_log;"));
+		Give(2, Bram, Second, S::Shards, 100, 100, TEXT("town_give:1:f"));
+		TestTrue(TEXT("A gift that came too late stays in the giver's pocket"), !Last.bOk && Last.State == Second && !Last.Error.IsEmpty());
+		TestTrue(TEXT("They are shown the board as it is now"), Last.Town.IsSet() && Last.Town->Works[0].Given.Shards == Bill.Shards);
+		TestTrue(TEXT("And nothing of it was written"), Count(TEXT("SELECT COUNT(*) FROM grant_receipts;")) == Receipts
+			&& Count(TEXT("SELECT COUNT(*) FROM audit_log;")) == Audits && Count(TEXT("SELECT shards FROM town_projects;")) == Bill.Shards);
+
+		Give(1, Ada, First, S::Salvage, Bill.Salvage, Bill.Salvage, TEXT("town_give:1:g"));
+		First = Last.State;
+		TestTrue(TEXT("The last gift finishes it"), Last.bOk && CalyxTown::IsDone(*Last.Town, Id));
+		const FString Finished = QueryScalarString(Temp.Path, TEXT("SELECT completed_utc FROM town_projects;"));
+		for (const S Supply : { S::Shards, S::Salvage })
+		{
+			Give(1, Ada, First, Supply, 1, 1, FString::Printf(TEXT("town_give:1:h%d"), int32(Supply)));
+			TestTrue(TEXT("A finished project takes nothing more"), !Last.bOk && Last.State == First);
+		}
+		TestTrue(TEXT("It was finished once"), !Finished.IsEmpty() && QueryScalarString(Temp.Path, TEXT("SELECT completed_utc FROM town_projects;")) == Finished);
+		TestEqual(TEXT("The board holds exactly what its givers gave"), Count(
+			TEXT("SELECT COUNT(*) FROM town_projects p WHERE shards = (SELECT SUM(shards) FROM town_gifts WHERE project_id = p.project_id) ")
+			TEXT("AND salvage = (SELECT SUM(salvage) FROM town_gifts) AND sunleaf = (SELECT SUM(sunleaf) FROM town_gifts);")), int64(1));
+		BramEnd = Second;
+		Store.Close(1, Ada);
+		Store.Close(2, Bram);
+		Store.Flush();
+	}
+	FCalyxProfileStore Store(Temp.Path);
+	const FGuid Session = FGuid::NewGuid();
+	Store.Open(2, Session, Receive);
+	Store.Flush();
+	TestTrue(TEXT("After a restart the next Seeker finds it finished"), Last.bOk && Last.State == BramEnd && Last.Town.IsSet() && CalyxTown::IsDone(*Last.Town, Id)
+		&& Last.Town->Works[0].Given == Bill && Last.Town->Works[0].Givers.Num() == 2 && Last.Town->Works[0].Givers[0].Name == TEXT("Ada"));
+	TestTrue(TEXT("No second copy of the save is made"), !IFileManager::Get().FileExists(*(Temp.Path + TEXT(".pre-v5.bak.2.sqlite"))));
+	Store.Close(2, Session);
 	Store.Flush();
 	return true;
 }

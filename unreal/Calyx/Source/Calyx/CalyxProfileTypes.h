@@ -74,6 +74,15 @@ struct FCalOutfit
 	UPROPERTY() uint8 Back = 0;
 	UPROPERTY() ECalyxWeapon Primary = ECalyxWeapon::Spear;
 	UPROPERTY() ECalyxWeapon Secondary = ECalyxWeapon::Bow;
+	// Two bits for each ECalSlot: how good the piece there is, so friends see it too. CalyxGearLooks turns it into a mesh.
+	UPROPERTY() uint16 Qualities = 0;
+	ECalRarity QualityOf(ECalSlot Slot) const { return Slot == ECalSlot::None ? ECalRarity::Common : ECalRarity(Qualities >> (uint8(Slot) - 1) * 2 & 3); }
+	void SetQuality(ECalSlot Slot, ECalRarity Quality)
+	{
+		if (Slot == ECalSlot::None || Quality >= ECalRarity::Count) return;
+		const int32 At = (uint8(Slot) - 1) * 2;
+		Qualities = uint16((Qualities & ~(3 << At)) | uint8(Quality) << At);
+	}
 	bool operator==(const FCalOutfit&) const = default;
 };
 
@@ -125,6 +134,65 @@ struct FCalProgress
 };
 
 // Saved separately so that a periodic checkpoint can never replace newer gear, currency, XP or journal data.
+// Order is saved nowhere, but the panel and the server send it to each other: append only.
+UENUM()
+enum class ECalTownSupply : uint8 { Shards, Salvage, Sunleaf, Count };
+inline constexpr int32 CalTownSupplies = int32(ECalTownSupply::Count);
+
+// An amount of everything Sunreach can be given: a bill, what has been paid, or one gift.
+USTRUCT()
+struct FCalTownSum
+{
+	GENERATED_BODY()
+	UPROPERTY() int32 Shards = 0;
+	UPROPERTY() int32 Salvage = 0;
+	UPROPERTY() int32 Sunleaf = 0;
+	FCalTownSum() = default;
+	FCalTownSum(int32 InShards, int32 InSalvage, int32 InSunleaf) : Shards(InShards), Salvage(InSalvage), Sunleaf(InSunleaf) {}
+	int32& Of(ECalTownSupply Supply) { return Supply == ECalTownSupply::Shards ? Shards : Supply == ECalTownSupply::Salvage ? Salvage : Sunleaf; }
+	int32 Of(ECalTownSupply Supply) const { return const_cast<FCalTownSum*>(this)->Of(Supply); }
+	bool IsZero() const { return Shards == 0 && Salvage == 0 && Sunleaf == 0; }
+	bool operator==(const FCalTownSum&) const = default;
+};
+
+// Everybody in the world can read who gave what. Names only: never a slot, an account or a session.
+USTRUCT()
+struct FCalTownGiver
+{
+	GENERATED_BODY()
+	UPROPERTY() FString Name;
+	UPROPERTY() FCalTownSum Given;
+	bool operator==(const FCalTownGiver&) const = default;
+};
+
+USTRUCT()
+struct FCalTownWorks
+{
+	GENERATED_BODY()
+	UPROPERTY() int32 Project = 0;
+	UPROPERTY() FCalTownSum Given;
+	UPROPERTY() bool bDone = false;
+	UPROPERTY() TArray<FCalTownGiver> Givers; // whoever gave first comes first
+	bool operator==(const FCalTownWorks&) const = default;
+};
+
+// What the whole settlement has built together.
+USTRUCT()
+struct FCalTown
+{
+	GENERATED_BODY()
+	UPROPERTY() bool bKnown = false; // false until the save has been read
+	UPROPERTY() TArray<FCalTownWorks> Works;
+	bool operator==(const FCalTown&) const = default;
+};
+
+// One payment, as it goes to the store beside the progress that paid it.
+struct FCalTownGift
+{
+	int32 Project = 0;
+	FCalTownSum Sum;
+};
+
 struct FCalCheckpoint
 {
 	FVector At = FVector(-950, 0, 95);

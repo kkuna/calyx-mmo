@@ -53,7 +53,7 @@ bool FCalyxCraftRecipesTest::RunTest(const FString& Parameters)
 		{ 3, ECalItem::FocusCoil,      35, 3, 0, 0,  90 },
 		{ 4, ECalItem::FoundryCuirass, 65, 4, 0, 0,  150 },
 	};
-	TestEqual(TEXT("Four recipes"), CalyxCraft::Recipes().Num(), 4);
+	TestEqual(TEXT("Five recipes"), CalyxCraft::Recipes().Num(), 5);
 
 	for (const FExpected& Want : Table)
 	{
@@ -102,7 +102,7 @@ bool FCalyxCraftRecipesTest::RunTest(const FString& Parameters)
 	FCalProgress State = Fresh();
 	FString Error;
 	TestFalse(TEXT("Recipe 0 is unknown"), CalyxCraft::Make(State, 0, Error));
-	TestFalse(TEXT("Recipe 5 is unknown"), CalyxCraft::CanMake(State, 5, Error));
+	TestFalse(TEXT("Recipe 6 is unknown"), CalyxCraft::CanMake(State, 6, Error));
 	return true;
 }
 

@@ -1072,6 +1072,7 @@ namespace CalyxGear
 		Out.Back = DesignFor(ECalSlot::Back);
 		Out.Primary = WeaponAt(State, false);
 		Out.Secondary = WeaponAt(State, true);
+		for (const FCalItemRow& Row : State.Items) if (Row.Equipped != ECalSlot::None) Out.SetQuality(Row.Equipped, Quality(Row));
 		return Out;
 	}
 

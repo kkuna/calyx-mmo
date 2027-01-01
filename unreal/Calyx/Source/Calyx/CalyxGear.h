@@ -80,7 +80,7 @@ namespace CalyxGear
 	FLinearColor QualityColor(ECalRarity Quality); // Linear. The one quality palette for every screen.
 	FString AffixText(const FCalAffix& Affix);     // "+4.5% weakpoint damage"
 	FCalItemRow Roll(ECalItem Kind, int32 InItemLevel, ECalRarity InQuality, FRandomStream& Dice); // no Id yet
-	// Armor for a slot this Seeker is weakest in, one level above them. For quest rewards.
+	// Armor for the slot where the best piece this Seeker owns is weakest, worn or bagged, one level above them. For quest rewards.
 	FCalItemRow RollReward(const FCalProgress& State, ECalRarity InQuality, FRandomStream& Dice);
 	int32 AverageItemLevel(const FCalProgress& State); // Over all seven slots. An empty slot counts as 0.
 
@@ -89,6 +89,16 @@ namespace CalyxGear
 	FPrice ScrapValue(const FCalItemRow& Row);   // What breaking it down returns.
 	FPrice TemperPrice(const FCalItemRow& Row);  // Raise the item level by one.
 	FPrice RetunePrice(const FCalItemRow& Row);  // Roll new bonus stats, same quality and level.
+	// What one temper would do, to show before anybody pays. Small pieces gain nothing on some levels, because stats are whole numbers.
+	struct FTemperStep
+	{
+		int32 Level = 0;   // The item level it would reach. 0 when it is already at the top.
+		int32 Armor = 0, ArmorThen = 0, Power = 0, PowerThen = 0;
+		int32 GainsAt = 0; // The next item level at which armor or power goes up. 0 when neither ever will.
+		bool Grows() const { return ArmorThen > Armor || PowerThen > Power; }
+	};
+	FTemperStep TemperStep(const FCalItemRow& Row);
+	FString TemperText(const FTemperStep& Step); // "Armor 24 to 25", or how long nothing changes
 	bool Scrap(FCalProgress& State, const FGuid& Id, FString& Error);   // Bagged gear only. Coils come out first.
 	bool Temper(FCalProgress& State, const FGuid& Id, FString& Error);
 	bool Retune(FCalProgress& State, const FGuid& Id, int32 Seed, FString& Error);

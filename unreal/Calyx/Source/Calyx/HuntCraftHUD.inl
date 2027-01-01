@@ -132,7 +132,7 @@
 	// ------------------------------------------------------------------ the Workshop page
 
 	/** One short line under a recipe's name: what it can do for the player right now, or what it still needs. */
-	static FString RecipeStatus(const FCalProgress& Player, const FCalRecipe& Recipe, const FCalRecipeState& Is, FLinearColor& OutInk)
+	static FString RecipeStatus(const FCalProgress& Player, const FCalRecipe& Recipe, const FCalRecipeState& Is, bool bUnlocked, FLinearColor& OutInk)
 	{
 		const FJournalInk& J = JournalInks();
 		OutInk = J.Muted;
@@ -140,9 +140,10 @@
 		OutInk = J.Sage;
 		if (Is.bCanMake) return TEXT("Ready to make");
 		OutInk = J.Gold;
+		if (!bUnlocked) return TEXT("Comes with a town project");
 		const int32 Level = CalyxGear::Info(Recipe.Product).Level;
 		if (CalyxGear::Level(Player.XP) < Level) return FString::Printf(TEXT("Reach level %d"), Level);
-		if (Is.bStacks && Is.Owned >= CalyxGear::StackLimit(Recipe.Product)) return TEXT("You can't carry more");
+		if (Is.bStacks && Is.Owned + Recipe.Count > CalyxGear::StackLimit(Recipe.Product)) return TEXT("You can't carry more");
 		FString Missing;
 		for (const FSupplyNeed& Need : SupplyNeeds(Player, Recipe))
 			if (!Need.IsMet())
@@ -151,7 +152,17 @@
 		return Missing.IsEmpty() ? Is.Why : Missing;
 	}
 
-	static void DrawRecipeRows(FTriBatch& B, const FTextDrawer& Text, FCalyxJobPanel& Panel, const FCalProgress& Player, float X, float Y, float W, float RowH, float S)
+	/** The two lines of a row in the Workshop's list. They move apart and the name shrinks a little when the list is long and its rows are low. */
+	static void DrawWorkshopLines(const FTextDrawer& Text, const FString& Name, const FLinearColor& NameInk, const FString& Line, const FLinearColor& LineInk,
+		float X, float Y, float Body, float W, float S)
+	{
+		const bool bLow = Body < 42.f * S;
+		const float NameSize = (bLow ? 13.4f : 15.f) * S;
+		Text.Draw(FitTextToWidth(Text, Name, NameSize, EWeight::Title, 0.f, W), X, Y + Body * (bLow ? 0.28f : 0.34f), NameSize, NameInk, EWeight::Title, 0.f, 0.5f);
+		Text.Draw(FitTextToWidth(Text, Line, 10.f * S, EWeight::Regular, 0.f, W), X, Y + Body * (bLow ? 0.79f : 0.74f), 10.f * S, LineInk, EWeight::Regular, 0.f, 0.5f);
+	}
+
+	static void DrawRecipeRows(FTriBatch& B, const FTextDrawer& Text, FCalyxJobPanel& Panel, const FCalProgress& Player, const FCalTown& Town, float X, float Y, float W, float RowH, float S)
 	{
 		const FJournalInk& J = JournalInks();
 		const float Body = RowH - 4.f * S;
@@ -161,21 +172,105 @@
 			const FCalRecipeState* Is = Panel.StateOf(Id);
 			if (!Recipe || !Is) continue;
 			const bool bChosen = Id == Panel.RecipeId();
+			const bool bUnlocked = CalyxCraft::Unlocked(*Recipe, Town);
 			FLinearColor Ink;
-			const FString Status = RecipeStatus(Player, *Recipe, *Is, Ink);
+			const FString Status = RecipeStatus(Player, *Recipe, *Is, bUnlocked, Ink);
 			DrawJournalRow(B, X, Y, W, Body, S, bChosen, Panel.IsHovered(ECalJobAct::Select, Id));
-			DrawProductGlyph(B, Recipe->Product, FVector2D(X + 40.f * S, Y + Body * 0.5f), 14.f * S, Is->IsDone() ? 0.6f : 1.f);
+			DrawProductGlyph(B, Recipe->Product, FVector2D(X + 40.f * S, Y + Body * 0.5f), 14.f * S, Is->IsDone() || !bUnlocked ? 0.6f : 1.f);
 			const FVector2D Mark(X + W - 20.f * S, Y + Body * 0.5f);
 			if (Is->IsDone()) AddJournalCheck(B, Mark, 5.5f * S, WithAlpha(J.Sage, 0.7f));
 			else if (Is->bCanMake) B.AddDiamond(Mark, 4.5f * S, J.Sage);
 			B.Flush(Text.Canvas);
 			const float TextX = X + 66.f * S, TextW = W - 102.f * S;
-			Text.Draw(FitTextToWidth(Text, CalyxGear::Info(Recipe->Product).Name, 15.f * S, EWeight::Title, 0.f, TextW), TextX, Y + Body * 0.34f, 15.f * S,
-				bChosen ? J.GoldLeaf : Is->IsDone() ? J.Soft : J.Ivory, EWeight::Title, 0.f, 0.5f);
-			Text.Draw(FitTextToWidth(Text, Status, 10.f * S, EWeight::Regular, 0.f, TextW), TextX, Y + Body * 0.74f, 10.f * S, Ink, EWeight::Regular, 0.f, 0.5f);
+			DrawWorkshopLines(Text, CalyxCraft::Name(*Recipe), bChosen ? J.GoldLeaf : Is->IsDone() || !bUnlocked ? J.Soft : J.Ivory, Status, Ink, TextX, Y, Body, TextW, S);
 			Panel.AddHit(FBox2D(FVector2D(X, Y), FVector2D(X + W, Y + Body)), ECalJobAct::Select, Id);
 			Y += RowH;
 		}
+	}
+
+	static void DrawTemperRow(FTriBatch& B, const FTextDrawer& Text, FCalyxJobPanel& Panel, float X, float Y, float W, float RowH, float S)
+	{
+		const FJournalInk& J = JournalInks();
+		constexpr int32 Id = FCalyxJobPanel::TemperId;
+		const FCalRecipeState* Is = Panel.StateOf(Id);
+		if (!Is) return;
+		const float Body = RowH - 4.f * S, TextX = X + 66.f * S, TextW = W - 102.f * S;
+		const bool bChosen = Id == Panel.RecipeId();
+		DrawJournalRow(B, X, Y, W, Body, S, bChosen, Panel.IsHovered(ECalJobAct::Select, Id));
+		// An anvil.
+		const FVector2D C(X + 40.f * S, Y + Body * 0.5f);
+		const float R = 13.f * S;
+		const FVector2D Top[4] = { C + FVector2D(-0.95, -0.55) * R, C + FVector2D(0.8, -0.55) * R, C + FVector2D(0.55, -0.05) * R, C + FVector2D(-0.3, -0.05) * R };
+		B.AddConvexPoly(Top, 4, J.Soft);
+		B.AddRect(float(C.X) - 0.18f * R, float(C.Y) - 0.05f * R, 0.56f * R, 0.45f * R, J.Soft);
+		B.AddRect(float(C.X) - 0.48f * R, float(C.Y) + 0.38f * R, 1.16f * R, 0.24f * R, J.Soft);
+		if (Is->bCanMake) B.AddDiamond(FVector2D(X + W - 20.f * S, Y + Body * 0.5f), 4.5f * S, J.Sage);
+		B.Flush(Text.Canvas);
+		DrawWorkshopLines(Text, TEXT("Temper your gear"), bChosen ? J.GoldLeaf : J.Ivory, TEXT("One item level at a time"), J.Muted, TextX, Y, Body, TextW, S);
+		Panel.AddHit(FBox2D(FVector2D(X, Y), FVector2D(X + W, Y + Body)), ECalJobAct::Select, Id);
+	}
+
+	/** Every worn piece, what one temper would change and what it costs, all to be seen before paying. */
+	static void DrawTemper(FTriBatch& B, const FTextDrawer& Text, FCalyxJobPanel& Panel, const ACalyxController& PC, const ACalyxCharacter& Me,
+		const FHudState& State, const FString& Reply, float X, float Y, float W, float H, float S)
+	{
+		const FJournalInk& J = JournalInks();
+		const FCalProgress& Player = Me.Profile->Progress();
+		Text.Draw(TEXT("Temper your gear"), X, Y + 18.f * S, 28.f * S, J.Ivory, EWeight::Title, 0.f, 0.5f);
+		Text.Draw(FitTextToWidth(Text, TEXT("One item level at a time. Bonus stats stay as they are."), 12.6f * S, EWeight::Regular, 0.f, W),
+			X, Y + 46.f * S, 12.6f * S, J.Soft, EWeight::Regular, 0.f, 0.5f);
+		DrawJournalHeading(B, Text, TEXT("What you wear"), X, Y + 70.f * S, W, S);
+		const float ListTop = Y + 100.f * S, ButtonH = JobButtonH * S;
+		const float RowH = FMath::Clamp((H - 100.f * S - ButtonH - 58.f * S) / FMath::Max(1, Panel.WornPieces().Num()), 32.f * S, 44.f * S), Body = RowH - 3.f * S;
+		float RowY = ListTop;
+		for (int32 Index = 0; Index < Panel.WornPieces().Num(); ++Index, RowY += RowH)
+		{
+			const FCalItemRow* Row = CalyxGear::Find(Player, Panel.WornPieces()[Index]);
+			if (!Row) continue;
+			const bool bChosen = Row->Id == Panel.ChosenPiece();
+			const float MidY = RowY + Body * 0.5f;
+			const FLinearColor Ink = CalyxGear::QualityColor(CalyxGear::Quality(*Row));
+			const CalyxGear::FTemperStep Step = CalyxGear::TemperStep(*Row);
+			const CalyxGear::FPrice Price = CalyxGear::TemperPrice(*Row);
+			DrawJournalRow(B, X, RowY, W, Body, S, bChosen, Panel.IsHovered(ECalJobAct::Piece, Index));
+			DrawLootItemGlyph(B, Row->Kind, FVector2D(X + 36.f * S, MidY), 12.f * S, J.Ivory, Ink);
+			float Edge = X + W - 6.f * S;
+			auto Cost = [&](ESupply Kind, int32 Need, int32 Have)
+			{
+				DrawSupplyGlyph(B, Kind, FVector2D(Edge - 7.f * S, MidY), 7.f * S, Have >= Need ? 1.f : 0.5f);
+				B.Flush(Text.Canvas);
+				Text.Draw(FString::FromInt(Need), Edge - 18.f * S, MidY, 12.f * S, Have >= Need ? J.Ivory : J.Gold, EWeight::Bold, 1.f, 0.5f);
+				Edge -= (Kind == ESupply::Salvage ? 48.f : 62.f) * S;
+			};
+			if (Step.Level > 0)
+			{
+				Cost(ESupply::Salvage, Price.Salvage, Player.Salvage);
+				Cost(ESupply::Shards, Price.Shards, Player.Shards);
+			}
+			B.Flush(Text.Canvas);
+			const float TextX = X + 60.f * S, GainX = X + W * 0.46f;
+			Text.Draw(FitTextToWidth(Text, CalyxGear::Title(*Row), 13.4f * S, EWeight::Title, 0.f, GainX - TextX - 10.f * S), TextX, RowY + Body * 0.33f, 13.4f * S, Ink, EWeight::Title, 0.f, 0.5f);
+			Text.Draw(Step.Level > 0 ? FString::Printf(TEXT("Item level %d to %d"), CalyxGear::ItemLevel(*Row), Step.Level) : FString::Printf(TEXT("Item level %d"), CalyxGear::ItemLevel(*Row)),
+				TextX, RowY + Body * 0.74f, 9.8f * S, J.Muted, EWeight::Regular, 0.f, 0.5f);
+			Text.Draw(FitTextToWidth(Text, CalyxGear::TemperText(Step), 11.4f * S, EWeight::Bold, 0.f, Edge - GainX), GainX, MidY, 11.4f * S,
+				Step.Grows() ? J.Sage : J.Gold, EWeight::Bold, 0.f, 0.5f);
+			Panel.AddHit(FBox2D(FVector2D(X, RowY), FVector2D(X + W, RowY + Body)), ECalJobAct::Piece, Index);
+		}
+
+		const FCalRecipeState* Is = Panel.StateOf(FCalyxJobPanel::TemperId);
+		const FCalItemRow* Chosen = CalyxGear::Find(Player, Panel.ChosenPiece());
+		const bool bMade = Panel.MadeAge(PC, FCalyxJobPanel::TemperId) < 6.0, bForge = Me.Profile->AtForge();
+		const float ButtonY = FMath::Min(Y + H - ButtonH, RowY + 52.f * S);
+		const FString Say = bMade && Chosen ? FString::Printf(TEXT("%s is now item level %d."), *CalyxGear::Title(*Chosen), CalyxGear::ItemLevel(*Chosen))
+			: !Reply.IsEmpty() ? Reply
+			: Is && !Is->bCanMake ? Is->Why
+			: bForge ? FString::Printf(TEXT("You have %d shards and %d salvage."), Player.Shards, Player.Salvage) : FString(TEXT("Visit Nell's forge to temper this."));
+		Text.Draw(FitTextToWidth(Text, Say, 11.4f * S, EWeight::Regular, 0.f, W), X, ButtonY - 34.f * S, 11.4f * S, bMade ? J.Sage : J.Soft, EWeight::Regular, 0.f, 0.5f);
+		Text.Draw(TEXT("Left and Right choose a piece. Gear in your bag can be tempered from its own page while you stand here."), X, ButtonY - 15.f * S, 10.f * S, J.Muted, EWeight::Regular, 0.f, 0.5f);
+		if (!Panel.Buttons().Num()) return;
+		const float ButtonW = FMath::Max(226.f * S, float(Text.Measure(Panel.Buttons()[0].Label, 12.f * S, EWeight::Bold).X) + 46.f * S);
+		DrawJobButton(B, Text, Panel, 0, X, ButtonY, ButtonW, ButtonH, S);
+		if (Panel.Buttons()[0].bEnabled) DrawKeycap(B, Text, State.Keys.Get(ECalBind::Interact), X + ButtonW + 16.f * S, ButtonY + ButtonH * 0.5f, S, J.Gold, J.Ivory);
 	}
 
 	static constexpr float ShelfHeadH = 34.f;
@@ -201,9 +296,8 @@
 			Edge -= float(Text.Draw(Piece->bSold ? FString(TEXT("Sold")) : FString::FromInt(Piece->Price.Shards), Edge, Y + Body * 0.5f, 12.f * S,
 				Piece->bSold ? J.Muted : bAfford ? J.Ivory : J.Gold, EWeight::Bold, 1.f, 0.5f).X) + 10.f * S;
 			const float TextX = X + 66.f * S;
-			Text.Draw(FitTextToWidth(Text, CalyxGear::Title(Piece->Row), 13.6f * S, EWeight::Title, 0.f, Edge - TextX), TextX, Y + Body * 0.34f, 13.6f * S,
-				WithAlpha(Ink, Piece->bSold ? 0.5f : 1.f), EWeight::Title, 0.f, 0.5f);
-			Text.Draw(FString::Printf(TEXT("Item level %d"), CalyxGear::ItemLevel(Piece->Row)), TextX, Y + Body * 0.75f, 9.8f * S, J.Muted, EWeight::Regular, 0.f, 0.5f);
+			DrawWorkshopLines(Text, CalyxGear::Title(Piece->Row), WithAlpha(Ink, Piece->bSold ? 0.5f : 1.f),
+				FString::Printf(TEXT("Item level %d"), CalyxGear::ItemLevel(Piece->Row)), J.Muted, TextX, Y, Body, Edge - TextX, S);
 			Panel.AddHit(FBox2D(FVector2D(X, Y), FVector2D(X + W, Y + Body)), ECalJobAct::Select, Id);
 			Y += RowH;
 		}
@@ -321,14 +415,21 @@
 		const int32 Rows = FMath::Max(1, Panel.Rows().Num());
 		const float ShelfTop = 14.f * S, ShelfHead = ShelfTop + ShelfHeadH * S;
 		const float RowH = FMath::Clamp((H - SkillsH - SkillsGap - ShelfHead) / Rows, 38.f * S, 54.f * S);
-		DrawRecipeRows(B, Text, Panel, Player, X, Y, ListW, RowH, S);
-		DrawShelfRows(B, Text, Panel, Player, X, Y + RowH * CalyxCraft::Recipes().Num() + ShelfTop, ListW, RowH, S);
+		DrawRecipeRows(B, Text, Panel, Player, Me.Profile->Town(), X, Y, ListW, RowH, S);
+		DrawTemperRow(B, Text, Panel, X, Y + RowH * CalyxCraft::Recipes().Num(), ListW, RowH, S);
+		DrawShelfRows(B, Text, Panel, Player, X, Y + RowH * (CalyxCraft::Recipes().Num() + 1) + ShelfTop, ListW, RowH, S);
 		// Same order as CraftSkillName.
-		DrawCraftSkills(B, Text, Player, Recipe ? (CalyxCraft::IsBrew(*Recipe) ? 2 : 3) : INDEX_NONE, X, Y + RowH * Rows + ShelfHead + SkillsGap, ListW, S);
+		DrawCraftSkills(B, Text, Player, Recipe ? (CalyxCraft::IsBrew(*Recipe) ? 2 : 3) : Panel.RecipeId() == FCalyxJobPanel::TemperId ? 3 : INDEX_NONE, X, Y + RowH * Rows + ShelfHead + SkillsGap, ListW, S);
 		if (const CalyxGear::FShelfItem* Piece = Panel.ShelfAt(Panel.RecipeId()))
 		{
 			const float PieceX = X + ListW + 44.f * S;
 			DrawShelfPiece(B, Text, Panel, PC, Me, State, *Piece, Reply, PieceX, Y, X + W - PieceX, H, S);
+			return;
+		}
+		if (Panel.RecipeId() == FCalyxJobPanel::TemperId)
+		{
+			const float GearX = X + ListW + 44.f * S;
+			DrawTemper(B, Text, Panel, PC, Me, State, Reply, GearX, Y, X + W - GearX, H, S);
 			return;
 		}
 		if (!Recipe || !Is) return;
@@ -357,7 +458,7 @@
 		if (Is->Owned > 0)
 			NameEdge -= 18.f * S + float(Text.Draw(Is->bStacks ? FString::Printf(TEXT("You have %d of %d"), Is->Owned, CalyxGear::StackLimit(Recipe->Product)) : FString(TEXT("Owned")),
 				Right, Y + 21.f * S, 11.6f * S, Is->bStacks ? J.Soft : J.Sage, EWeight::Bold, 1.f, 0.5f).X);
-		Text.Draw(FitTextToWidth(Text, Info.Name, 28.f * S, EWeight::Title, 0.f, NameEdge - TX), TX, Y + 18.f * S, 28.f * S, J.Ivory, EWeight::Title, 0.f, 0.5f);
+		Text.Draw(FitTextToWidth(Text, CalyxCraft::Name(*Recipe), 28.f * S, EWeight::Title, 0.f, NameEdge - TX), TX, Y + 18.f * S, 28.f * S, J.Ivory, EWeight::Title, 0.f, 0.5f);
 		Text.Draw(FitTextToWidth(Text, Recipe->Note, 12.6f * S, EWeight::Regular, 0.f, Right - TX), TX, Y + 49.f * S, 12.6f * S, J.Soft, EWeight::Regular, 0.f, 0.5f);
 		Text.Draw(FString::Printf(TEXT("+%d %s XP"), Recipe->SkillXP, Skill), TX, Y + 71.f * S, 10.8f * S, J.Gold, EWeight::Bold, 0.f, 0.5f);
 
@@ -407,7 +508,7 @@
 		FLinearColor SayInk = J.Soft;
 		if (bMade)
 		{
-			Say = FString::Printf(TEXT("Made %s, +%d %s XP.  "), Info.Name, Recipe->SkillXP, Skill) + AfterCraft(*Recipe, State.Keys);
+			Say = FString::Printf(TEXT("Made %s, +%d %s XP.  "), CalyxCraft::Name(*Recipe), Recipe->SkillXP, Skill) + AfterCraft(*Recipe, State.Keys);
 			SayInk = J.Sage;
 		}
 		else if (!Reply.IsEmpty()) { Say = Reply; SayInk = J.GoldLeaf; }
@@ -415,10 +516,11 @@
 		else if (Is->bCanMake) Say = bForge ? TEXT("You have everything. Nell's forge is ready.") : TEXT("You have everything. Take it to Nell's forge.");
 		else
 		{
+			const bool bUnlocked = CalyxCraft::Unlocked(*Recipe, Me.Profile->Town());
 			bool bMissing = Level < Info.Level;
 			for (const FSupplyNeed& Need : SupplyNeeds(Player, *Recipe)) bMissing |= !Need.IsMet();
-			const bool bFull = Is->bStacks && Is->Owned >= CalyxGear::StackLimit(Recipe->Product);
-			Say = bMissing && !bFull ? FString(TEXT("Get what is missing, then make it at Nell's forge.")) : Is->Why;
+			const bool bFull = Is->bStacks && Is->Owned + Recipe->Count > CalyxGear::StackLimit(Recipe->Product);
+			Say = bUnlocked && bMissing && !bFull ? FString(TEXT("Get what is missing, then make it at Nell's forge.")) : Is->Why;
 		}
 		Text.Draw(FitTextToWidth(Text, Say, 11.4f * S, EWeight::Regular, 0.f, BW), BX, SayY, 11.4f * S, SayInk, EWeight::Regular, 0.f, 0.5f);
 
@@ -440,4 +542,121 @@
 			}
 			Text.Draw(Way, NoteX, MidY, 11.4f * S, J.Ivory, EWeight::Bold, 0.f, 0.5f);
 		}
+	}
+
+	// ------------------------------------------------------------------ the town board
+
+	static ESupply SupplyOf(ECalTownSupply Supply)
+	{
+		return Supply == ECalTownSupply::Shards ? ESupply::Shards : Supply == ECalTownSupply::Salvage ? ESupply::Salvage : ESupply::Sunleaf;
+	}
+
+	/** What Sunreach is building, what it still needs, who has paid so far, and what this player can give. Beside the board, like a job offer. */
+	static void DrawTownBoard(FTriBatch& B, const FTextDrawer& Text, FCalyxJobPanel& Panel, const ACalyxCharacter& Me, const FString& Reply,
+		float ViewW, float ViewH, float Scale)
+	{
+		const FJournalInk& J = JournalInks();
+		const FCalProgress& Player = Me.Profile->Progress();
+		const FCalTown& Town = Me.Profile->Town();
+		const FCalTownProject* Project = CalyxTown::Find(FCalyxJobPanel::TownProject(Town));
+		if (!Project) return;
+		const FCalTownWorks* Works = CalyxTown::Works(Town, Project->Id);
+		const bool bDone = CalyxTown::IsDone(Town, Project->Id);
+		static const TArray<FCalTownGiver> Nobody;
+		const TArray<FCalTownGiver>& Givers = Works ? Works->Givers : Nobody;
+
+		const float S = FMath::Min(Scale, FMath::Min(ViewW * 0.44f / 448.f, ViewH / 640.f)), Side = 22.f * S, W = 448.f * S, Inner = W - Side * 2.f;
+		const auto Story = WrapJobText(Text, bDone ? Project->Finished : Project->Story, 12.4f * S, EWeight::Regular, Inner);
+		const auto Unlocks = WrapJobText(Text, Project->Unlocks, 11.8f * S, EWeight::Bold, Inner);
+		const auto Say = WrapJobText(Text, Reply, 11.f * S, EWeight::Regular, Inner);
+		const float NeedH = 50.f * S, NameH = 21.f * S, FootH = 58.f * S;
+		const float Above = (82.f + 34.f + 12.f + 34.f + 12.f + 34.f + 34.f) * S + 18.f * S * (Story.Num() + Unlocks.Num()) + NeedH * CalTownSupplies + 18.f * S * FMath::Max(1, Say.Num());
+		// A few people each get a line with what they gave. A crowd gets two columns of names, which matter more than the numbers.
+		// Twenty friends fit. A short window shows the first of them and counts the rest.
+		const int32 Space = FMath::Max(1, FMath::FloorToInt((ViewH - 32.f - Above - FootH) / NameH)), Columns = Givers.Num() > FMath::Min(5, Space) ? 2 : 1;
+		const int32 Fit = FMath::Min(Space, FMath::DivideAndRoundUp(FMath::Max(1, Givers.Num()), Columns));
+		const float H = Above + NameH * Fit + FootH;
+		const float X = (ViewW + FMath::Min(ViewW, ViewH * 16.f / 9.f)) * 0.5f - W - 14.f * S;
+		const float Top = FMath::Max(16.f, FMath::Min(ViewH * 0.12f, ViewH - 16.f - H)), BX = X + Side, Right = BX + Inner;
+
+		const float FadeX = X - 190.f * S, FadeW = BX - FadeX;
+		constexpr int32 Steps = 6;
+		auto Shade = [&](int32 Step) { return WithAlpha(J.Umber, 0.82f * FMath::SmoothStep(0.f, 1.f, float(Step) / Steps)); };
+		for (int32 I = 0; I < Steps; ++I) B.AddRectGradH(FadeX + FadeW * I / Steps, 0, FadeW / Steps, ViewH, Shade(I), Shade(I + 1));
+		B.AddRectGradH(BX, 0, ViewW - BX, ViewH, Shade(Steps), WithAlpha(J.Umber, 0.88f));
+		AddJournalSmoke(B, FVector2D(X + W * 0.62f, Top + H * 0.52f), W * 0.72f, H * 0.66f, 2.7f, WithAlpha(J.Soot, 0.34f));
+		AddJournalSmoke(B, FVector2D(X + W * 0.85f, ViewH * 1.02f), W * 0.9f, ViewH * 0.34f, 1.1f, WithAlpha(J.Oxblood, 0.32f));
+		B.Flush(Text.Canvas);
+
+		float Y = Top;
+		Text.Draw(TEXT("Town board"), BX, Y + 22.f * S, 26.f * S, J.GoldLeaf, EWeight::Title, 0.f, 0.5f);
+		Text.Draw(TEXT("What Sunreach builds together"), BX, Y + 48.f * S, 11.f * S, J.Soft, EWeight::Regular, 0.f, 0.5f);
+		AddJournalRule(B, BX, Y + 64.f * S, Inner, S, J.Gold);
+		DrawJournalClose(B, Text, Panel, Right, Y + 22.f * S, S);
+		Y += 82.f * S;
+
+		const float Share = CalyxTown::Done01(Town, Project->Id);
+		const float ShareW = float(Text.Draw(bDone ? FString(TEXT("Finished")) : FString::Printf(TEXT("%d%%"), FMath::FloorToInt(Share * 100.f)), Right, Y + 12.f * S, 15.f * S,
+			bDone ? J.Sage : J.Gold, EWeight::Bold, 1.f, 0.5f).X);
+		Text.Draw(FitTextToWidth(Text, Project->Title, 21.f * S, EWeight::Title, 0.f, Inner - ShareW - 14.f * S), BX, Y + 12.f * S, 21.f * S, J.Ivory, EWeight::Title, 0.f, 0.5f);
+		Y += 34.f * S;
+		for (const FString& Line : Story) { Text.Draw(Line, BX, Y, 12.4f * S, J.Soft); Y += 18.f * S; }
+		Y += 12.f * S;
+
+		DrawJournalHeading(B, Text, bDone ? TEXT("What it took") : TEXT("What it needs"), BX, Y, Inner, S);
+		Y += 34.f * S;
+		for (int32 I = 0; I < CalTownSupplies; ++I, Y += NeedH)
+		{
+			const ECalTownSupply Supply = ECalTownSupply(I);
+			const int32 Row = FCalyxJobPanel::FirstSupplyId + I, Need = Project->Bill.Of(Supply), Given = Works ? Works->Given.Of(Supply) : 0;
+			const bool bPaid = bDone || Given >= Need, bChosen = !bDone && Panel.ChosenId() == Row;
+			const float Body = NeedH - 5.f * S, MidY = Y + Body * 0.36f, BarX = BX + 58.f * S, BarW = Right - 4.f * S - BarX, BarY = Y + Body - 11.f * S, BarH = FMath::Max(3.f, 4.f * S);
+			if (!bDone)
+			{
+				DrawJournalRow(B, BX, Y, Inner, Body, S, bChosen, Panel.IsHovered(ECalJobAct::Select, Row));
+				Panel.AddHit(FBox2D(FVector2D(BX, Y), FVector2D(Right, Y + Body)), ECalJobAct::Select, Row);
+			}
+			DrawSupplyGlyph(B, SupplyOf(Supply), FVector2D(BX + 38.f * S, Y + Body * 0.5f), 12.f * S);
+			B.AddRect(BarX, BarY, BarW, BarH, WithAlpha(J.Soft, 0.16f));
+			B.AddRectGradH(BarX, BarY, BarW * (bDone ? 1.f : FMath::Clamp(float(Given) / float(FMath::Max(1, Need)), 0.f, 1.f)), BarH,
+				WithAlpha(bPaid ? J.Sage : J.Gold, 0.55f), bPaid ? J.Sage : J.GoldLeaf);
+			B.Flush(Text.Canvas);
+			const float NameW = float(Text.Draw(SupplyName(SupplyOf(Supply)), BarX, MidY, 13.4f * S, bChosen ? J.GoldLeaf : J.Ivory, EWeight::Bold, 0.f, 0.5f).X);
+			if (!bDone) Text.Draw(FString::Printf(TEXT("You have %s"), *FText::AsNumber(CalyxTown::Carried(Player, Supply)).ToString()), BarX + NameW + 12.f * S, MidY, 10.4f * S, J.Muted, EWeight::Regular, 0.f, 0.5f);
+			Text.Draw(FString::Printf(TEXT("%s / %s"), *FText::AsNumber(Given).ToString(), *FText::AsNumber(Need).ToString()), Right - 4.f * S, MidY, 13.f * S,
+				bPaid ? J.Sage : J.Ivory, EWeight::Bold, 1.f, 0.5f);
+		}
+		Y += 12.f * S;
+
+		DrawJournalHeading(B, Text, Givers.Num() == 1 ? FString(TEXT("1 person has given")) : Givers.Num() ? FString::Printf(TEXT("%d people have given"), Givers.Num()) : FString(TEXT("Who has given")), BX, Y, Inner, S);
+		Y += 34.f * S;
+		if (!Givers.Num()) Text.Draw(TEXT("Nobody yet. Be the first name here."), BX, Y + NameH * 0.5f, 11.8f * S, J.Muted, EWeight::Regular, 0.f, 0.5f);
+		const int32 Room = Fit * Columns, Shown = Givers.Num() > Room ? Room - 1 : Givers.Num();
+		const float ColumnW = (Inner - 20.f * S * (Columns - 1)) / Columns;
+		for (int32 I = 0; I < Shown; ++I)
+		{
+			const FCalTownGiver& Giver = Givers[I];
+			const float CX = BX + (I % Columns) * (ColumnW + 20.f * S), CY = Y + NameH * (I / Columns + 0.5f);
+			float Edge = CX + ColumnW;
+			for (int32 K = CalTownSupplies - 1; K >= 0 && Columns == 1; --K)
+			{
+				const int32 Gave = Giver.Given.Of(ECalTownSupply(K));
+				if (Gave <= 0) continue;
+				Edge -= float(Text.Draw(FText::AsNumber(Gave).ToString(), Edge, CY, 10.2f * S, J.Soft, EWeight::Regular, 1.f, 0.5f).X) + 8.f * S;
+				DrawSupplyGlyph(B, SupplyOf(ECalTownSupply(K)), FVector2D(Edge, CY), 5.f * S);
+				Edge -= 11.f * S;
+			}
+			B.Flush(Text.Canvas);
+			Text.Draw(FitTextToWidth(Text, Giver.Name, 12.f * S, EWeight::Bold, 0.f, Edge - CX), CX, CY, 12.f * S, Giver.Name == Player.Name ? J.GoldLeaf : J.Ivory, EWeight::Bold, 0.f, 0.5f);
+		}
+		if (Shown < Givers.Num())
+			Text.Draw(FString::Printf(TEXT("and %d more"), Givers.Num() - Shown), BX + (Shown % Columns) * (ColumnW + 20.f * S), Y + NameH * (Shown / Columns + 0.5f), 11.4f * S, J.Muted, EWeight::Regular, 0.f, 0.5f);
+		Y += NameH * Fit + 10.f * S;
+
+		Text.Draw(bDone ? TEXT("Unlocked for everyone") : TEXT("Finishing it unlocks, for everyone"), BX, Y + 6.f * S, 10.6f * S, J.Gold, EWeight::Regular, 0.f, 0.5f);
+		Y += 20.f * S;
+		for (const FString& Line : Unlocks) { Text.Draw(Line, BX, Y, 11.8f * S, J.Sage, EWeight::Bold); Y += 18.f * S; }
+		for (const FString& Line : Say) { Text.Draw(Line, BX, Y + 4.f * S, 11.f * S, J.GoldLeaf); Y += 18.f * S; }
+		if (!Say.Num()) Y += 18.f * S;
+		DrawJobButtonRow(B, Text, Panel, BX, Y + 8.f * S, S);
 	}

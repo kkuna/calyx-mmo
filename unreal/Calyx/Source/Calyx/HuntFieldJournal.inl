@@ -410,6 +410,9 @@
 	static void DrawWorkshop(FTriBatch& B, const FTextDrawer& Text, FCalyxJobPanel& Panel, const ACalyxController& PC, const ACalyxCharacter& Me,
 		const FHudState& State, const FString& Reply, float X, float Y, float W, float H, float S);
 
+	static void DrawTownBoard(FTriBatch& B, const FTextDrawer& Text, FCalyxJobPanel& Panel, const ACalyxCharacter& Me, const FString& Reply,
+		float ViewW, float ViewH, float Scale);
+
 	/** Esc and its word, with their right edge at Right. */
 	static void DrawJournalClose(FTriBatch& B, const FTextDrawer& Text, FCalyxJobPanel& Panel, float Right, float CenterY, float S)
 	{
@@ -658,6 +661,12 @@
 		if (View == ECalJobView::Giver)
 		{
 			DrawJobOffer(B, Text, Panel, Me, Job, Reply, ViewW, ViewH, Scale);
+			return;
+		}
+
+		if (View == ECalJobView::Town)
+		{
+			DrawTownBoard(B, Text, Panel, Me, Reply, ViewW, ViewH, Scale);
 			return;
 		}
 

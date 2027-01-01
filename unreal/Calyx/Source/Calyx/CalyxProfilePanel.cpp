@@ -1759,6 +1759,12 @@ public:
 		SeenRevision = Saved.Revision;
 		if (!bNoticeGood || Now - NoticeSince < 4.0) Key.ServerNotice = News;
 		Key.bNoticeGood = bNoticeGood;
+		// The sheet's own refusals do not reach the server, so each is timed here to tell which answer is the newer.
+		if (!State.LocalNotice.Equals(SeenLocal, ESearchCase::CaseSensitive))
+		{
+			SeenLocal = State.LocalNotice;
+			LocalSince = Now;
+		}
 		Key.LocalNotice = State.LocalNotice;
 		Key.bLocalNoticeError = State.bLocalNoticeError;
 		Key.bBusy = Profile.Busy();
@@ -1834,10 +1840,11 @@ public:
 		HeaderCloseBtn->SetVisibility(bPlaying ? EVisibility::Visible : Gone);
 		TabBar->SetVisibility(bPlaying ? Shown : Gone);
 
-		// One notice line: server errors first, then local validation, then saving status
+		// One notice line: the newer of the server's answer and the sheet's own, then saving status
 		FString Message;
 		bool bMessageError = false;
-		if (!LastSyncKey.ServerNotice.IsEmpty() && Step != ECalProfileStep::Failed)
+		const bool bLocalNewer = !State.LocalNotice.IsEmpty() && LocalSince >= NoticeSince;
+		if (!LastSyncKey.ServerNotice.IsEmpty() && !bLocalNewer && Step != ECalProfileStep::Failed)
 		{
 			Message = LastSyncKey.ServerNotice;
 			bMessageError = !bNoticeGood;
@@ -3504,8 +3511,11 @@ private:
 		bWorks = CalyxGear::Retune(Test, Item.Id, 1, Error);
 		Work(RetuneBtn, RetuneText, RetunePrice, TEXT("Retuning"), CalyxGear::RetunePrice(Item), bWorks, Error);
 		RetuneText->SetText(FText::FromString(TEXT("Retune")));
-		if (Reasons.IsEmpty()) Say(ForgeNoteText, TEXT("Tempering adds one item level. Retuning rolls new bonus stats."), P.IvoryMuted);
-		else Say(ForgeNoteText, FString::Join(Reasons, TEXT("  ")), P.Ember);
+		// What a temper gives comes first, whether or not it can be paid for. It is bought with one press.
+		const CalyxGear::FTemperStep Step = CalyxGear::TemperStep(Item);
+		const FString Gain = Step.Level > 0 ? FString::Printf(TEXT("Tempering: %s."), *CalyxGear::TemperText(Step)) : FString();
+		if (Reasons.IsEmpty()) Say(ForgeNoteText, Gain + TEXT("  Retuning rolls new bonus stats."), Step.Grows() ? P.IvorySoft : P.Gold);
+		else Say(ForgeNoteText, Gain + TEXT("  ") + FString::Join(Reasons, TEXT("  ")), P.Ember);
 	}
 
 	void SyncPlayingArmory(
@@ -3942,7 +3952,8 @@ private:
 	FNotice DrawerNotice;
 	FNotice SheetNotice;
 	FString SeenNotice;
-	double NoticeSince = 0.0;
+	FString SeenLocal;
+	double NoticeSince = 0.0, LocalSince = 0.0;
 	int32 SeenRevision = 0;
 	bool bNoticeGood = false;
 	TSharedPtr<SScrollBox> BodyScrollBox;
@@ -4193,7 +4204,9 @@ void FCalyxProfilePanel::FImpl::UpdateResponsiveMetrics(const ACalyxController& 
 	// Clean responsive scaling across 960x540, 1280x720, 1600x900, 1080p, 1440p + custom UI scale preference.
 	const float BaseScale = FMath::Clamp(FMath::Min(float(Size.Y) / 1080.0f, float(Size.X) / 1920.0f), 0.54f, 1.38f);
 	const float RespScale = FMath::Lerp(BaseScale, 1.0f, 0.16f);
-	const float FinalScale = FMath::Clamp(RespScale * GetUserUiScale(PC), 0.54f, 1.80f);
+	// The gear page needs about this much height. A larger interface size grows it only as far as it still fits.
+	constexpr float NeededHeight = 850.f;
+	const float FinalScale = FMath::Clamp(FMath::Min(RespScale * GetUserUiScale(PC), float(Size.Y) / NeededHeight), 0.54f, 1.80f);
 
 	const float LogicalW = float(Size.X) / FinalScale;
 	const float LogicalH = float(Size.Y) / FinalScale;
@@ -4498,6 +4511,7 @@ void FCalyxProfilePanel::FImpl::SelectGearItem(UCalyxProfileComponent* Profile, 
 		{
 			// Still let player inspect visual fit even if level requirement is unmet; Confirm stays disabled.
 			DraftOutfit = CalyxProfileUI::ApplySlotDesignOverride(CalyxGear::Outfit(Saved), Info.Slot, Info.Design);
+			DraftOutfit.SetQuality(Info.Slot, CalyxGear::Quality(*Row));
 		}
 		DraftOutfit.bActive = true;
 		Profile->Preview(DraftOutfit);

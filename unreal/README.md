@@ -115,7 +115,13 @@ Run these from `game/unreal` in the Python environment used during setup. The la
 | `python.exe scripts/check_wardrobe.py --west` | Cross the old boundary on foot, inspect both clues, travel home and check the Lodge reward on an isolated save. |
 | `python.exe scripts/check_wardrobe.py --road` | Use an isolated character at each job site. Check the first reward, journal, fast travel, second offer and Lodge board. |
 | `python.exe scripts/check_wardrobe.py --workshop` | Continue the same trip through gathering, brewing and forging. Check the first job pays for a Tear Coil. |
-| `python.exe scripts/check_desktop.py` | Test key remapping and simulated display rollback, focus loss and resume. Save screenshots of the menu and HUD. |
+| `python.exe scripts/check_wardrobe.py --gear` | Wear and take off by right-click and double-click, try the refusals, temper and retune at the forge, then restart and read the save back. `--size 2560x1440` and `--ui-scale 1.5` repeat it at another window or interface size. |
+| `python.exe scripts/check_gear_looks.py` | Photograph the Arc-Spear at each quality in the hand, on the back and through a thrust, with comparison sheets. |
+| `python.exe scripts/check_armor_look.py` | Photograph the heavy helm and shoulders with cape, mantle, bow, thrust, sprint and every hair style, and check which pieces show. |
+| `python.exe scripts/check_look_peers.py` | A friend joins late, then watches another Seeker change between qualities. Compares meshes and finishes with what the server equipped. |
+| `python.exe scripts/check_desktop.py` | Test key remapping and simulated display rollback, focus loss and resume, and the frame limit row. Save screenshots of the menu, HUD and settings. |
+| `python.exe scripts/check_town.py` | Two Seekers pay for the lanterns at the town board, the server restarts, and a third arrives to find the lane lit and the Kettle of Salve unlocked. Saves pictures of the board, its panel and the lane. |
+| `python.exe scripts/shard_report.py <save>` | Read a profile database and list shard and salvage income and spending by source and by character level. Changes nothing. |
 | `python.exe scripts/check_armory.py` | Start from a two-weapon test save, check the upgrade, try all ten pairs, then restore and check the equipped slot, mastery and coils. |
 | `python.exe scripts/check_wardrobe.py --kits` | Use the character sheet to preview, undo and commit weapon changes, then capture the three new kits in action. Add `--portraits` to inspect face lighting and camera framing during creation. Add `--paired-size` for the 960×540 two-window layout. |
 | `python.exe scripts/check_roles.py` | Stage five local saved characters at the Bull with 120 XP granted for testing. Check threat, attacks, healing and personal claims. Use `--players 4` for the group without Pulse or `--lag 50` to request 50 ms each way. |
@@ -130,7 +136,8 @@ Run these from `game/unreal` in the Python environment used during setup. The la
 | `python.exe scripts/check_route.py --connected --foundry --headless` | Walk to Redrock and back, keeping the outfit and relay lights. Omit `--headless` for captures on a PC with enough memory. |
 | `python.exe scripts/check_bull.py` | Run the solo, group and wipe scenarios in sequence. Use `--scenario group` for just the late join, soak, rescue and personal claims. |
 | `python.exe scripts/check_bull.py --capture-solo` | Render a solo fight without a second engine process. Use the connected runs above to check replication. |
-| `python.exe scripts/check_navigation.py` | Traversable navigation paths across the valley |
+| `python.exe scripts/check_navigation.py` | Machines can path along every road of the valley, and nothing leads through its walls. Prints server start-up time and memory. Add `--bake` after changing the valley's ground or moving anything solid outside the first region. |
+| `python.exe scripts/check_valley.py` | Walk every road of the valley with normal movement and print the walking times. Add `--shots` for pictures from 18 places. |
 | `python.exe scripts/check_machines.py --render` | Break a Fanear’s parts, join late and ignite a fleeing Sower. Check the shot direction at release against the server trace under simulated lag. |
 | `python.exe scripts/hunt.py test --players 20 --worlds-per-process 20 --render 0 --seconds 48 --lag 60 --loss 1` | Twenty local clients hunt the Scrap-Hound and claim together under simulated lag and loss |
 | `python.exe scripts/hunt.py test --target bull --players 20 --worlds-per-process 20 --render 0 --seconds 75 --lag 60 --loss 1` | Twenty clients fight the same scaled Bull. See [what this checks](#local-twenty-player-check). |

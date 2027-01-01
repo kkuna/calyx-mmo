@@ -82,6 +82,11 @@ public:
 	bool RelayRestored() const { return Relay != ECalRelay::Broken; }
 	// For scenery that is built after the state arrived.
 	static bool RelayRestoredIn(const UWorld* World);
+	// What Sunreach has built together and who paid, as this player's own pawn knows it.
+	const FCalTown& Town() const { return TownState; }
+	static bool TownBuiltIn(const UWorld* World, int32 Project);
+	// Standing at the town board, where anyone can give.
+	bool AtTownBoard() const;
 	void ServerCheckpoint();
 	void ServerClose();
 #if WITH_EDITOR
@@ -110,6 +115,8 @@ public:
 	UFUNCTION(Server, Reliable) void ServerTemper(FGuid Item, int32 SeenRevision);
 	UFUNCTION(Server, Reliable) void ServerRetune(FGuid Item, int32 SeenRevision);
 	UFUNCTION(Server, Reliable) void ServerBuy(int32 ShelfIndex, FGuid Expected, int32 SeenRevision);
+	// Gives up to Want at the town board: never more than this Seeker carries, and never more than is still needed.
+	UFUNCTION(Server, Reliable) void ServerGive(int32 Project, ECalTownSupply Supply, int32 Want, int32 SeenRevision);
 
 private:
 	friend class UCalyxProfileWorldSubsystem;
@@ -122,6 +129,8 @@ private:
 	UPROPERTY(Replicated) bool bPending = false;
 	UPROPERTY(Replicated) TArray<FCalGatherRest> Gathered;
 	UPROPERTY(ReplicatedUsing=OnRep_Relay) ECalRelay Relay = ECalRelay::Broken;
+	UPROPERTY(ReplicatedUsing=OnRep_Town) FCalTown TownState;
+	UFUNCTION() void OnRep_Town(const FCalTown& Old);
 	UFUNCTION() void OnRep_Outfit();
 	UFUNCTION() void OnRep_Relay();
 	UFUNCTION(Client, Reliable) void ClientTraveled(FRotator View);
@@ -149,7 +158,8 @@ private:
 	void ApplyConfirmedOutfit();
 	void ApplyCommittedState(const FCalProgress& Committed);
 	void SyncActiveWeaponAfterCommit(ECalyxWeapon OldPrimary, ECalyxWeapon OldSecondary);
-	void CommitCandidate(const FCalProgress& Candidate, const FString& Action, const FString& GrantKey, TFunction<void(bool)> OnResolved = {}, int32 Credits = 0);
+	void CommitCandidate(const FCalProgress& Candidate, const FString& Action, const FString& GrantKey, TFunction<void(bool)> OnResolved = {}, int32 Credits = 0,
+		const FString& Source = FString(), const FCalTownGift& Gift = FCalTownGift());
 
 	void Refuse(const FString& Why);
 	bool SawCurrentProgress(int32 SeenRevision) const;
@@ -167,6 +177,8 @@ private:
 	void ForgetJobWork();
 	void SetRelay(ECalRelay Now);
 	void ShowRelay(bool bPlay) const;
+	void SetTown(const FCalTown& Now);
+	void ShowTown(const FCalTown& Old) const;
 
 	void BeginOpenSlot(int32 Number);
 	void BeginConfirmedSessionClose(uint64 Token, int32 RequestSlot, const FGuid& RequestSession, TFunction<void(bool, const FString&)> OnClosed);
@@ -251,6 +263,8 @@ public:
 
 	// Shared Relay bits only ever add up. bJustHappened is false for what was already on disk.
 	void PublishWorldRelays(uint32 Relays, bool bJustHappened);
+	// The newest tally from the save, sent to everybody here. Anything older than what they already have is dropped.
+	void PublishTown(const FCalTown& Now);
 
 	static bool IsWorldProfileModeAllowed(const UWorld* World);
 	static bool ResolveDatabasePath(FString& OutPath, FString& OutError);
@@ -274,6 +288,7 @@ private:
 	TMap<int32, TMap<int32, double>> Regrowth;
 	uint32 WorldRelays = 0;
 	ECalRelay FordRelay = ECalRelay::Broken;
+	FCalTown Town;
 	FString DatabasePath;
 	FString DbConfigError;
 	bool bConfigEvaluated = false;

@@ -778,6 +778,39 @@ class TestProfileBackup(unittest.TestCase):
                             "VALUES ('not-gear', 'inventory', 'local_char_01', ?, 0, 1, '[]', 0, 50, '7;1:5')", (template,))
                         with self.assertRaisesRegex(pb.DatabaseValidationError, "Invalid roll"):
                             pb.verify_database(src)
+                writer.execute("DELETE FROM items WHERE uid='not-gear'")
+
+                # v5 adds the town's shared bill. A save that claims v5 without it is refused.
+                writer.execute("PRAGMA user_version = 5")
+                with self.assertRaisesRegex(pb.DatabaseValidationError, "town_projects"):
+                    pb.verify_database(src)
+                for table, columns in pb.TOWN_SCHEMA.items():
+                    writer.execute(f"CREATE TABLE {table} ({', '.join(columns)})")
+                self.assertEqual(pb.verify_database(src).counts.town_projects, 0)
+                writer.execute("INSERT INTO town_projects VALUES (1, 300, 4, 0, '', '2027-01-01T08:00:00Z')")
+                writer.execute("INSERT INTO town_gifts VALUES (1, 'local_char_01', 'Ada', 250, 4, 0, '2027-01-01T07:30:00Z')")
+                writer.execute("INSERT INTO town_gifts VALUES (1, 'gone', 'Bram', 50, 0, 0, '2027-01-01T08:00:00Z')")
+                good = pb.verify_database(src)
+                self.assertEqual((good.counts.town_projects, good.counts.town_gifts), (1, 2))
+                pb.backup_database(src, root / "town.bak.sqlite")
+                self.assertTrue(pb.restore_database(root / "town.bak.sqlite", root / "town.new.sqlite").parity_verified)
+                for broken, mended, message in (
+                    ("UPDATE town_projects SET shards=299", "UPDATE town_projects SET shards=300", "does not match"),
+                    ("UPDATE town_gifts SET salvage=5 WHERE name='Ada'", "UPDATE town_gifts SET salvage=4 WHERE name='Ada'", "does not match"),
+                    ("UPDATE town_gifts SET project_id=2 WHERE name='Bram'",
+                     "UPDATE town_gifts SET project_id=1 WHERE name='Bram'", "does not match"),
+                    ("UPDATE town_gifts SET shards=0 WHERE name='Bram'",
+                     "UPDATE town_gifts SET shards=50 WHERE name='Bram'", "Invalid values on town_gifts"),
+                    ("UPDATE town_projects SET updated_utc=''", "UPDATE town_projects SET updated_utc='x'",
+                     "Invalid values on town_projects"),
+                ):
+                    with self.subTest(broken=broken):
+                        writer.execute(broken)
+                        with self.assertRaisesRegex(pb.DatabaseValidationError, message):
+                            pb.verify_database(src)
+                        writer.execute(mended)
+                writer.execute("UPDATE town_gifts SET name='Bea' WHERE name='Bram'")
+                self.assertNotEqual(pb.verify_database(src).summary.content_sha256, good.summary.content_sha256)
 
     def test_reject_calyx_domain_content_violations(self):
         with tempfile.TemporaryDirectory() as td:

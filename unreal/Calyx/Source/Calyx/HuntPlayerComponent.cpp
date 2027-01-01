@@ -443,8 +443,7 @@ bool UHuntPlayerComponent::ServerGrant(AActor& Wreck, FCalyxHuntCredit& Credit, 
 		const FString AcceptedWho = PlayerTag(Player);
 		const double AcceptedWall = FPlatformTime::Seconds();
 
-		constexpr double FullBagHoldSec = 120.0; // Longer than any wreck normally lasts.
-		const auto Hold = Credit.DeferredHold(Id, Player->Weapon, GetWorld()->GetTimeSeconds() + FullBagHoldSec);
+		const auto Hold = Credit.DeferredHold(Id, Player->Weapon, GetWorld()->GetTimeSeconds() + FCalyxHuntCredit::FullBagHoldSec);
 
 		// No UObject, reference into an actor, or mutable character state crosses the worker boundary.
 		auto Publish = [Owner = TWeakObjectPtr<ACalyxCharacter>(Player), WreckRef = TWeakObjectPtr<AActor>(&Wreck),

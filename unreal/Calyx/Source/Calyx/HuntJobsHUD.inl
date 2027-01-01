@@ -123,6 +123,14 @@
 			Act = TEXT("Check the harness");
 			Sub = TEXT("Last spring's freight cart");
 		}
+		else if (Site == ECalJobSite::TownBoard)
+		{
+			const FCalTown& Town = Me.Profile->Town();
+			const FCalTownProject* Project = CalyxTown::Find(FCalyxJobPanel::TownProject(Town));
+			Act = TEXT("Read the town board");
+			Sub = Project ? Project->Title : TEXT("");
+			if (Project && CalyxTown::IsDone(Town, Project->Id)) Accent = P.TealBright;
+		}
 		else if (Site == ECalJobSite::WestDepot)
 		{
 			Act = TEXT("Read the shift board");
@@ -268,6 +276,7 @@
 			double Near = FVector2D::Distance(Spot, Camp) - 1100.0;
 			for (const FVector2D& Bend : CartRoad) Near = FMath::Min(Near, FVector2D::Distance(Spot, Bend));
 			for (const FVector2D& Bend : WestRoad) Near = FMath::Min(Near, FVector2D::Distance(Spot, Bend) + 220.0);
+			Near = FMath::Min(Near, double(SunreachTown::WallGap(Spot))); // all of Sunreach, both gates included
 			Near += 420.0 * FMath::PerlinNoise2D(Spot / 760.0); // no ruled edges
 			const float Known = 1.f - FMath::SmoothStep(500.f, 1400.f, float(Near));
 			// Always clear past the old rim. Inside it the edge wanders, so that no circle shows.
@@ -338,7 +347,7 @@
 				const float Rough = Grain(Spot, 420.0) + 0.5f * Grain(Spot, 150.0);
 				const float Old = FMath::SmoothStep(40.f, 420.f, Z) * (0.75f + 0.9f * Grain(Spot, 1500.0)) + 0.3f * Rough - 0.15f;
 				const float InWest = Spot.X < 0.0 ? FMath::SmoothStep(4300.f, 4900.f, float(Spot.Size())) : 0.f;
-				if (InWest <= 0.f) return FMath::Clamp(Old, 0.f, 1.f);
+				if (InWest <= 0.f) return FMath::Clamp(Old, 0.f, 1.f) * (1.f - SunreachTown::Inside(Spot)); // no wood stands among the houses
 				float Nearest = 9.f;
 				for (const FGrove& G : Groves)
 				{
@@ -501,7 +510,7 @@
 					if (I < 1 || J < 1 || I >= ResX - 1 || J >= ResY - 1 || WestReach::DistanceToSpine(Spot) > Shore(Spot) - 90.f) continue;
 					const int32 K = (J + 1) * Row + I + 1;
 					const float Z = Height[K], Rise = FMath::Abs(Height[K + 1] - Z) + FMath::Abs(Height[K + Row] - Z);
-					if (Z < -20.f || Away(Spot) < 0.9f) continue;
+					if (Z < -20.f || Away(Spot) < 0.9f || SunreachTown::Inside(Spot) > 0.f) continue;
 					if (CartRoad.ContainsByPredicate([&Spot](const FVector2D& Bend) { return FVector2D::DistSquared(Spot, Bend) < 190.0 * 190.0; })) continue;
 					float Share;
 					const float Wood = Woods(Spot, Z, Share);
@@ -579,6 +588,7 @@
 		static FVector2D RoseAt() { return FVector2D(FJobMapGround::West + 1010.f, FJobMapGround::North + 1090.f); }
 		static constexpr float RoseR = 620.f;
 		static FVector2D ScaleAt() { return FVector2D(FJobMapGround::West + 330.f, FJobMapGround::South - 400.f); }
+		static FVector2D ForgeAt() { return FVector2D(592.f, -2880.f); } // the middle of the hearth, as SunreachCamp's Forge site
 
 		void Draw(UCanvas* Canvas, const FJobMapGround& Ground, const FVector2D& InCorner, float InWidth, float InScale, const FVector2D& InSeeker, const FVector2D& Relay, bool bInKnowsRelay, bool bInHere)
 		{
@@ -616,6 +626,8 @@
 				B.AddStroke(On(OnSpan(From, Thick)), On(OnSpan(To, Thick)), Pen(1.1f), Ink);
 				B.AddStroke(On(OnSpan(From, -Thick * 1.7)), On(OnSpan(From, Thick * 1.7)), Pen(2.2f), Ink); // a pier
 			}
+
+			DrawSunreach(B, On, Zoom, Pen, Ink);
 
 			// ---- what this Seeker has not seen sinks back into the dark of the page, so the veil itself has no edge
 			TArray<float> Hidden;
@@ -708,6 +720,120 @@
 			const float Bar = Pen(3.2f);
 			B.AddRect(float(Foot.X) - 1.f, float(Foot.Y) - 1.f, float(Five * 4) + 2.f, Bar + 2.f, P.IvorySoft);
 			for (int32 K = 0; K < 4; K += 2) B.AddRect(float(Foot.X + Five * (K + 1)), float(Foot.Y), float(Five), Bar, JobMapPage());
+		}
+		/** Sunreach from above: its lane, fences, roofs and two gates, measured by the plan in SunreachTown.h. */
+		static void DrawSunreach(FTriBatch& B, TFunctionRef<FVector2D(const FVector2D&)> On, double Zoom, TFunctionRef<float(float)> Pen, const FLinearColor& Ink)
+		{
+			using namespace SunreachTown;
+			const FLinearColor Lit = SRGB(222, 204, 164), Shade = SRGB(164, 138, 100), Madder = SRGB(168, 84, 56), Woad = SRGB(62, 112, 122), Shadow = SRGB(30, 22, 14, 0.38f);
+
+			// the trodden lane and the spurs to each door: every edge first, then every fill, so that they join into one
+			for (const bool bFill : { false, true })
+				for (const FTread& T : Treads)
+				{
+					const FVector2D From = On(FVector2D(T.AX, T.AY)), To = On(FVector2D(T.BX, T.BY));
+					const float Half = FMath::Max(1.f, float(T.Half * 0.75 * Zoom)) + (bFill ? 0.f : Pen(1.f));
+					const FLinearColor Fill = bFill ? SRGB(194, 164, 112) : SRGB(104, 80, 50);
+					B.AddStroke(From, To, Half * 2.f, Fill);
+					AddDisc(B, From, Half, 12, Fill, Fill);
+					AddDisc(B, To, Half, 12, Fill, Fill);
+				}
+			for (const FFence& F : Fences) B.AddStroke(On(FVector2D(F.AX, F.AY)), On(FVector2D(F.BX, F.BY)), Pen(F.bStone ? 2.f : 1.1f), Ink);
+
+			/** A point given in a site's own frame, whose X is the way its front faces. */
+			auto At = [&On](const FBuilding& S, double X, double Y) { return On(FVector2D(S.X, S.Y) + FVector2D(X, Y).GetRotated(S.Yaw)); };
+			/** A fill with its ink line, and the shadow it throws to the south-east. */
+			auto Shape = [&B, &Pen, &Ink, &Shadow](TConstArrayView<FVector2D> Points, const FLinearColor& Fill, bool bShadow)
+			{
+				TArray<FVector2D, TInlineAllocator<16>> Under;
+				for (const FVector2D& Point : Points) Under.Add(Point + FVector2D(Pen(2.2f), Pen(2.6f)));
+				if (bShadow) B.AddConvexPoly(Under.GetData(), Under.Num(), Shadow);
+				B.AddConvexPoly(Points.GetData(), Points.Num(), Fill);
+				for (int32 K = 0; K < Points.Num(); ++K) B.AddStroke(Points[K], Points[(K + 1) % Points.Num()], Pen(1.f), Ink);
+			};
+			auto Box = [&](const FBuilding& S, double Back, double Front, double Wide, const FLinearColor& Fill, bool bShadow)
+			{
+				const FVector2D Points[] = { At(S, Back, -Wide), At(S, Front, -Wide), At(S, Front, Wide), At(S, Back, Wide) };
+				Shape(Points, Fill, bShadow);
+			};
+			/** A ridged roof: the back slope in light, the front in shade, and the ridge along the middle. */
+			auto Gable = [&](const FBuilding& S, double Deep, double Wide)
+			{
+				Box(S, -Deep, Deep, Wide, Shade, true);
+				Box(S, -Deep, 0, Wide, Lit, false);
+				B.AddStroke(At(S, 0, -Wide), At(S, 0, Wide), Pen(1.4f), Ink);
+			};
+			Box(Buildings[Hall], 180, 262, 345, SRGB(146, 118, 82), true); // the Lodge's porch
+			Gable(Buildings[Hall], 200, 370);
+			Gable(Buildings[House], 172, 196);
+
+			// the bunkhouse: a round roof of striped cloth
+			{
+				const FBuilding& S = Buildings[Bunks];
+				const FVector2D Middle = At(S, 0, 0);
+				FVector2D Rim[12];
+				for (int32 K = 0; K < 12; ++K)
+				{
+					const FVector2D Out = FVector2D(228, 0).GetRotated(30.f * K + 15.f);
+					Rim[K] = At(S, Out.X, Out.Y);
+				}
+				Shape(Rim, Lit, true);
+				for (int32 K = 0; K < 12; K += 2) B.AddTri(Middle, Rim[K], Rim[(K + 1) % 12], Madder);
+				for (int32 K = 0; K < 12; ++K) B.AddStroke(Rim[K], Rim[(K + 1) % 12], Pen(1.f), Ink);
+				B.AddDiamond(Middle, Pen(2.2f), Ink);
+			}
+
+			// the stalls: the trader's striped awning, and the dyer's cloth on its racks
+			{
+				const FBuilding& S = Buildings[Trader];
+				Box(S, -110, 120, 188, Lit, true);
+				for (const double Stripe : { -125.0, 0.0, 125.0 })
+					B.AddStroke(At(S, -100, Stripe), At(S, 110, Stripe), FMath::Max(1.f, float(48 * Zoom)), Woad);
+				const FBuilding& D = Buildings[Dyer];
+				for (const double Post : { -100.0, 100.0 }) B.AddStroke(At(D, -60, Post), At(D, 45, Post), Pen(1.f), Ink);
+				B.AddStroke(At(D, -36, -100), At(D, -36, 100), Pen(2.4f), Woad);
+				B.AddStroke(At(D, 34, -100), At(D, 34, 100), Pen(2.4f), Madder);
+			}
+
+			// the watchtower: a platform braced corner to corner
+			{
+				const FBuilding& S = Buildings[Tower];
+				Box(S, -145, 145, 145, Shade, true);
+				B.AddStroke(At(S, -145, -145), At(S, 145, 145), Pen(1.f), Ink);
+				B.AddStroke(At(S, -145, 145), At(S, 145, -145), Pen(1.f), Ink);
+				Box(S, -62, 62, 62, Lit, false);
+			}
+
+			// the well: a ring of stone round its water
+			{
+				const FVector2D Middle = At(Buildings[Well], 0, 0);
+				const float Out = FMath::Max(float(92 * Zoom), Pen(3.6f));
+				const FLinearColor Water = SRGB(28, 112, 124);
+				AddDisc(B, Middle, Out + Pen(1.f), 20, Ink, Ink);
+				AddDisc(B, Middle, Out, 20, Lit, Lit);
+				AddDisc(B, Middle, Out * 0.52f, 14, Water, Water);
+			}
+
+			// Nell's forge, at SunreachCamp's Forge site: the stone hearth, its embers, and the anvil before it
+			{
+				const FBuilding S = { float(ForgeAt().X), float(ForgeAt().Y), 102.f, 0.f, 0.f };
+				Box(S, -75, 75, 120, SRGB(98, 88, 76), true);
+				AddDisc(B, At(S, 0, 0), FMath::Max(float(42 * Zoom), Pen(2.f)), 12, SRGB(255, 176, 72), SRGB(208, 92, 30));
+				B.AddStroke(At(S, 158, 12), At(S, 158, 88), Pen(2.6f), Ink);
+			}
+
+			// the two gates: the beam over the lane and a stone foot under each end of it
+			for (const EBuilding Which : { WestGate, EastGate })
+			{
+				const FBuilding& S = Buildings[Which];
+				const double Post = Which == WestGate ? 250.0 : 310.0; // as in SunreachCamp's solids
+				B.AddStroke(At(S, 0, -Post), At(S, 0, Post), Pen(1.6f), Ink);
+				for (const double Side : { -Post, Post })
+				{
+					const FVector2D Foot[] = { At(S, -68, Side - 55), At(S, 68, Side - 55), At(S, 68, Side + 55), At(S, -68, Side + 55) };
+					Shape(Foot, Lit, true);
+				}
+			}
 		}
 		// <<< chart cover
 	};
@@ -843,6 +969,7 @@
 		struct FRoom { FVector2D At; double R; };
 		TArray<FRoom, TInlineAllocator<16>> Rooms;
 		if (bHere) Rooms.Add({ Spot(MyXY), 8.0 * S });
+		Rooms.Add({ Spot(FJobMapCover::ForgeAt()), 6.0 * S }); // Nell's mark steps aside, so that her forge shows
 		for (FJobMapIcon& Icon : Icons)
 		{
 			if (Icon.bMoves) continue;
@@ -970,6 +1097,17 @@
 
 		if (Panel.Waypoint().IsSet()) Taken.Add(PinBox);
 
+		// A name goes on open ground if it can, and over one of Sunreach's roofs only when there is nowhere else.
+		TArray<FBox2D, TInlineAllocator<8>> Roofs;
+		for (const SunreachTown::EBuilding Which : { SunreachTown::Hall, SunreachTown::House, SunreachTown::Bunks, SunreachTown::Trader, SunreachTown::Tower })
+		{
+			const SunreachTown::FBuilding& Roof = SunreachTown::Buildings[Which];
+			const double C = FMath::Abs(FMath::Cos(FMath::DegreesToRadians(Roof.Yaw))), Sn = FMath::Abs(FMath::Sin(FMath::DegreesToRadians(Roof.Yaw)));
+			const FVector2D Half = FVector2D(C * Roof.HalfX + Sn * Roof.HalfY, Sn * Roof.HalfX + C * Roof.HalfY) * Zoom;
+			const FVector2D Middle = Spot(FVector2D(Roof.X, Roof.Y));
+			Roofs.Add(FBox2D(Middle - Half * 0.7, Middle + Half * 0.7));
+		}
+
 		struct FTag { const FJobMapIcon* Icon; FVector2D At; };
 		TArray<FTag, TInlineAllocator<12>> Tags;
 		const float Pt = FMath::Max(9.2f * S, 8.f);
@@ -983,12 +1121,15 @@
 				FVector2D(-Size.X * 0.5, -Gap - Size.Y - 7.0 * S), FVector2D(-Size.X * 0.5, Gap + 7.0 * S) };
 			// Above or below a western place, so that its name stays off the road and paths that run through it.
 			const int32 First = Icon.Kind == EJobMapIcon::West ? 2 : 0;
-			for (int32 Turn = 0; Turn < UE_ARRAY_COUNT(Tries); ++Turn)
+			for (int32 Try = 0; Try < 2 * UE_ARRAY_COUNT(Tries); ++Try)
 			{
+				const int32 Turn = Try % UE_ARRAY_COUNT(Tries);
+				const bool bOffRoofs = Try < UE_ARRAY_COUNT(Tries);
 				const FVector2D From = Icon.At + Tries[(Turn + First) % UE_ARRAY_COUNT(Tries)];
 				const FBox2D Box(From - FVector2D(3.0 * S, 0.0), From + Size + FVector2D(3.0 * S, 0.0));
 				if (Box.Min.X < X + 6.f * S || Box.Min.Y < Y + 6.f * S || Box.Max.X > X + Width - 6.f * S || Box.Max.Y > Y + High - 6.f * S) continue;
 				if (Taken.ContainsByPredicate([&Box](const FBox2D& Other) { return Other.Intersect(Box); })) continue;
+				if (bOffRoofs && Roofs.ContainsByPredicate([&Box](const FBox2D& Other) { return Other.Intersect(Box); })) continue;
 				Taken.Add(Box);
 				Tags.Add({ &Icon, From });
 				B.AddRect(float(Box.Min.X), float(Box.Min.Y), float(Box.Max.X - Box.Min.X), float(Box.Max.Y - Box.Min.Y), SRGB(9, 17, 18, 0.72f));

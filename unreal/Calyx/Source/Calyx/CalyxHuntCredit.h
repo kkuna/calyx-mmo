@@ -27,6 +27,8 @@ class FCalyxHuntCredit
 	};
 	TSharedPtr<FLife> Life = MakeShared<FLife>();
 public:
+	static constexpr double FullBagHoldSec = 120.0; // Longer than any wreck normally lasts.
+
 	// Record the last weapon to contribute to this life, independently of Q or a later
 	// camp edit. Passive events (fuel ignition) must not erase the original contribution.
 	void Participate(const FString& Id, TOptional<ECalyxWeapon> Source = {})
@@ -75,14 +77,17 @@ public:
 		};
 	}
 
-	bool IsHeld(double Now) const
+	// When the last hold runs out, or 0 if nobody is waiting for room.
+	double HeldUntil(double Now) const
 	{
+		double Last = 0.0;
 		for (const auto& Entry : Life->Shares)
 		{
-			if (!Entry.Value.bClaimed && Entry.Value.HeldUntil > Now) return true;
+			if (!Entry.Value.bClaimed && Entry.Value.HeldUntil > Now) Last = FMath::Max(Last, Entry.Value.HeldUntil);
 		}
-		return false;
+		return Last;
 	}
+	bool IsHeld(double Now) const { return HeldUntil(Now) > 0.0; }
 
 	int32 Num() const { return Life->Shares.Num(); }
 	const FString& LifeKey()

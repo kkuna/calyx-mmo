@@ -47,7 +47,8 @@ SIDECAR_SUFFIXES: tuple[str, ...] = ("-wal", "-shm", "-journal")
 DEFAULT_BACKUP_PAGES = 100
 DEFAULT_BACKUP_SLEEP_MS = 25.0
 DEFAULT_BUSY_TIMEOUT_MS = 5000
-MAX_SUPPORTED_SCHEMA_VERSION = 4
+MAX_SUPPORTED_SCHEMA_VERSION = 5
+TOWN_SCHEMA_VERSION = 5
 ROLL_SCHEMA_VERSION = 4
 JOURNAL_SCHEMA_VERSION = 3
 MAX_JOURNAL_JOBS = 64
@@ -171,6 +172,12 @@ JOURNAL_SCHEMA: dict[str, tuple[str, ...]] = {
     "world_state": ("id", "relays", "updated_utc"),
 }
 
+# Added in version 5: what the settlement is building together, and who paid for it.
+TOWN_SCHEMA: dict[str, tuple[str, ...]] = {
+    "town_projects": ("project_id", "shards", "salvage", "sunleaf", "completed_utc", "updated_utc"),
+    "town_gifts": ("project_id", "character_id", "name", "shards", "salvage", "sunleaf", "first_utc"),
+}
+
 REQUIRED_INDEXES: tuple[str, ...] = (
     "idx_sessions_active_account",
     "idx_items_owner",
@@ -239,6 +246,8 @@ class TableCounts:
     journals: int = 0
     journal_jobs: int = 0
     world_state: int = 0
+    town_projects: int = 0
+    town_gifts: int = 0
 
 
 @dataclass(frozen=True)
@@ -549,6 +558,8 @@ def _validate_schema(conn: sqlite3.Connection) -> tuple[str, ...]:
         schema.update(JOURNAL_SCHEMA)
     if _schema_version(conn) >= ROLL_SCHEMA_VERSION:
         schema["items"] = (*schema["items"], "roll")
+    if _schema_version(conn) >= TOWN_SCHEMA_VERSION:
+        schema.update(TOWN_SCHEMA)
     table_order = tuple(schema)
 
     missing_tables = [t for t in table_order if t not in existing_tables]
@@ -686,6 +697,50 @@ def _validate_journals(
         raise DatabaseValidationError("A discovered relay is missing from world_state")
     _update_digest(hasher, "world_state", world_rows[0])
     return len(journal_rows), len(job_rows), len(world_rows), relays
+
+
+def _validate_town(conn: sqlite3.Connection, hasher: Any) -> tuple[int, int]:
+    """Every project's tally must be exactly the sum of its gifts, or something was lost or paid twice."""
+    max_int32 = 2**31 - 1
+    project_rows = conn.execute(
+        "SELECT project_id, shards, salvage, sunleaf, completed_utc, updated_utc "
+        "FROM town_projects ORDER BY project_id ASC;"
+    ).fetchall()
+    gift_rows = conn.execute(
+        "SELECT project_id, character_id, name, shards, salvage, sunleaf, first_utc "
+        "FROM town_gifts ORDER BY project_id ASC, character_id ASC;"
+    ).fetchall()
+    given: dict[int, list[int]] = {}
+    for idx, row in enumerate(gift_rows, start=1):
+        project_id, character_id, name, *sums, first_utc = row
+        if (
+            not _is_int_between(project_id, 1, max_int32)
+            or not isinstance(character_id, str) or not character_id
+            or not isinstance(name, str) or not name
+            or not isinstance(first_utc, str) or not first_utc
+            or not all(_is_int_between(value, 0, max_int32) for value in sums)
+            or not any(sums)
+        ):
+            raise DatabaseValidationError(f"Invalid values on town_gifts row #{idx}")
+        total = given.setdefault(project_id, [0, 0, 0])
+        for part, value in enumerate(sums):
+            total[part] += value
+        _update_digest(hasher, "town_gifts", row)
+    for idx, row in enumerate(project_rows, start=1):
+        project_id, *sums, completed_utc, updated_utc = row
+        if (
+            not _is_int_between(project_id, 1, max_int32)
+            or not all(_is_int_between(value, 0, max_int32) for value in sums)
+            or not isinstance(completed_utc, str)
+            or not isinstance(updated_utc, str) or not updated_utc
+        ):
+            raise DatabaseValidationError(f"Invalid values on town_projects row #{idx}")
+        if sums != given.pop(project_id, [0, 0, 0]):
+            raise DatabaseValidationError(f"Town project {project_id} does not match the gifts made to it")
+        _update_digest(hasher, "town_projects", row)
+    if given:
+        raise DatabaseValidationError("A town gift has no project")
+    return len(project_rows), len(gift_rows)
 
 
 def _validate_contents_and_summarize(
@@ -1037,6 +1092,9 @@ def _validate_contents_and_summarize(
         journal_count, job_count, world_count, world_relays = _validate_journals(
             conn, hasher, char_index_by_id
         )
+    town_count = gift_count = 0
+    if _schema_version(conn) >= TOWN_SCHEMA_VERSION:
+        town_count, gift_count = _validate_town(conn, hasher)
 
     counts = TableCounts(
         accounts=len(acct_rows),
@@ -1050,6 +1108,8 @@ def _validate_contents_and_summarize(
         journals=journal_count,
         journal_jobs=job_count,
         world_state=world_count,
+        town_projects=town_count,
+        town_gifts=gift_count,
     )
     summary = ContentSummary(
         equipped_items=equipped_count,
@@ -1253,7 +1313,8 @@ def _format_counts_line(counts: TableCounts) -> str:
         f"weapon_mastery={counts.weapon_mastery}, professions={counts.professions}, "
         f"items={counts.items}, grant_receipts={counts.grant_receipts}, "
         f"audit_log={counts.audit_log}, sessions={counts.sessions}, "
-        f"journals={counts.journals}, journal_jobs={counts.journal_jobs}"
+        f"journals={counts.journals}, journal_jobs={counts.journal_jobs}, "
+        f"town_projects={counts.town_projects}, town_gifts={counts.town_gifts}"
     )
 
 

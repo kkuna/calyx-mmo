@@ -29,6 +29,7 @@ const FReach Reaches[] = {
 	{ ECalJobSite::Relay, 190, 45 },    // the landing and the nearest slabs, well short of the Foundry passage
 	{ ECalJobSite::LostCart, 230, 45, 170 }, // all the way round a cart lying on its side
 	{ ECalJobSite::WestDepot, 200, 45, 90 }, // in front of the shift board
+	{ ECalJobSite::TownBoard, 155, 45 },     // from the reading spot, clear of the Sunleaf along the lane
 };
 /** What the cart covers, in its own frame: X forward from midway between the axles. RoadCart.cpp's deck and wheels. */
 constexpr double CartBack = -130, CartFront = 80, CartSide = 70;
@@ -114,6 +115,7 @@ FVector CalyxJobWorld::At(const ECalJobSite Site, const UWorld* World)
 	case ECalJobSite::Camp: return SunreachCampSpawn().GetLocation() - FVector(0, 0, 95); // a 92 cm half height and the 3 cm it arrives above the ground
 	case ECalJobSite::LostCart: return WestReach::Feet(WestReach::LostCart);
 	case ECalJobSite::WestDepot: return WestReach::Feet(WestReach::Depot);
+	case ECalJobSite::TownBoard: return TownBoardStand();
 	default: return FVector::ZeroVector;
 	}
 }

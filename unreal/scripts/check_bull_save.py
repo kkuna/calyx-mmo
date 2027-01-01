@@ -73,6 +73,7 @@ SLOT_LEGS = 6
 SCHEMA_VERSION_V2 = 2
 SCHEMA_VERSION_V3 = 3
 SCHEMA_VERSION_V4 = 4
+SCHEMA_VERSION_V5 = 5
 V1_WEAPON_TRACKS = ("spear", "bow")
 V2_WEAPON_TRACKS = ("spear", "bow", "maul", "pulse", "mender")
 REQUIRED_INDEXES = (
@@ -129,8 +130,29 @@ def gear_mastery(weapon_xp: int) -> int:
     return lvl
 
 
-def expected_bull_rewards(broken_mask: int) -> dict[str, int]:
-    """Mirrors CalyxGear::Award for kind='bellow_bull' on a fresh Lv 1 bow Seeker."""
+ROLLED_DROPS = 2  # RollDropKind and RollDropQuality run twice for a boss.
+MAX_ITEM_LEVEL = 30
+ROLL_RE = re.compile(r"^([1-9]\d?);((?:[1-8]:[1-9]\d*)(?:,[1-8]:[1-9]\d*)*)?$")
+
+
+def roll_error(roll: str, rarity: int) -> str:
+    """Why a rolled piece could not have come from CalyxGear::Roll, or an empty string."""
+    match = ROLL_RE.fullmatch(roll or "")
+    if not match:
+        return f"bad_roll={roll!r}"
+    if int(match.group(1)) > MAX_ITEM_LEVEL:
+        return f"item_level={match.group(1)}"
+    stats = [part.split(":")[0] for part in (match.group(2) or "").split(",") if part]
+    if len(stats) != rarity or len(set(stats)) != len(stats):
+        return f"rarity={rarity},bonus_stats={stats}"
+    return ""
+
+
+def expected_bull_rewards(broken_mask: int, rolled: bool = False) -> dict[str, int]:
+    """Mirrors CalyxGear::Award for kind='bellow_bull' on a fresh Lv 1 bow Seeker.
+
+    With rolled loot the dice add up to a third more shards and two random pieces. Everything else is the same.
+    """
     parts = int(broken_mask) & 0x03
     broken = (1 if (parts & 0x01) else 0) + (1 if (parts & 0x02) else 0)
     salvage = 1 + broken
@@ -154,10 +176,11 @@ def expected_bull_rewards(broken_mask: int) -> dict[str, int]:
         "mender_xp": 0,
         "mender_mastery": 1,
         "shards": shards,
+        "shards_max": shards + (shards // 3 if rolled else 0),
         "revision": 2,
         "starter_items": 8,
-        "final_items": 10,
-        "final_bag_count": 6,
+        "final_items": 10 + (ROLLED_DROPS if rolled else 0),
+        "final_bag_count": 6 + (ROLLED_DROPS if rolled else 0),
     }
 
 
@@ -276,6 +299,7 @@ def verify_saved_bull_run(
     strict_sockets: bool = True,
     strict_logs: bool = False,
     allow_legacy_v1: bool = False,
+    rolled_loot: bool = False,
 ) -> dict:
     # 1. Run all 14 existing combat/network/salvage/replication checks with zero relaxation.
     base = bull_checker.verify_run(
@@ -302,7 +326,7 @@ def verify_saved_bull_run(
     ]
     first_kill = kill_events[0] if kill_events else None
     kill_broken = first_kill.get("broken", 0) if first_kill else 0
-    rewards = expected_bull_rewards(kill_broken)
+    rewards = expected_bull_rewards(kill_broken, rolled_loot)
     metrics["expected_profile_rewards"] = rewards
 
     client_logs = {}
@@ -422,7 +446,7 @@ def verify_saved_bull_run(
             and ev.get("pulseMastery") == rewards["pulse_mastery"]
             and ev.get("menderXp") == rewards["mender_xp"]
             and ev.get("menderMastery") == rewards["mender_mastery"]
-            and ev.get("shards") == rewards["shards"]
+            and rewards["shards"] <= (ev.get("shards") or 0) <= rewards["shards_max"]
             and ev.get("salvage") == rewards["salvage"]
             and ev.get("itemCount") == rewards["final_items"]
             and ev.get("bagCount") == rewards["final_bag_count"]
@@ -756,7 +780,7 @@ def verify_saved_bull_run(
             integ_errors.append(f"integrity_check={integrity_rows[:3]}")
         if fk_rows:
             integ_errors.append(f"fk_violations={len(fk_rows)}")
-        if user_version < 0 or user_version > SCHEMA_VERSION_V4:
+        if user_version < 0 or user_version > SCHEMA_VERSION_V5:
             integ_errors.append(f"unsupported_user_version={user_version}")
         elif user_version >= SCHEMA_VERSION_V2 and not has_five_track_ddl:
             integ_errors.append("schema_v2_ddl_mismatch")
@@ -779,6 +803,9 @@ def verify_saved_bull_run(
             required = {"journals", "journal_jobs", "world_state"}
             if not required <= tables:
                 integ_errors.append(f"schema_v3_missing={sorted(required - tables)}")
+            town = {"town_projects", "town_gifts"}
+            if user_version >= SCHEMA_VERSION_V5 and not town <= tables:
+                integ_errors.append(f"schema_v5_missing={sorted(town - tables)}")
         is_valid_legacy_v1 = allow_legacy_v1 and user_version == 0 and not has_five_track_ddl
         expected_tracks = V1_WEAPON_TRACKS if is_valid_legacy_v1 else V2_WEAPON_TRACKS
         expected_track_set = set(expected_tracks)
@@ -880,7 +907,8 @@ def verify_saved_bull_run(
                 or name != want_name
                 or lvl != rewards["level"]
                 or xp != rewards["xp"]
-                or shards != rewards["shards"]
+                or not rewards["shards"] <= shards <= rewards["shards_max"]
+                or (rolled_loot and shards != prog_by_seat.get(seat, {}).get("shards"))
                 or salvage != rewards["salvage"]
                 or rev != rewards["revision"]
                 or hp <= 0
@@ -916,9 +944,11 @@ def verify_saved_bull_run(
         )
 
         # 5c. Items & Alpha Bellow-Bull reward gear (BullGauntlets + FocusCoil + starter 2-weapon kit, no unselected Part 8 weapons)
+        roll_column = "roll" if user_version >= SCHEMA_VERSION_V4 and any(
+            row[1] == "roll" for row in cur.execute("PRAGMA table_info(items);")) else "''"
         item_rows = cur.execute(
-            f"SELECT uid, owner_type, owner_id, template_id, rarity, quantity, equipped_slot "
-            f"FROM items LIMIT {MAX_QUERY_ROWS};"
+            f"SELECT uid, owner_type, owner_id, template_id, rarity, quantity, equipped_slot, {roll_column} "
+            f"FROM items ORDER BY owner_id, slot_index LIMIT {MAX_QUERY_ROWS};"
         ).fetchall()
         item_errors: list[str] = []
         want_total_items = players * rewards["final_items"]
@@ -927,7 +957,8 @@ def verify_saved_bull_run(
 
         seen_uids: set[str] = set()
         items_by_char: dict[str, list[tuple]] = {f"local_char_{s:02d}": [] for s in range(1, players + 1)}
-        for uid, owner_type, owner_id, tmpl, rarity, qty, eq_slot in item_rows:
+        rolled_rows: dict[str, list[tuple]] = {}
+        for uid, owner_type, owner_id, tmpl, rarity, qty, eq_slot, roll in item_rows:
             if user_version < SCHEMA_VERSION_V4 and rarity > 0:
                 rarity += 1  # Uncommon was added between Common and Rare.
             if not uid or uid in seen_uids:
@@ -936,6 +967,14 @@ def verify_saved_bull_run(
             if owner_id not in items_by_char:
                 item_errors.append(f"unknown_item_owner={owner_id}")
                 continue
+            if roll:
+                # Only the signature piece and the two drops are rolled, all of them in the bag.
+                problem = "plain_run_has_rolls" if not rolled_loot else roll_error(roll, rarity)
+                if owner_type != "inventory" or qty != 1 or problem:
+                    item_errors.append(f"{owner_id}:rolled_item(tmpl={tmpl},owner={owner_type},qty={qty},{problem})")
+                rolled_rows.setdefault(owner_id, []).append((tmpl, rarity, roll))
+                if tmpl != ITEM_BULL_GAUNTLETS or any(r[2] == ITEM_BULL_GAUNTLETS for r in items_by_char[owner_id]):
+                    continue  # a drop, checked below
             if tmpl in UNSELECTED_PART8_WEAPONS:
                 item_errors.append(f"{owner_id}:unexpected_unselected_weapon_tmpl={tmpl}")
             items_by_char[owner_id].append((uid, owner_type, tmpl, rarity, qty, eq_slot))
@@ -947,7 +986,11 @@ def verify_saved_bull_run(
             bag_set = {(tmpl, rarity, qty) for _uid, otype, tmpl, rarity, qty, eq_slot in rows if otype == "inventory" and eq_slot == 0}
             eq_uid_by_slot = {eq_slot: uid for uid, otype, _tmpl, _r, _qty, eq_slot in rows if otype == "equipped"}
             want_primary_uid, want_secondary_uid = char_weapon_uids.get(cid, ("", ""))
-            if len(rows) != rewards["final_items"] or eq_set != EXPECTED_EQUIPPED_ITEMS or bag_set != EXPECTED_BAG_ITEMS:
+            rolls = rolled_rows.get(cid, [])
+            drops = len(rolls) - 1 if rolled_loot else 0
+            if rolled_loot and (drops != ROLLED_DROPS or min((r[1] for r in rolls), default=0) < 1 or max((r[1] for r in rolls), default=0) < 2):
+                item_errors.append(f"{cid}:rolled={rolls}")
+            if len(rows) + drops != rewards["final_items"] or eq_set != EXPECTED_EQUIPPED_ITEMS or bag_set != EXPECTED_BAG_ITEMS:
                 item_errors.append(f"{cid}(rows={len(rows)},eq={len(eq_set)},bag={len(bag_set)})")
             if eq_uid_by_slot.get(SLOT_PRIMARY) != want_primary_uid or eq_uid_by_slot.get(SLOT_SECONDARY) != want_secondary_uid:
                 item_errors.append(f"{cid}:weapon_uid_snapshot_mismatch")
@@ -1032,9 +1075,10 @@ def verify_saved_bull_run(
             r_create, r_award = rows[0], rows[1]
             if r_create != (want_aid, "create", "", 1, 0, 0, 0, rewards["starter_items"]):
                 receipt_errors.append(f"{cid}:bad_create_audit={r_create}")
+            saved_shards = char_by_slot.get(slot, {}).get("shards") if rolled_loot else rewards["shards"]
             if r_award != (
                 want_aid, "award", shared_grant_key, rewards["revision"],
-                rewards["xp"], rewards["shards"], rewards["salvage"], rewards["final_items"],
+                rewards["xp"], saved_shards, rewards["salvage"], rewards["final_items"],
             ):
                 receipt_errors.append(f"{cid}:bad_award_audit={r_award}")
 
@@ -1097,6 +1141,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--strict-sockets", action="store_true")
     p.add_argument("--strict-logs", action="store_true")
     p.add_argument("--allow-legacy-v1", action="store_true", help="Allow a v1 spear/bow database. Missing client observations are still reported.")
+    p.add_argument("--rolled-loot", action="store_true", help="The server rolled real loot instead of running with -CalyxPlainLoot")
     p.add_argument("--json", action="store_true")
     args = p.parse_args(argv)
 
@@ -1110,6 +1155,7 @@ def main(argv: list[str] | None = None) -> int:
         strict_sockets=args.strict_sockets,
         strict_logs=args.strict_logs,
         allow_legacy_v1=args.allow_legacy_v1,
+        rolled_loot=args.rolled_loot,
     )
     out_file = args.out if args.out else (args.run_dir / "summary.json")
     out_file.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")

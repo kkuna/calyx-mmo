@@ -83,6 +83,7 @@ void ABellowBull::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifet
 	DOREPLIFETIME(ABellowBull, ThreatCue);
 	DOREPLIFETIME(ABellowBull, ActiveMarks);
 	DOREPLIFETIME(ABellowBull, RootedUntil);
+	DOREPLIFETIME(ABellowBull, WreckHeldUntil);
 }
 
 void ABellowBull::BeginPlay()
@@ -397,7 +398,13 @@ bool ABellowBull::IsAttacking() const
 
 float ABellowBull::RemainingResetSec() const
 {
-	return IsDead() ? PhaseTimeRemainingSec() : 0.f;
+	if (!IsDead()) return 0.f;
+	return FMath::Max(PhaseTimeRemainingSec(), static_cast<float>(WreckHeldUntil - GetSyncedTimeSeconds()));
+}
+
+bool ABellowBull::IsWreckHeld() const
+{
+	return IsDead() && WreckHeldUntil > GetSyncedTimeSeconds();
 }
 
 EBellowBullTelegraph ABellowBull::ActiveTelegraph() const
@@ -1390,6 +1397,7 @@ void ABellowBull::ServerResetEncounter()
 	ShockStunImmuneUntil = 0.0;
 	TetherImmuneUntil = 0.0;
 	RootedUntil = 0.0;
+	WreckHeldUntil = 0.0;
 	LastAttackChoice = BellowBullRules::EAttackChoice::None;
 	bDidPhaseImpact = false;
 	PrevVent01 = 0.f;
@@ -2117,7 +2125,11 @@ void ABellowBull::ServerTickAI(float Dt)
 	if (CurrentPhase == EBellowBullPhase::Dead)
 	{
 		CurrentVelocity = FVector::ZeroVector;
-		if (Elapsed >= BellowBullRules::ResetDelaySec && !Participants.IsHeld(GetWorld()->GetTimeSeconds()))
+		const double WorldNow = GetWorld()->GetTimeSeconds(), Held = Participants.HeldUntil(WorldNow);
+		const double HeldUntil = Held > 0.0 ? Now + (Held - WorldNow) : 0.0;
+		// The two clocks may drift by a frame. Only a real change is worth sending.
+		if (FMath::Abs(HeldUntil - WreckHeldUntil) > 0.25) WreckHeldUntil = HeldUntil;
+		if (Elapsed >= BellowBullRules::ResetDelaySec && Held <= 0.0)
 		{
 			ServerResetEncounter();
 		}

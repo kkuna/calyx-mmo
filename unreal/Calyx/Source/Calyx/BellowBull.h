@@ -314,7 +314,10 @@ public:
 	bool IsWindingUp() const;
 	bool IsAttacking() const;
 	bool IsStaggered() const { return CurrentPhase == EBellowBullPhase::Stagger; }
+	/** Until the next Bull: the normal wait, or longer while the wreck is held. */
 	float RemainingResetSec() const;
+	/** A Seeker with a full bag still has a claim on this wreck, so it stays longer than usual. */
+	bool IsWreckHeld() const;
 
 	// ---- Locked cast geometry, telegraphs, and safe-side API (for Visuals & HUD) ----
 
@@ -516,6 +519,7 @@ private:
 	double ShockStunImmuneUntil = 0.0;
 	double TetherImmuneUntil = 0.0;
 	UPROPERTY(Replicated) double RootedUntil = 0.0;
+	UPROPERTY(Replicated) double WreckHeldUntil = 0.0; // Server clock. 0 while nobody needs more time to claim.
 	BellowBullRules::EAttackChoice LastAttackChoice = BellowBullRules::EAttackChoice::None;
 
 	bool bDidPhaseImpact = false;

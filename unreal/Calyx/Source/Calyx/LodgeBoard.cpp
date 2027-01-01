@@ -2,9 +2,12 @@
 // See lodge.md. lodge_check.py reads the block between the layout marks.
 #include "LodgeBoard.h"
 #include "Calyx.h"
+#include "CalyxProfileComponent.h"
+#include "CalyxTown.h"
 #include "CalyxWorld.h"
 #include "ReachNavigation.h"
 #include "ReachTraversal.h"
+#include "SunreachTown.h"
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -18,6 +21,7 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "StaticMeshAttributes.h"
+#include "TimerManager.h"
 
 namespace LodgeBoard
 {
@@ -187,6 +191,18 @@ const FVector2D StashSite(-190, -2715), StashPost(-263.9, -2598.9);
 constexpr float StashPostTop = 312.f;
 // <<< layout
 
+// ---- the town board, in its own frame, and the line of lanterns along the lane
+constexpr float TownX = 400.f, TownY = -2060.f, TownYaw = -90.f; // on the sunny side of the lane, between the old gate's spur and the dyer's
+const FSolid TownSolids[] = {
+	{ EShape::Box, EStops::Everything, -2.f, 0.f, -30.f, 214.f, 9.f, 66.f },
+	{ EShape::Round, EStops::NotCamera, -4.f, -66.f, -30.f, 262.f, 6.f, 6.f },
+	{ EShape::Round, EStops::NotCamera, -4.f, 66.f, -30.f, 262.f, 6.f, 6.f },
+	{ EShape::Round, EStops::Everything, 34.f, -74.f, -20.f, 34.f, 17.f, 17.f }, // the crate of lanterns
+};
+const FVector2D TownStand(102, 0);
+constexpr float TownSign = 300.f;
+constexpr double MastTop = 408, LineSag = 46, LanternDrop = 15, LanternEvery = 98; // cm. The lowest lantern still hangs 3 m over the lane
+
 const FTint Ink(.13f, .10f, .085f), Chalk(.97f, .94f, .84f);
 // For the plain weave of the swaying cloth
 const FTint Rust(.66f, .17f, .10f), Gold(.95f, .62f, .22f), Milk(.98f, .97f, .92f), Lake(.14f, .38f, .46f), Char(.07f, .07f, .08f);
@@ -208,6 +224,11 @@ FTransform SiteAt()
 	return FTransform(FRotator(0, SiteYaw, 0), FVector(SiteX, SiteY, ReachTraversal::SurfaceZ(FVector2D(SiteX, SiteY))));
 }
 
+FTransform TownAt()
+{
+	return FTransform(FRotator(0, TownYaw, 0), FVector(TownX, TownY, ReachTraversal::SurfaceZ(FVector2D(TownX, TownY))));
+}
+
 /** A point beside the board in the world, standing on the ground there. */
 FVector Standing(const FVector2D& At)
 {
@@ -216,14 +237,13 @@ FVector Standing(const FVector2D& At)
 	return P;
 }
 
-void BuildSolids(ACalyxClearing* Clearing, USceneComponent* Root)
+void BuildSolids(ACalyxClearing* Clearing, USceneComponent* Root, const FTransform& Here, TConstArrayView<FSolid> Parts, const TCHAR* Prefix)
 {
 	const bool bAffectNav = ReachNavigation::IsAuthorityNavWorld(Clearing->GetWorld());
-	const FTransform Here = SiteAt();
 	int32 Count = 0;
-	for (const FSolid& S : Solids)
+	for (const FSolid& S : Parts)
 	{
-		const FName Name(*FString::Printf(TEXT("LodgeSolid%d"), Count++));
+		const FName Name(*FString::Printf(TEXT("%s%d"), Prefix, Count++));
 		UShapeComponent* C = nullptr;
 		double Middle = (S.Base + S.Top) * 0.5;
 		if (S.Shape == EShape::Box)
@@ -249,10 +269,10 @@ void BuildSolids(ACalyxClearing* Clearing, USceneComponent* Root)
 		C->SetGenerateOverlapEvents(false);
 		C->SetCanEverAffectNavigation(bAffectNav && S.Stops != EStops::Camera);
 		C->SetupAttachment(Root);
-		C->SetRelativeLocationAndRotation(Here.TransformPosition(FVector(S.X, S.Y, Middle)), FRotator(0, SiteYaw, 0));
+		C->SetRelativeLocationAndRotation(Here.TransformPosition(FVector(S.X, S.Y, Middle)), Here.Rotator());
 		C->RegisterComponent();
 	}
-	UE_LOG(LogCalyx, Display, TEXT("Lodge Board: %d solids, stand at %s"), Count, *LodgeBoardStand().ToCompactString());
+	UE_LOG(LogCalyx, Display, TEXT("%s: %d solids at %s"), Prefix, Count, *Here.GetLocation().ToCompactString());
 }
 
 // ---------------------------------------------------------------- the camp's kit, as in SunreachCamp.cpp
@@ -282,7 +302,7 @@ public:
 
 	float Roll(const float A, const float B) { return float(Dice.FRandRange(A, B)); }
 
-	void Begin() { Site = SiteAt(); At = Site; Floor = Site.GetLocation().Z; }
+	void Begin(const FTransform& Where) { Site = Where; At = Site; Floor = Site.GetLocation().Z; }
 	/** Measured from the ground under the middle of the board. */
 	void Put(const FVector& Where, const FRotator& Turn = FRotator::ZeroRotator) { At = FTransform(Turn, Where) * Site; Floor = Site.GetLocation().Z; }
 	/** Standing on the ground under the piece. */
@@ -626,7 +646,8 @@ public:
 		}
 	}
 
-	static const FVector& Origin() { static const FVector O = SiteAt().GetLocation(); return O; }
+	/** What the meshes are measured from, in the world. */
+	FVector Origin() const { return Site.GetLocation(); }
 
 private:
 	FTransform Site;
@@ -885,6 +906,182 @@ void MakeCloths(FCraft& M)
 	M.Garland(Post, SiteAt().TransformPosition(FVector(-1, -86, 252)), 9, 3);
 }
 
+// ---------------------------------------------------------------- the town board and the lanterns
+
+/** Hangs by its ring from the local origin: a copper cap, four iron bars round an amber glass, and a copper foot. */
+void MakeLantern(FCraft& M, const double Size, const bool bLit)
+{
+	const auto Scaled = [Size](TArray<FVector2D> Line) { for (FVector2D& P : Line) P *= Size; return Line; };
+	M.Lathe(Copper, Scaled({ { 8, -16 }, { 8.4, -15 }, { 5, -10 }, { 1.6, -7 }, { 1.4, -3 }, { .05, -2 } }), 10, White);
+	M.Lathe(Glow, Scaled({ { .05, -32 }, { 4.9, -32 }, { 5.9, -25 }, { 4.9, -16 } }), 10, bLit ? Dim(Lamp, 1.15f) : FTint(.030f, .022f, .014f));
+	M.Lathe(Copper, Scaled({ { .05, -37 }, { 6.4, -36 }, { 7, -33.5 }, { 6, -32 }, { .05, -31.8 } }), 10, White);
+	for (int32 K = 0; K < 4; ++K)
+	{
+		const FVector D = FRotator(0, 90 * K + 45, 0).Vector() * 6.3 * Size;
+		M.Pole(Iron, D + FVector(0, 0, -33 * Size), D + FVector(0, 0, -15 * Size), .5 * Size, .5 * Size, 4, White);
+	}
+}
+
+/** Two posts, four planks, the drawing of the work on linen, a tally of copper tokens, and the first lanterns waiting in a crate. */
+void MakeTownBoard(FCraft& M)
+{
+	for (const double Y : { -66., 66. })
+	{
+		M.Pole(Warm, FVector(-4, Y, -32), FVector(-4, Y, 262), 5.6, 4.6, 10, Dim(Oil, .95f), 1.1);
+		M.Coil(FVector(-4, Y, 208), FVector::UpVector, 6.1, 5);
+		M.Coil(FVector(-4, Y, 74), FVector::UpVector, 6.5, 3);
+		M.Lathe(Copper, { { 4.6, 258 }, { 5.6, 262 }, { 4.4, 267 }, { .05, 274 } }, 10, White, FTransform(FVector(-4, Y, 0)));
+		for (int32 K = 0; K < 3; ++K) // packed stone round its foot
+		{
+			const double Turn = 120 * K + (Y > 0 ? 70 : 25);
+			M.Damp = M.Roll(.15f, .34f);
+			M.Block(Masonry, FVector(-4, Y, 1) + FRotator(0, Turn, 0).RotateVector(FVector(11, 0, 0)), FVector(6, 8, 6), Dim(Sand, M.Roll(.7f, 1.f)), 2, FRotator(0, Turn + 4, 8).Quaternion());
+		}
+	}
+	const float Shade[] = { .96f, 1.12f, .88f, 1.04f };
+	for (int32 K = 0; K < 4; ++K) M.Block(K == 1 ? Grey : Warm, FVector(-.4 - .3 * (K & 1), (K & 1) ? 1. : -.8, 98 + 27.4 * K), FVector(1.9, 63, 13.2), Dim(Oil, Shade[K]), .8f, FRotator(0, 0, K & 1 ? .25 : -.2).Quaternion());
+	M.Block(Carved, FVector(0, 0, 202), FVector(4.6, 74, 6.4), Dim(White, .92f), .8f);
+	M.Block(Warm, FVector(8, 0, 78), FVector(13, 68, 2.2), Dim(Oil, 1.1f), .8f);
+	M.Block(Copper, FVector(21.4, 0, 77.8), FVector(.7, 68.4, 2.7), Dim(White, .8f), .4f);
+	for (const double Y : { -44., 44. })
+	{
+		M.Block(Grey, FVector(9, Y, 68), FVector(8, 2.2, 8), Dim(OilDark, 1.2f), .8f);
+		M.Block(Iron, FVector(2, Y * 1.28, 139), FVector(.7, 2.6, 52), White, .4f);
+		for (const double Z : { 98., 125., 152., 180. }) Stud(M, FVector(2.8, Y * 1.28, Z), 1.3, Iron, White);
+	}
+
+	// The drawing: two posts, the line between them, and five lanterns on it. Painted straight on the linen
+	const double Wide = 74, Tall = 62, Mid = 148;
+	const auto OnCloth = [&](const double Y, const double Z, const double Lift)
+	{
+		const double Down = FMath::Clamp(.5 - Z / Tall, 0., 1.);
+		return FVector(2.1 + 2.6 * Down * Down * Down + .18 * FMath::Sin(Y * .2) * Down + Lift, Y - 7, Mid + Z);
+	};
+	M.Grid(Cloth, 8, 8, false, [&](const int32 I, const int32 J)
+	{
+		FPoint Q;
+		const double Y = Wide * (.5 - I / 8.), Z = Tall * (.5 - J / 8.);
+		Q.P = OnCloth(Y, Z, 0);
+		Q.Out = FVector::ForwardVector;
+		Q.UV = FVector2D(.545 - Y / 400, .285 + .05 * J / 8.);
+		Q.C = Dim(White, I == 0 || I == 8 || J == 8 ? .84f : 1.f);
+		return Q;
+	});
+	const auto Brush = [&](const TArray<FVector2D>& Line, const double Thick, const FTint& Dye)
+	{
+		M.Grid(Cloth, 2, Line.Num() - 1, false, [&](const int32 I, const int32 J)
+		{
+			const FVector2D Way = (Line[FMath::Min(J + 1, Line.Num() - 1)] - Line[FMath::Max(J - 1, 0)]).GetSafeNormal();
+			const FVector2D On = Line[J] + FVector2D(-Way.Y, Way.X) * Thick * .5 * (I - 1);
+			FPoint Q;
+			Q.P = OnCloth(On.X, On.Y, .26);
+			Q.Out = FVector::ForwardVector;
+			Q.UV = FVector2D(.545 - On.X / 400, .31 - On.Y / 800);
+			Q.C = Dye;
+			return Q;
+		});
+	};
+	const auto Sag = [](const double Y) { return 15 - 11 * (1 - FMath::Square(Y / 29.)); };
+	for (const double Y : { -29., 29. }) Brush({ { Y, -24 }, { Y + .4, -6 }, { Y, 19 } }, 2.3, Ink);
+	TArray<FVector2D> Cord;
+	for (int32 K = 0; K <= 12; ++K) Cord.Add(FVector2D(-29 + 58 * K / 12., Sag(-29 + 58 * K / 12.)));
+	Brush(Cord, 1.1, Ink);
+	for (const double Y : { -19.5, -9.75, 0., 9.75, 19.5 })
+	{
+		const double Z = Sag(Y);
+		Brush({ { Y, Z }, { Y, Z - 4 } }, .9, Ink);
+		Brush({ { Y, Z - 4 }, { Y, Z - 7.5 }, { Y, Z - 11 } }, 5.4, FTint(.90f, .46f, .10f));
+		Brush({ { Y - 3.2, Z - 11.4 }, { Y + 3.2, Z - 11.4 } }, 1.1, Ink);
+	}
+	Brush({ { -33, -24.5 }, { 0, -25.4 }, { 33, -24.2 } }, 1.5, Ink); // the lane
+	for (const double Y : { -33., 33. }) Stud(M, OnCloth(Y, Tall * .5 - 2.4, .3), 1.1, Copper, White);
+	M.Pole(Warm, OnCloth(-Wide * .5 - 3, Tall * .5, 0), OnCloth(Wide * .5 + 3, Tall * .5, 0), 1.3, 1.2, 7, Oil);
+
+	// The tally beside it: one token for everyone who came with something
+	M.Tube(Rope, { { 2.6, 44, 190 }, { 3.2, 44, 150 }, { 3.2, 44.6, 104 } }, { .5 }, 5, White, false);
+	const FQuat Facing = FRotationMatrix::MakeFromZ(FVector::ForwardVector).ToQuat();
+	for (int32 K = 0; K < 7; ++K)
+		M.Lathe(K % 3 == 1 ? Enamel : Copper, { { 4.3, 0 }, { 4.3, .9 }, { 3.3, 1.5 }, { 1.3, 1.2 }, { .05, 1.2 } }, 12, K % 3 == 1 ? FTint(.45f, .80f, .76f) : White, FTransform(Facing, FVector(3.4, 44.2, 180 - 11.2 * K)));
+
+	// On the ledge, a bowl for shards and a few that somebody left
+	M.Lathe(Copper, { { 4, 0 }, { 8, 2 }, { 10, 7 }, { 9.3, 7 }, { 7, 2.8 }, { .05, 2 } }, 16, Dim(White, .9f), FTransform(FVector(10, 20, 80.2)));
+	for (int32 K = 0; K < 8; ++K)
+		M.Block(Iron, FVector(10 + 4.6 * FMath::Cos(K * 2.4), 20 + 4.6 * FMath::Sin(K * 2.4), 84.2), FVector(2.6, 1., .5), FTint(.62f, .80f, .88f), .2f, FRotator(M.Roll(-25, 25), M.Roll(0, 360), 0).Quaternion());
+
+	// A lantern on each end of the beam, lit from the start, so the board can be found
+	for (const double Y : { -70., 70. })
+	{
+		M.Put(FVector(0, 0, 0));
+		M.Pole(Iron, FVector(0, Y, 203), FVector(20, Y, 205), 1.2, 1., 6, White);
+		M.Tube(Rope, { { 18, Y, 205 }, { 18, Y, 198 } }, { .6 }, 5, White, false);
+		M.Put(FVector(18, Y, 200));
+		MakeLantern(M, 1.05, true);
+	}
+	// The crate: what has been made so far, unlit
+	M.Put(FVector(34, -74, 0), FRotator(0, 14, 0));
+	for (const double Side : { -1., 1. })
+		for (const double Z : { 6., 18., 30. })
+		{
+			M.Block(Grey, FVector(Side * 15, 0, Z), FVector(1.1, 17, 4.6), Dim(Dull, M.Roll(.8f, 1.f)), .5f);
+			M.Block(Grey, FVector(0, Side * 17, Z), FVector(15, 1.1, 4.6), Dim(Dull, M.Roll(.8f, 1.f)), .5f);
+		}
+	M.Block(Grey, FVector(0, 0, 3), FVector(14, 16, 1.5), Dim(Dull, .7f), .4f);
+	for (const FVector2D& P : { FVector2D(-6, -8), FVector2D(6, 2), FVector2D(-5, 9) })
+	{
+		M.Put(FVector(34 + P.X, -74 + P.Y, 46 + P.X * .3), FRotator(0, P.Y * 9, P.X));
+		MakeLantern(M, 1., false);
+	}
+	M.Put(FVector::ZeroVector);
+	for (const FFlag& F : { FFlag{ 50, 8, 20, 25, 5 }, FFlag{ 94, -14, 21, 21, -11 }, FFlag{ 92, 32, 18, 20, 18 } })
+	{
+		M.Stand(F.X, F.Y, F.Yaw);
+		M.Floor = -1e9;
+		M.Damp = M.Roll(.08f, .22f);
+		M.Block(Masonry, FVector(0, 0, -2.6), FVector(F.HalfX, F.HalfY, 4), Dim(Sand, M.Roll(.9f, 1.15f)), 2.2f);
+	}
+}
+
+/** Where the line is tied: a mast lashed to each of the lane's lamp posts. */
+FVector MastAt(const int32 Post)
+{
+	const FVector2D& P = SunreachTown::Lamps[Post];
+	return FVector(P, ReachTraversal::SurfaceZ(P) + MastTop);
+}
+
+FVector AlongSpan(const int32 Span, const double T)
+{
+	return FMath::Lerp(MastAt(Span), MastAt(Span + 1), T) - FVector(0, 0, LineSag * 4 * T * (1 - T));
+}
+
+/** One span of the line with its lanterns, and the mast at its near end. The last span brings the last mast too. */
+void MakeSpan(FCraft& M, const int32 Span, const bool bLast)
+{
+	M.Floor = -1e9;
+	M.At = FTransform::Identity;
+	for (int32 Post = Span; Post <= Span + (bLast ? 1 : 0); ++Post)
+	{
+		const FVector Top = MastAt(Post), Foot = Top - FVector(0, 0, MastTop - 196);
+		M.Pole(Grey, Foot + FVector(6.5, 0, 0), Top + FVector(1.5, 0, 6), 3.4, 2.4, 8, Dim(White, .92f), .8);
+		for (const double Z : { 16., 52. }) M.Coil(Foot + FVector(3, 0, Z), FVector::UpVector, 8.6, 5, 1.);
+		M.Coil(Top, FVector::UpVector, 3.6, 4, .9);
+		M.Lathe(Copper, { { 2.8, 4 }, { 3.6, 7 }, { 2.8, 11 }, { .05, 17 } }, 8, White, FTransform(Top + FVector(1.5, 0, 0)));
+	}
+	TArray<FVector> Cord;
+	for (int32 K = 0; K <= 20; ++K) Cord.Add(AlongSpan(Span, K / 20.));
+	M.Tube(Rope, Cord, { .9 }, 5, White, false);
+	const double Long = (MastAt(Span + 1) - MastAt(Span)).Size();
+	const int32 Count = FMath::Max(2, FMath::RoundToInt32(Long / LanternEvery) - 1);
+	for (int32 K = 1; K <= Count; ++K)
+	{
+		const FVector Hook = AlongSpan(Span, double(K) / (Count + 1));
+		const double Drop = LanternDrop + (K & 1 ? 0 : 7);
+		M.At = FTransform::Identity;
+		M.Tube(Rope, { Hook, Hook - FVector(0, 0, Drop) }, { .5 }, 4, White, false);
+		M.At = FTransform(FRotator(0, 37 * K, 0), Hook - FVector(0, 0, Drop - 3));
+		MakeLantern(M, 1.45 + .12 * (K % 3), true);
+	}
+}
+
 // ---------------------------------------------------------------- into the world
 
 UStaticMesh* Assemble(UObject* Owner, const TCHAR* Name, const FCraft& Craft, TConstArrayView<EStuff> Wanted, UMaterialInterface* const (&Skins)[StuffCount])
@@ -975,7 +1172,7 @@ void BuildView(ACalyxClearing* Clearing, USceneComponent* Root)
 	}
 
 	FCraft Craft;
-	Craft.Begin();
+	Craft.Begin(SiteAt());
 	MakeFrame(Craft);
 	MakeRoof(Craft);
 	MakeCrest(Craft);
@@ -997,7 +1194,7 @@ void BuildView(ACalyxClearing* Clearing, USceneComponent* Root)
 			C->SetCullDistance(9000.f);
 		}
 		C->SetupAttachment(Root);
-		C->SetRelativeLocation(FCraft::Origin());
+		C->SetRelativeLocation(Craft.Origin());
 		C->RegisterComponent();
 	};
 	const EStuff Still[] = { Frame, Cloth, Stone }, Moving[] = { Sway, Ember };
@@ -1058,9 +1255,120 @@ void BuildView(ACalyxClearing* Clearing, USceneComponent* Root)
 }
 }
 
+namespace LodgeBoard
+{
+void LoadSkins(UMaterialInterface* (&Skins)[StuffCount], ACalyxClearing* Clearing)
+{
+	for (int32 S = 0; S < StuffCount; ++S) Skins[S] = LoadObject<UMaterialInterface>(nullptr, Materials[S], nullptr, LOAD_NoWarn | LOAD_Quiet);
+	if (!Skins[Ember]) return;
+	UMaterialInstanceDynamic* Flame = UMaterialInstanceDynamic::Create(Skins[Ember], Clearing);
+	Flame->SetScalarParameterValue(TEXT("Glow"), 2.4f);
+	Skins[Ember] = Flame;
+}
+
+void Place(ACalyxClearing* Clearing, const TCHAR* Name, const FCraft& Craft, UMaterialInterface* (&Skins)[StuffCount], const FName Tag, const float Cull)
+{
+	const EStuff Still[] = { Frame, Cloth, Stone }, Moving[] = { Sway, Ember };
+	for (const bool bStill : { true, false })
+	{
+		UStaticMesh* Mesh = Assemble(Clearing, *FString::Printf(TEXT("%s%s"), Name, bStill ? TEXT("Still") : TEXT("Glow")), Craft,
+			bStill ? TConstArrayView<EStuff>(Still) : TConstArrayView<EStuff>(Moving), Skins);
+		if (!Mesh) continue;
+		UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(Clearing);
+		C->SetMobility(EComponentMobility::Static);
+		C->SetStaticMesh(Mesh);
+		Dress(C, bStill);
+		C->SetCullDistance(Cull);
+		if (!Tag.IsNone()) C->ComponentTags.Add(Tag);
+		C->SetupAttachment(Clearing->GetRootComponent());
+		C->SetRelativeLocation(Craft.Origin());
+		C->RegisterComponent();
+	}
+}
+
+/** Small, steady and without shadows, like the board's. The far ones are not drawn at all. */
+void Shine(ACalyxClearing* Clearing, const FVector& At, const float Radius, const float Strength, const FName Tag)
+{
+	UPointLightComponent* Light = NewObject<UPointLightComponent>(Clearing);
+	Light->SetMobility(EComponentMobility::Movable);
+	Light->SetupAttachment(Clearing->GetRootComponent());
+	Light->SetRelativeLocation(At);
+	Light->SetUseInverseSquaredFalloff(false);
+	Light->SetLightFalloffExponent(2.f);
+	Light->SetIntensity(Strength);
+	Light->SetLightColor(FLinearColor(1.f, .68f, .40f));
+	Light->SetAttenuationRadius(Radius);
+	Light->SetSourceRadius(18.f);
+	Light->SetSpecularScale(.35f);
+	Light->SetVolumetricScatteringIntensity(0.f);
+	Light->SetCastShadows(false);
+	Light->SetAffectGlobalIllumination(false);
+	Light->SetMaxDrawDistance(3600.f);
+	Light->SetMaxDistanceFadeRange(900.f);
+	if (!Tag.IsNone()) Light->ComponentTags.Add(Tag);
+	Light->RegisterComponent();
+}
+
+const FName LaneTag(TEXT("SunreachLane"));
+constexpr int32 Spans = UE_ARRAY_COUNT(SunreachTown::Lamps) - 1;
+
+void HangSpan(ACalyxClearing* Clearing, const int32 Span)
+{
+	UMaterialInterface* Skins[StuffCount] = {};
+	LoadSkins(Skins, Clearing);
+	FCraft Craft;
+	Craft.Dice.Initialize(1300 + Span);
+	Craft.Begin(FTransform(AlongSpan(Span, .5)));
+	MakeSpan(Craft, Span, Span == Spans - 1);
+	Place(Clearing, *FString::Printf(TEXT("LaneSpan%d"), Span), Craft, Skins, LaneTag, 14000.f);
+	Shine(Clearing, AlongSpan(Span, .5) - FVector(0, 0, 70), 430.f, 1.5f, LaneTag);
+}
+
+void BuildTownBoard(ACalyxClearing* Clearing)
+{
+	const double Began = FPlatformTime::Seconds();
+	UMaterialInterface* Skins[StuffCount] = {};
+	LoadSkins(Skins, Clearing);
+	FCraft Craft;
+	Craft.Dice.Initialize(411);
+	Craft.Begin(TownAt());
+	MakeTownBoard(Craft);
+	Place(Clearing, TEXT("TownBoard"), Craft, Skins, NAME_None, 9000.f);
+	Shine(Clearing, TownAt().TransformPosition(FVector(56, 0, 188)), 250.f, 1.3f, NAME_None);
+	int32 Triangles = 0;
+	for (const FCraft::FSection& S : Craft.Sections) Triangles += S.I.Num() / 3;
+	UE_LOG(LogCalyx, Display, TEXT("Town board: %d triangles made in %.0f ms"), Triangles, (FPlatformTime::Seconds() - Began) * 1000);
+}
+}
+
+FVector TownBoardStand()
+{
+	FVector P = LodgeBoard::TownAt().TransformPosition(FVector(LodgeBoard::TownStand, 0));
+	P.Z = LodgeBoard::Ground(P);
+	return P;
+}
+
+FVector TownBoardSign() { return LodgeBoard::TownAt().TransformPosition(FVector(0, 0, LodgeBoard::TownSign)); }
+
+void SetLaneLit(ACalyxClearing* Clearing, const bool bWatched)
+{
+	// The pawn can hear of it before the ground has begun. BuildLodgeBoard asks again then.
+	if (!Clearing || !Clearing->GetRootComponent() || !Clearing->IsActorBeginningPlay() && !Clearing->HasActorBegunPlay()) return;
+	if (Clearing->IsNetMode(NM_DedicatedServer) || FParse::Param(FCommandLine::Get(), TEXT("nullrhi")) || Clearing->Tags.Contains(LodgeBoard::LaneTag)) return;
+	Clearing->Tags.Add(LodgeBoard::LaneTag);
+	UE_LOG(LogCalyx, Display, TEXT("Lanterns over the lane: %s"), bWatched ? TEXT("going up") : TEXT("already lit"));
+	for (int32 Span = 0; Span < LodgeBoard::Spans; ++Span)
+	{
+		if (!bWatched) { LodgeBoard::HangSpan(Clearing, Span); continue; }
+		FTimerHandle Later;
+		Clearing->GetWorldTimerManager().SetTimer(Later, FTimerDelegate::CreateWeakLambda(Clearing, [Clearing, Span]() { LodgeBoard::HangSpan(Clearing, Span); }), .5f + .7f * Span, false);
+	}
+}
+
 FVector LodgeBoardStand() { return LodgeBoard::Standing(LodgeBoard::Stand); }
 bool LodgeBoardCovers(const FVector2D& Ground)
 {
+	if (FMath::Abs(Ground.X - LodgeBoard::TownX) < 92. && Ground.Y < LodgeBoard::TownY + 24. && Ground.Y > LodgeBoard::TownY - 135.) return true;
 	const double X = Ground.X + 408., Y = Ground.Y + 2616.;
 	return FMath::Abs(X * .7431 + Y * .6691 - 60.) < 75. && FMath::Abs(Y * .7431 - X * .6691) < 82.;
 }
@@ -1071,7 +1379,10 @@ void BuildLodgeBoard(ACalyxClearing* Clearing)
 {
 	USceneComponent* Root = Clearing ? Clearing->GetRootComponent() : nullptr;
 	if (!Root || !Clearing->GetWorld()) return;
-	LodgeBoard::BuildSolids(Clearing, Root);
+	LodgeBoard::BuildSolids(Clearing, Root, LodgeBoard::SiteAt(), LodgeBoard::Solids, TEXT("LodgeSolid"));
+	LodgeBoard::BuildSolids(Clearing, Root, LodgeBoard::TownAt(), LodgeBoard::TownSolids, TEXT("TownBoardSolid"));
 	if (Clearing->IsNetMode(NM_DedicatedServer) || FParse::Param(FCommandLine::Get(), TEXT("nullrhi"))) return;
 	LodgeBoard::BuildView(Clearing, Root);
+	LodgeBoard::BuildTownBoard(Clearing);
+	if (UCalyxProfileComponent::TownBuiltIn(Clearing->GetWorld(), CalyxTown::Lanterns)) SetLaneLit(Clearing, false);
 }

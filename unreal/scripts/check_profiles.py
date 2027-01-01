@@ -1,4 +1,4 @@
-"""Two-phase desktop UE 5.9 network integration check for Calyx local profiles (schema v3 / 5 tracks).
+"""Two-phase desktop UE 5.9 network integration check for Calyx local profiles (schema v5 / 5 tracks).
 
 Runs on a real private loopback dedicated server via scripts/local_runtime.py using an isolated
 test database under Saved/ProfileTests/<uniqueAlphanumericID>/Reach.sqlite (never touches any
@@ -16,7 +16,7 @@ user profile DB or external service):
   remote peer reacquisition on re-entry, settle at distinct grounded Reach checkpoints with distinct
   active weapon slots (1 vs 0), and leave for clean server shutdown.
 - Between phases & Phase 2: Reads committed SQLite rows on an isolated read-only snapshot copy for
-  BOTH Slot 1 and Slot 2 (strict schema v4 user_version=4, all 5 weapon_mastery tracks, exact shards,
+  BOTH Slot 1 and Slot 2 (strict schema v5 user_version=5, all 5 weapon_mastery tracks, exact shards,
   XP, mastery, salvage, revision, checkpoint positions, vitals accounting for natural out-of-combat
   stamina regeneration, active_weapon slot index 0/1, distinct equipped gear, zero unselected Part 8
   weapons, and exact stable item UUIDs/slots/coils), restarts a fresh dedicated server on the SAME
@@ -84,7 +84,7 @@ SLOT_HEAD = 3
 SLOT_GLOVES = 5
 SLOT_BACK = 7
 
-EXPECTED_SCHEMA_VERSION = 4
+EXPECTED_SCHEMA_VERSION = 5
 V2_WEAPON_TRACKS = ("spear", "bow", "maul", "pulse", "mender")
 
 
@@ -151,6 +151,8 @@ def _normalize_items(items_list):
             int(item["slot"]),
             int(item["qty"]),
             tuple(int(c) for c in item["coils"]),
+            int(item["quality"]),
+            item["roll"],
         )
         for item in items_list
     }
@@ -221,8 +223,8 @@ def _read_sqlite_slots_readonly(db_file, snapshot_dir, slots=(1, 2)):
                 )
 
             items = []
-            for uid, owner_type, template_id, qty, coils_json, equipped_slot in cur.execute(
-                "SELECT uid, owner_type, template_id, quantity, coils_json, equipped_slot "
+            for uid, owner_type, template_id, qty, coils_json, equipped_slot, rarity, roll in cur.execute(
+                "SELECT uid, owner_type, template_id, quantity, coils_json, equipped_slot, rarity, roll "
                 "FROM items WHERE owner_id = ?;",
                 (char_id,),
             ).fetchall():
@@ -237,6 +239,8 @@ def _read_sqlite_slots_readonly(db_file, snapshot_dir, slots=(1, 2)):
                     "slot": int(equipped_slot),
                     "qty": int(qty),
                     "coils": json.loads(coils_json),
+                    "quality": int(rarity),
+                    "roll": roll,
                 })
 
             result[slot] = {
@@ -268,7 +272,7 @@ def _dist2d(a, b):
     return math.hypot(a[0] - b[0], a[1] - b[1])
 
 
-def _verify_persistence_triad(p1_snaps, sql_p1, p2_snaps):
+def _verify_persistence_triad(p1_snaps, sql_p1, p2_snaps, plain_loot=False):
     """Compare Phase 1 server snapshot -> committed SQLite rows -> Phase 2 restored server snapshot for Slots 1 & 2."""
     for slot in (1, 2):
         if slot not in p1_snaps or slot not in sql_p1 or slot not in p2_snaps:
@@ -313,7 +317,11 @@ def _verify_persistence_triad(p1_snaps, sql_p1, p2_snaps):
         if not (i1 == iq == i2):
             raise SystemExit(f"Slot {slot} stable item set drifted across restart:\np1={i1}\nsql={iq}\np2={i2}")
 
-        unselected = [it for it in sq["items"] if it["kind"] in UNSELECTED_PART8_WEAPONS]
+        # The dice may hand out any weapon, so only plain loot can promise that there are no others.
+        rolled = [it for it in sq["items"] if it["roll"]]
+        if bool(rolled) != (slot == 1 and not plain_loot):
+            raise SystemExit(f"Slot {slot} has {len(rolled)} rolled pieces with {'plain' if plain_loot else 'rolled'} loot")
+        unselected = [it for it in sq["items"] if it["kind"] in UNSELECTED_PART8_WEAPONS and not it["roll"]]
         if unselected:
             raise SystemExit(f"Slot {slot} has unexpected unselected Part 8 weapon items: {unselected}")
 
@@ -443,7 +451,7 @@ def _collect_logs(out, phase, expected_roles, expect_fixture, grouped=False):
     return checks, len(checks) == expected_count and all(checks.values())
 
 
-def run_phase1(out, test_id, lag, grouped=False):
+def run_phase1(out, test_id, lag, grouped=False, plain_loot=False):
     out.mkdir(parents=True, exist_ok=False)
     print(f"[phase1] Report: {out} (grouped={grouped})", flush=True)
 
@@ -460,7 +468,7 @@ def run_phase1(out, test_id, lag, grouped=False):
             [
                 "/Game/Calyx/Clearing",
                 "-server",
-                "-CalyxPlainLoot",
+                *(["-CalyxPlainLoot"] if plain_loot else []),
                 f"-port={PORT}",
                 "-CalyxProfileCheck=1",
                 *headless,
@@ -548,7 +556,7 @@ def run_phase1(out, test_id, lag, grouped=False):
     return snaps
 
 
-def run_phase2(out, test_id, lag, render, grouped=False):
+def run_phase2(out, test_id, lag, render, grouped=False, plain_loot=False):
     out.mkdir(parents=True, exist_ok=False)
     run_started = time.time()
     print(f"[phase2] Report: {out} (grouped={grouped})", flush=True)
@@ -578,7 +586,7 @@ def run_phase2(out, test_id, lag, render, grouped=False):
             [
                 "/Game/Calyx/Clearing",
                 "-server",
-                "-CalyxPlainLoot",
+                *(["-CalyxPlainLoot"] if plain_loot else []),
                 f"-port={PORT}",
                 "-CalyxProfileCheck=2",
                 *headless,
@@ -725,7 +733,7 @@ def run_phase2(out, test_id, lag, render, grouped=False):
     return snaps
 
 
-def run(lag=50, render=False, test_id=None, grouped=False):
+def run(lag=50, render=False, test_id=None, grouped=False, plain_loot=False):
     if grouped and render:
         raise ValueError("--grouped runs headless (-nullrhi) and cannot be combined with --render")
     if test_id is None:
@@ -748,18 +756,18 @@ def run(lag=50, render=False, test_id=None, grouped=False):
     if lag:
         print(f"Simulated lag: {lag} ms outgoing on each side", flush=True)
 
-    p1_snaps = run_phase1(out1, test_id, lag, grouped=grouped)
+    p1_snaps = run_phase1(out1, test_id, lag, grouped=grouped, plain_loot=plain_loot)
 
     if not db_file.is_file() or db_file.stat().st_size == 0:
         raise SystemExit(f"Expected isolated SQLite DB was not created after Phase 1: {db_file}")
     sql_p1 = _read_sqlite_slots_readonly(db_file, out1 / "db_inspect_phase1", slots=(1, 2))
     print(f"Verified isolated DB after Phase 1: {db_file} ({db_file.stat().st_size} bytes)", flush=True)
 
-    p2_snaps = run_phase2(out2, test_id, lag, render, grouped=grouped)
+    p2_snaps = run_phase2(out2, test_id, lag, render, grouped=grouped, plain_loot=plain_loot)
 
     if not db_file.is_file() or db_file.stat().st_size == 0:
         raise SystemExit(f"Isolated SQLite DB missing after Phase 2: {db_file}")
-    _verify_persistence_triad(p1_snaps, sql_p1, p2_snaps)
+    _verify_persistence_triad(p1_snaps, sql_p1, p2_snaps, plain_loot)
 
     sql_p2 = _read_sqlite_slots_readonly(db_file, out2 / "db_inspect_phase2", slots=(1, 2, 3))
     if sql_p2[1]["weapon"] != 0 or not sql_p2[1]["appearance"].get("hideHelmet", False):
@@ -798,7 +806,8 @@ if __name__ == "__main__":
         default=None,
         help="Optional unique alphanumeric ID for -CalyxProfileTest=<id> (default: auto-generated)",
     )
+    parser.add_argument("--plain-loot", action="store_true", help="No dice: every award gives its catalogue piece. The default rolls loot like the real game.")
     opts = parser.parse_args()
     if opts.grouped and opts.render:
         parser.error("--grouped runs headless (-nullrhi) and cannot be combined with --render")
-    run(lag=opts.lag, render=opts.render, test_id=opts.test_id, grouped=opts.grouped)
+    run(lag=opts.lag, render=opts.render, test_id=opts.test_id, grouped=opts.grouped, plain_loot=opts.plain_loot)

@@ -8,12 +8,14 @@
 #include "CalyxJobs.h"
 #include "CalyxJobWorld.h"
 #include "CalyxSupportComponent.h"
+#include "CalyxTown.h"
 #include "CalyxPassage.h"
 #include "CalyxProfileStore.h"
 #include "CalyxRescue.h"
 #include "CalyxSocial.h"
 #include "CalyxWorld.h"
 #include "HuntPlayerComponent.h"
+#include "LodgeBoard.h"
 #include "ReachMachine.h"
 #include "ReachTraversal.h"
 #include "ScrapHound.h"
@@ -642,6 +644,7 @@ void UCalyxProfileWorldSubsystem::Initialize(FSubsystemCollectionBase& Collectio
 	ActiveSlotSessions.Reset();
 	WorldRelays = 0;
 	FordRelay = ECalRelay::Broken;
+	Town = FCalTown();
 }
 
 void UCalyxProfileWorldSubsystem::OnWorldBeginPlay(UWorld& InWorld)
@@ -1006,6 +1009,36 @@ void UCalyxProfileWorldSubsystem::PublishWorldRelays(uint32 Relays, bool bJustHa
 	}
 }
 
+void UCalyxProfileWorldSubsystem::PublishTown(const FCalTown& Now)
+{
+	// The tally only grows, so its total says which of two answers is the newer one.
+	auto Total = [](const FCalTown& It)
+	{
+		int64 Sum = 0;
+		for (const FCalTownWorks& Works : It.Works) Sum += int64(Works.Given.Shards) + Works.Given.Salvage + Works.Given.Sunleaf;
+		return Sum;
+	};
+	if (bShuttingDown || !Now.bKnown || (Town.bKnown && Total(Now) < Total(Town)) || Now == Town)
+	{
+		return;
+	}
+	for (const FCalTownProject& Project : CalyxTown::Projects())
+	{
+		if (Town.bKnown && !CalyxTown::IsDone(Town, Project.Id) && CalyxTown::IsDone(Now, Project.Id))
+		{
+			UE_LOG(LogCalyx, Display, TEXT("Town project %d finished: %s"), Project.Id, Project.Title);
+		}
+	}
+	Town = Now;
+	for (const TWeakObjectPtr<UCalyxProfileComponent>& Comp : RegisteredComponents)
+	{
+		if (Comp.IsValid())
+		{
+			Comp->SetTown(Town);
+		}
+	}
+}
+
 void UCalyxProfileWorldSubsystem::PruneStaleSlots()
 {
 	TArray<TPair<int32, FGuid>> OrphanedSessions;
@@ -1233,6 +1266,7 @@ void UCalyxProfileComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(UCalyxProfileComponent, Outfit);
 	DOREPLIFETIME(UCalyxProfileComponent, Relay);
+	DOREPLIFETIME_CONDITION(UCalyxProfileComponent, TownState, COND_OwnerOnly); // everyone's own pawn has a copy
 	DOREPLIFETIME_CONDITION(UCalyxProfileComponent, Phase, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(UCalyxProfileComponent, Slot, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(UCalyxProfileComponent, State, COND_OwnerOnly);
@@ -1276,6 +1310,7 @@ void UCalyxProfileComponent::BeginPlay()
 		{
 			Sub->RegisterComponent(this);
 			Relay = Sub->FordRelay;
+			TownState = Sub->Town;
 			Slot = 0;
 			State = FCalProgress();
 			Outfit = FCalOutfit();
@@ -1321,6 +1356,10 @@ void UCalyxProfileComponent::BeginPlay()
 	if (RelayRestored())
 	{
 		ShowRelay(false);
+	}
+	if (CalyxTown::IsDone(TownState, CalyxTown::Lanterns))
+	{
+		ShowTown(FCalTown());
 	}
 }
 
@@ -1598,7 +1637,7 @@ bool UCalyxProfileComponent::ServerAward(const FString& Key, const FString& Kind
 	}
 
 	// Finished(true) runs after the committed Progress() is in place. HuntPlayerComponent reads Progress().Salvage there.
-	CommitCandidate(Candidate, TEXT("award"), Key, MoveTemp(Finished), Credits);
+	CommitCandidate(Candidate, TEXT("award"), Key, MoveTemp(Finished), Credits, Kind);
 	return true;
 }
 
@@ -1875,6 +1914,7 @@ void UCalyxProfileComponent::BeginOpenSlot(int32 Number)
 			if (UCalyxProfileWorldSubsystem* LocalSub = Self->GetProfileSubsystem())
 			{
 				LocalSub->PublishWorldRelays(Result.WorldRelays, false);
+				if (Result.Town) LocalSub->PublishTown(*Result.Town);
 			}
 
 			if (!Result.bExists)
@@ -3193,7 +3233,8 @@ void UCalyxProfileComponent::ServerCraft_Implementation(int32 RecipeId, int32 Se
 	FCalProgress Candidate = State;
 	const int32 Credits = JobCredit.Num();
 	AddWaitingCredit(Candidate);
-	if (!CalyxCraft::Make(Candidate, RecipeId, Error))
+	// The server's own copy of the tally, which no client can change.
+	if (!CalyxCraft::Make(Candidate, RecipeId, Error, GetProfileSubsystem()->Town))
 	{
 		Refuse(Error.IsEmpty() ? TEXT("You can't make that right now.") : Error);
 		return;
@@ -3206,7 +3247,7 @@ void UCalyxProfileComponent::ServerCraft_Implementation(int32 RecipeId, int32 Se
 
 	// Revisions only go up, so this names one craft. Trying again after a lost answer can neither charge nor pay twice.
 	const FString Receipt = FString::Printf(TEXT("craft:%d:%d"), RecipeId, State.Revision);
-	const FString Made = FString::Printf(TEXT("Made %s"), CalyxGear::Info(Recipe->Product).Name);
+	const FString Made = FString::Printf(TEXT("Made %s"), CalyxCraft::Name(*Recipe));
 	TWeakObjectPtr<UCalyxProfileComponent> WeakSelf(this);
 	CommitCandidate(Candidate, TEXT("craft"), Receipt,
 		[WeakSelf, Made, Before = State, RequestSession = Session](bool bCommitted)
@@ -3217,6 +3258,123 @@ void UCalyxProfileComponent::ServerCraft_Implementation(int32 RecipeId, int32 Se
 				Self->FinishFieldWork(Before, Made);
 			}
 		}, Credits);
+}
+
+// ---- The town board ----
+
+bool UCalyxProfileComponent::AtTownBoard() const
+{
+	const ACalyxCharacter* OwnerChar = GetOwnerCharacter();
+	return OwnerChar && CalyxJobWorld::CanUse(*OwnerChar, ECalJobSite::TownBoard);
+}
+
+void UCalyxProfileComponent::ServerGive_Implementation(int32 Project, ECalTownSupply Supply, int32 Want, int32 SeenRevision)
+{
+	FString Error;
+	if (!ValidateServerRpc(Error) || !Playing()
+		|| HoldForCredit([this, Project, Supply, Want, SeenRevision]() { ServerGive_Implementation(Project, Supply, Want, SeenRevision); }))
+	{
+		return;
+	}
+	if (Busy() || !SawCurrentProgress(SeenRevision) || Want <= 0)
+	{
+		return;
+	}
+	if (!GetOwnerCharacter()->CanAct())
+	{
+		Refuse(TEXT("You can't do that while defeated."));
+		return;
+	}
+	if (!AtTownBoard())
+	{
+		Refuse(TEXT("Go to the town board to give."));
+		return;
+	}
+	if (IsInCombat())
+	{
+		Refuse(TEXT("Finish the fight first."));
+		return;
+	}
+	const FCalTown& Now = GetProfileSubsystem()->Town;
+	if (CalyxTown::IsDone(Now, Project))
+	{
+		Refuse(TEXT("That is already paid for."));
+		return;
+	}
+
+	FCalProgress Candidate = State;
+	const int32 Credits = JobCredit.Num();
+	AddWaitingCredit(Candidate);
+	// Worked out here. The store checks it against the saved tally once more, in case somebody else's gift is ahead of this one.
+	const int32 Amount = CalyxTown::Offer(Candidate, Now, Project, Supply, Want);
+	if (Amount <= 0)
+	{
+		Refuse(CalyxTown::Find(Project) && CalyxTown::Left(Now, Project).Of(Supply) <= 0
+			? FString::Printf(TEXT("The board has all the %s it needs."), CalyxTown::SupplyName(Supply))
+			: FString::Printf(TEXT("You have no %s to give."), CalyxTown::SupplyName(Supply)));
+		return;
+	}
+	if (!CalyxTown::Take(Candidate, Supply, Amount, Error) || !CalyxGear::IsValid(Candidate))
+	{
+		Refuse(Error.IsEmpty() ? TEXT("You can't give that right now.") : Error);
+		return;
+	}
+	FCalTownGift Gift;
+	Gift.Project = Project;
+	Gift.Sum.Of(Supply) = Amount;
+	// Revisions only go up, so this names one gift. A repeated answer can neither charge nor count twice.
+	const FString Receipt = FString::Printf(TEXT("town_give:%d:%d"), Project, State.Revision);
+	const FString Done = FString::Printf(TEXT("You gave %d %s."), Amount, CalyxTown::SupplyName(Supply));
+	TWeakObjectPtr<UCalyxProfileComponent> WeakSelf(this);
+	CommitCandidate(Candidate, TEXT("town_give"), Receipt,
+		[WeakSelf, Done, Before = State, RequestSession = Session](bool bCommitted)
+		{
+			UCalyxProfileComponent* Self = WeakSelf.Get();
+			if (bCommitted && Self && Self->Session == RequestSession)
+			{
+				Self->FinishFieldWork(Before, Done);
+			}
+		}, Credits, FString(), Gift);
+}
+
+void UCalyxProfileComponent::SetTown(const FCalTown& Now)
+{
+	const FCalTown Old = MoveTemp(TownState);
+	TownState = Now;
+	ForceOwnerNetUpdate();
+	ShowTown(Old);
+}
+
+void UCalyxProfileComponent::OnRep_Town(const FCalTown& Old)
+{
+	ShowTown(HasBegunPlay() ? Old : FCalTown());
+}
+
+/** Lights the lane. Somebody who saw it dark watches it happen; for anybody arriving later it is simply lit. */
+void UCalyxProfileComponent::ShowTown(const FCalTown& Old) const
+{
+	const ACalyxCharacter* OwnerChar = GetOwnerCharacter();
+	if (IsNetMode(NM_DedicatedServer) || !OwnerChar || !CalyxTown::IsDone(TownState, CalyxTown::Lanterns))
+	{
+		return;
+	}
+	const bool bWatched = Old.bKnown && !CalyxTown::IsDone(Old, CalyxTown::Lanterns);
+	for (TActorIterator<ACalyxClearing> It(GetWorld()); It; ++It)
+	{
+		SetLaneLit(*It, bWatched);
+	}
+}
+
+bool UCalyxProfileComponent::TownBuiltIn(const UWorld* World, int32 Project)
+{
+	for (TActorIterator<ACalyxCharacter> It(World); It; ++It)
+	{
+		if (It->Profile && CalyxTown::IsDone(It->Profile->TownState, Project))
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 // ---- Scrapping, tempering, retuning and Nell's shelf ----
@@ -4122,7 +4280,7 @@ void UCalyxProfileComponent::SyncActiveWeaponAfterCommit(ECalyxWeapon OldPrimary
 
 // Credits is how many waiting job credits the candidate already includes. They are dropped once this save is on disk.
 void UCalyxProfileComponent::CommitCandidate(const FCalProgress& Candidate, const FString& Action, const FString& GrantKey,
-	TFunction<void(bool)> OnResolved, int32 Credits)
+	TFunction<void(bool)> OnResolved, int32 Credits, const FString& Source, const FCalTownGift& Gift)
 {
 	UCalyxProfileWorldSubsystem* Sub = GetProfileSubsystem();
 	FString StoreError;
@@ -4169,6 +4327,11 @@ void UCalyxProfileComponent::CommitCandidate(const FCalProgress& Candidate, cons
 			if (UCalyxProfileWorldSubsystem* World = WeakSub.Get(); World && Result.bOk)
 			{
 				World->PublishWorldRelays(Result.WorldRelays, true);
+			}
+			// So is the town's tally. It also comes back with a refused gift, so the giver sees what somebody else has just paid.
+			if (UCalyxProfileWorldSubsystem* World = WeakSub.Get(); World && Result.Town)
+			{
+				World->PublishTown(*Result.Town);
 			}
 
 			UCalyxProfileComponent* Self = WeakSelf.Get();
@@ -4224,7 +4387,7 @@ void UCalyxProfileComponent::CommitCandidate(const FCalProgress& Candidate, cons
 			}
 			Self->ForceOwnerNetUpdate();
 			Self->ContinueAfterSave(bSaved);
-		});
+		}, Source, Gift);
 }
 
 bool UCalyxProfileComponent::BeginPlayingWorld()

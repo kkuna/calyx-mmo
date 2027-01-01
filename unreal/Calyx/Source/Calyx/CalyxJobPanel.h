@@ -4,6 +4,7 @@
 #include "CalyxGear.h"
 #include "CalyxJournalTypes.h"
 #include "CalyxPreferences.h"
+#include "CalyxTown.h"
 #include "InputCoreTypes.h"
 
 class ACalyxCharacter;
@@ -51,9 +52,9 @@ namespace CalyxJobUI
 	const FCalGatherSpot* GatherSpot(const ACalyxCharacter& Seeker);
 }
 
-enum class ECalJobView : uint8 { Closed, Giver, Journal, Map, Workshop };
+enum class ECalJobView : uint8 { Closed, Giver, Journal, Map, Workshop, Town };
 
-enum class ECalJobAct : uint8 { None, Select, Accept, TurnIn, Pin, Unpin, AskAbandon, Abandon, Keep, Travel, Journal, Map, Close, Workshop, Craft, ClearWaypoint };
+enum class ECalJobAct : uint8 { None, Select, Accept, TurnIn, Pin, Unpin, AskAbandon, Abandon, Keep, Travel, Journal, Map, Close, Workshop, Craft, ClearWaypoint, Piece, Give };
 
 struct FCalJobButton
 {
@@ -111,6 +112,15 @@ public:
 	/** Nell's shelf shares the Workshop list. Its rows come after the recipes and use these ids. */
 	static constexpr int32 FirstShelfId = 101;
 	const CalyxGear::FShelfItem* ShelfAt(int32 Id) const { return Shelf.IsValidIndex(Id - FirstShelfId) ? &Shelf[Id - FirstShelfId] : nullptr; }
+	/** The Workshop's own page for raising the level of worn gear. Left and Right choose the piece. */
+	static constexpr int32 TemperId = 201;
+	const TArray<FGuid>& WornPieces() const { return Pieces; }
+	const FGuid& ChosenPiece() const { return Piece; }
+	/** The town board lists the materials of its bill under these ids, from shards on. */
+	static constexpr int32 FirstSupplyId = 301;
+	/** What the board is about: the first thing still to be paid for, otherwise the last one finished. */
+	static int32 TownProject(const FCalTown& Town);
+	ECalTownSupply Supply() const { return ECalTownSupply(FMath::Clamp(Chosen - FirstSupplyId, 0, CalTownSupplies - 1)); }
 	/** Seconds since this recipe was made and saved, or a large number. */
 	double MadeAge(const ACalyxController& PC, int32 Id) const;
 	void BeginHits() { Hits.Reset(); CmPerPixel = 0.0; WaypointGrip = FBox2D(ForceInit); }
@@ -133,6 +143,7 @@ private:
 		double At = -100;
 		bool bWaiting = false;
 		bool bCraft = false; // Id is a recipe and Completions is how many were owned before.
+		bool bGive = false;  // Id is a material's row and Completions is how much was carried before.
 	};
 
 	void Open(ACalyxController& PC, ECalJobView Want, ECalJobSite At = ECalJobSite::None);
@@ -140,8 +151,9 @@ private:
 	void Do(ACalyxController& PC, ECalJobAct Act, int32 Id);
 	void Ask(ACalyxController& PC, ECalJobVerb Verb, ECalJobSite At, int32 Id);
 	void AskCraft(ACalyxController& PC, int32 Id);
+	void AskGive(ACalyxController& PC, int32 Amount);
 	bool Gather(ACalyxController& PC, const ACalyxCharacter& Seeker);
-	void CheckRecipes(const FCalProgress& Player);
+	void CheckRecipes(const FCalProgress& Player, const FCalTown& Town);
 	void Follow(ACalyxController& PC);
 	void RightClickMap(const ACalyxController& PC, const FVector2D& At, bool bOnMap);
 	void Hold(const ACalyxController& PC, ECalBind Bind);
@@ -158,9 +170,11 @@ private:
 	FRequest Last;
 	double OpenedAt = -100, UsedAt = -100;
 
-	TArray<FCalRecipeState> Recipes; // then what is on the shelf
+	TArray<FCalRecipeState> Recipes; // then tempering, then what is on the shelf
 	TArray<CalyxGear::FShelfItem> Shelf;
-	int32 RecipesRevision = INDEX_NONE;
+	TArray<FGuid> Pieces; // worn, in the order of the slots
+	FGuid Piece;
+	int32 RecipesRevision = INDEX_NONE, RecipesBuilt = 0; // how many town projects were finished then
 	int32 Recipe = 0, Made = 0;
 	double MadeAt = -100;
 

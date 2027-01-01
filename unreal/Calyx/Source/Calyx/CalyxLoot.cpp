@@ -231,18 +231,19 @@ namespace CalyxGear
 			{ ECalItem::CopperGuards, ECalItem::BullGauntlets }, { ECalItem::ReedGaiters, ECalItem::FurnaceGreaves },
 			{ ECalItem::ReedCharm, ECalItem::HoundMantle },
 		};
-		int32 Weakest = 0, Lowest = MAX_int32;
+		// The best piece owned for each place counts, worn or not. Undressing before the hand-in must change nothing.
+		int32 Best[5] = {};
+		for (const FCalItemRow& Row : State.Items)
+		{
+			const int32 At = static_cast<int32>(Info(Row.Kind).Slot) - static_cast<int32>(ECalSlot::Head);
+			if (At >= 0 && At < 5) Best[At] = FMath::Max(Best[At], ItemLevel(Row) * 4 + QualityIndex(Quality(Row)));
+		}
 		const int32 First = Dice.RandRange(0, 4);
-		for (int32 i = 0; i < 5; ++i)
+		int32 Weakest = First;
+		for (int32 i = 1; i < 5; ++i)
 		{
 			const int32 At = (First + i) % 5;
-			const FCalItemRow* Row = Worn(State, static_cast<ECalSlot>(static_cast<int32>(ECalSlot::Head) + At));
-			const int32 Score = Row ? ItemLevel(*Row) * 4 + QualityIndex(Quality(*Row)) : 0;
-			if (Score < Lowest)
-			{
-				Lowest = Score;
-				Weakest = At;
-			}
+			if (Best[At] < Best[Weakest]) Weakest = At;
 		}
 		ECalItem Kind = Choices[Weakest][Dice.RandRange(0, 1)];
 		if (Info(Kind).Level > Level(State.XP))
@@ -280,6 +281,46 @@ namespace CalyxGear
 		static constexpr float Scale[QualityCount] = { 1.f, 1.5f, 2.2f, 3.5f };
 		const int32 L = ItemLevel(Row);
 		return { FMath::RoundToInt(float(6 + 4 * L) * Scale[QualityIndex(Quality(Row))]), 1 + L / 5 };
+	}
+
+	FTemperStep TemperStep(const FCalItemRow& Row)
+	{
+		FTemperStep Out;
+		Out.Armor = Out.ArmorThen = Armor(Row);
+		Out.Power = Out.PowerThen = Power(Row);
+		if (!IsGear(Row.Kind) || ItemLevel(Row) >= MaxItemLevel)
+		{
+			return Out;
+		}
+		FCalItemRow Next = Row;
+		Next.Quality = Quality(Row);
+		Out.Level = ItemLevel(Row) + 1;
+		for (int32 At = Out.Level; At <= MaxItemLevel && Out.GainsAt == 0; ++At)
+		{
+			Next.ItemLevel = static_cast<uint8>(At);
+			if (At == Out.Level)
+			{
+				Out.ArmorThen = Armor(Next);
+				Out.PowerThen = Power(Next);
+			}
+			if (Armor(Next) > Out.Armor || Power(Next) > Out.Power) Out.GainsAt = At;
+		}
+		return Out;
+	}
+
+	FString TemperText(const FTemperStep& Step)
+	{
+		if (Step.Level == 0) return TEXT("It can't be tempered any further");
+		if (!Step.Grows())
+		{
+			const TCHAR* What = Step.Armor > 0 && Step.Power > 0 ? TEXT("armor or power") : Step.Power > 0 ? TEXT("power") : TEXT("armor");
+			return Step.GainsAt > 0 ? FString::Printf(TEXT("No %s gained until item level %d"), What, Step.GainsAt)
+				: FString::Printf(TEXT("No %s gained"), What);
+		}
+		FString Out;
+		if (Step.ArmorThen > Step.Armor) Out = FString::Printf(TEXT("Armor %d to %d"), Step.Armor, Step.ArmorThen);
+		if (Step.PowerThen > Step.Power) Out += FString::Printf(TEXT("%s %d to %d"), Out.IsEmpty() ? TEXT("Power") : TEXT(", power"), Step.Power, Step.PowerThen);
+		return Out;
 	}
 
 	FPrice RetunePrice(const FCalItemRow& Row)

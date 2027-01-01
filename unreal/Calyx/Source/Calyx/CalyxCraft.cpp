@@ -1,6 +1,7 @@
 #include "CalyxCraft.h"
 
 #include "CalyxGear.h"
+#include "CalyxTown.h"
 
 namespace CalyxCraftInternal
 {
@@ -67,6 +68,8 @@ namespace CalyxCraft
 			{ 2, ECalItem::TearCoil,       20, 2, 0, 75,  TEXT("+12% part tear, +2 power") },
 			{ 3, ECalItem::FocusCoil,      35, 3, 0, 90,  TEXT("+15% weakpoint, +3 power") },
 			{ 4, ECalItem::FoundryCuirass, 65, 4, 0, 150, TEXT("Heavy chest, 2 coil sockets") },
+			// A third less Sunleaf than three single brews, and no more XP for each leaf.
+			{ 5, ECalItem::HealingSalve,   0,  1, 4, 100, TEXT("Three salves in one brew, 45 health each"), TEXT("Kettle of Salve"), 3, CalyxTown::Lanterns },
 		};
 		return All;
 	}
@@ -81,12 +84,27 @@ namespace CalyxCraft
 		return Recipe.Product == ECalItem::HealingSalve;
 	}
 
+	const TCHAR* Name(const FCalRecipe& Recipe)
+	{
+		return Recipe.Title[0] ? Recipe.Title : CalyxGear::Info(Recipe.Product).Name;
+	}
+
 	int32 LeafCount(const FCalProgress& Player)
 	{
 		return CalyxGear::ItemCount(Player, ECalItem::Sunleaf);
 	}
 
-	bool CanMake(const FCalProgress& Player, int32 RecipeId, FString& Error)
+	bool SpendLeaf(FCalProgress& Player, int32 Amount)
+	{
+		return Amount >= 0 && LeafCount(Player) >= Amount && CalyxCraftInternal::SpendLeaf(Player, Amount);
+	}
+
+	bool Unlocked(const FCalRecipe& Recipe, const FCalTown& Town)
+	{
+		return Recipe.Project == 0 || CalyxTown::IsDone(Town, Recipe.Project);
+	}
+
+	bool CanMake(const FCalProgress& Player, int32 RecipeId, FString& Error, const FCalTown& Town)
 	{
 		using namespace CalyxCraftInternal;
 
@@ -98,14 +116,23 @@ namespace CalyxCraft
 			return false;
 		}
 
+		if (!Unlocked(*Recipe, Town))
+		{
+			const FCalTownProject* Project = CalyxTown::Find(Recipe->Project);
+			Error = FString::Printf(TEXT("Finish \"%s\" at the town board first."), Project ? Project->Title : TEXT(""));
+			return false;
+		}
+
 		const FCalItemInfo& Item = CalyxGear::Info(Recipe->Product);
 		const int32 Limit = CalyxGear::StackLimit(Recipe->Product);
 		const bool bStacks = Limit > 1;
 		if (bStacks)
 		{
-			if (CalyxGear::ItemCount(Player, Recipe->Product) >= Limit)
+			const int32 Have = CalyxGear::ItemCount(Player, Recipe->Product);
+			if (Have + Recipe->Count > Limit)
 			{
-				Error = FString::Printf(TEXT("You can only carry %d %s."), Limit, Item.Name);
+				Error = Have >= Limit || Recipe->Count == 1 ? FString::Printf(TEXT("You can only carry %d %s."), Limit, Item.Name)
+					: FString::Printf(TEXT("This makes %d. You have %d of %d."), Recipe->Count, Have, Limit);
 				return false;
 			}
 		}
@@ -148,7 +175,7 @@ namespace CalyxCraft
 		return true;
 	}
 
-	bool Make(FCalProgress& Player, int32 RecipeId, FString& Error)
+	bool Make(FCalProgress& Player, int32 RecipeId, FString& Error, const FCalTown& Town)
 	{
 		Error.Reset();
 		if (!CalyxGear::IsValid(Player))
@@ -156,7 +183,7 @@ namespace CalyxCraft
 			Error = TEXT("Character inventory state is invalid.");
 			return false;
 		}
-		if (!CanMake(Player, RecipeId, Error))
+		if (!CanMake(Player, RecipeId, Error, Town))
 		{
 			return false;
 		}
@@ -170,7 +197,7 @@ namespace CalyxCraft
 			Error = TEXT("You need more Sunleaf.");
 			return false;
 		}
-		if (!CalyxGear::AddItem(Next, Recipe.Product, 1, Error))
+		if (!CalyxGear::AddItem(Next, Recipe.Product, Recipe.Count, Error))
 		{
 			return false;
 		}

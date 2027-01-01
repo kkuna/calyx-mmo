@@ -11,6 +11,7 @@
 #include "CalyxPassage.h"
 #include "CalyxProfileComponent.h"
 #include "CalyxRescue.h"
+#include "CalyxTown.h"
 #include "CalyxWorld.h"
 #include "HuntPlayerComponent.h"
 #include "LodgeBoard.h"
@@ -45,7 +46,8 @@ namespace CalyxJobUI
 		switch (Site)
 		{
 		case ECalJobSite::Mechanic:
-		case ECalJobSite::Lodge: return true;
+		case ECalJobSite::Lodge:
+		case ECalJobSite::TownBoard: return true;
 		case ECalJobSite::Cart:  return Unfinished(Journal, Site, FName(TEXT("cart")));
 		case ECalJobSite::Relay: return !KnowsRelay(Journal) || Unfinished(Journal, Site, FName(TEXT("ford")));
 		case ECalJobSite::LostCart:  return Unfinished(Journal, Site, FName(TEXT("lost_cart")));
@@ -125,6 +127,7 @@ namespace CalyxJobUI
 		case ECalJobSite::Camp:     return TEXT("Sunreach Camp");
 		case ECalJobSite::LostCart: return TEXT("Overturned cart");
 		case ECalJobSite::WestDepot: return TEXT("West Depot");
+		case ECalJobSite::TownBoard: return TEXT("Town board");
 		default:                    return TEXT("");
 		}
 	}
@@ -134,6 +137,7 @@ namespace CalyxJobUI
 		switch (Site)
 		{
 		case ECalJobSite::Lodge: return LodgeBoardSign();
+		case ECalJobSite::TownBoard: return TownBoardSign();
 		case ECalJobSite::Relay: return ReachSignalMarker();
 		case ECalJobSite::Cart:  return CalyxJobWorld::At(Site, World) + FVector(0, 0, 235);
 		default:                 return CalyxJobWorld::At(Site, World) + FVector(0, 0, 220);
@@ -204,7 +208,7 @@ namespace CalyxJobUI
 		const FCalJournal& Journal = Profile->Progress().Journal;
 		if (HasUse(Journal, Near)) return Near;
 		// A cart with nothing to check must not stand in the way of the person beside it.
-		for (const ECalJobSite Other : { ECalJobSite::Mechanic, ECalJobSite::Lodge, ECalJobSite::Relay, ECalJobSite::Cart })
+		for (const ECalJobSite Other : { ECalJobSite::Mechanic, ECalJobSite::Lodge, ECalJobSite::TownBoard, ECalJobSite::Relay, ECalJobSite::Cart })
 			if (Other != Near && HasUse(Journal, Other) && CalyxJobWorld::CanUse(Seeker, Other)) return Other;
 		return ECalJobSite::None;
 	}
@@ -390,9 +394,9 @@ bool FCalyxJobPanel::Interact(ACalyxController& PC)
 	const ECalJobSite Near = CalyxJobUI::Context(*C);
 	if (Near == ECalJobSite::None) return Gather(PC, *C);
 	if (!Tapped(PC, ECalBind::Interact)) return true;
-	if (Near == ECalJobSite::Mechanic || Near == ECalJobSite::Lodge)
+	if (Near == ECalJobSite::Mechanic || Near == ECalJobSite::Lodge || Near == ECalJobSite::TownBoard)
 	{
-		Open(PC, ECalJobView::Giver, Near);
+		Open(PC, Near == ECalJobSite::TownBoard ? ECalJobView::Town : ECalJobView::Giver, Near);
 		Hold(PC, ECalBind::Interact);
 		Rebuild(*C);
 		return true;
@@ -419,10 +423,24 @@ bool FCalyxJobPanel::Gather(ACalyxController& PC, const ACalyxCharacter& Seeker)
 
 // ------------------------------------------------------------------ what there is to choose from
 
-void FCalyxJobPanel::CheckRecipes(const FCalProgress& Player)
+int32 FCalyxJobPanel::TownProject(const FCalTown& Town)
 {
-	if (RecipesRevision == Player.Revision && Recipes.Num() > 0) return;
+	int32 Last = 0;
+	for (const FCalTownProject& It : CalyxTown::Projects())
+	{
+		Last = It.Id;
+		if (!CalyxTown::IsDone(Town, It.Id)) break;
+	}
+	return Last;
+}
+
+void FCalyxJobPanel::CheckRecipes(const FCalProgress& Player, const FCalTown& Town)
+{
+	int32 Built = 0;
+	for (const FCalTownWorks& It : Town.Works) Built += It.bDone;
+	if (RecipesRevision == Player.Revision && RecipesBuilt == Built && Recipes.Num() > 0) return;
 	RecipesRevision = Player.Revision;
+	RecipesBuilt = Built;
 	Recipes.Reset();
 	for (const FCalRecipe& It : CalyxCraft::Recipes())
 	{
@@ -430,7 +448,20 @@ void FCalyxJobPanel::CheckRecipes(const FCalProgress& Player)
 		Out.Id = It.Id;
 		Out.bStacks = CalyxGear::StackLimit(It.Product) > 1;
 		Out.Owned = Out.bStacks ? CalyxGear::ItemCount(Player, It.Product) : int32(CalyxGear::Owns(Player, It.Product));
-		Out.bCanMake = CalyxCraft::CanMake(Player, It.Id, Out.Why);
+		Out.bCanMake = CalyxCraft::CanMake(Player, It.Id, Out.Why, Town);
+	}
+	Pieces.Reset();
+	for (int32 Slot = int32(ECalSlot::Primary); Slot <= int32(ECalSlot::Back); ++Slot)
+		if (const FCalItemRow* Row = CalyxGear::Worn(Player, ECalSlot(Slot))) Pieces.Add(Row->Id);
+	if (!Pieces.Contains(Piece)) Piece = Pieces.Num() ? Pieces[0] : FGuid();
+	if (const FCalItemRow* Row = CalyxGear::Find(Player, Piece))
+	{
+		FCalRecipeState& Out = Recipes.AddDefaulted_GetRef();
+		Out.Id = TemperId;
+		Out.bStacks = true; // never finished
+		Out.Owned = CalyxGear::ItemLevel(*Row); // goes up by one when a temper is saved
+		FCalProgress Test = Player;
+		Out.bCanMake = CalyxGear::Temper(Test, Piece, Out.Why);
 	}
 	Shelf = CalyxGear::Shelf(Player);
 	for (int32 Index = 0; Index < Shelf.Num(); ++Index)
@@ -455,7 +486,7 @@ void FCalyxJobPanel::Rebuild(const ACalyxCharacter& Seeker)
 
 	if (View == ECalJobView::Workshop)
 	{
-		CheckRecipes(Player);
+		CheckRecipes(Player, Seeker.Profile->Town());
 		for (const FCalRecipeState& It : Recipes) RowIds.Add(It.Id);
 		if (!RowIds.Contains(Recipe))
 		{
@@ -466,11 +497,43 @@ void FCalyxJobPanel::Rebuild(const ACalyxCharacter& Seeker)
 		const FCalRecipe* Want = CalyxCraft::Find(Recipe);
 		const FCalRecipeState* Now = StateOf(Recipe);
 		if (Want && Now)
-			Actions.Add({ ECalJobAct::Craft, FString::Printf(TEXT("%s %s"), CalyxCraft::IsBrew(*Want) ? TEXT("Brew") : TEXT("Forge"), CalyxGear::Info(Want->Product).Name),
+			Actions.Add({ ECalJobAct::Craft, FString::Printf(TEXT("%s %s"), CalyxCraft::IsBrew(*Want) ? TEXT("Brew") : TEXT("Forge"), CalyxCraft::Name(*Want)),
 				Recipe, Now->bCanMake && Seeker.Profile->AtForge() });
-		if (const CalyxGear::FShelfItem* Piece = ShelfAt(Recipe); Piece && Now)
-			Actions.Add({ ECalJobAct::Craft, FString::Printf(TEXT("Buy for %d shards"), Piece->Price.Shards), Recipe, Now->bCanMake && Seeker.Profile->AtForge() });
+		if (const FCalItemRow* Row = Recipe == TemperId ? CalyxGear::Find(Player, Piece) : nullptr; Row && Now)
+			Actions.Add({ ECalJobAct::Craft, CalyxGear::ItemLevel(*Row) < CalyxGear::MaxItemLevel ? FString::Printf(TEXT("Temper to item level %d"), CalyxGear::ItemLevel(*Row) + 1)
+				: FString(TEXT("Temper")), Recipe, Now->bCanMake && Seeker.Profile->AtForge() });
+		if (const CalyxGear::FShelfItem* Offered = ShelfAt(Recipe); Offered && Now)
+			Actions.Add({ ECalJobAct::Craft, FString::Printf(TEXT("Buy for %d shards"), Offered->Price.Shards), Recipe, Now->bCanMake && Seeker.Profile->AtForge() });
 		Focus = 0;
+		return;
+	}
+
+	if (View == ECalJobView::Town)
+	{
+		const FCalTown& Town = Seeker.Profile->Town();
+		const int32 Project = TownProject(Town);
+		if (CalyxTown::IsDone(Town, Project))
+		{
+			Chosen = 0;
+			Offer(ECalJobAct::Close, TEXT("Leave"));
+			Focus = 0;
+			return;
+		}
+		const FCalTownSum Left = CalyxTown::Left(Town, Project);
+		for (int32 I = 0; I < CalTownSupplies; ++I) RowIds.Add(FirstSupplyId + I);
+		if (!RowIds.Contains(Chosen))
+		{
+			// Start on something this player can give.
+			Chosen = RowIds[0];
+			for (int32 I = CalTownSupplies - 1; I >= 0; --I)
+				if (CalyxTown::Offer(Player, Town, Project, ECalTownSupply(I), MAX_int32) > 0) Chosen = FirstSupplyId + I;
+		}
+		// Two round amounts and everything that is carried or still wanted, whichever is less. The server works the amount out again.
+		const int32 All = CalyxTown::Offer(Player, Town, Project, Supply(), MAX_int32);
+		for (const int32 Some : { Supply() == ECalTownSupply::Shards ? 25 : Supply() == ECalTownSupply::Salvage ? 1 : 2, Supply() == ECalTownSupply::Shards ? 100 : Supply() == ECalTownSupply::Salvage ? 5 : 10 })
+			if (Some != All) Actions.Add({ ECalJobAct::Give, FString::Printf(TEXT("Give %d"), Some), Some, Some < All });
+		if (All > 0) Actions.Add({ ECalJobAct::Give, FString::Printf(TEXT("Give %s %d"), All == Left.Of(Supply()) ? TEXT("the last") : TEXT("all"), All), All, true });
+		Focus = FMath::Clamp(Focus, 0, Actions.Num() - 1);
 		return;
 	}
 
@@ -554,8 +617,23 @@ void FCalyxJobPanel::AskCraft(ACalyxController& PC, int32 Id)
 	Last.At = JobClock(PC);
 	Last.bWaiting = true;
 	Made = 0;
-	if (const CalyxGear::FShelfItem* Piece = ShelfAt(Id)) C->Profile->ServerBuy(Id - FirstShelfId, Piece->Row.Id, C->Profile->Progress().Revision);
+	if (Id == TemperId) C->Profile->ServerTemper(Piece, C->Profile->Progress().Revision);
+	else if (const CalyxGear::FShelfItem* Offered = ShelfAt(Id)) C->Profile->ServerBuy(Id - FirstShelfId, Offered->Row.Id, C->Profile->Progress().Revision);
 	else C->Profile->ServerCraft(Id, C->Profile->Progress().Revision);
+}
+
+void FCalyxJobPanel::AskGive(ACalyxController& PC, int32 Amount)
+{
+	ACalyxCharacter* C = JobSeeker(PC);
+	if (!C || Amount <= 0 || C->Profile->Busy() || JobClock(PC) - Last.At < (Last.bWaiting ? 1.0 : 0.35)) return;
+	Last = FRequest();
+	Last.bGive = true;
+	Last.Id = Chosen;
+	Last.Completions = CalyxTown::Carried(C->Profile->Progress(), Supply());
+	Last.OldNotice = C->Profile->Notice();
+	Last.At = JobClock(PC);
+	Last.bWaiting = true;
+	C->Profile->ServerGive(TownProject(C->Profile->Town()), Supply(), Amount, C->Profile->Progress().Revision);
 }
 
 double FCalyxJobPanel::MadeAge(const ACalyxController& PC, int32 Id) const
@@ -571,10 +649,16 @@ void FCalyxJobPanel::Follow(ACalyxController& PC)
 	if (JobClock(PC) - Last.At > 6.0) { Last.bWaiting = false; return; }
 
 	const FCalProgress& Player = C->Profile->Progress();
+	if (Last.bGive)
+	{
+		// The board stays open too, for the next gift.
+		if (CalyxTown::Carried(Player, ECalTownSupply(Last.Id - FirstSupplyId)) < Last.Completions) Last.bWaiting = false;
+		return;
+	}
 	if (Last.bCraft)
 	{
 		// The Workshop stays open, so several salves can be made in a row.
-		CheckRecipes(Player);
+		CheckRecipes(Player, C->Profile->Town());
 		const FCalRecipeState* Now = StateOf(Last.Id);
 		if (!Now || Now->Owned <= Last.Completions) return;
 		Last.bWaiting = false;
@@ -648,7 +732,15 @@ void FCalyxJobPanel::Do(ACalyxController& PC, ECalJobAct Act, int32 Id)
 	case ECalJobAct::Map:        Open(PC, ECalJobView::Map); return;
 	case ECalJobAct::Workshop:   Open(PC, ECalJobView::Workshop); return;
 	case ECalJobAct::Craft:      AskCraft(PC, Id); return;
+	case ECalJobAct::Give:       AskGive(PC, Id); return;
 	case ECalJobAct::ClearWaypoint: OwnPin.Reset(); return;
+	case ECalJobAct::Piece:
+		// Not while the last one is being saved: its answer is read from the piece that is chosen.
+		if (!Pieces.IsValidIndex(Id) || Last.bWaiting) return;
+		Piece = Pieces[Id];
+		Made = 0;
+		RecipesRevision = INDEX_NONE;
+		return;
 	case ECalJobAct::Close:      Close(PC); return;
 	default: return;
 	}
@@ -730,7 +822,7 @@ void FCalyxJobPanel::HandleInput(ACalyxController& PC)
 	if (View == ECalJobView::Map && PC.WasInputKeyJustPressed(EKeys::Delete)) { Do(PC, ECalJobAct::ClearWaypoint, 0); return; }
 	if (PC.WasInputKeyJustPressed(EKeys::Tab))
 	{
-		if (View == ECalJobView::Giver) Close(PC);
+		if (View == ECalJobView::Giver || View == ECalJobView::Town) Close(PC);
 		else Open(PC, View == ECalJobView::Journal ? ECalJobView::Map : View == ECalJobView::Map ? ECalJobView::Workshop : ECalJobView::Journal);
 		return;
 	}
@@ -740,6 +832,11 @@ void FCalyxJobPanel::HandleInput(ACalyxController& PC)
 	{
 		const int32 Current = View == ECalJobView::Workshop ? Recipe : Chosen;
 		Do(PC, ECalJobAct::Select, RowIds[FMath::Clamp(RowIds.IndexOfByKey(Current) + Down, 0, RowIds.Num() - 1)]);
+		return;
+	}
+	if (Along && View == ECalJobView::Workshop && Recipe == TemperId)
+	{
+		Do(PC, ECalJobAct::Piece, FMath::Clamp(Pieces.IndexOfByKey(Piece) + Along, 0, Pieces.Num() - 1));
 		return;
 	}
 	if (Down || Along)

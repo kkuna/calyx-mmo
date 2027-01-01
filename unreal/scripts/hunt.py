@@ -28,6 +28,8 @@ def arguments(argv=None):
                    help="Isolated 1-process persistent-profile Bull hunt (-CalyxProfiles -CalyxLocalGuests -CalyxProfileTest=<id>)")
     p.add_argument("--profile-test-id", default=None,
                    help="Optional unique 4..40 ASCII alphanumeric ID for --saved-hunt (directory must not preexist)")
+    p.add_argument("--plain-loot", action="store_true",
+                   help="For --saved-hunt: no dice, so every total is known beforehand. The default rolls loot like the real game.")
     p.add_argument("--players", type=int, choices=range(1, 21), default=1)
     p.add_argument("--worlds-per-process", type=int, choices=range(1, 21), default=1,
                    help="Maximum independent headless clients per process, for local test runs only")
@@ -66,6 +68,8 @@ def arguments(argv=None):
             p.error("--saved-hunt requires `--render 0` (single headless client process containing all worlds).")
         if args.players > 1 and args.worlds_per_process < args.players:
             p.error("--saved-hunt requires `--worlds-per-process <players>` so all worlds share one headless client process.")
+    if args.plain_loot and not args.saved_hunt:
+        p.error("--plain-loot is only valid with --saved-hunt.")
     if args.profile_test_id is not None:
         if not args.saved_hunt:
             p.error("--profile-test-id is only valid with --saved-hunt.")
@@ -208,8 +212,9 @@ def run(args):
             "-CalyxLocalGuests",
             f"-CalyxProfileTest={profile_test_id}",
             "-CalyxBullSaveCheck",
-            "-CalyxPlainLoot",
         ])
+        if args.plain_loot:
+            common.append("-CalyxPlainLoot")
     if args.lag:
         common.append(f"-PktLag={args.lag}")
     if args.loss:
@@ -300,6 +305,7 @@ def run(args):
                     f"--profile-test-id={profile_test_id}",
                     "--strict-sockets",
                     "--strict-logs",
+                    *([] if args.plain_loot else ["--rolled-loot"]),
                 ],
                 cwd=ROOT / "scripts",
             )

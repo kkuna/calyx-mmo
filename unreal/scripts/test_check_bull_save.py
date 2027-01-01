@@ -392,12 +392,15 @@ def write_saved_bull_fixture(
         "players": players, "profileTestId": test_id, "profileDbPath": str(db_path),
     }, indent=2), encoding="utf-8")
 
-    use_five_track_ddl = schema_mode in ("v2", "v4", "v1_with_v2_ddl", "future_v99")
-    seed_five_tracks = schema_mode in ("v2", "v4", "v1_with_v2_ddl", "future_v99")
+    rolled = schema_mode in ("v4", "v5")
+    use_five_track_ddl = schema_mode in ("v2", "v4", "v5", "v1_with_v2_ddl", "future_v99")
+    seed_five_tracks = schema_mode in ("v2", "v4", "v5", "v1_with_v2_ddl", "future_v99")
     if schema_mode == "v2":
         target_user_version = 2
     elif schema_mode == "v4":
         target_user_version = 4
+    elif schema_mode == "v5":
+        target_user_version = 5
     elif schema_mode == "v1":
         target_user_version = 0
     elif schema_mode == "v2_with_v1_ddl":
@@ -412,7 +415,9 @@ def write_saved_bull_fixture(
     conn = sqlite3.connect(str(db_path))
     try:
         conn.execute("PRAGMA journal_mode = WAL;")
-        conn.executescript(V4_SCHEMA_SQL if schema_mode == "v4" else SCHEMA_SQL if use_five_track_ddl else V1_SCHEMA_SQL)
+        conn.executescript(V4_SCHEMA_SQL if rolled else SCHEMA_SQL if use_five_track_ddl else V1_SCHEMA_SQL)
+        if schema_mode == "v5":
+            conn.executescript("CREATE TABLE town_projects (project_id INTEGER PRIMARY KEY); CREATE TABLE town_gifts (project_id INTEGER);")
         conn.execute(f"PRAGMA user_version = {target_user_version};")
         for slot in range(1, players + 1):
             aid = f"local_slot_{slot:02d}"
@@ -489,7 +494,7 @@ def write_saved_bull_fixture(
                 )
             next_slot_index = len(eq_rows)
             for tmpl, rarity, qty in sorted(save_checker.EXPECTED_BAG_ITEMS):
-                if schema_mode != "v4":
+                if not rolled:
                     rarity = max(0, rarity - 1)  # Uncommon arrived with schema 4.
                 if omit_gauntlets_slot == slot and tmpl == save_checker.ITEM_BULL_GAUNTLETS:
                     continue
@@ -516,9 +521,9 @@ def write_saved_bull_fixture(
                     (cid, gkey, rewards["revision"], now_utc),
                 )
 
-            if schema_mode == "v4":
+            if rolled:
                 conn.execute("INSERT INTO journals (character_id) VALUES (?);", (cid,))
-            if slot <= (signature_slots if signature_slots is not None else players if schema_mode == "v4" else 0):
+            if slot <= (signature_slots if signature_slots is not None else players if rolled else 0):
                 conn.execute("INSERT INTO grant_receipts VALUES (?, ?, 'signature', ?, ?);",
                              (cid, signature_key, rewards["revision"], now_utc))
 
@@ -627,6 +632,9 @@ class TestCheckBullSave(unittest.TestCase):
         self.assertTrue(res["ok"], [c for c in res["checks"] if not c["ok"]])
         self.assertEqual(res["metrics"]["sqlite"]["schemaVersion"], 4)
         self.assertEqual(res["metrics"]["sqlite"]["grantReceipts"], 4)
+        res, failed = check(schema_mode="v5")
+        self.assertTrue(res["ok"], [c for c in res["checks"] if not c["ok"]])
+        self.assertEqual(res["metrics"]["sqlite"]["schemaVersion"], 5)
         # A schema 4 save from before signature receipts is still a good one.
         self.assertEqual(check(schema_mode="v4", signature_slots=0)[1], set())
         for kw in (

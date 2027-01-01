@@ -366,11 +366,11 @@
 
 	// ------------------------------------------------------------------ Profile progression state tracking
 
-	static int32 CountReadyRecipes(const FCalProgress& Progress)
+	static int32 CountReadyRecipes(const FCalProgress& Progress, const FCalTown& Town)
 	{
 		int32 Ready = 0;
 		FString Ignored;
-		for (const FCalRecipe& Recipe : CalyxCraft::Recipes()) Ready += CalyxCraft::CanMake(Progress, Recipe.Id, Ignored) ? 1 : 0;
+		for (const FCalRecipe& Recipe : CalyxCraft::Recipes()) Ready += CalyxCraft::CanMake(Progress, Recipe.Id, Ignored, Town) ? 1 : 0;
 		return Ready;
 	}
 
@@ -427,7 +427,7 @@
 			PState.LastSalveCount = CurSalves;
 			PState.LastLeaf = CalyxCraft::LeafCount(Prog);
 			for (int32 Skill = 0; Skill < CraftSkillCount; ++Skill) PState.LastCraftXP[Skill] = CraftSkillXP(Prog, Skill);
-			PState.RecipesReady = CountReadyRecipes(Prog);
+			PState.RecipesReady = CountReadyRecipes(Prog, Profile->Town());
 			PState.LastNotice = Profile->Notice();
 			PState.ShownXpFrac = TargetXpFrac;
 			for (int32 WIdx = 0; WIdx < CalyxRoster::WeaponCount; ++WIdx)
@@ -647,7 +647,7 @@
 				}
 			}
 			PState.LastRevision = Prog.Revision;
-			PState.RecipesReady = CountReadyRecipes(Prog);
+			PState.RecipesReady = CountReadyRecipes(Prog, Profile->Town());
 		}
 
 		// Prune expired notices

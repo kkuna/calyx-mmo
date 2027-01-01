@@ -260,13 +260,22 @@ namespace
 				CoilsJson.AppendInt(static_cast<int32>(Row.Coils[c]));
 			}
 			CoilsJson += TEXT("]");
+			// Written the way the store keeps it, so the script can compare the two as they are.
+			FString Roll;
+			for (const FCalAffix& Affix : Row.Affixes)
+			{
+				Roll += FString::Printf(TEXT("%s%d:%d"), Roll.IsEmpty() ? TEXT("") : TEXT(","), static_cast<int32>(Affix.Stat), Affix.Value);
+			}
+			if (Row.ItemLevel > 0) Roll = FString::Printf(TEXT("%d;"), static_cast<int32>(Row.ItemLevel)) + Roll;
 			ItemsJson += FString::Printf(
-				TEXT("{\"uid\":\"%s\",\"kind\":%d,\"slot\":%d,\"qty\":%d,\"coils\":%s}"),
+				TEXT("{\"uid\":\"%s\",\"kind\":%d,\"slot\":%d,\"qty\":%d,\"coils\":%s,\"quality\":%d,\"roll\":\"%s\"}"),
 				*Row.Id.ToString(EGuidFormats::DigitsWithHyphensLower),
 				static_cast<int32>(Row.Kind),
 				static_cast<int32>(Row.Equipped),
 				Row.Quantity,
-				*CoilsJson);
+				*CoilsJson,
+				static_cast<int32>(CalyxGear::Quality(Row)),
+				*Roll);
 		}
 		ItemsJson += TEXT("]");
 

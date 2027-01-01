@@ -88,7 +88,10 @@ bool FCalyxLootSpendTest::RunTest(const FString&)
 	TestFalse(TEXT("Level 1 can't wear item level 4"), CalyxGear::Temper(P, Spear.Id, Error));
 	P.XP = CalyxGear::LevelXP(5);
 	const CalyxGear::FPrice Price = CalyxGear::TemperPrice(*CalyxGear::Find(P, Spear.Id));
+	const CalyxGear::FTemperStep Shown = CalyxGear::TemperStep(*CalyxGear::Find(P, Spear.Id));
 	TestTrue(TEXT("Temper"), CalyxGear::Temper(P, Spear.Id, Error));
+	TestTrue(TEXT("It did what the preview said"), Shown.Level == 4 && Shown.PowerThen == CalyxGear::Power(*CalyxGear::Find(P, Spear.Id))
+		&& Shown.ArmorThen == CalyxGear::Armor(*CalyxGear::Find(P, Spear.Id)));
 	TestTrue(TEXT("Charged once, one level up"), P.Shards == 5000 - Price.Shards && P.Salvage == 50 - Price.Salvage
 		&& CalyxGear::ItemLevel(*CalyxGear::Find(P, Spear.Id)) == 4);
 	const TArray<FCalAffix> Bonus = CalyxGear::Find(P, Spear.Id)->Affixes;
@@ -321,6 +324,24 @@ bool FCalyxLootJobRewardTest::RunTest(const FString&)
 	}
 	TestTrue(TEXT("Some jobs give gear"), Checked > 0);
 
+	// What is worn must not steer the reward: a good piece counts from the bag just the same.
+	for (int32 Seed = 1; Seed <= 40; ++Seed)
+	{
+		FRandomStream Dice(Seed);
+		FCalProgress Dressed = CalyxGear::Starter(TEXT("Job Tester"), FCalLook());
+		for (FCalItemRow& Row : Dressed.Items)
+			if (CalyxGear::IsGear(Row.Kind) && !CalyxGear::IsWeapon(Row.Kind))
+			{
+				Row.ItemLevel = uint8(Dice.RandRange(1, 12));
+				Row.Quality = ECalRarity::Common;
+			}
+		FCalProgress Bare = Dressed;
+		for (FCalItemRow& Row : Bare.Items)
+			if (!CalyxGear::IsWeapon(Row.Kind)) Row.Equipped = ECalSlot::None;
+		FRandomStream One(Seed * 7), Two(Seed * 7);
+		if (!TestTrue(TEXT("Undressing changes nothing"), SamePiece(CalyxGear::RollReward(Dressed, ECalRarity::Rare, One), CalyxGear::RollReward(Bare, ECalRarity::Rare, Two)))) return false;
+	}
+
 	// Giving up and starting over brings the same piece. Job 6 opens from the start and is done once.
 	TOptional<FCalItemRow> First;
 	for (int32 Abandons = 0; Abandons < 4; ++Abandons)
@@ -337,6 +358,112 @@ bool FCalyxLootJobRewardTest::RunTest(const FString&)
 			&& CalyxJobs::Act(P, V::TurnIn, S::Lodge, 6, Run + 1, Error))) return false;
 		if (!First) First = P.Items.Last();
 		else TestTrue(TEXT("The same piece every time"), SamePiece(P.Items.Last(), *First));
+	}
+	return true;
+}
+
+// Nobody may pay for a temper without being told what it does. Also prints how often a level adds nothing, for docs/02.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCalyxLootTemperPreviewTest, "Calyx.Loot.TemperPreview",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+bool FCalyxLootTemperPreviewTest::RunTest(const FString&)
+{
+	for (int32 Kind = 1; Kind < int32(ECalItem::Count); ++Kind)
+	{
+		if (!CalyxGear::IsGear(ECalItem(Kind))) continue;
+		for (int32 Quality = 0; Quality < 4; ++Quality)
+		{
+			FCalItemRow Row;
+			Row.Kind = ECalItem(Kind);
+			Row.Quality = ECalRarity(Quality);
+			int32 Empty = 0, Longest = 0, Run = 0;
+			for (int32 Level = 1; Level < CalyxGear::MaxItemLevel; ++Level)
+			{
+				Row.ItemLevel = uint8(Level);
+				const CalyxGear::FTemperStep Step = CalyxGear::TemperStep(Row);
+				FCalItemRow Next = Row;
+				++Next.ItemLevel;
+				if (!TestTrue(TEXT("The preview is the result"), Step.Level == Level + 1 && Step.ArmorThen == CalyxGear::Armor(Next) && Step.PowerThen == CalyxGear::Power(Next))) return false;
+				if (!TestTrue(TEXT("It says so when nothing is gained"), Step.Grows() != CalyxGear::TemperText(Step).StartsWith(TEXT("No ")))) return false;
+				if (Step.Grows()) Run = 0;
+				else
+				{
+					++Empty;
+					Longest = FMath::Max(Longest, ++Run);
+					if (Step.GainsAt > 0)
+					{
+						Next.ItemLevel = uint8(Step.GainsAt);
+						FCalItemRow Before = Next;
+						--Before.ItemLevel;
+						if (!TestTrue(TEXT("The promised level does gain"), CalyxGear::Armor(Next) + CalyxGear::Power(Next) > CalyxGear::Armor(Before) + CalyxGear::Power(Before))) return false;
+					}
+				}
+			}
+			if (Quality == 0 || Quality == 2)
+				AddInfo(FString::Printf(TEXT("TEMPER %s %s: %d of %d levels add nothing, at most %d in a row"), CalyxGear::QualityName(ECalRarity(Quality)),
+					CalyxGear::Info(ECalItem(Kind)).Name, Empty, CalyxGear::MaxItemLevel - 1, Longest));
+			Row.ItemLevel = CalyxGear::MaxItemLevel;
+			TestEqual(TEXT("Nothing to show at the top"), CalyxGear::TemperStep(Row).Level, 0);
+		}
+	}
+	return true;
+}
+
+// What a kill pays on average and what Nell charges, from the real rules. Printed for docs/02, so prices can be argued with numbers.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCalyxLootIncomeTest, "Calyx.Loot.Income",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FCalyxLootIncomeTest::RunTest(const FString&)
+{
+	FString Error;
+	constexpr int32 Kills = 600;
+	for (const int32 Level : { 1, 5, 10, 15, 20 })
+	{
+		FCalProgress Base = CalyxGear::Starter(TEXT("Income Tester"), FCalLook());
+		Base.XP = CalyxGear::LevelXP(Level);
+		Base.Signatures = CalyxGear::AllSignatures;
+		for (const ECalItem Coil : { ECalItem::FocusCoil, ECalItem::TearCoil, ECalItem::FrostCoil, ECalItem::MendingCoil })
+		{
+			FCalItemRow& Row = Base.Items.AddDefaulted_GetRef();
+			Row.Id = FGuid::NewGuid();
+			Row.Kind = Coil;
+		}
+		double Hound = 0.;
+		for (const TCHAR* Machine : { TEXT("sower"), TEXT("fanear"), TEXT("hound"), TEXT("bellow_bull") })
+		{
+			double Paid = 0., Scrapped = 0., Salvage = 0.;
+			for (int32 Seed = 1; Seed <= Kills; ++Seed)
+			{
+				FCalProgress P = Base;
+				if (!TestTrue(TEXT("Claim"), CalyxGear::Award(P, Machine, uint8(Seed % 2), ECalyxWeapon::Spear, Seed, Error))) return false;
+				Paid += P.Shards;
+				Salvage += P.Salvage;
+				for (int32 i = Base.Items.Num(); i < P.Items.Num(); ++i)
+				{
+					Scrapped += CalyxGear::ScrapValue(P.Items[i]).Shards;
+					Salvage += CalyxGear::ScrapValue(P.Items[i]).Salvage;
+				}
+			}
+			AddInfo(FString::Printf(TEXT("INCOME level %d %s: %.0f shards, %.0f more if every drop is scrapped, %.1f salvage"),
+				Level, Machine, Paid / Kills, Scrapped / Kills, Salvage / Kills));
+			if (FCString::Strcmp(Machine, TEXT("hound")) == 0) Hound = Paid / Kills;
+			if (FCString::Strcmp(Machine, TEXT("bellow_bull")) == 0) TestTrue(TEXT("The Bull pays at least twice a Hound"), Paid / Kills > 2. * Hound);
+		}
+		FRandomStream Dice(3);
+		int32 Temper[4], Retune[4];
+		for (int32 Quality = 0; Quality < 4; ++Quality)
+		{
+			const FCalItemRow Row = CalyxGear::Roll(ECalItem::ReedCrown, Level, ECalRarity(Quality), Dice);
+			Temper[Quality] = CalyxGear::TemperPrice(Row).Shards;
+			Retune[Quality] = CalyxGear::RetunePrice(Row).Shards;
+		}
+		double Shelf = 0.;
+		for (int32 Visit = 0; Visit < 100; ++Visit)
+		{
+			Base.SalvagingXP = Visit * CalyxGear::RestockXP;
+			for (const CalyxGear::FShelfItem& Item : CalyxGear::Shelf(Base)) Shelf += Item.Price.Shards / 400.;
+		}
+		AddInfo(FString::Printf(TEXT("PRICES item level %d: temper %d/%d/%d/%d, retune -/%d/%d/%d, shelf piece %.0f on average"),
+			Level, Temper[0], Temper[1], Temper[2], Temper[3], Retune[1], Retune[2], Retune[3], Shelf));
+		TestTrue(TEXT("A fitting uncommon piece is never more than a few Hounds away from one temper"), Temper[1] < 4. * Hound);
 	}
 	return true;
 }

@@ -154,6 +154,7 @@ Each Seeker can gather from five stands of Sunleaf and five scrap piles. A stand
 | Tear Coil | 2 salvage and 20 shards | 75 Forging XP |
 | Focus Coil | 3 salvage and 35 shards | 90 Forging XP |
 | Foundry Cuirass | Level 2, 4 salvage and 65 shards | 150 Forging XP |
+| Kettle of Salve (three salves) | 1 salvage and 4 Sunleaf, once [the lane is lit](#town-projects) | 100 Brewing XP |
 
 Foraging and Salvaging each award 50 XP per field pickup. Salvaging a machine other than the Bellow-Bull grants 25 Salvaging XP. The Workshop points out nearby supplies and shows the four skills. You can carry up to 30 Sunleaf and 10 salves. A coil already fitted into equipment still counts as owned.
 
@@ -171,19 +172,37 @@ Every machine rolls loot separately for each contributor. Rolled gear has a qual
 - The first kill of each machine type gives its signature piece. After that a Sower drops gear 45% of the time, a Fanear 50% and a Scrap-Hound 55%. Each broken part adds 15 points and improves the quality odds.
 - A Bellow-Bull drops two pieces, never common.
 - Each item level adds 7% to base stats. A piece needs a character level two below its item level.
-- Jobs 1, 2 and 6 pay an uncommon piece, and jobs 4 and 5 a rare one. The reward favors the weakest armor slot. The repeatable hunt pays shards and XP only.
-- A full bag blocks the claim or hand-in, so nothing is lost.
+- Jobs 1, 2 and 6 pay an uncommon piece, and jobs 4 and 5 a rare one. The reward favors the armor slot where the best piece you own, worn or in the bag, is weakest, so undressing before the hand-in changes nothing. The repeatable hunt pays shards and XP only.
+- A full bag blocks the claim or hand-in, so nothing is lost. A Bellow-Bull waits up to two minutes for somebody with a full bag, and the screen says so and counts down.
 
 Shards and salvage come from machines, jobs, scrap piles and unwanted gear. Nell takes them for:
 
 | Service | Effect |
 | --- | --- |
-| Temper | Raises a piece by one item level |
+| Temper | Raises a piece by one item level, up to 30. The forge and the gear sheet show what you have now and what you would have, before you pay |
 | Retune | Rerolls the bonus stats of an uncommon or better piece |
 | Nell's shelf | Four rolled pieces, one of them for a weapon you carry. The stock changes as you level up and salvage machines |
 | Recipes | The table above |
 
-Scrapping returns less than a piece costs to buy or temper. The plain weapons given out by the armory scrap for nothing. Travel, housing, dyes and town upgrades are candidates for later shard costs. They are not built.
+Scrapping returns less than a piece costs to buy or temper. The plain weapons given out by the armory scrap for nothing. Travel, housing and dyes are candidates for later shard costs. They are not built.
+
+Tempering stays capped at item level 30. The last levels will later depend on late town upgrades. That link is not built.
+
+Every change to shards or salvage is written to the save's `audit_log` with its source and the amounts before and after. `python scripts/shard_report.py <save>` adds them up by source and by character level.
+
+### Town projects
+
+The town board stands beside the lane in Sunreach. It shows one thing the settlement wants to build, its bill, how much has been given, and everyone who gave. Any Seeker can give shards, salvage or Sunleaf there, in any amount up to what is still needed. The world shares one tally, and it survives a restart.
+
+| Project | Bill | What changes | Unlocks |
+| --- | --- | --- | --- |
+| Lanterns over the lane | 4,500 shards, 150 salvage and 60 Sunleaf | Strings of lit lanterns hang over the lane from the west gate to the cart yard | Kettle of Salve at Nell's forge |
+
+- A gift leaves the giver and reaches the board in one database transaction, with a receipt and an audit row. A repeated press counts once. If a friend pays the last of something first, the late gift stays with its owner.
+- A finished project takes nothing more.
+- Town projects unlock recipes and stay cheap. They never sell raw power and never lock anything a solo player needs for the story.
+
+**How the bill was set.** In the rules simulation a Bellow-Bull pays about 142 shards and 3.7 salvage per player, and the smaller machines 32 to 51 shards and 1.8 salvage. If one evening means ten Bulls and twenty smaller machines each, a player earns roughly 2,200 shards and 70 salvage. Giving a third of that, three friends finish in about two evenings, two in about three, and one alone in about six. The evening is an assumption; replace it with a `shard_report.py` table from real play before pricing the next project. Sixty Sunleaf is two full bags.
 
 The longer-term plan centers on cooperative specialization and direct trading among the 20 friends.
 
@@ -197,7 +216,7 @@ The longer-term plan centers on cooperative specialization and direct trading am
 - **Personal Instanced Loot Drops** (no loot ninja drama!) with rarity tiers: **Common (White) → Uncommon (Green) → Rare (Blue) → Epic (Purple)**.
 - **Shared Sunreach Guild Vault:** 1–3 tabs (expanded via Town Upgrades) with an activity log so friends can drop spare cores, herbs, coils, and crafted gear for each other.
 - **Direct Player-to-Player Trade:** Simple two-step confirm window backed by a single **SQLite ACID transaction** (impossible to dupe).
-- **Primary Currency:** **Metal Shards** (earned from quests, bounties, and scrapping spare gear; sunk into repairs, crafting, coil re-rolling, and Town Upgrades).
+- **Primary Currency:** **Metal Shards** (earned from quests, bounties, and scrapping spare gear; sunk into crafting, tempering, retuning, Nell's shelf and town projects).
 
 ---
 
@@ -207,4 +226,4 @@ The longer-term plan centers on cooperative specialization and direct trading am
 - **Death Penalty (Forgiving & Zero Rage-Quit):**
   - In Redrock Foundry, standing teammates have up to **20 seconds** to help a downed Seeker. Move within 2.4 m, keep a clear line of sight and press **F**. After three uninterrupted seconds, the Seeker stands up at 45 HP with three seconds of protection. Taking damage, dodging or pressing **F** cancels the rescue. Reviving someone who damaged the Bull earns personal salvage, even if the helper landed no hits.
   - A full wipe shortens the downed timer to four seconds. The Bull returns to full health with fresh valves, and Seekers return to the sheltered arrival point. Start a rescue within an active Mender’s Beacon to halve the time to 1.5 seconds. If the Beacon still covers the rescue when it finishes, the revived player returns with 15 extra HP.
-  - In the wider world, the plan is to respawn at the **nearest restored Relay Tower** (or Sunreach) with a small **Metal Shard repair fee** — you **never** lose equipped gear or inventory loot.
+  - In the wider world, the plan is to respawn at the **nearest restored Relay Tower** (or Sunreach). There is no repair fee — you **never** lose equipped gear or inventory loot.

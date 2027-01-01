@@ -3,6 +3,7 @@
 #include "Calyx.h"
 #include "CalyxGear.h"
 #include "CalyxJobs.h"
+#include "CalyxTown.h"
 #include "Async/Async.h"
 #include "HAL/CriticalSection.h"
 #include "HAL/Event.h"
@@ -27,6 +28,7 @@ constexpr int32 MinLocalSlot = 1;
 constexpr int32 MaxLocalSlot = 20;
 constexpr int32 MaxActionLength = 64;
 constexpr int32 MaxGrantKeyLength = 128;
+constexpr int32 MaxSourceLength = 32;
 constexpr int32 MaxCheckpointHp = 1000000;
 constexpr float MaxCheckpointStamina = 1000.0f;
 constexpr int64 MaxStoredSunleaf = 30; // Total carried by one character, across every stack.
@@ -34,8 +36,10 @@ constexpr double MaxCheckpointCoord = 1.0e7;
 constexpr int32 AppearanceSchemaVersion = 1;
 constexpr int32 MasterySchemaVersion = 2; // Five weapon mastery tracks.
 constexpr int32 JournalSchemaVersion = 3; // Journals and the shared world state.
-constexpr int32 ProfileSchemaVersion = 4; // Rolled items: four qualities, item level and bonus stats.
-constexpr const TCHAR* SetSchemaVersionSql = TEXT("PRAGMA user_version = 4;");
+constexpr int32 RollSchemaVersion = 4; // Rolled items: four qualities, item level and bonus stats.
+constexpr int32 ProfileSchemaVersion = 5; // Town projects and who paid for them.
+constexpr const TCHAR* SetSchemaVersionSql = TEXT("PRAGMA user_version = 5;");
+constexpr const TCHAR* TownGiveAction = TEXT("town_give");
 constexpr int32 SessionTtlDays = 7;
 constexpr const TCHAR* MemoryDbPath = TEXT(":memory:");
 constexpr const TCHAR* DefaultZoneId = TEXT("emerald_reach");
@@ -137,6 +141,7 @@ bool ActionRequiresGrantKey(const FString& Action)
 		Lower == TEXT("job_turnin") ||
 		Lower == TEXT("gather") ||
 		Lower == TEXT("craft") ||
+		Lower == TownGiveAction ||
 		Lower.StartsWith(TEXT("award_")) ||
 		Lower.StartsWith(TEXT("grant_")) ||
 		Lower.StartsWith(TEXT("drop_")) ||
@@ -408,7 +413,8 @@ bool PickPreMigrationBackupPath(const FString& DbFileName, int64 FromVersion, FS
 {
 	// Named after the first upgrade the save still needs, so a two-weapon save keeps its .pre-v2 name.
 	const FString Base = DbFileName + (FromVersion < MasterySchemaVersion ? TEXT(".pre-v2.bak")
-		: FromVersion < JournalSchemaVersion ? TEXT(".pre-v3.bak") : TEXT(".pre-v4.bak"));
+		: FromVersion < JournalSchemaVersion ? TEXT(".pre-v3.bak")
+		: FromVersion < RollSchemaVersion ? TEXT(".pre-v4.bak") : TEXT(".pre-v5.bak"));
 	const FString First = Base + TEXT(".sqlite");
 	if (!PathOrSidecarExists(First))
 	{
@@ -454,9 +460,10 @@ bool CreatePreMigrationBackup(FCalSqlDatabase& Db, const FString& DbFileName, in
 	return true;
 }
 
-bool VerifyRequiredTablesExist(FCalSqlDatabase& Db, FDbError& OutErr, bool bWithJournal = false)
+// A save must have every table of the version it says it is, before anything touches it.
+bool VerifyRequiredTablesExist(FCalSqlDatabase& Db, FDbError& OutErr, int64 Version)
 {
-	constexpr int32 JournalTableCount = 3; // The last entries below, absent before version 3.
+	constexpr int32 JournalTableCount = 3, TownTableCount = 2; // The last entries below, absent before versions 3 and 5.
 	static const TCHAR* RequiredTables[] = {
 		TEXT("accounts"),
 		TEXT("sessions"),
@@ -469,9 +476,12 @@ bool VerifyRequiredTablesExist(FCalSqlDatabase& Db, FDbError& OutErr, bool bWith
 		TEXT("journals"),
 		TEXT("journal_jobs"),
 		TEXT("world_state"),
+		TEXT("town_projects"),
+		TEXT("town_gifts"),
 	};
 
-	const int32 TableCount = static_cast<int32>(UE_ARRAY_COUNT(RequiredTables)) - (bWithJournal ? 0 : JournalTableCount);
+	const int32 TableCount = static_cast<int32>(UE_ARRAY_COUNT(RequiredTables))
+		- (Version < JournalSchemaVersion ? JournalTableCount : 0) - (Version < ProfileSchemaVersion ? TownTableCount : 0);
 	for (int32 Index = 0; Index < TableCount; ++Index)
 	{
 		const TCHAR* TableName = RequiredTables[Index];
@@ -1011,7 +1021,8 @@ bool KeepsProfessionXp(const FCalProgress& Current, const FCalProgress& Candidat
 	return true;
 }
 
-// The audit row has its own columns for shards and salvage. This adds Sunleaf and profession changes, old:new.
+// What moved and by how much, old:new. The audit row's own shards and salvage columns hold only the new totals, and
+// scripts/shard_report.py needs the change itself.
 void AppendFieldSummary(const FCalProgress& Current, const FCalProgress& Candidate, FString& Summary)
 {
 	auto Add = [&Summary](const TCHAR* Key, int64 Old, int64 New)
@@ -1022,6 +1033,8 @@ void AppendFieldSummary(const FCalProgress& Current, const FCalProgress& Candida
 				static_cast<long long>(Old), static_cast<long long>(New));
 		}
 	};
+	Add(TEXT("shards"), Current.Shards, Candidate.Shards);
+	Add(TEXT("salvage"), Current.Salvage, Candidate.Salvage);
 	Add(TEXT("sunleaf"), CountStoredSunleaf(Current), CountStoredSunleaf(Candidate));
 	for (const FProfessionBinding& Binding : ProfessionBindings)
 	{
@@ -1385,7 +1398,7 @@ bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemo
 	const bool bBrandNewDb = (ExistingTableCount == 0 && UserVersion == 0);
 	bool bNeedsMigration = false;
 	bool bNeedsMasteryRebuild = false;
-	static_assert(ProfileSchemaVersion == 4, "Update SetSchemaVersionSql and the migration steps together");
+	static_assert(ProfileSchemaVersion == 5, "Update SetSchemaVersionSql and the migration steps together");
 
 	if (!bBrandNewDb)
 	{
@@ -1406,7 +1419,7 @@ bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemo
 
 	if (bNeedsMigration && !bIsMemory)
 	{
-		if (!VerifyRequiredTablesExist(Db, OutErr))
+		if (!VerifyRequiredTablesExist(Db, OutErr, UserVersion))
 		{
 			return false;
 		}
@@ -1565,6 +1578,30 @@ bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemo
 		TEXT("INSERT INTO world_state (id) VALUES (1);"),
 	};
 
+	// Added in version 5, and also created exactly once. Sunreach pays for one bill together: the running total, and a line for everyone
+	// who gave. The line keeps the giver's name, so it still reads right if their character is ever removed.
+	static const TCHAR* TownStatements[] = {
+		TEXT("CREATE TABLE town_projects (")
+		TEXT("project_id INTEGER PRIMARY KEY CHECK (project_id >= 1), ")
+		TEXT("shards INTEGER NOT NULL DEFAULT 0 CHECK (shards >= 0), ")
+		TEXT("salvage INTEGER NOT NULL DEFAULT 0 CHECK (salvage >= 0), ")
+		TEXT("sunleaf INTEGER NOT NULL DEFAULT 0 CHECK (sunleaf >= 0), ")
+		TEXT("completed_utc TEXT NOT NULL DEFAULT '', ") // Empty until the bill is paid. Never cleared.
+		TEXT("updated_utc TEXT NOT NULL CHECK (length(updated_utc) > 0)")
+		TEXT(");"),
+
+		TEXT("CREATE TABLE town_gifts (")
+		TEXT("project_id INTEGER NOT NULL REFERENCES town_projects(project_id), ")
+		TEXT("character_id TEXT NOT NULL CHECK (length(character_id) > 0), ")
+		TEXT("name TEXT NOT NULL CHECK (length(name) > 0), ")
+		TEXT("shards INTEGER NOT NULL DEFAULT 0 CHECK (shards >= 0), ")
+		TEXT("salvage INTEGER NOT NULL DEFAULT 0 CHECK (salvage >= 0), ")
+		TEXT("sunleaf INTEGER NOT NULL DEFAULT 0 CHECK (sunleaf >= 0), ")
+		TEXT("first_utc TEXT NOT NULL CHECK (length(first_utc) > 0), ")
+		TEXT("PRIMARY KEY (project_id, character_id)")
+		TEXT(");"),
+	};
+
 	static const TCHAR* IndexStatements[] = {
 		TEXT("CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_active_account ")
 		TEXT("ON sessions(account_id) WHERE revoked_at IS NULL;"),
@@ -1597,6 +1634,13 @@ bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemo
 				return false;
 			}
 		}
+		for (const TCHAR* Sql : TownStatements)
+		{
+			if (!ExecNoRows(Db, Sql, OutErr))
+			{
+				return false;
+			}
+		}
 		if (!ExecNoRows(Db, SetSchemaVersionSql, OutErr))
 		{
 			return false;
@@ -1604,7 +1648,7 @@ bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemo
 	}
 	else if (bNeedsMigration)
 	{
-		if (!VerifyRequiredTablesExist(Db, OutErr) || !CheckForeignKeysClean(Db, OutErr))
+		if (!VerifyRequiredTablesExist(Db, OutErr, UserVersion) || !CheckForeignKeysClean(Db, OutErr))
 		{
 			return false;
 		}
@@ -1738,11 +1782,15 @@ bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemo
 
 			TEXT("ALTER TABLE items_v4 RENAME TO items;"),
 		};
-		for (const TCHAR* Sql : ItemStatements)
+		// Only ever once: doing it to a version 4 save would forget every roll and raise every quality again.
+		if (UserVersion < RollSchemaVersion)
 		{
-			if (!ExecNoRows(Db, Sql, OutErr))
+			for (const TCHAR* Sql : ItemStatements)
 			{
-				return false;
+				if (!ExecNoRows(Db, Sql, OutErr))
+				{
+					return false;
+				}
 			}
 		}
 
@@ -1766,7 +1814,14 @@ bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemo
 				}
 			}
 		}
-		if (!VerifyRequiredTablesExist(Db, OutErr, true) ||
+		for (const TCHAR* Sql : TownStatements)
+		{
+			if (!ExecNoRows(Db, Sql, OutErr))
+			{
+				return false;
+			}
+		}
+		if (!VerifyRequiredTablesExist(Db, OutErr, ProfileSchemaVersion) ||
 			!VerifyRequiredIndexesExist(Db, OutErr) ||
 			!CheckForeignKeysClean(Db, OutErr) ||
 			!ExecNoRows(Db, SetSchemaVersionSql, OutErr))
@@ -1776,7 +1831,7 @@ bool InitializeSchema(FCalSqlDatabase& Db, const FString& FileName, bool bIsMemo
 	}
 	else
 	{
-		if (!VerifyRequiredTablesExist(Db, OutErr, true))
+		if (!VerifyRequiredTablesExist(Db, OutErr, ProfileSchemaVersion))
 		{
 			return false;
 		}
@@ -2053,6 +2108,117 @@ bool AddWorldRelays(FCalSqlDatabase& Db, uint32 Bits, const FString& NowUtc, uin
 	}
 	OutRelays = static_cast<uint32>(Relays);
 	return true;
+}
+
+// Everything the town has been given, and by whom. Call inside a transaction.
+bool LoadTown(FCalSqlDatabase& Db, FCalTown& OutTown, FDbError& OutErr)
+{
+	OutTown = FCalTown();
+	auto ReadSum = [](FCalSqlStatement& Stmt, int32 First, FCalTownSum& Out)
+	{
+		for (int32 I = 0; I < CalTownSupplies; ++I)
+		{
+			int64 Value = -1;
+			if (!Stmt.GetColumnValueByIndex(First + I, Value) || Value < 0 || Value > MAX_int32) return false;
+			Out.Of(ECalTownSupply(I)) = static_cast<int32>(Value);
+		}
+		return true;
+	};
+
+	bool bRead = true;
+	{
+		FCalSqlStatement Stmt = Db.PrepareStatement(
+			TEXT("SELECT project_id, completed_utc != '', shards, salvage, sunleaf FROM town_projects ORDER BY project_id;"));
+		EStepStatus Step;
+		while ((Step = StepStatement(Db, Stmt, OutErr)) == EStepStatus::Row)
+		{
+			int64 Id = 0, Done = 0;
+			FCalTownWorks& Works = OutTown.Works.AddDefaulted_GetRef();
+			bRead = bRead && Stmt.GetColumnValueByIndex(0, Id) && Id >= 1 && Id <= MAX_int32 && Stmt.GetColumnValueByIndex(1, Done) && ReadSum(Stmt, 2, Works.Given);
+			Works.Project = static_cast<int32>(Id);
+			Works.bDone = Done != 0;
+		}
+		Stmt.Reset();
+		if (Step != EStepStatus::Done) return false;
+	}
+	{
+		// A renamed Seeker is listed under the name they use now.
+		FCalSqlStatement Stmt = Db.PrepareStatement(
+			TEXT("SELECT g.project_id, COALESCE(c.name, g.name), g.shards, g.salvage, g.sunleaf FROM town_gifts g ")
+			TEXT("LEFT JOIN characters c ON c.id = g.character_id ORDER BY g.project_id, g.first_utc, g.character_id;"));
+		EStepStatus Step;
+		while ((Step = StepStatement(Db, Stmt, OutErr)) == EStepStatus::Row)
+		{
+			int64 Id = 0;
+			FCalTownGiver Giver;
+			bRead = bRead && Stmt.GetColumnValueByIndex(0, Id) && Stmt.GetColumnValueByIndex(1, Giver.Name) && ReadSum(Stmt, 2, Giver.Given);
+			FCalTownWorks* Works = OutTown.Works.FindByPredicate([Id](const FCalTownWorks& It) { return It.Project == Id; });
+			bRead = bRead && Works;
+			if (Works) Works->Givers.Add(MoveTemp(Giver));
+		}
+		Stmt.Reset();
+		if (Step != EStepStatus::Done) return false;
+	}
+	if (!bRead)
+	{
+		OutErr.Message = TEXT("Corrupted town project");
+		return false;
+	}
+	OutTown.bKnown = true;
+	return true;
+}
+
+enum class EGiftStatus : uint8 { Taken, Refused, Error };
+
+// Puts one gift on the town's tally and closes the bill if that was the last of it. Refuses anything beyond what is still needed.
+// Writes only when it returns Taken. Call inside the transaction that takes the payment from the giver.
+EGiftStatus AddTownGift(FCalSqlDatabase& Db, const FString& CharacterId, const FString& Name, const FCalTownGift& Gift,
+	const FString& NowUtc, FCalTown& OutTown, FDbError& OutErr)
+{
+	const FCalTownProject* Project = CalyxTown::Find(Gift.Project);
+	if (!Project || !LoadTown(Db, OutTown, OutErr))
+	{
+		if (OutErr.Message.IsEmpty()) OutErr.Message = TEXT("Unknown town project");
+		return EGiftStatus::Error;
+	}
+	const FCalTownSum Left = CalyxTown::Left(OutTown, Gift.Project);
+	bool bLast = true;
+	for (int32 I = 0; I < CalTownSupplies; ++I)
+	{
+		const ECalTownSupply Supply = ECalTownSupply(I);
+		if (Gift.Sum.Of(Supply) > Left.Of(Supply)) return EGiftStatus::Refused;
+		bLast &= Gift.Sum.Of(Supply) == Left.Of(Supply);
+	}
+
+	FCalSqlStatement Tally = Db.PrepareStatement(
+		TEXT("INSERT INTO town_projects (project_id, shards, salvage, sunleaf, completed_utc, updated_utc) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ")
+		TEXT("ON CONFLICT(project_id) DO UPDATE SET shards = shards + excluded.shards, salvage = salvage + excluded.salvage, ")
+		TEXT("sunleaf = sunleaf + excluded.sunleaf, completed_utc = excluded.completed_utc, updated_utc = excluded.updated_utc ")
+		TEXT("WHERE completed_utc = '';"));
+	FCalSqlStatement Line = Db.PrepareStatement(
+		TEXT("INSERT INTO town_gifts (project_id, character_id, name, shards, salvage, sunleaf, first_utc) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ")
+		TEXT("ON CONFLICT(project_id, character_id) DO UPDATE SET name = excluded.name, shards = shards + excluded.shards, ")
+		TEXT("salvage = salvage + excluded.salvage, sunleaf = sunleaf + excluded.sunleaf;"));
+	if (!Tally.IsValid() ||
+		!Tally.SetBindingValueByIndex(1, Gift.Project) ||
+		!Tally.SetBindingValueByIndex(2, Gift.Sum.Shards) ||
+		!Tally.SetBindingValueByIndex(3, Gift.Sum.Salvage) ||
+		!Tally.SetBindingValueByIndex(4, Gift.Sum.Sunleaf) ||
+		!Tally.SetBindingValueByIndex(5, bLast ? NowUtc : FString()) ||
+		!Tally.SetBindingValueByIndex(6, NowUtc) ||
+		!Line.IsValid() ||
+		!Line.SetBindingValueByIndex(1, Gift.Project) ||
+		!Line.SetBindingValueByIndex(2, CharacterId) ||
+		!Line.SetBindingValueByIndex(3, Name) ||
+		!Line.SetBindingValueByIndex(4, Gift.Sum.Shards) ||
+		!Line.SetBindingValueByIndex(5, Gift.Sum.Salvage) ||
+		!Line.SetBindingValueByIndex(6, Gift.Sum.Sunleaf) ||
+		!Line.SetBindingValueByIndex(7, NowUtc))
+	{
+		OutErr.Message = TEXT("Failed to prepare town gift");
+		return EGiftStatus::Error;
+	}
+	return StepDone(Db, Tally, OutErr) && StepDone(Db, Line, OutErr) && LoadTown(Db, OutTown, OutErr) ? EGiftStatus::Taken : EGiftStatus::Error;
 }
 
 // True if this character has a receipt whose key is at least From and below To.
@@ -2661,6 +2827,8 @@ struct FWorkItem
 	FCalCheckpoint CheckpointValue;
 	FString Action;
 	FString GrantKey;
+	FString Source;
+	FCalTownGift Gift;
 	FCalSaveDone Done;
 	FEvent* BarrierEvent = nullptr;
 };
@@ -2917,7 +3085,7 @@ private:
 		{
 		case FWorkItem::EKind::Open:       return HandleOpen(Item.Slot, Item.Session);
 		case FWorkItem::EKind::Create:     return HandleCreate(Item.Slot, Item.Session, Item.State);
-		case FWorkItem::EKind::Commit:     return HandleCommit(Item.Slot, Item.Session, Item.State, Item.Action, Item.GrantKey);
+		case FWorkItem::EKind::Commit:     return HandleCommit(Item.Slot, Item.Session, Item.State, Item.Action, Item.GrantKey, Item.Source, Item.Gift);
 		case FWorkItem::EKind::Checkpoint: return HandleCheckpoint(Item.Slot, Item.Session, Item.CheckpointValue);
 		case FWorkItem::EKind::Close:      return HandleClose(Item.Slot, Item.Session);
 		default:
@@ -3078,7 +3246,8 @@ private:
 		}
 
 		uint32 WorldRelays = 0;
-		if (!AddWorldRelays(Db, 0, NowUtc, WorldRelays, DbErr) || !Tx.Commit(DbErr))
+		FCalTown Town;
+		if (!AddWorldRelays(Db, 0, NowUtc, WorldRelays, DbErr) || !LoadTown(Db, Town, DbErr) || !Tx.Commit(DbErr))
 		{
 			Out.Error = DbErr.Message;
 			return Out;
@@ -3086,6 +3255,7 @@ private:
 
 		Out.bOk = true;
 		Out.WorldRelays = WorldRelays;
+		Out.Town = MoveTemp(Town);
 		Out.bExists = (Loaded == ELookupStatus::Found);
 		return Out;
 	}
@@ -3258,7 +3428,9 @@ private:
 		const FGuid& Session,
 		const FCalProgress& Candidate,
 		const FString& Action,
-		const FString& GrantKey)
+		const FString& GrantKey,
+		const FString& Source,
+		const FCalTownGift& Gift)
 	{
 		FCalSaveResult Out;
 
@@ -3272,9 +3444,21 @@ private:
 			Out.Error = TEXT("Invalid grant key");
 			return Out;
 		}
+		if (!Source.IsEmpty() && !IsValidStableToken(Source, MaxSourceLength))
+		{
+			Out.Error = TEXT("Invalid commit source");
+			return Out;
+		}
 		if (GrantKey.IsEmpty() && ActionRequiresGrantKey(Action))
 		{
 			Out.Error = TEXT("GrantKey is required for personal drops, job turn-ins, gathering and crafting");
+			return Out;
+		}
+		const bool bGift = Action.ToLower() == TownGiveAction;
+		if (bGift ? !CalyxTown::Find(Gift.Project) || Gift.Sum.IsZero() || Gift.Sum.Shards < 0 || Gift.Sum.Salvage < 0 || Gift.Sum.Sunleaf < 0
+			: Gift.Project != 0 || !Gift.Sum.IsZero())
+		{
+			Out.Error = TEXT("Invalid town gift");
 			return Out;
 		}
 
@@ -3341,12 +3525,14 @@ private:
 			if (GrantStep == EStepStatus::Row)
 			{
 				uint32 WorldRelays = 0;
-				if (!AddWorldRelays(Db, 0, NowUtc, WorldRelays, DbErr))
+				FCalTown Town;
+				if (!AddWorldRelays(Db, 0, NowUtc, WorldRelays, DbErr) || (bGift && !LoadTown(Db, Town, DbErr)))
 				{
 					Out.Error = DbErr.Message;
 					return Out;
 				}
 				Tx.Rollback();
+				if (bGift) Out.Town = MoveTemp(Town);
 				Out.WorldRelays = WorldRelays;
 				Out.bOk = true;
 				Out.bExists = true;
@@ -3383,6 +3569,18 @@ private:
 			return Out;
 		}
 
+		// The giver pays exactly what the town is given.
+		if (bGift && (CurrentState.Shards - CleanState.Shards != Gift.Sum.Shards
+			|| CurrentState.Salvage - CleanState.Salvage != Gift.Sum.Salvage
+			|| CountStoredSunleaf(CurrentState) - CountStoredSunleaf(CleanState) != Gift.Sum.Sunleaf))
+		{
+			Out.bExists = true;
+			Out.Error = TEXT("Town gift does not match the payment");
+			Out.State = MoveTemp(CurrentState);
+			Out.Checkpoint = CurrentCheckpoint;
+			return Out;
+		}
+
 		FString AuditSummary;
 		if (!AdvanceJournal(CurrentState.Journal, CleanState.Journal, AuditSummary))
 		{
@@ -3394,6 +3592,14 @@ private:
 		}
 
 		AppendFieldSummary(CurrentState, CleanState, AuditSummary);
+		if (!Source.IsEmpty())
+		{
+			AuditSummary += FString::Printf(TEXT("%sfrom:%s"), AuditSummary.IsEmpty() ? TEXT("") : TEXT(" "), *Source);
+		}
+		if (bGift)
+		{
+			AuditSummary += FString::Printf(TEXT(" town:%d"), Gift.Project);
+		}
 		CleanState.Signatures |= CurrentState.Signatures; // Never taken back.
 
 		// Check name uniqueness if the character name changed.
@@ -3477,6 +3683,23 @@ private:
 		{
 			Out.Error = DbErr.Message;
 			return Out;
+		}
+
+		if (bGift)
+		{
+			FCalTown Town;
+			const EGiftStatus Given = AddTownGift(Db, CharacterId, CleanState.Name, Gift, NowUtc, Town, DbErr);
+			if (Given != EGiftStatus::Taken)
+			{
+				Tx.Rollback(); // and with it the payment
+				Out.bExists = true;
+				Out.Error = Given == EGiftStatus::Refused ? TEXT("Somebody else just gave that. Look at what is still needed.") : DbErr.Message;
+				if (Given == EGiftStatus::Refused) Out.Town = MoveTemp(Town);
+				Out.State = MoveTemp(CurrentState);
+				Out.Checkpoint = CurrentCheckpoint;
+				return Out;
+			}
+			Out.Town = MoveTemp(Town);
 		}
 
 		if (!GrantKey.IsEmpty())
@@ -3795,7 +4018,8 @@ void FCalyxProfileStore::Create(int32 Slot, FGuid Session, const FCalProgress& I
 	Impl->Enqueue(MoveTemp(Item));
 }
 
-void FCalyxProfileStore::Commit(int32 Slot, FGuid Session, const FCalProgress& State, const FString& Action, const FString& GrantKey, FCalSaveDone Done)
+void FCalyxProfileStore::Commit(int32 Slot, FGuid Session, const FCalProgress& State, const FString& Action, const FString& GrantKey, FCalSaveDone Done,
+	const FString& Source, const FCalTownGift& Gift)
 {
 	FWorkItem Item;
 	Item.Kind = FWorkItem::EKind::Commit;
@@ -3804,6 +4028,8 @@ void FCalyxProfileStore::Commit(int32 Slot, FGuid Session, const FCalProgress& S
 	Item.State = State;
 	Item.Action = Action;
 	Item.GrantKey = GrantKey;
+	Item.Source = Source;
+	Item.Gift = Gift;
 	Item.Done = MoveTemp(Done);
 	Impl->Enqueue(MoveTemp(Item));
 }

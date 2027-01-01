@@ -1091,13 +1091,19 @@ namespace
 				if (!AssertStatsMatch(Profile, TEXT("Post-equip"))) return;
 
 				const FCalGearStats PostEquipStats = Profile.Stats(true);
-				const FCalItemInfo& MantleInfo = CalyxGear::Info(ECalItem::HoundMantle);
-				if (PostEquipStats.Armor != PreEquipBowStats.Armor + MantleInfo.Armor
-					|| PostEquipStats.Power != PreEquipBowStats.Power + MantleInfo.Power)
+				// What this mantle gives. A rolled one has its own numbers, and bonus stats can add to both.
+				int32 MantleArmor = CalyxGear::Armor(*WornBack), MantlePower = CalyxGear::Power(*WornBack);
+				for (const FCalAffix& Affix : WornBack->Affixes)
+				{
+					if (Affix.Stat == ECalAffix::Guard) MantleArmor += Affix.Value;
+					else if (Affix.Stat == ECalAffix::Might) MantlePower += Affix.Value;
+				}
+				if (PostEquipStats.Armor != PreEquipBowStats.Armor + MantleArmor
+					|| PostEquipStats.Power != PreEquipBowStats.Power + MantlePower)
 				{
 					Finish(false, FString::Printf(
 						TEXT("Equipping HoundMantle did not apply expected Armor(+%d)/Power(+%d) delta (Armor %d->%d Power %d->%d)"),
-						MantleInfo.Armor, MantleInfo.Power, PreEquipBowStats.Armor, PostEquipStats.Armor,
+						MantleArmor, MantlePower, PreEquipBowStats.Armor, PostEquipStats.Armor,
 						PreEquipBowStats.Power, PostEquipStats.Power));
 					return;
 				}
