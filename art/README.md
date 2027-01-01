@@ -4,10 +4,11 @@ Check the closest existing design before using credits. A different hood, a crac
 
 | Building | Start here | What to preserve |
 | --- | --- | --- |
-| Helmets, guards and carried weapons | [Seeker rig](../apps/client/src/entities/seeker/skeleton.ts) and [workshop pieces](../apps/client/src/entities/seeker/finery.ts) | Head, forearm and pack anchors. Check the bow, hair and shoulder clearance in a roll. |
+| Helmets, guards and carried weapons | [Seeker fitting guide](fit/README.md), [Seeker rig](../apps/client/src/entities/seeker/skeleton.ts) and [workshop pieces](../apps/client/src/entities/seeker/finery.ts) | Head, forearm and pack anchors. Check the bow, hair and shoulder clearance in a roll. |
+| Walking and running gaits | [Seeker locomotion guide](locomotion/README.md) | Measured stride curves and foot-plant timing retargeted from CMU mocap captures. |
 | A new machine | [Reedbinder model](../apps/client/src/entities/reedbinder/model.ts), [joints](../apps/client/src/entities/reedbinder/rig.ts) and [behaviour](../apps/client/src/entities/reedbinder/behaviour.ts) | A recognizable job and enough space for the mechanism to travel. Put pivots on real bearings. |
 | Timber, cloth, rope and metal | [Blender workshop kit](waystation/README.md) | Reuse the material sheets and building tools. Derive solid supports and camera collision from the same measurements as the visible model. |
-| Faces and surface detail | [First Seeker sculpt](seeker/) | Measure eye spacing, lid travel, neck seam and hair clearance. Keep fine relief in maps. |
+| Faces and surface detail | [First Seeker sculpt](seeker/README.md) | Measure eye spacing, lid travel, neck seam and hair clearance. Keep fine relief in maps. |
 
 ## When the design needs Tripo
 

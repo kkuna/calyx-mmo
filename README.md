@@ -32,7 +32,7 @@ Each section on the stamina bar pays for one dodge. Steer toward the gold compas
 Two detours are worth taking on the way to the ring.
 
 - **Creek bank** · Turn left after the first relay. The Reedbinder winds wire through the reeds. Walk close enough for it to notice you, then step back and watch it return to work.
-- **Weaver’s workshop** · Take the eastern path and go up the steps. Press **C** by the loom to try on the reed crown and spool guards separately or together. Use **A/D** or the left and right arrow keys to turn. **Wear** keeps your selection for this run. **Cancel** or **Esc** restores the previous outfit. These pieces are cosmetic.
+- **Weaver’s workshop** · Take the eastern path and go up the steps. Press **C** by the loom to try on the reed crown and spool guards separately or together. Press **V** to cycle through **Outfit**, **Face** and **Arms**. Use **A/D** or the left and right arrow keys to turn. **Wear** keeps your selection for this run. **Cancel** or **Esc** restores the previous outfit. These pieces are cosmetic.
 
 After waking the ring, keep exploring or open **Settings → Reset Trail** to return to the overlook. Reloading starts a fresh run. Your browser remembers graphics quality, audio, sensitivity and inverted look. If the browser blocks mouse capture, drag to look or use the arrow keys.
 
@@ -45,7 +45,7 @@ npm run build
 npm run preview
 ```
 
-The production preview normally opens at [127.0.0.1:4173](http://127.0.0.1:4173/). Building checks TypeScript, the download budget and the absence of the test-only state reader. The Node traversal check walks and sprints the same collision map used in the browser.
+The production preview normally opens at [127.0.0.1:4173](http://127.0.0.1:4173/). Building checks TypeScript, the download budget and the absence of the test-only state reader. The Node traversal check walks, jogs and sprints across the same collision map used in the browser.
 
 For browser checks, install the Playwright browsers once, then run the tests or the frame-time sample.
 
@@ -64,4 +64,6 @@ The benchmark runs the production build at 1920 × 1080 and measures 12 seconds 
 - [Client](apps/client/src/main.ts) starts the Three.js scene and React HUD. The game loop renders interpolated poses, advances physics at 60 Hz and samples HUD changes separately.
 - [Shared simulation](packages/shared/src/index.ts) defines terrain, solid obstacles, Rapier movement and relay discovery. The server workspace currently contains a [headless route check](apps/server/src/check-world.ts).
 - The [workshop](art/waystation/README.md) is built in Blender. Its roof, posts and stairs share their dimensions with the simulation. The valley, vegetation, ruins and Reedbinder are built in code.
-- [Sound credits](apps/client/public/sfx/CREDITS.md) list the bundled recordings. [Cinzel](apps/client/public/licenses/cinzel.txt) and [Plus Jakarta Sans](apps/client/public/licenses/plus-jakarta-sans.txt) ship with their font licenses.
+- The [Blender fitting guide](art/fit/README.md) shows the Seeker by equipment slot. Run `node --import tsx art/fit/build.ts` to recreate it from the current game. Open `.artifacts/fit/fit.blend`, hide **Rig**, **Mounts** and **Guides** in the Outliner for a clear view, and toggle **Outfit → scarf** to check the fit. Save edits in a separate file. The guide uses simplified colors and static cloth.
+- The [locomotion tools](art/locomotion/README.md) retarget 15 motion captures to the Seeker and adapt the fastest gait for sprinting. The data used in this project was obtained from [mocap.cs.cmu.edu](https://mocap.cs.cmu.edu/). The database was created with funding from NSF EIA-0196217.
+- [Asset credits](apps/client/public/CREDITS.md) cover models, motion, fonts and [the bundled recordings](apps/client/public/sfx/CREDITS.md).
