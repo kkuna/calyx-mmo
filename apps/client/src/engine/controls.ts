@@ -1,10 +1,10 @@
-import type { MoveInput } from '@calyx/shared'
+import { JOG_SPEED, WALK_SPEED, type MoveInput } from '@calyx/shared'
 import type { Settings } from '../ui/types'
 
 const PITCH_AT_SPAWN = -7 * Math.PI / 180
 const LOOK_SPEED = 0.0023
 const bindings = new Set([
-  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'Space', 'ShiftLeft', 'ShiftRight',
+  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyX', 'KeyE', 'Space', 'ShiftLeft', 'ShiftRight',
   'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown',
 ])
 
@@ -51,13 +51,15 @@ export class Controls {
       this.pitch + this.axis('ArrowUp', 'ArrowDown') * 1.4 * dt))
     const right = this.axis('KeyD', 'KeyA')
     const forward = this.axis('KeyW', 'KeyS')
-    const magnitude = right && forward ? Math.SQRT1_2 : 1
+    // Feed the same analog intent to the simulation for straight and diagonal walks.
+    this.input.sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')
+    const pace = !this.input.sprint && this.keys.has('KeyX') ? WALK_SPEED / JOG_SPEED : 1
+    const magnitude = right && forward ? pace * Math.SQRT1_2 : pace
     const c = Math.cos(this.yaw) * magnitude
     const s = Math.sin(this.yaw) * magnitude
     this.input.x = right * c - forward * s
     this.input.z = -right * s - forward * c
     this.input.cameraYaw = this.yaw
-    this.input.sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')
     this.input.jump = this.jump
     this.input.dodge = this.dodge
     this.jump = this.dodge = false

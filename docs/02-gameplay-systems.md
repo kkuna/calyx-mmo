@@ -18,7 +18,7 @@
 
 ## 1. Third-Person Pointer-Lock Controls & Feel
 
-**Playable in Part 1** · Click or press Enter to start. Move with WASD, use Shift to sprint, E to jump and Space to dodge. Use the mouse or arrow keys to look, and Tab or Esc to free the cursor. Relays respond to proximity. E is a temporary jump binding until we introduce the interaction controls below.
+**Playable in Part 1** · Click or press Enter to start. Jog with WASD. Hold X to walk or Shift to sprint. Press E to jump and Space to dodge. Use the mouse or arrow keys to look, and Tab or Esc to free the cursor. Relays respond to proximity. Press C at the workshop loom to preview gear. E is a temporary jump binding until we introduce the interaction controls below.
 
 **Camera Mode:** Third-person over-the-shoulder with **Pointer-Lock Action-Camera** (*Horizon / Valheim* feel), plus smooth Rapier spring-arm raycast so the camera never clips behind walls or trees.
 
@@ -56,6 +56,8 @@ Every player has **one main Seeker character** (keeps all quests, professions, a
 - **Horizon-Style Mod Coils:** Weapons and Chest armor have **1–3 Coil Sockets** (Common → Rare → Epic). Socket crafted or dropped coils (*+15% Weakpoint Damage*, *+20% Frost Buildup*, *+12% Tear*, *+10% Healing*) to customize builds without bloated 60-node talent trees.
 
 ### Equipment on the character
+
+**Playable in Part 1.** The eastern workshop offers a woven reed crown and copper spool guards. Try either piece on the same moving character, turn to inspect it, then wear or cancel. Wearing a piece changes visible geometry for the run. It grants no stats, saved items or progression.
 
 **Planned for Part 6.** Each wearable changes the actual 3D Seeker. A player can wear a woven chest piece, salvaged metal gloves and a winter cloak from three different sets. Swapping just the gloves leaves the rest of that outfit in place. Friends see the same combination in the world.
 

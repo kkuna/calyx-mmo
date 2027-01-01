@@ -20,6 +20,29 @@ test('camera-relative forward, right and diagonal inputs use a unit speed cap', 
   assert.equal(Math.hypot(controls.read(dt).x, controls.read(dt).z), 0)
 })
 
+test('hold X to walk in any direction, with Shift taking priority until released', () => {
+  const controls = new Controls()
+  const pace = () => {
+    const { x, z } = controls.read(dt)
+    return Math.hypot(x, z)
+  }
+  assert.ok(controls.down('KeyX'))
+  assert.equal(pace(), 0)
+  controls.down('KeyW')
+  assert.equal(pace(), 1 / 3)
+  controls.yaw = 1.92
+  controls.down('KeyA')
+  assert.ok(Math.abs(pace() - 1 / 3) < 1e-9)
+  controls.down('ShiftRight')
+  assert.ok(controls.read(dt).sprint)
+  assert.ok(Math.abs(pace() - 1) < 1e-9)
+  controls.up('ShiftRight')
+  assert.ok(Math.abs(pace() - 1 / 3) < 1e-9)
+  controls.clear()
+  controls.down('KeyD')
+  assert.ok(Math.abs(pace() - 1) < 1e-9)
+})
+
 test('short presses survive a tick and holding a button does not retrigger a roll', () => {
   const controls = new Controls()
   controls.down('KeyE')

@@ -15,7 +15,8 @@ export const SNAP_TO_GROUND_DISTANCE = 0.35;
 export const WALL_NORMAL_Y_MAX = Math.cos((MAX_SLOPE_CLIMB_DEG * Math.PI) / 180) - 0.02;
 
 // Ground & air locomotion (m/s, m/s^2)
-export const WALK_SPEED = 4.5;
+export const WALK_SPEED = 1.5;
+export const JOG_SPEED = 4.5;
 export const SPRINT_SPEED = 8.0;
 export const GROUND_ACCEL = 38.0;
 export const GROUND_DECEL = 44.0;
@@ -34,7 +35,7 @@ export const JUMP_BUFFER_TIME = 0.12;
 export const DODGE_BUFFER_TIME = 0.18;
 export const ROLL_DURATION = 0.5;
 export const ROLL_START_SPEED = 12.5;
-export const ROLL_END_SPEED = 4.5;
+export const ROLL_END_SPEED = JOG_SPEED;
 export const ROLL_STAMINA_COST = 25;
 
 // Stamina & exhaustion (0..100, units/s, seconds)
@@ -90,7 +91,7 @@ export function stepYaw(
 
 /**
  * Smooth cosine ease-out horizontal speed profile for the dodge roll.
- * Starts explosive (ROLL_START_SPEED) and blends smoothly into WALK_SPEED (ROLL_END_SPEED).
+ * Starts explosive (ROLL_START_SPEED) and blends smoothly into JOG_SPEED (ROLL_END_SPEED).
  */
 export function rollSpeedAt(progress: number): number {
   const u = clamp(progress, 0, 1);

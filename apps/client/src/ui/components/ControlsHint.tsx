@@ -6,7 +6,8 @@ interface ControlBinding {
 }
 
 const PRIMARY_ROW: ControlBinding[] = [
-  { key: 'WASD', label: 'Move' },
+  { key: 'WASD', label: 'Jog' },
+  { key: 'X', label: 'Walk' },
   { key: 'Shift', label: 'Sprint' },
   { key: 'Space', label: 'Dodge' },
 ];

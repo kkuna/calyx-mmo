@@ -202,7 +202,7 @@ test('a missing workshop shows a recoverable asset error', async ({ page }) => {
   await expect(dialog).toBeHidden()
 })
 
-test('play, sprint, jump, dodge, wake the first relay and release the mouse', async ({ page }, info) => {
+test('walk, jog, sprint, jump, dodge, wake the first relay and release the mouse', async ({ page }, info) => {
   const errors = await load(page)
   await page.screenshot({ path: info.outputPath('overlook.png') })
   const initial = await snapshot(page)
@@ -224,8 +224,14 @@ test('play, sprint, jump, dodge, wake the first relay and release the mouse', as
   await lookToward(page, 0)
   await page.keyboard.press('h')
   await expect(page.getByLabel('Current objective')).toBeVisible()
-  await page.keyboard.down('Shift')
+  await page.keyboard.down('x')
   await page.keyboard.down('w')
+  await page.waitForFunction(z => window.calyxSnapshot().z < z - 0.68, initial.z)
+  expect((await snapshot(page)).speed).toBeCloseTo(1.5, 1)
+  await page.keyboard.up('x')
+  await page.waitForFunction(() => window.calyxSnapshot().speed > 4.45)
+  expect((await snapshot(page)).stamina).toBe(100)
+  await page.keyboard.down('Shift')
   await page.waitForFunction(() => window.calyxSnapshot().speed > 6)
   expect((await snapshot(page)).stamina).toBeLessThan(100)
   await page.keyboard.press('e')

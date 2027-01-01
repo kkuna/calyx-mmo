@@ -174,7 +174,7 @@ describe('Movement controller core', () => {
     }
   });
 
-  it('accelerates smoothly to 4.5 m/s walk and ~8 m/s sprint, normalizes diagonals, and decelerates via friction', () => {
+  it('accelerates smoothly to a 4.5 m/s jog and ~8 m/s sprint, normalizes diagonals, and decelerates via friction', () => {
     const m = createMovement(makeFlatGround());
     stepN(m, 10, IDLE);
     assert.equal(m.state.grounded, true);
@@ -183,14 +183,14 @@ describe('Movement controller core', () => {
     m.step(makeInput({ z: -1 }));
     assert.ok(m.state.speed > 0.2 && m.state.speed < 2.0, `tick 1 speed=${m.state.speed}`);
 
-    // Reach steady walk speed of 4.5 m/s
+    // Reach steady jogging speed of 4.5 m/s
     stepN(m, 30, makeInput({ z: -1 }));
-    assert.ok(Math.abs(m.state.speed - 4.5) < 0.05, `expected walk ~4.5, got ${m.state.speed}`);
+    assert.ok(Math.abs(m.state.speed - 4.5) < 0.05, `expected jog ~4.5, got ${m.state.speed}`);
     assert.equal(m.state.stamina, 100, 'walking must not drain stamina');
 
     // Unnormalized diagonal (1, 1) must still cap at 4.5 m/s
     stepN(m, 30, makeInput({ x: 1, z: 1 }));
-    assert.ok(Math.abs(m.state.speed - 4.5) < 0.05, `diagonal walk speed=${m.state.speed}`);
+    assert.ok(Math.abs(m.state.speed - 4.5) < 0.05, `diagonal jog speed=${m.state.speed}`);
 
     // Sprint accelerates to ~8 m/s and drains stamina
     stepN(m, 30, makeInput({ z: -1, sprint: true }));

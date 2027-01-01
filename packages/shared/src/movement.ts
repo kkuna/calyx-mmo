@@ -31,7 +31,7 @@ import {
   STAMINA_REGEN_DELAY,
   STAMINA_REGEN_RATE,
   STEP,
-  WALK_SPEED,
+  JOG_SPEED,
   WALL_NORMAL_Y_MAX,
   YAW_TURN_RATE,
   clamp,
@@ -304,7 +304,7 @@ export class Movement {
       this.vz = this.rollDirZ * speed;
     } else {
       const pushingOffGround = wasGrounded && !jumpedThisTick;
-      const carryingSprint = this.vx * this.vx + this.vz * this.vz > WALK_SPEED * WALK_SPEED + 1e-5;
+      const carryingSprint = this.vx * this.vx + this.vz * this.vz > JOG_SPEED * JOG_SPEED + 1e-5;
       const sprinting = input.sprint && hasMoveInput && !this.exhausted && this.stamina > 0
         && (pushingOffGround || carryingSprint);
 
@@ -319,7 +319,7 @@ export class Movement {
         }
       }
 
-      const maxSpeed = sprinting && !this.exhausted ? SPRINT_SPEED : WALK_SPEED;
+      const maxSpeed = sprinting && !this.exhausted ? SPRINT_SPEED : JOG_SPEED;
 
       if (pushingOffGround) {
         if (hasMoveInput) {
@@ -370,7 +370,7 @@ export class Movement {
 
         if (hasMoveInput) {
           // Steering can retain launch speed, but Shift can't build new sprint speed in midair.
-          const desiredSpeed = inputMag * Math.max(WALK_SPEED, Math.min(curSpeed, maxSpeed));
+          const desiredSpeed = inputMag * Math.max(JOG_SPEED, Math.min(curSpeed, maxSpeed));
           const airCap = curSpeed > desiredSpeed
             ? Math.max(desiredSpeed, curSpeed - AIR_DRAG * STEP)
             : desiredSpeed;
