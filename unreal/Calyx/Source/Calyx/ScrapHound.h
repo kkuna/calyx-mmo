@@ -340,6 +340,7 @@ private:
 	TArray<FVector2D> PatrolPoints;
 	float TerritoryRadius = 0.f;
 	float ReturnDelay = 0.f;
+	bool bPack = false;
 	uint32 SeenAlarm = 0;
 	float CircleElapsed = 0.f;
 	bool bCircling = false;

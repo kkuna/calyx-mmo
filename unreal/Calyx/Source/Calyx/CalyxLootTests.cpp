@@ -1,6 +1,8 @@
 #include "CalyxGear.h"
+#include "BellowBullRules.h"
 #include "CalyxHuntCredit.h"
 #include "CalyxJobs.h"
+#include "CalyxMachineData.h"
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -11,8 +13,8 @@ bool FCalyxLootRollTest::RunTest(const FString&)
 {
 	const FCalProgress Fresh = CalyxGear::Starter(TEXT("Loot Tester"), FCalLook());
 	FString Error;
-	struct FMachine { const TCHAR* Kind; double CommonMin, CommonMax, EpicMin, EpicMax; };
-	for (const FMachine& Machine : { FMachine{ TEXT("hound"), .50, .66, .01, .035 }, FMachine{ TEXT("bellow_bull"), 0., 0., .07, .13 } })
+	struct FMachine { const TCHAR* Kind; int32 Level; double CommonMin, CommonMax, EpicMin, EpicMax; };
+	for (const FMachine& Machine : { FMachine{ TEXT("hound"), CalyxMachines::Get(ECalMachine::Hound).Level, .50, .66, .01, .035 }, FMachine{ TEXT("bellow_bull"), BellowBullRules::BossLevel, 0., 0., .07, .13 } })
 	{
 		int32 Found[4] = {}, Total = 0;
 		TSet<FString> Titles;
@@ -27,11 +29,8 @@ bool FCalyxLootRollTest::RunTest(const FString&)
 			for (const FCalItemRow& Row : P.Items)
 			{
 				if (Row.ItemLevel == 0) continue;
-				if (Signature++ == 0)
-				{
-					if (!TestTrue(TEXT("The signature piece fits straight away"), CalyxGear::RequiredLevel(Row) <= CalyxGear::Level(P.XP))) return false;
-					continue;
-				}
+				if (!TestEqual(TEXT("With no level given it is the species' own"), CalyxGear::ItemLevel(Row), Machine.Level)) return false;
+				if (Signature++ == 0) continue;
 				++Found[int32(CalyxGear::Quality(Row))];
 				++Total;
 				Titles.Add(CalyxGear::Title(Row));
@@ -357,21 +356,24 @@ bool FCalyxLootWearableTest::RunTest(const FString&)
 	{
 		const bool bBull = FCString::Strcmp(Machine, TEXT("bellow_bull")) == 0;
 		for (int32 Level = 1; Level <= CalyxGear::MaxLevel; ++Level)
+			for (const int32 Above : { -6, -1, 0, 1, 2, 5 })
 			for (const uint32 Given : { 0u, CalyxGear::AllSignatures })
-				for (int32 Seed = 1; Seed <= 60; ++Seed)
+				for (int32 Seed = 1; Seed <= 24; ++Seed)
 				{
+					const int32 MachineLevel = FMath::Clamp(Level + Above, 1, CalyxGear::MaxLevel);
 					FCalProgress P = CalyxGear::Starter(TEXT("Level Tester"), FCalLook());
 					P.XP = CalyxGear::LevelXP(Level);
 					P.Signatures = Given;
 					const int32 Before = P.Items.Num();
-					if (!TestTrue(TEXT("Claim"), CalyxGear::Award(P, Machine, uint8(Seed & 3), ECalyxWeapon::Spear, Seed, Error))) return false;
+					if (!TestTrue(TEXT("Claim"), CalyxGear::Award(P, Machine, uint8(Seed & 3), ECalyxWeapon::Spear, Seed, Error, MachineLevel))) return false;
 					bool bRare = false;
 					for (int32 i = Before; i < P.Items.Num(); ++i)
 					{
 						const FCalItemRow& Row = P.Items[i];
 						if (!CalyxGear::IsGear(Row.Kind)) continue;
 						bRare |= CalyxGear::Quality(Row) >= ECalRarity::Rare;
-						if (!TestTrue(TEXT("Everything found can be worn now"), CalyxGear::RequiredLevel(Row) <= CalyxGear::Level(P.XP))) return false;
+						if (!TestEqual(TEXT("A drop has its machine's level, not its finder's"), CalyxGear::ItemLevel(Row), MachineLevel)) return false;
+						if (MachineLevel <= Level + 2 && !TestTrue(TEXT("From a machine up to two levels above, it can be worn now"), CalyxGear::RequiredLevel(Row) <= Level)) return false;
 					}
 					if (bBull && !TestTrue(TEXT("The Bull leaves something rare"), bRare)) return false;
 				}
@@ -574,7 +576,7 @@ bool FCalyxLootIncomeTest::RunTest(const FString&)
 			for (int32 Seed = 1; Seed <= Kills; ++Seed)
 			{
 				FCalProgress P = Base;
-				if (!TestTrue(TEXT("Claim"), CalyxGear::Award(P, Machine, uint8(Seed % 2), ECalyxWeapon::Spear, Seed, Error))) return false;
+				if (!TestTrue(TEXT("Claim"), CalyxGear::Award(P, Machine, uint8(Seed % 2), ECalyxWeapon::Spear, Seed, Error, Level))) return false;
 				Paid += P.Shards;
 				Salvage += P.Salvage;
 				for (int32 i = Base.Items.Num(); i < P.Items.Num(); ++i)

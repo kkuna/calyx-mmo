@@ -13,7 +13,7 @@ struct FCalWeaponReport
 	float BasicWeak = 0;
 	/** Basics, with every skill that does damage used the moment it may be. */
 	float WithSkills = 0;
-	/** The same again, counting the time the machine is open to half as much damage again because of those skills. */
+	/** The same again, counting the time the machine is open to three tenths more damage because of those skills. */
 	float WithOpenings = 0;
 
 	/** What skills add to the basics, 0.33 for a third. */

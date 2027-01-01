@@ -41,6 +41,8 @@ namespace CalyxJobUI
 	const TCHAR* SiteName(ECalJobSite Site);
 	/** Where to float a marker. */
 	FVector Above(ECalJobSite Site, const UWorld* World);
+	/** A marker never leads to a living machine two or more levels above the Seeker. 0 is a level nobody knows. */
+	bool ShouldPointAt(int32 MachineLevel, int32 SeekerLevel);
 	/** Where a goal can be done now. False when there is no such place on this map. */
 	bool PlaceOf(const ACalyxCharacter& Seeker, const FCalJobGoal& Goal, FVector& OutPlace);
 	/** The job site that F would use. None while a rescue, a passage or a wreck comes first. */

@@ -1,6 +1,7 @@
 #include "CalyxJobPanel.h"
 
 #include "BellowBull.h"
+#include "BellowBullRules.h"
 #include "CalyxActionMap.h"
 #include "CalyxCharacter.h"
 #include "CalyxCraft.h"
@@ -8,6 +9,7 @@
 #include "CalyxGear.h"
 #include "CalyxJobs.h"
 #include "CalyxJobWorld.h"
+#include "CalyxMachineLevels.h"
 #include "CalyxPassage.h"
 #include "CalyxProfileComponent.h"
 #include "CalyxRescue.h"
@@ -78,8 +80,11 @@ namespace CalyxJobUI
 		{
 			return Wanted(It) && Seeker.Hunt->HasUnclaimedSalvage(&It);
 		})) return true;
-		return Nearest<T>(Seeker, OutPlace, [&Wanted](const T& It) { return !It.IsDead() && Wanted(It); });
+		const int32 Mine = CalyxMachines::SeekerLevel(&Seeker);
+		return Nearest<T>(Seeker, OutPlace, [&Wanted, Mine](const T& It) { return !It.IsDead() && ShouldPointAt(It.Level(), Mine) && Wanted(It); });
 	}
+
+	bool ShouldPointAt(const int32 MachineLevel, const int32 SeekerLevel) { return MachineLevel <= 0 || SeekerLevel <= 0 || MachineLevel <= SeekerLevel + 1; }
 
 	bool KnowsRelay(const FCalJournal& Journal) { return (Journal.Discovered & RelayBit) != 0; }
 
@@ -168,7 +173,11 @@ namespace CalyxJobUI
 			{
 				bFound = FindPrey<ABellowBull>(Seeker, Goal.Event, OutPlace, [](const ABellowBull&) { return true; });
 				// The passage leads to the Bull only from the Reach. Inside, a fallen Bull leaves nowhere to point.
-				if (!bFound && !CalyxRescue::IsInFoundry(Seeker.GetActorLocation())) { OutPlace = CalyxPassage::ReachOutboundMarkerLocation(); bFound = true; }
+				if (!bFound && !CalyxRescue::IsInFoundry(Seeker.GetActorLocation()) && ShouldPointAt(BellowBullRules::BossLevel, CalyxMachines::SeekerLevel(&Seeker)))
+				{
+					OutPlace = CalyxPassage::ReachOutboundMarkerLocation();
+					bFound = true;
+				}
 			}
 		}
 		else if (Goal.Event == ECalJobEvent::ReachZone && Goal.Target == FName(TEXT("foundry")))

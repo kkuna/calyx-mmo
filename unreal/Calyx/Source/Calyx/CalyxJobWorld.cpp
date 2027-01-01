@@ -115,23 +115,15 @@ namespace CalyxJobPlaces
 /** What this machine is worth, from its own row, place and tier. False for anything that pays no experience. */
 bool Weigh(const AActor& Machine, CalyxExperience::FKill& Out)
 {
-	const auto Ordinary = [&Out](const ECalMachine Kind, const ECalTier Tier, const int32 Level, const uint8 Broken)
-	{
-		Out.Level = Level;
-		Out.Weight = CalyxMachines::Get(Kind).XpWeight;
-		Out.Tier = CalyxMachines::Tier(Tier).Xp;
-		Out.Parts = FMath::CountBits(Broken);
-		return true;
-	};
 	if (const AScrapHound* Hound = Cast<AScrapHound>(&Machine))
 	{
-		Out.Machine = TEXT("hound");
-		return Ordinary(ECalMachine::Hound, Hound->Tier(), Hound->Level(), Hound->BrokenMask());
+		Out = CalyxExperience::Machine(ECalMachine::Hound, Hound->Tier(), Hound->Level(), Hound->BrokenMask());
+		return true;
 	}
 	if (const AReachMachine* Animal = Cast<AReachMachine>(&Machine))
 	{
-		Out.Machine = Animal->Kind() == ECalMachine::Sower ? TEXT("sower") : TEXT("fanear");
-		return Ordinary(Animal->Kind(), Animal->Tier(), Animal->Level(), Animal->BrokenMask());
+		Out = CalyxExperience::Machine(Animal->Kind(), Animal->Tier(), Animal->Level(), Animal->BrokenMask());
+		return true;
 	}
 	if (const ABellowBull* Bull = Cast<ABellowBull>(&Machine))
 	{

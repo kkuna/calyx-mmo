@@ -131,7 +131,15 @@ bool FCalyxExperienceKillTest::RunTest(const FString&)
 	Kill.BossKills = BullKills;
 	TestEqual(TEXT("A boss pays its set amount"), Amounts(Kill, Six)[0], 800);
 
-	TestTrue(TEXT("The tiers in Machines.json"), CalyxMachines::Tier(ECalTier::Ordinary).Xp == 1.f && CalyxMachines::Tier(ECalTier::Alpha).Xp == 3.f);
+	struct FTierPay { ECalTier Tier; float Kills; };
+	for (const FTierPay& Row : { FTierPay{ ECalTier::Ordinary, 1.f }, { ECalTier::Corrupted, 1.5f }, { ECalTier::Alpha, 3.f }, { ECalTier::Apex, 4.f } })
+		for (const ECalMachine Kind : { ECalMachine::Hound, ECalMachine::Fanear, ECalMachine::Sower })
+		{
+			// The way a real death is paid, from the tier a machine was placed with.
+			const FKill Dead = Machine(Kind, Row.Tier, 6, 0);
+			TestEqual(FString::Printf(TEXT("%s %s pays its tier"), CalyxMachines::Tier(Row.Tier).Name, CalyxMachines::Get(Kind).Name), Amounts(Dead, Six)[0],
+				FMath::RoundToInt32(100 * CalyxMachines::Get(Kind).XpWeight * Row.Kills));
+		}
 	TestTrue(TEXT("A Sower is worth less than a Scrap-Hound"), CalyxMachines::Get(ECalMachine::Sower).XpWeight < CalyxMachines::Get(ECalMachine::Hound).XpWeight);
 
 	struct FRow { int32 Gap; float Pays; bool bGrey; };

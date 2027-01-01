@@ -2179,6 +2179,14 @@ void UHuntSoundComponent::TickScrapHounds(UWorld* World, const ACalyxCharacter* 
 		{
 			Existing->bWindupPlayed = false;
 		}
+		// The jaw spring winding for the second snap, half a second ahead of it.
+		const bool bSecond = !bDead && Hound->GetPhase() == EScrapHoundPhase::Swipe2;
+		if (bSecond && !Existing->bSecondPlayed && DistSq <= MaxHoundAudibleDistSq)
+		{
+			LastWorldCombatCueTime = Now;
+			PlaySpatialCue(World, WeaponSwap, Loc, 0.34f, Rng.FRandRange(1.10f, 1.18f), CombatConcurrency);
+		}
+		Existing->bSecondPlayed = bSecond;
 
 		// 2. Machine down / killed
 		const bool bJustDied = (!Existing->bDead && bDead) || (Existing->Hp > 0 && CurHp <= 0);

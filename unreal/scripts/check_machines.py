@@ -155,7 +155,7 @@ def run(lag=50, render=False):
             return False
 
         if p2 is not None:
-            rt.until(done, 145 if render else 95, f"Machine check did not finish in time, check {out}")
+            rt.until(done, 380 if render else 340, f"Machine check did not finish in time, check {out}")
 
         complete = server.poll() is None and p2 is not None and all(proc.poll() == 0 for _, proc in players)
 

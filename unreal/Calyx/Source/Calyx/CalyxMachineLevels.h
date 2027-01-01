@@ -32,7 +32,7 @@ struct FCalGapRule
 namespace CalyxMachines
 {
 	/** The row for one level and tier. RadiusCm and ReturnSec come from the placement, and 0 keeps the row's own. */
-	FCalMachine Resolve(ECalMachine Kind, int32 Level = 0, ECalTier Tier = ECalTier::Ordinary, float RadiusCm = 0.0f, float ReturnSec = 0.0f);
+	FCalMachine Resolve(ECalMachine Kind, int32 Level = 0, ECalTier Tier = ECalTier::Ordinary, float RadiusCm = 0.0f, float ReturnSec = 0.0f, bool bPack = false);
 
 	/** ScaleMaxHp for a resolved row. */
 	int32 ScaleMaxHp(const FCalMachine& Machine, int32 PlayerCount);
@@ -60,7 +60,7 @@ namespace CalyxMachines
 	/** 0 for a guest without a saved Seeker. Other people's levels are known to the server only. */
 	int32 SeekerLevel(const ACalyxCharacter* Seeker);
 
-	/** 0 for anything that is not a Scrap-Hound, Fanear or Sower. */
+	/** 0 for anything that is not a Scrap-Hound, Fanear, Sower or Bellow-Bull. */
 	int32 LevelOf(const AActor* Machine);
 
 	const FCalLevelGap& GapBetween(const AActor* Machine, const ACalyxCharacter* Seeker);

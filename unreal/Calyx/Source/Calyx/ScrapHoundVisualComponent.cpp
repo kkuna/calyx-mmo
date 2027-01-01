@@ -181,7 +181,8 @@ struct FHoundRig
 					PendingJaw += bBroken ? 3 : 7;
 				}
 			if (bBroken) { if (LastSwipe < 0.45f && Swipe >= 0.45f) PendingTeeth += 5; }
-			else for (const float Beat : { 0.24f, 0.72f }) if (LastSwipe < Beat && Swipe >= Beat) { PendingTeeth += 11; HeadPitch.V -= 90.f; }
+			else if (LastSwipe < 0.5f && Swipe >= 0.5f) { PlateS.V += 150.f; HeatS = 1; PendingJaw += 7; } // the spring cocks again for the second snap
+			if (!bBroken) for (const float Beat : { 0.24f, 0.72f }) if (LastSwipe < Beat && Swipe >= Beat) { PendingTeeth += 11; HeadPitch.V -= 90.f; }
 		}
 		LastWind = Windup;
 		LastSwipe = Swipe;

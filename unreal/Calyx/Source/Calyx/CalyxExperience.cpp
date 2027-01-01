@@ -3,6 +3,7 @@
 #include "CalyxCraft.h"
 #include "CalyxGear.h"
 #include "CalyxJobs.h"
+#include "CalyxMachineData.h"
 
 namespace
 {
@@ -43,6 +44,17 @@ int32 KillWorth(const int32 Level) { return 40 + 10 * FMath::Max(1, Level); }
 float GapScale(const int32 Gap) { return GapScales[FMath::Clamp(TopGap - Gap, 0, int32(UE_ARRAY_COUNT(GapScales)) - 1)]; }
 
 float PartyShare(const int32 Near) { return PartyShares[FMath::Clamp(Near, 1, int32(UE_ARRAY_COUNT(PartyShares))) - 1]; }
+
+FKill Machine(const ECalMachine Kind, const ECalTier Tier, const int32 Level, const uint8 Broken)
+{
+	FKill Out;
+	Out.Machine = Kind == ECalMachine::Sower ? TEXT("sower") : Kind == ECalMachine::Fanear ? TEXT("fanear") : TEXT("hound");
+	Out.Level = Level;
+	Out.Weight = CalyxMachines::Get(Kind).XpWeight;
+	Out.Tier = CalyxMachines::Tier(Tier).Xp;
+	Out.Parts = FMath::CountBits(Broken);
+	return Out;
+}
 
 float Worth(const FKill& Kill)
 {

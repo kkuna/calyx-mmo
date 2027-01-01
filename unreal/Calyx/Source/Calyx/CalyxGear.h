@@ -140,5 +140,6 @@ namespace CalyxGear
 	int32 LootSeed(const FString& WreckKey, const FString& Name); // Never 0. One wreck always rolls the same for one Seeker.
 	// What waits at a wreck: weapon mastery, salvage, shards and gear. Experience was paid at the kill. CalyxExperience.h
 	// As above, with the dice. The first kills still hand out each machine's signature piece. After that, gear is random.
-	bool Award(FCalProgress& State, const FString& Kind, uint8 Parts, ECalyxWeapon Weapon, int32 Seed, FString& Error);
+	// Gear comes at exactly the machine's level, whoever claims it. 0 is the level its species has when nobody says otherwise.
+	bool Award(FCalProgress& State, const FString& Kind, uint8 Parts, ECalyxWeapon Weapon, int32 Seed, FString& Error, int32 MachineLevel = 0);
 }

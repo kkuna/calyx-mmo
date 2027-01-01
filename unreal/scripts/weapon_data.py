@@ -2363,7 +2363,7 @@ def run_self_test(input_path: Path) -> int:
     assert model["Fighter"]["MaxHp"] == 100
     assert math.isclose(model["Fighter"]["RegenPerSec"], 20.0)
     assert model["Target"]["MaxHp"] == 500
-    assert math.isclose(model["Target"]["ExposedMultiplier"], 1.5)
+    assert math.isclose(model["Target"]["ExposedMultiplier"], 1.3)
     assert math.isclose(model["Target"]["DisengageHealPerSec"], 60.0)
 
     by_action = {m["Action"]: m for m in model["Moves"]}

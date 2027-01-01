@@ -1555,7 +1555,7 @@ void UCalyxProfileComponent::HandleControllerChanged(APawn* /*Pawn*/, AControlle
 // ---- Authority Non-RPC Actions ----
 
 bool UCalyxProfileComponent::ServerAward(const FString& Key, const FString& Kind, uint8 Parts, TFunction<void(bool)> Finished,
-	TOptional<ECalyxWeapon> EarnedWith)
+	TOptional<ECalyxWeapon> EarnedWith, int32 MachineLevel)
 {
 	bAwardNeedsSpace = false;
 	if (!HasOwnerAuthority() || !Playing())
@@ -1566,10 +1566,10 @@ bool UCalyxProfileComponent::ServerAward(const FString& Key, const FString& Kind
 	{
 		// A friend's kill must not swallow this press. Finished still hears the outcome exactly once.
 		TSharedRef<TFunction<void(bool)>> Tell = MakeShared<TFunction<void(bool)>>(MoveTemp(Finished));
-		return HoldForCredit([this, Key, Kind, Parts, Tell, EarnedWith]()
+		return HoldForCredit([this, Key, Kind, Parts, Tell, EarnedWith, MachineLevel]()
 		{
 			auto Done = [Tell](bool bCommitted) { if (*Tell) (*Tell)(bCommitted); };
-			if (!ServerAward(Key, Kind, Parts, Done, EarnedWith))
+			if (!ServerAward(Key, Kind, Parts, Done, EarnedWith, MachineLevel))
 			{
 				Done(false);
 			}
@@ -1621,7 +1621,7 @@ bool UCalyxProfileComponent::ServerAward(const FString& Key, const FString& Kind
 #if WITH_EDITOR
 	if (FParse::Param(FCommandLine::Get(), TEXT("CalyxPlainLoot"))) Seed = 0; // Save checks compare exact totals.
 #endif
-	if (!CalyxGear::Award(Candidate, Kind, Parts, ActiveWeapon, Seed, AwardError))
+	if (!CalyxGear::Award(Candidate, Kind, Parts, ActiveWeapon, Seed, AwardError, MachineLevel))
 	{
 		bAwardNeedsSpace = AwardError == CalyxGear::LootNeedsSpace;
 		Feedback = AwardError.IsEmpty() ? TEXT("Could not claim reward.") : AwardError;

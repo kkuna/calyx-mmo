@@ -24,7 +24,7 @@ def run():
         raise SystemExit(f"No report was printed. See {out / 'report.log'}")
     print("Damage a second on one machine that stands still, in starting gear. Share: of the Shock-Maul's basic attack.")
     print("With skills: every damaging skill used as soon as the shared and its own cooldown allow.")
-    print("With openings: the same, when those skills leave the machine open to half as much damage again.\n")
+    print("With openings: the same, when those skills leave the machine open to three tenths more damage.\n")
     print("\n".join(table))
     if not any("Calyx.Weapons.DamageReport" in line and "Result={Success}" in line for line in log):
         print("\nSome figures are outside the tolerances held by the test:")

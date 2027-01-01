@@ -8,10 +8,10 @@
 namespace
 {
 constexpr FCalPlacement GPlacements[] = {
-	FCalPlacement{ .Id = TEXT("hunting-ground"), .Kind = ECalMachine::Hound, .Level = 2, .Tier = ECalTier::Ordinary, .Count = 1,
+	FCalPlacement{ .Id = TEXT("hunting-ground"), .Kind = ECalMachine::Hound, .Level = 1, .Tier = ECalTier::Ordinary, .Count = 1,
 		.X = 300.0f, .Y = 0.0f, .YawDeg = 180.0f, .RadiusCm = 1400.0f, .SpacingCm = 0.0f, .ReturnSec = 25.0f,
 		.Temper = ECalTemper::Wary, .SearchRings = 0, .bExact = true, .PatrolCount = 0 },
-	FCalPlacement{ .Id = TEXT("clearing-fanear"), .Kind = ECalMachine::Fanear, .Level = 3, .Tier = ECalTier::Ordinary, .Count = 1,
+	FCalPlacement{ .Id = TEXT("clearing-fanear"), .Kind = ECalMachine::Fanear, .Level = 2, .Tier = ECalTier::Ordinary, .Count = 1,
 		.X = 280.0f, .Y = 2770.0f, .YawDeg = -80.0f, .RadiusCm = 1500.0f, .SpacingCm = 0.0f, .ReturnSec = 25.0f,
 		.Temper = ECalTemper::Wary, .SearchRings = 3, .bExact = false, .PatrolCount = 0 },
 	FCalPlacement{ .Id = TEXT("meadow-sower-west"), .Kind = ECalMachine::Sower, .Level = 1, .Tier = ECalTier::Ordinary, .Count = 1,
@@ -71,6 +71,6 @@ TConstArrayView<FCalPlacement> All()
 
 uint32 SourceCrc()
 {
-	return 2099503987u;
+	return 2198867853u;
 }
 }

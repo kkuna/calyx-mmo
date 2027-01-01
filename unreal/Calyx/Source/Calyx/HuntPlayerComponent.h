@@ -24,7 +24,7 @@ struct FCalHuntDrop
 	uint8 Broken = 0;
 	uint32 Epoch = 0;
 	bool bMantle = false;
-	int32 Level = 0; // The machine's. Loot does not read it yet.
+	int32 Level = 0; // The machine's, and so the item level of whatever it drops
 };
 
 // The owner receives just its own unclaimed wrecks. The machine's full participant

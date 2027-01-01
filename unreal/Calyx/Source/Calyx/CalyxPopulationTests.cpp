@@ -1,5 +1,7 @@
+#include "BellowBullRules.h"
 #include "CalyxElements.h"
 #include "CalyxGear.h"
+#include "CalyxJobPanel.h"
 #include "CalyxMachineGroup.h"
 #include "CalyxMachineLevels.h"
 #include "CalyxPlacementData.h"
@@ -52,9 +54,9 @@ bool FCalyxPlacementTableTest::RunTest(const FString&)
 	if (TestTrue(TEXT("Machines.json can be read"), FileCrc(TEXT("Machines.json"), Crc)))
 		TestEqual(TEXT("The table matches Machines.json. Run scripts/machine_data.py"), CalyxMachines::SourceCrc(), Crc);
 
-	// The machines that stood in the valley before the table did.
+	// The machines that stood in the valley before the table did. Two have come down a level since, for a new Seeker's first fights.
 	struct FOld { const TCHAR* Id; ECalMachine Kind; int32 Level; float X, Y, Yaw; };
-	for (const FOld& Old : { FOld{ TEXT("hunting-ground"), ECalMachine::Hound, 2, 300, 0, 180 }, FOld{ TEXT("clearing-fanear"), ECalMachine::Fanear, 3, 280, 2770, -80 },
+	for (const FOld& Old : { FOld{ TEXT("hunting-ground"), ECalMachine::Hound, 1, 300, 0, 180 }, FOld{ TEXT("clearing-fanear"), ECalMachine::Fanear, 2, 280, 2770, -80 },
 		FOld{ TEXT("meadow-sower-west"), ECalMachine::Sower, 1, -4150, -1150, 20 }, FOld{ TEXT("meadow-sower-east"), ECalMachine::Sower, 1, -2750, -820, -10 },
 		FOld{ TEXT("west-road-hound"), ECalMachine::Hound, 2, -8750, -50, 150 }, FOld{ TEXT("lost-cart-sower"), ECalMachine::Sower, 1, -6100, 3400, -25 } })
 	{
@@ -149,7 +151,7 @@ bool FCalyxMachineGrowthTest::RunTest(const FString&)
 	double Hit2 = 0, Taken2 = 0;
 	Seeker(2, Hit2, Taken2);
 	const FCalMachine Two = CalyxMachines::Resolve(ECalMachine::Hound, 2);
-	for (const int32 Level : { 2, 4, 7, 10, 12 })
+	for (const int32 Level : { 1, 2, 3, 4, 5, 7, 10, 12 })
 	{
 		double Hit = 0, Taken = 0;
 		Seeker(Level, Hit, Taken);
@@ -199,6 +201,28 @@ bool FCalyxLevelGapTest::RunTest(const FString&)
 	return true;
 }
 
+// A job's marker leads to what this Seeker can fight, on the real table of places.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCalyxJobMarkerLevelTest, "Calyx.Population.JobMarkers", TestFlags)
+bool FCalyxJobMarkerLevelTest::RunTest(const FString&)
+{
+	TestTrue(TEXT("One level above is still pointed at, two is not"), CalyxJobUI::ShouldPointAt(4, 3) && !CalyxJobUI::ShouldPointAt(5, 3));
+	TestTrue(TEXT("However far below is fine"), CalyxJobUI::ShouldPointAt(1, 20));
+	TestTrue(TEXT("An unknown level hides nothing"), CalyxJobUI::ShouldPointAt(7, 0) && CalyxJobUI::ShouldPointAt(0, 1));
+	TestTrue(TEXT("The Bellow-Bull waits for level 5"), !CalyxJobUI::ShouldPointAt(BellowBullRules::BossLevel, 4) && CalyxJobUI::ShouldPointAt(BellowBullRules::BossLevel, 5));
+	for (const ECalMachine Kind : { ECalMachine::Hound, ECalMachine::Fanear, ECalMachine::Sower })
+	{
+		bool bAnyForNew = false;
+		for (const FCalPlacement& Place : CalyxPlacements::All())
+		{
+			if (Place.Kind != Kind) continue;
+			bAnyForNew |= CalyxJobUI::ShouldPointAt(Place.Level, 1);
+			if (Place.Tier == ECalTier::Alpha) TestFalse(TEXT("No marker sends a level 3 Seeker to the Alpha"), CalyxJobUI::ShouldPointAt(Place.Level, 3));
+		}
+		TestTrue(FString::Printf(TEXT("A new Seeker is shown a %s"), CalyxMachines::Get(Kind).Name), bAnyForNew);
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCalyxGapOverrideTest, "Calyx.Population.GapCanBeChangedWhilePlaying", TestFlags)
 bool FCalyxGapOverrideTest::RunTest(const FString&)
 {
@@ -242,12 +266,21 @@ bool FCalyxMachineTierTest::RunTest(const FString&)
 	for (const ECalMachine Kind : { ECalMachine::Hound, ECalMachine::Fanear, ECalMachine::Sower })
 	{
 		const FCalMachine Plain = CalyxMachines::Resolve(Kind, 6), Alpha = CalyxMachines::Resolve(Kind, 6, ECalTier::Alpha);
-		TestTrue(TEXT("About four times the health"), FMath::Abs(double(Alpha.SoloHp) / Plain.SoloHp - 4) < 0.02);
+		const FCalTier& Lead = CalyxMachines::Tier(ECalTier::Alpha);
+		TestTrue(TEXT("Several times the health"), Lead.Health > 3.f && FMath::Abs(double(Alpha.SoloHp) / Plain.SoloHp - Lead.Health) < 0.02);
+		const double Four = double(CalyxMachines::ScaleMaxHp(Alpha, 4)) / Alpha.SoloHp, PlainFour = double(CalyxMachines::ScaleMaxHp(Plain, 4)) / Plain.SoloHp;
+		TestTrue(TEXT("Four Seekers get through an Alpha in well under half the time one needs, an ordinary one keeps its share"), Four / 4 < 0.45 && PlainFour / 4 > 0.6);
 		TestEqual(TEXT("The same bite"), Alpha.Primary.Damage, Plain.Primary.Damage);
 		TestTrue(TEXT("Larger, with a longer reach"), Alpha.Size > 1.2f && Alpha.Primary.ReachCm > Plain.Primary.ReachCm);
 		TestEqual(TEXT("Back after fifteen minutes"), Alpha.ResetDelaySec, 900.f);
 		TestEqual(TEXT("Unless the place says otherwise"), CalyxMachines::Resolve(Kind, 6, ECalTier::Alpha, 0.f, 60.f).ResetDelaySec, 60.f);
 		TestTrue(TEXT("An ordinary one is unchanged"), Plain.Size == 1.f && Plain.ResetDelaySec == CalyxMachines::Get(Kind).ResetDelaySec);
+	}
+	for (const ECalMachine Kind : { ECalMachine::Hound, ECalMachine::Fanear, ECalMachine::Sower })
+	{
+		const FCalMachine Alone = CalyxMachines::Resolve(Kind, 5), Packed = CalyxMachines::Resolve(Kind, 5, ECalTier::Ordinary, 0.f, 0.f, true);
+		TestTrue(TEXT("One of a pack has its share of the health, and the same bite"), FMath::Abs(double(Packed.SoloHp) / Alone.SoloHp - Alone.PackHealth) < 0.01
+			&& FMath::Abs(double(CalyxMachines::ScaleMaxHp(Packed, 4)) / CalyxMachines::ScaleMaxHp(Alone, 4) - Alone.PackHealth) < 0.01 && Packed.Primary.Damage == Alone.Primary.Damage);
 	}
 	TestTrue(TEXT("Only the Alpha always drops its named part"), CalyxMachines::Tier(ECalTier::Alpha).bDropsNamedPart && !CalyxMachines::Tier(ECalTier::Ordinary).bDropsNamedPart);
 	const FCalMachine& Row = CalyxMachines::Get(ECalMachine::Hound);

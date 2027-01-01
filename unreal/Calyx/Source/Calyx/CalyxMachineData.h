@@ -22,6 +22,8 @@ enum class ECalTier : uint8
 {
 	Ordinary = 0,
 	Alpha = 1,
+	Corrupted = 2, // Experience is settled. Its other numbers wait for the machine itself, as the Apex's do.
+	Apex = 3,
 };
 
 /** How one level compares with the next. Follows what a Seeker gains, so a machine of your own level stays the same fight. */
@@ -47,6 +49,7 @@ struct FCalTier
 	ECalTier Tier = ECalTier::Ordinary;
 	const TCHAR* Name = TEXT("");
 	float Health = 1.0f;
+	float ExtraHealth = 1.0f; // On what each further Seeker adds, after Health. Below 1 a party gets through it faster
 	float Damage = 1.0f;
 	float Size = 1.0f;
 	float Detect = 1.0f;
@@ -148,6 +151,7 @@ struct FCalMachine
 	float GroupWindupGapSec = 0.0f; // Least time between two wind-ups inside one group
 	int32 GroupHolders = 1;         // How many of a pack keep the eye while the rest circle
 	float StampedeDamage = 1.0f;    // On each charge while a whole herd runs
+	float PackHealth = 1.0f;        // On each member of a group of three or more
 	float Size = 1.0f;              // From the tier
 	float FuelDamage = 1.0f;        // Keeps a fuel cartridge worth the same share of a machine at any level
 	FCalEncounterScaling Scaling;
@@ -188,7 +192,7 @@ struct FCalMachine
 namespace CalyxMachines
 {
 	inline constexpr int32 MachineCount = 3;
-	inline constexpr int32 TierCount = 2;
+	inline constexpr int32 TierCount = 4;
 
 	/** True if Kind is within [0, MachineCount). */
 	bool IsValid(ECalMachine Kind);

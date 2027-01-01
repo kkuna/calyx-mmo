@@ -237,7 +237,7 @@ public:
 	 * Contract:
 	 * - Caller computes RawDamage including per-shot weakpoint crit, distance falloff, and empowered bonus damage.
 	 * - Returns 0 on rejection (!HasAuthority(), IsDown(), IsActorBeingDestroyed(), RawDamage <= 0).
-	 * - Applies CalyxWeapons::Target().ExposedMultiplier (1.5x) to RawDamage if currently exposed, then reduces HP.
+	 * - Applies CalyxWeapons::Target().ExposedMultiplier (1.3x) to RawDamage if currently exposed, then reduces HP.
 	 * - If still alive after damage, applies Action status effects from CalyxWeapons::Get(Action):
 	 *   - ECalAction::None: damage only (for burn ticks and pre-blast Tear arrow impact if blast applies status).
 	 *   - ECalAction::Taunt: provokes radial pulse windup immediately if not already winding up.
@@ -342,7 +342,7 @@ public:
 	/** Monotonic counter of radial pulses fired (0 before first pulse). */
 	uint32 GetLastPulseSerial() const { return LastPulseSerial; }
 
-	/** True while Exposed (+50% damage taken; crown open). */
+	/** True while Exposed (+30% damage taken; crown open). */
 	bool IsExposed() const;
 
 	/** Remaining seconds of Exposed status; 0 if not exposed. */

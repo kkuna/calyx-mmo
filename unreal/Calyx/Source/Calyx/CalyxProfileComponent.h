@@ -71,7 +71,7 @@ public:
 	void Preview(const FCalOutfit& Draft);
 	void EndPreview();
 	bool ServerAward(const FString& Key, const FString& Kind, uint8 Parts, TFunction<void(bool)> Finished,
-		TOptional<ECalyxWeapon> EarnedWith = {});
+		TOptional<ECalyxWeapon> EarnedWith = {}, int32 MachineLevel = 0);
 	// Authority only. The last ServerAward was refused because the loot did not fit. The same press will pay out once it does.
 	bool AwardNeedsSpace() const { return bAwardNeedsSpace; }
 	// Server-side names for one paid action each, so a second press or a lost answer can neither charge nor pay twice.

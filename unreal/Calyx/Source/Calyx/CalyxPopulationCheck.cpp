@@ -98,6 +98,11 @@ bool Put(ACalyxCharacter& Player, const FVector2D& At)
 }
 
 /** One fight of the numbers stage. Two levels of each species. */
+bool InPack(const TCHAR* Id)
+{
+	const FCalPlacement* Place = CalyxPlacements::All().FindByPredicate([Id](const FCalPlacement& It) { return FCString::Strcmp(It.Id, Id) == 0; });
+	return Place && Place->Count >= FCalMachineSetup::PackCount;
+}
 struct FDuel { const TCHAR* Id; int32 Member; };
 const FDuel Duels[] = { { TEXT("hunting-ground"), 0 }, { TEXT("gate-guard-pack"), 1 }, { TEXT("clearing-fanear"), 0 },
 	{ TEXT("gate-guard-fanears"), 1 }, { TEXT("meadow-sower-east"), 0 }, { TEXT("south-meadow-herd"), 1 } };
@@ -228,7 +233,7 @@ void TickServer(UWorld* World)
 		// One falls now and has to come back while nobody is near. Its own time is 25 seconds.
 		const FView Fallen = Member(TEXT("west-road-hound"));
 		Put(*One, Beside(Fallen, 300));
-		for (int32 I = 0; I < 40 && !Fallen.IsDead(); ++I) Fallen.Hit(One, 100);
+		for (int32 I = 0; I < 200 && !Fallen.IsDead(); ++I) Fallen.Hit(One, 100);
 		if (!Fallen.IsDead()) return Stop(false, TEXT("the west road hound will not fall"));
 		S.KilledAt = Now;
 		return Go(EStage::Duel, Now);
@@ -239,7 +244,7 @@ void TickServer(UWorld* World)
 		const FDuel& Duel = Duels[S.Index];
 		const FView M = Member(Duel.Id, Duel.Member);
 		if (!M.IsValid()) return Stop(false, FString::Printf(TEXT("%s is missing"), Duel.Id));
-		const FCalMachine Want = CalyxMachines::Resolve(M.Rules().Kind, M.Rules().Level);
+		const FCalMachine Want = CalyxMachines::Resolve(M.Rules().Kind, M.Rules().Level, M.Tier(), 0.f, 0.f, InPack(Duel.Id));
 		const FCalLevelGap& Gap = CalyxMachines::GapBetween(M.Actor(), One);
 		if (S.Step == 0)
 		{
@@ -395,7 +400,7 @@ void TickServer(UWorld* World)
 			const FView Hurt = Member(TEXT("meadow-sower-west")), Down = Member(TEXT("meadow-sower-east"));
 			Put(*One, FVector2D(Two->GetActorLocation()) + FVector2D(0, 300));
 			Hurt.Hit(One, 30);
-			for (int32 I = 0; I < 40 && !Down.IsDead(); ++I) Down.Hit(One, 100);
+			for (int32 I = 0; I < 200 && !Down.IsDead(); ++I) Down.Hit(One, 100);
 			S.Step = 2;
 			S.Since = Now;
 			return;

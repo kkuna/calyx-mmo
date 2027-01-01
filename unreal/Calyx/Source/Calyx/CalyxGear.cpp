@@ -1,6 +1,8 @@
 #include "CalyxGear.h"
+#include "BellowBullRules.h"
 
 #include "CalyxCommission.h"
+#include "CalyxMachineData.h"
 
 #include "Math/NumericLimits.h"
 #include "Misc/Crc.h"
@@ -1624,7 +1626,7 @@ namespace CalyxGear
 	}
 
 	// Seed 0 rolls nothing: fixed amounts and plain signature pieces, for fixtures and arithmetic that must repeat exactly.
-	bool Award(FCalProgress& State, const FString& Kind, uint8 Parts, ECalyxWeapon Weapon, int32 Seed, FString& Error)
+	bool Award(FCalProgress& State, const FString& Kind, uint8 Parts, ECalyxWeapon Weapon, int32 Seed, FString& Error, int32 MachineLevel)
 	{
 		using namespace CalyxGearInternal;
 
@@ -1863,10 +1865,13 @@ namespace CalyxGear
 		if (bDice)
 		{
 			const bool bBoss = Hunt == EHuntKind::BellowBull;
-			const int32 Tier = bBoss ? 3 : (Hunt == EHuntKind::Sower ? 0 : 1);
-			// An item level asks for two levels less, and never for more than the top level. Everything fits right away.
-			const int32 HighestDrop = NewLevel >= MaxLevel ? MaxItemLevel : NewLevel + 2;
-			auto DropLevel = [&]() { return FMath::Clamp(NewLevel + Tier + Dice.RandRange(-1, 1), 1, HighestDrop); };
+			if (MachineLevel <= 0)
+			{
+				MachineLevel = bBoss ? BellowBullRules::BossLevel
+					: CalyxMachines::Get(Hunt == EHuntKind::Hound ? ECalMachine::Hound : Hunt == EHuntKind::Sower ? ECalMachine::Sower : ECalMachine::Fanear).Level;
+			}
+			// An item level asks for a character two levels lower, so a piece from far above its owner waits in the bag.
+			const int32 DropLevel = FMath::Min(MachineLevel, MaxItemLevel);
 
 			// A signature piece keeps its catalogue quality and gets a real roll.
 			bool bFoundRare = false;
@@ -1876,7 +1881,7 @@ namespace CalyxGear
 				if (IsGear(Row.Kind))
 				{
 					const FGuid Id = Row.Id;
-					Row = Roll(Row.Kind, FMath::Min(DropLevel(), NewLevel + 2), Info(Row.Kind).Rarity, Dice);
+					Row = Roll(Row.Kind, DropLevel, Info(Row.Kind).Rarity, Dice);
 					Row.Id = Id;
 					bFoundRare |= Row.Quality >= ECalRarity::Rare;
 				}
@@ -1897,15 +1902,14 @@ namespace CalyxGear
 				do
 				{
 					Found = RollDropKind(static_cast<int32>(Hunt) - 1, Weapon, Dice);
-				} while (Info(Found).Level > NewLevel);
-				const int32 FoundLevel = DropLevel();
+				} while (Info(Found).Level > FMath::Min(NewLevel, DropLevel));
 				ECalRarity FoundQuality = RollDropQuality(bBoss, BrokenParts, Dice);
 				if (bBoss && i == Drops - 1 && !bFoundRare && FoundQuality < ECalRarity::Rare)
 				{
 					FoundQuality = ECalRarity::Rare; // The Bull always leaves something rare.
 				}
 				bFoundRare |= FoundQuality >= ECalRarity::Rare;
-				FCalItemRow Row = Roll(Found, FoundLevel, FoundQuality, Dice);
+				FCalItemRow Row = Roll(Found, DropLevel, FoundQuality, Dice);
 				Row.Id = MakeUniqueGuid(Next);
 				Next.Items.Add(MoveTemp(Row));
 			}

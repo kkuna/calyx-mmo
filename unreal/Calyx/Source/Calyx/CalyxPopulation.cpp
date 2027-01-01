@@ -92,6 +92,7 @@ void FCalyxPopulation::Spawn(UWorld& World, bool bLoneExact)
 		Setup.ReturnSec = Row.ReturnSec;
 		Setup.Temper = Row.Temper;
 		Setup.bPlaced = true;
+		Setup.bPack = Row.Count >= FCalMachineSetup::PackCount;
 		if (Row.Count > 1)
 		{
 			Setup.Group = MakeShared<FCalyxMachineGroup>();

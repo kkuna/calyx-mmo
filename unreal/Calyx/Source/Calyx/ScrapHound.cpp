@@ -30,9 +30,12 @@ namespace ScrapHoundTune
 	constexpr float ScalingIntervalSec = 0.50f;
 
 	constexpr float Swipe1LungeEndSec = 0.20f;
-	constexpr float Swipe2TrackEndSec = 0.08f;
-	constexpr float Swipe2LungeStartSec = 0.08f;
-	constexpr float Swipe2LungeEndSec = 0.24f;
+	// The second bite, counted back from the moment it lands. Until the snap it holds its jaws cocked open, which is the tell.
+	constexpr float Swipe2SnapSec = 0.17f;
+	constexpr float Swipe2TrackBeforeHitSec = 0.20f;
+	constexpr float Swipe2LungeBeforeHitSec = 0.10f;
+	constexpr float Swipe2LungeSec = 0.16f;
+	constexpr float Swipe2Cocked01 = 0.58f; // Of the clip: skull swung aside, jaws widest
 	constexpr float LungeStandoffCm = 105.f;
 	constexpr float CloseFrontFallbackCm = 120.f;
 
@@ -143,6 +146,7 @@ void AScrapHound::Configure(const FCalMachineSetup& Setup)
 	MachineTier = Setup.Tier;
 	TerritoryRadius = Setup.RadiusCm;
 	ReturnDelay = Setup.ReturnSec;
+	bPack = Setup.bPack;
 	PatrolPoints = Setup.Patrol;
 	Group = Setup.Group;
 	bCalm = Setup.Temper == ECalTemper::Calm;
@@ -153,7 +157,7 @@ void AScrapHound::Configure(const FCalMachineSetup& Setup)
 
 void AScrapHound::ApplyBreed()
 {
-	Tuning = CalyxMachines::Resolve(ECalMachine::Hound, MachineLevel, MachineTier, TerritoryRadius, ReturnDelay);
+	Tuning = CalyxMachines::Resolve(ECalMachine::Hound, MachineLevel, MachineTier, TerritoryRadius, ReturnDelay, bPack);
 	SetActorScale3D(FVector(Tuning.Size));
 }
 
@@ -650,6 +654,11 @@ float AScrapHound::Swipe01() const
 	const float End = bSecond || bSingle ? 1.f : .5f;
 	const float Hit = bSecond ? Rules.Secondary.HitTimeSec : Rules.Primary.HitTimeSec;
 	const float T = FMath::Clamp(Elapsed, 0.f, PhaseDuration);
+	if (const float Snap = Hit - ScrapHoundTune::Swipe2SnapSec; bSecond && Snap > KINDA_SMALL_NUMBER && T < Hit)
+	{
+		constexpr float Cocked = ScrapHoundTune::Swipe2Cocked01;
+		return T < Snap ? FMath::Lerp(Start, Cocked, T / Snap) : FMath::Lerp(Cocked, Contact, (T - Snap) / ScrapHoundTune::Swipe2SnapSec);
+	}
 	return T < Hit ? FMath::Lerp(Start, Contact, T / FMath::Max(Hit, KINDA_SMALL_NUMBER))
 		: FMath::Lerp(Contact, End, (T - Hit) / FMath::Max(PhaseDuration - Hit, KINDA_SMALL_NUMBER));
 }
@@ -2195,7 +2204,7 @@ void AScrapHound::ServerTickAI(float Dt)
 		}
 
 		// Brief turn window before committing to the second locked-line pounce.
-		if (Elapsed < ScrapHoundTune::Swipe2TrackEndSec)
+		if (Elapsed < Rules.Secondary.HitTimeSec - ScrapHoundTune::Swipe2TrackBeforeHitSec)
 		{
 			if (ACalyxCharacter* Target = CurrentTarget.Get(); IsValidTarget(Target, Rules.LeashRadiusCm, true))
 			{
@@ -2208,7 +2217,8 @@ void AScrapHound::ServerTickAI(float Dt)
 			}
 		}
 
-		if (Elapsed >= ScrapHoundTune::Swipe2LungeStartSec && Elapsed < ScrapHoundTune::Swipe2LungeEndSec && Now >= RootedUntil)
+		const float LungeAt = Rules.Secondary.HitTimeSec - ScrapHoundTune::Swipe2LungeBeforeHitSec;
+		if (Elapsed >= LungeAt && Elapsed < LungeAt + ScrapHoundTune::Swipe2LungeSec && Now >= RootedUntil)
 		{
 			StepLockedLine(AttackLockedDir, Rules.Secondary.LungeSpeedCmPerSec, Dt, ScrapHoundTune::LungeStandoffCm * Rules.Size);
 		}

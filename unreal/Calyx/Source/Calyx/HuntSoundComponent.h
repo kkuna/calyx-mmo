@@ -58,6 +58,7 @@ private:
 		int32 JawHp = 0;
 		bool bDead = false;
 		bool bWindupPlayed = false;
+		bool bSecondPlayed = false;
 		float LastTelegraphTime = -10.f;
 		float LastHitTime = -10.f;
 	};

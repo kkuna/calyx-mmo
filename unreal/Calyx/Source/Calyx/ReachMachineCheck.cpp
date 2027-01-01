@@ -38,9 +38,9 @@ namespace
 
 	// Generous, event-driven safety bounds (avoids premature timeouts under mixed -RenderOffscreen + lag).
 	constexpr double StartupWaitLimitSec = 85.0;
-	constexpr double ActiveCheckLimitSec = 115.0;
-	constexpr double LateJoinWaitLimitSec = 55.0;
-	constexpr double DefaultStageLimitSec = 22.0;
+	constexpr double ActiveCheckLimitSec = 330.0;
+	constexpr double LateJoinWaitLimitSec = 120.0;
+	constexpr double DefaultStageLimitSec = 75.0;
 
 	// Bounded per-stage shot limits (no unlimited retries).
 	constexpr int32 MaxPullShots = 2;

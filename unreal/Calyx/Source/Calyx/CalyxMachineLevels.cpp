@@ -1,4 +1,5 @@
 #include "CalyxMachineLevels.h"
+#include "BellowBull.h"
 #include "Calyx.h"
 #include "CalyxCharacter.h"
 #include "CalyxGear.h"
@@ -14,7 +15,7 @@
 namespace
 {
 #if WITH_EDITOR
-// -CalyxSeekerLevels=3,7 gives the unsaved Seekers of a check a level each, by seat.
+// -CalyxSeekerLevels=3,7 gives the Seekers of a check a level each, by seat. A saved one is measured by it too, and keeps its own gear and level.
 int32 CheckLevel(int32 Seat)
 {
 	static const TArray<int32> Levels = []
@@ -78,7 +79,7 @@ float GrowthScale(float PerLevel, int32 OwnLevel, int32 Level)
 	return Level == OwnLevel ? 1.f : (1.f + PerLevel * (Level - 1)) / (1.f + PerLevel * (OwnLevel - 1));
 }
 
-FCalMachine Resolve(ECalMachine Kind, int32 Level, ECalTier InTier, float RadiusCm, float ReturnSec)
+FCalMachine Resolve(ECalMachine Kind, int32 Level, ECalTier InTier, float RadiusCm, float ReturnSec, bool bPack)
 {
 	FCalMachine Out = Get(Kind);
 	const FCalTier& Change = Tier(InTier);
@@ -87,7 +88,9 @@ FCalMachine Resolve(ECalMachine Kind, int32 Level, ECalTier InTier, float Radius
 
 	const float Health = GrowthScale(Growth().HealthPerLevel, OwnLevel, Out.Level);
 	const float Damage = GrowthScale(Growth().DamagePerLevel, OwnLevel, Out.Level) * Change.Damage;
-	for (int32* Pool : { &Out.SoloHp, &Out.Scaling.HpPerExtraPlayer, &Out.Scaling.HpPerGroupPlayer }) Scale(*Pool, Health * Change.Health);
+	const float Pool = Health * Change.Health * (bPack ? Out.PackHealth : 1.f);
+	Scale(Out.SoloHp, Pool);
+	for (int32* Extra : { &Out.Scaling.HpPerExtraPlayer, &Out.Scaling.HpPerGroupPlayer }) Scale(*Extra, Pool * Change.ExtraHealth);
 	Fit(Out.Primary, Damage, Change.Size);
 	Fit(Out.Secondary, Damage, Change.Size);
 
@@ -185,18 +188,17 @@ int32 ScaleByGap(int32 Damage, float By)
 int32 SeekerLevel(const ACalyxCharacter* Seeker)
 {
 	if (!IsValid(Seeker)) return 0;
-	if (Seeker->Profile && Seeker->Profile->Playing()) return CalyxGear::Level(Seeker->Profile->Progress().XP);
 #if WITH_EDITOR
-	return CheckLevel(Seeker->Seat);
-#else
-	return 0;
+	if (const int32 Given = CheckLevel(Seeker->Seat)) return Given;
 #endif
+	return Seeker->Profile && Seeker->Profile->Playing() ? CalyxGear::Level(Seeker->Profile->Progress().XP) : 0;
 }
 
 int32 LevelOf(const AActor* Machine)
 {
 	if (const AScrapHound* Hound = Cast<AScrapHound>(Machine)) return Hound->Level();
 	if (const AReachMachine* Animal = Cast<AReachMachine>(Machine)) return Animal->Level();
+	if (const ABellowBull* Bull = Cast<ABellowBull>(Machine)) return Bull->Level();
 	return 0;
 }
 

@@ -1,8 +1,8 @@
 {
   "places": [
-    { "id": "hunting-ground", "species": "hound", "level": 2, "tier": "ordinary", "count": 1, "xCm": 300, "yCm": 0, "yawDeg": 180,
+    { "id": "hunting-ground", "species": "hound", "level": 1, "tier": "ordinary", "count": 1, "xCm": 300, "yCm": 0, "yawDeg": 180,
       "radiusCm": 1400, "spacingCm": 0, "returnSec": 25, "temper": "wary", "searchRings": 0, "exact": true, "patrolCm": [] },
-    { "id": "clearing-fanear", "species": "fanear", "level": 3, "tier": "ordinary", "count": 1, "xCm": 280, "yCm": 2770, "yawDeg": -80,
+    { "id": "clearing-fanear", "species": "fanear", "level": 2, "tier": "ordinary", "count": 1, "xCm": 280, "yCm": 2770, "yawDeg": -80,
       "radiusCm": 1500, "spacingCm": 0, "returnSec": 25, "temper": "wary", "searchRings": 3, "exact": false, "patrolCm": [] },
     { "id": "meadow-sower-west", "species": "sower", "level": 1, "tier": "ordinary", "count": 1, "xCm": -4150, "yCm": -1150, "yawDeg": 20,
       "radiusCm": 1500, "spacingCm": 0, "returnSec": 25, "temper": "wary", "searchRings": 3, "exact": false, "patrolCm": [] },

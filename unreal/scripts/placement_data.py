@@ -143,7 +143,7 @@ def self_test() -> int:
     walk = next(i for i, p in enumerate(raw["places"]) if p["patrolCm"])
     cases = {
         "unknown species": lambda d: d["places"][0].update(species="lynx"),
-        "unknown tier": lambda d: d["places"][0].update(tier="apex"),
+        "unknown tier": lambda d: d["places"][0].update(tier="titan"),
         "unknown temper": lambda d: d["places"][0].update(temper="angry"),
         "level 0": lambda d: d["places"][0].update(level=0),
         "level above the top": lambda d: d["places"][0].update(level=21),

@@ -91,7 +91,7 @@ bool FCalyxWeaponDataRulesTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Target EngageTimeoutSec"), Tg.EngageTimeoutSec, 9.0f, 1e-5f);
 	TestEqual(TEXT("Target PulseCooldownSec"), Tg.PulseCooldownSec, 2.6f, 1e-5f);
 	TestEqual(TEXT("Target PulseDamage"), Tg.PulseDamage, 25);
-	TestEqual(TEXT("Target ExposedMultiplier"), Tg.ExposedMultiplier, 1.5f, 1e-5f);
+	TestEqual(TEXT("Target ExposedMultiplier"), Tg.ExposedMultiplier, 1.3f, 1e-5f);
 	TestEqual(TEXT("Target QuietHealDelaySec"), Tg.QuietHealDelaySec, 2.0f, 1e-5f);
 	TestEqual(TEXT("Target DisengageHealPerTick"), Tg.DisengageHealPerTick, 3);
 	TestEqual(TEXT("Target DisengageHealPerSec"), Tg.DisengageHealPerSec, 60.0f, 1e-5f);

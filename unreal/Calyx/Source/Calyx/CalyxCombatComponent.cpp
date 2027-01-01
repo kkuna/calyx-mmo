@@ -2813,7 +2813,7 @@ static float DamageRaisedBy(const AActor* From, const AActor* Seeker)
 	ECalMachine Kind;
 	if (const AScrapHound* Hound = Cast<AScrapHound>(From)) Kind = Hound->Kind();
 	else if (const AReachMachine* Animal = Cast<AReachMachine>(From)) Kind = Animal->Kind();
-	else return 1.0f;
+	else return CalyxMachines::GapBetween(From, Cast<ACalyxCharacter>(Seeker)).MachineDamage; // the Bellow-Bull's numbers are for its one level
 	return CalyxMachines::GrowthScale(CalyxMachines::Growth().DamagePerLevel, CalyxMachines::Get(Kind).Level, CalyxMachines::LevelOf(From))
 		* CalyxMachines::GapBetween(From, Cast<ACalyxCharacter>(Seeker)).MachineDamage;
 }

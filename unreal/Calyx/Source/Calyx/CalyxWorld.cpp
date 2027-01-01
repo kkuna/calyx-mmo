@@ -35,6 +35,7 @@
 #include "CalyxPartyCheck.h"
 #include "CalyxPopulation.h"
 #include "CalyxPopulationCheck.h"
+#include "CalyxFightCheck.h"
 #include "CalyxProfileCheck.h"
 #include "CalyxArmoryCheck.h"
 #include "CalyxRoleCheck.h"
@@ -289,6 +290,7 @@ void ACalyxGameMode::StartPlay()
 	Super::StartPlay();
 	if (BullCheck::IsServerEnabled()) BullCheck::SpawnTestBoss(GetWorld());
 	else if (ReachMachineCheck::IsServerEnabled()) ReachMachineCheck::SpawnTestMachines(GetWorld());
+	else if (CalyxFightCheck::IsServerEnabled()) {} // brings its own machines
 	else if (HuntBullPilot::IsEnabled()) HuntBullPilot::SpawnBoss(GetWorld());
 	else if (CalyxRoleCheck::IsServerEnabled()) CalyxRoleCheck::SpawnTestBoss(GetWorld());
 	else if (!bAutomated && !CalyxArmoryCheck::IsServerEnabled())
@@ -382,6 +384,7 @@ void ACalyxGameMode::Tick(float Dt)
 	CalyxRoleCheck::TickServer(GetWorld(), Dt);
 	CalyxPopulationCheck::TickCost(GetWorld());
 	CalyxPopulationCheck::TickServer(GetWorld());
+	CalyxFightCheck::TickServer(GetWorld(), Dt);
 #endif
 	if (Population) Population->Tick(*GetWorld());
 	if (!bAutomated) return;

@@ -52,7 +52,7 @@ constexpr FCalTarget GTarget{
 	.EngageTimeoutSec = 9.0f,
 	.PulseCooldownSec = 2.6f,
 	.PulseDamage = 25,
-	.ExposedMultiplier = 1.5f,
+	.ExposedMultiplier = 1.3f,
 	.QuietHealDelaySec = 2.0f,
 	.DisengageHealPerTick = 3,
 	.DisengageHealPerSec = 60.0f,

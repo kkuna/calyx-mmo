@@ -3,6 +3,8 @@
 #include "CalyxProfileTypes.h"
 
 struct FCalJobDef;
+enum class ECalMachine : uint8;
+enum class ECalTier : uint8;
 
 /**
  * One payment of experience. FCalyxProfileStore::Commit is the only thing that adds it to a Seeker, in the transaction that
@@ -49,6 +51,8 @@ namespace CalyxExperience
 		int32 Parts = 0;       // Broken on it
 		int32 BossKills = 0;   // A set amount in kills, instead of the three above. 0 for anything that is not a boss.
 	};
+	/** An ordinary death: its species' share of a kill, its tier's and its broken parts. Every kill outside the boss's goes through here. */
+	FKill Machine(ECalMachine Kind, ECalTier Tier, int32 Level, uint8 Broken);
 	/** Before the gap and the party. */
 	float Worth(const FKill& Kill);
 

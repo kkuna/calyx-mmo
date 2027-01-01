@@ -12,7 +12,7 @@
     "firePerArrow": 60.0,
     "fireDurationSec": 5.0,
     "fuelFuseSec": 2.0,
-    "fuelExplosionDamage": 90,
+    "fuelExplosionDamage": 500,
     "fuelExplosionRadiusCm": 550.0
   },
   "growth": {
@@ -31,6 +31,7 @@
     "ordinary": {
       "name": "",
       "health": 1.0,
+      "extraHealth": 1.0,
       "damage": 1.0,
       "size": 1.0,
       "detect": 1.0,
@@ -41,7 +42,8 @@
     },
     "alpha": {
       "name": "Alpha",
-      "health": 4.0,
+      "health": 4.5,
+      "extraHealth": 0.36,
       "damage": 1.0,
       "size": 1.3,
       "detect": 1.0,
@@ -49,6 +51,30 @@
       "xp": 3.0,
       "dropsNamedPart": true,
       "neverFlees": false
+    },
+    "corrupted": {
+      "name": "Corrupted",
+      "health": 1.0,
+      "extraHealth": 1.0,
+      "damage": 1.0,
+      "size": 1.0,
+      "detect": 1.5,
+      "returnSec": 0.0,
+      "xp": 1.5,
+      "dropsNamedPart": false,
+      "neverFlees": true
+    },
+    "apex": {
+      "name": "Apex",
+      "health": 1.0,
+      "extraHealth": 1.0,
+      "damage": 1.0,
+      "size": 1.0,
+      "detect": 1.0,
+      "returnSec": 0.0,
+      "xp": 4.0,
+      "dropsNamedPart": false,
+      "neverFlees": true
     }
   },
   "machines": {
@@ -56,12 +82,12 @@
       "name": "Scrap-Hound",
       "level": 2,
       "xpWeight": 1.0,
-      "group": { "windupGapSec": 0.7, "holders": 2, "stampedeDamage": 1.0 },
-      "soloHp": 220,
+      "group": { "windupGapSec": 0.7, "holders": 2, "stampedeDamage": 1.0, "packHealth": 0.57 },
+      "soloHp": 1460,
       "scaling": {
         "maxPlayers": 20,
-        "hpPerExtraPlayer": 120,
-        "hpPerGroupPlayer": 30,
+        "hpPerExtraPlayer": 796,
+        "hpPerGroupPlayer": 199,
         "checkRadiusCm": 2600.0
       },
       "bounds": {
@@ -105,26 +131,26 @@
         "reachCm": 290.0,
         "halfAngleDeg": 62.0,
         "lungeSpeedCmPerSec": 300.0,
-        "damage": 18,
+        "damage": 14,
         "brokenEngageRangeCm": 195.0,
         "brokenReachCm": 220.0,
         "brokenHalfAngleDeg": 52.0,
         "brokenLungeSpeedCmPerSec": 175.0,
-        "brokenDamage": 14,
+        "brokenDamage": 11,
         "disabledByBrokenBits": []
       },
       "secondary": {
         "name": "Jaw Swipe 2",
         "windupSec": 0.0,
         "windupTrackFraction": 0.0,
-        "durationSec": 0.42,
-        "hitTimeSec": 0.18,
+        "durationSec": 0.64,
+        "hitTimeSec": 0.4,
         "engageRangeCm": 250.0,
         "engageHalfAngleDeg": 38.0,
         "reachCm": 305.0,
         "halfAngleDeg": 68.0,
         "lungeSpeedCmPerSec": 270.0,
-        "damage": 22,
+        "damage": 17,
         "brokenEngageRangeCm": 0.0,
         "brokenReachCm": 0.0,
         "brokenHalfAngleDeg": 0.0,
@@ -136,7 +162,7 @@
         {
           "bit": 0,
           "name": "Jaw Spring",
-          "soloHp": 66,
+          "soloHp": 438,
           "hpRatio": 0.3,
           "minHp": 24,
           "critMultiplier": 1.75,
@@ -163,12 +189,12 @@
       "name": "Fanear",
       "level": 3,
       "xpWeight": 1.0,
-      "group": { "windupGapSec": 0.9, "holders": 2, "stampedeDamage": 1.0 },
-      "soloHp": 200,
+      "group": { "windupGapSec": 0.9, "holders": 2, "stampedeDamage": 1.0, "packHealth": 0.64 },
+      "soloHp": 1655,
       "scaling": {
         "maxPlayers": 20,
-        "hpPerExtraPlayer": 110,
-        "hpPerGroupPlayer": 25,
+        "hpPerExtraPlayer": 910,
+        "hpPerGroupPlayer": 207,
         "checkRadiusCm": 2600.0
       },
       "bounds": {
@@ -212,7 +238,7 @@
         "reachCm": 720.0,
         "halfAngleDeg": 22.0,
         "lungeSpeedCmPerSec": 0.0,
-        "damage": 24,
+        "damage": 38,
         "brokenEngageRangeCm": 0.0,
         "brokenReachCm": 0.0,
         "brokenHalfAngleDeg": 0.0,
@@ -243,7 +269,7 @@
         {
           "bit": 0,
           "name": "Left Fan",
-          "soloHp": 55,
+          "soloHp": 455,
           "hpRatio": 0.275,
           "minHp": 22,
           "critMultiplier": 1.85,
@@ -255,7 +281,7 @@
         {
           "bit": 1,
           "name": "Right Fan",
-          "soloHp": 55,
+          "soloHp": 455,
           "hpRatio": 0.275,
           "minHp": 22,
           "critMultiplier": 1.85,
@@ -282,12 +308,12 @@
       "name": "Sower",
       "level": 1,
       "xpWeight": 0.8,
-      "group": { "windupGapSec": 0.25, "holders": 1, "stampedeDamage": 0.5 },
-      "soloHp": 180,
+      "group": { "windupGapSec": 0.25, "holders": 1, "stampedeDamage": 0.5, "packHealth": 1.0 },
+      "soloHp": 1000,
       "scaling": {
         "maxPlayers": 20,
-        "hpPerExtraPlayer": 95,
-        "hpPerGroupPlayer": 20,
+        "hpPerExtraPlayer": 528,
+        "hpPerGroupPlayer": 111,
         "checkRadiusCm": 2600.0
       },
       "bounds": {
@@ -331,7 +357,7 @@
         "reachCm": 240.0,
         "halfAngleDeg": 48.0,
         "lungeSpeedCmPerSec": 640.0,
-        "damage": 26,
+        "damage": 36,
         "brokenEngageRangeCm": 0.0,
         "brokenReachCm": 0.0,
         "brokenHalfAngleDeg": 0.0,
@@ -362,7 +388,7 @@
         {
           "bit": 0,
           "name": "Shoulder Plow",
-          "soloHp": 54,
+          "soloHp": 300,
           "hpRatio": 0.3,
           "minHp": 20,
           "critMultiplier": 1.75,

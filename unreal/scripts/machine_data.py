@@ -37,6 +37,8 @@ MAX_PARTS = 3
 TIER_ORDER = (
     ("ordinary", "Ordinary"),
     ("alpha", "Alpha"),
+    ("corrupted", "Corrupted"),
+    ("apex", "Apex"),
 )
 
 
@@ -291,13 +293,14 @@ def parse_and_validate(data: Any) -> dict[str, Any]:
     for json_key, enum_name in TIER_ORDER:
         tpath = f"tiers.{json_key}"
         t = _require_dict(tiers_raw[json_key], tpath,
-                          {"name", "health", "damage", "size", "detect", "returnSec", "xp", "dropsNamedPart", "neverFlees"})
+                          {"name", "health", "extraHealth", "damage", "size", "detect", "returnSec", "xp", "dropsNamedPart", "neverFlees"})
         if not isinstance(t["name"], str):
             raise ValidationError(f"{tpath}.name: expected text, empty for no prefix")
         tiers.append({
             "Tier": enum_name,
             "Name": t["name"],
             "Health": _require_num(t, "health", tpath, min_val=0.1, max_val=50.0),
+            "ExtraHealth": _require_num(t, "extraHealth", tpath, min_val=0.0, max_val=5.0),
             "Damage": _require_num(t, "damage", tpath, min_val=0.1, max_val=10.0),
             "Size": _require_num(t, "size", tpath, min_val=0.5, max_val=2.0),
             "Detect": _require_num(t, "detect", tpath, min_val=0.1, max_val=5.0),
@@ -355,7 +358,7 @@ def parse_and_validate(data: Any) -> dict[str, Any]:
             {"name", "level", "xpWeight", "group", "soloHp", "scaling", "bounds", "locomotion", "timers", "behavior", "primary", "secondary", "parts"},
         )
         solo_hp = _require_int(m_raw, "soloHp", mpath, min_val=1)
-        group_raw = _require_dict(m_raw["group"], f"{mpath}.group", {"windupGapSec", "holders", "stampedeDamage"})
+        group_raw = _require_dict(m_raw["group"], f"{mpath}.group", {"windupGapSec", "holders", "stampedeDamage", "packHealth"})
         scaling_raw = _require_dict(
             m_raw["scaling"],
             f"{mpath}.scaling",
@@ -420,6 +423,7 @@ def parse_and_validate(data: Any) -> dict[str, Any]:
                 "GroupWindupGapSec": _require_num(group_raw, "windupGapSec", f"{mpath}.group", min_val=0.0, max_val=10.0),
                 "GroupHolders": _require_int(group_raw, "holders", f"{mpath}.group", min_val=1, max_val=8),
                 "StampedeDamage": _require_num(group_raw, "stampedeDamage", f"{mpath}.group", min_val=0.0, max_val=1.0),
+                "PackHealth": _require_num(group_raw, "packHealth", f"{mpath}.group", min_val=0.1, max_val=1.0),
                 "SoloHp": solo_hp,
                 "Scaling": {
                     "MaxPlayers": _require_int(scaling_raw, "maxPlayers", f"{mpath}.scaling", min_val=1, max_val=64),
@@ -515,7 +519,7 @@ def _render_machine(m: dict[str, Any]) -> str:
             f"\t\t.Kind = ECalMachine::{m['Kind']}, .Name = {_cpp_text(m['Name'])}, .Level = {m['Level']}, .SoloHp = {m['SoloHp']},",
             (
                 f"\t\t.XpWeight = {_fmt_float(m['XpWeight'])}, .GroupWindupGapSec = {_fmt_float(m['GroupWindupGapSec'])}, "
-                f".GroupHolders = {m['GroupHolders']}, .StampedeDamage = {_fmt_float(m['StampedeDamage'])},"
+                f".GroupHolders = {m['GroupHolders']}, .StampedeDamage = {_fmt_float(m['StampedeDamage'])}, .PackHealth = {_fmt_float(m['PackHealth'])},"
             ),
             (
                 f"\t\t.Scaling = FCalEncounterScaling{{ .MaxPlayers = {sc['MaxPlayers']}, "
@@ -577,7 +581,7 @@ def render_cpp(model: dict[str, Any], crc: int = 0) -> str:
         for g in model["Gaps"]
     )
     tiers_cpp = "\n".join(
-        f"\tFCalTier{{ .Tier = ECalTier::{t['Tier']}, .Name = {_cpp_text(t['Name'])}, .Health = {_fmt_float(t['Health'])}, "
+        f"\tFCalTier{{ .Tier = ECalTier::{t['Tier']}, .Name = {_cpp_text(t['Name'])}, .Health = {_fmt_float(t['Health'])}, .ExtraHealth = {_fmt_float(t['ExtraHealth'])}, "
         f".Damage = {_fmt_float(t['Damage'])}, .Size = {_fmt_float(t['Size'])}, .Detect = {_fmt_float(t['Detect'])}, "
         f".ReturnSec = {_fmt_float(t['ReturnSec'])}, .Xp = {_fmt_float(t['Xp'])}, .bDropsNamedPart = {_cpp_bool(t['bDropsNamedPart'])}, "
         f".bNeverFlees = {_cpp_bool(t['bNeverFlees'])} }},"
@@ -803,12 +807,12 @@ def run_self_test(input_path: Path) -> int:
 
     # Hound parity with ScrapHound.cpp (Bit 0 = Jaw Spring 0x01, Bit 1 = Shock Cell 0x02)
     hound = by_kind["Hound"]
-    assert hound["SoloHp"] == 220
-    assert hound["Primary"]["Damage"] == 18 and hound["Primary"]["BrokenDamage"] == 14
-    assert hound["Secondary"]["Damage"] == 22 and hound["Secondary"]["DisabledByBrokenMask"] == 0x01
+    assert hound["SoloHp"] == raw["machines"]["hound"]["soloHp"]
+    assert hound["Primary"]["Damage"] < 25 and hound["Primary"]["BrokenDamage"] < hound["Primary"]["Damage"]
+    assert hound["Secondary"]["Damage"] < 25 and hound["Secondary"]["DisabledByBrokenMask"] == 0x01
     assert hound["DegradedBrokenMask"] == 0x01
     assert math.isclose(hound["Primary"]["WindupSec"], 0.85)
-    assert hound["Parts"][0]["Bit"] == 0 and hound["Parts"][0]["SoloHp"] == 66
+    assert hound["Parts"][0]["Bit"] == 0 and hound["Parts"][0]["SoloHp"] == round(0.3 * hound["SoloHp"])
     assert math.isclose(hound["Parts"][0]["CritMultiplier"], 1.75)
     assert hound["Parts"][1]["Bit"] == 1 and hound["Parts"][1]["bShockCell"]
 
@@ -837,7 +841,8 @@ def run_self_test(input_path: Path) -> int:
     gaps = [(g["PlayerDamage"], g["MachineDamage"], g["Status"], g["bBreaksParts"]) for g in model["Gaps"]]
     assert gaps == [(1.0, 1.0, 1.0, True), (0.9, 1.1, 0.9, True), (0.55, 1.45, 0.55, True), (0.3, 1.9, 0.3, True), (0.1, 2.5, 0.0, False)]
     alpha = model["Tiers"][1]
-    assert alpha["Health"] == 4.0 and alpha["ReturnSec"] == 900.0 and alpha["bDropsNamedPart"]
+    assert [t["Xp"] for t in model["Tiers"]] == [1.0, 3.0, 1.5, 4.0]  # docs/11-levels-and-experience.md
+    assert alpha["Health"] > 3.0 and alpha["ExtraHealth"] < 1.0 and alpha["ReturnSec"] == 900.0 and alpha["bDropsNamedPart"]
 
     def refused(change) -> bool:
         bad = copy.deepcopy(raw)

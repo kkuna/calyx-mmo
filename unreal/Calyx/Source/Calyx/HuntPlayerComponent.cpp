@@ -484,7 +484,7 @@ bool UHuntPlayerComponent::ServerGrant(AActor& Wreck, FCalyxHuntCredit& Credit, 
 				(CallbackWall - AcceptedWall) * 1000.0));
 			Seeker->Hunt->PublishSalvage(Seeker, Drop, Seeker->Profile->Progress().Salvage);
 		};
-		const bool bAccepted = Player->Profile->ServerAward(Credit.LifeKey(), Drop.Kind, Drop.Parts, MoveTemp(Publish), Credit.EarnedWith(Id));
+		const bool bAccepted = Player->Profile->ServerAward(Credit.LifeKey(), Drop.Kind, Drop.Parts, MoveTemp(Publish), Credit.EarnedWith(Id), Drop.Level);
 		if (bAccepted)
 		{
 			FCalyxTelemetry::Event(GetWorld(), TEXT("award_accepted"), FString::Printf(

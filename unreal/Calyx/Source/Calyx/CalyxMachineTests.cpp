@@ -16,23 +16,24 @@ bool FCalyxMachineDataCatalogTest::RunTest(const FString& Parameters)
 	{
 		const FCalMachine& Hound = CalyxMachines::Get(ECalMachine::Hound);
 		TestEqualSensitive(TEXT("Hound Name"), FString(Hound.Name), FString(TEXT("Scrap-Hound")));
-		TestEqual(TEXT("Hound SoloHp"), Hound.SoloHp, 220);
-		TestEqual(TEXT("Hound ScaleMaxHp(1)"), CalyxMachines::ScaleMaxHp(ECalMachine::Hound, 1), 220);
-		TestEqual(TEXT("Hound ScaleMaxHp(2)"), CalyxMachines::ScaleMaxHp(ECalMachine::Hound, 2), 340);
-		TestEqual(TEXT("Hound ScaleMaxHp(3)"), CalyxMachines::ScaleMaxHp(ECalMachine::Hound, 3), 490);
-		TestEqual(TEXT("Hound ScaleMaxHp(5)"), CalyxMachines::ScaleMaxHp(ECalMachine::Hound, 5), 790);
-		TestEqual(TEXT("Hound ScaleMaxHp(10)"), CalyxMachines::ScaleMaxHp(ECalMachine::Hound, 10), 1540);
-		TestEqual(TEXT("Hound ScaleMaxHp(20)"), CalyxMachines::ScaleMaxHp(ECalMachine::Hound, 20), 3040);
+		TestEqual(TEXT("Hound SoloHp"), Hound.SoloHp, 1460);
+		TestEqual(TEXT("Hound ScaleMaxHp(1)"), CalyxMachines::ScaleMaxHp(ECalMachine::Hound, 1), 1460);
+		TestEqual(TEXT("Hound ScaleMaxHp(2)"), CalyxMachines::ScaleMaxHp(ECalMachine::Hound, 2), 2256);
+		TestEqual(TEXT("Hound ScaleMaxHp(3)"), CalyxMachines::ScaleMaxHp(ECalMachine::Hound, 3), 3251);
+		TestEqual(TEXT("Hound ScaleMaxHp(5)"), CalyxMachines::ScaleMaxHp(ECalMachine::Hound, 5), 5241);
+		TestEqual(TEXT("Hound ScaleMaxHp(10)"), CalyxMachines::ScaleMaxHp(ECalMachine::Hound, 10), 10216);
+		TestEqual(TEXT("Hound ScaleMaxHp(20)"), CalyxMachines::ScaleMaxHp(ECalMachine::Hound, 20), 20166);
 
 		TestEqual(TEXT("Hound Swipe1 Windup"), Hound.Primary.WindupSec, 0.85f, 1e-5f);
 		TestEqual(TEXT("Hound Swipe1 Duration"), Hound.Primary.DurationSec, 0.38f, 1e-5f);
 		TestEqual(TEXT("Hound Swipe1 HitTime"), Hound.Primary.HitTimeSec, 0.14f, 1e-5f);
-		TestEqual(TEXT("Hound Swipe1 Damage"), Hound.Primary.Damage, 18);
-		TestEqual(TEXT("Hound Swipe1 BrokenDamage"), Hound.Primary.BrokenDamage, 14);
+		TestEqual(TEXT("Hound Swipe1 Damage"), Hound.Primary.Damage, 14);
+		TestEqual(TEXT("Hound Swipe1 BrokenDamage"), Hound.Primary.BrokenDamage, 11);
 		TestEqual(TEXT("Hound Swipe1 Reach"), Hound.Primary.ReachCm, 290.0f, 1e-3f);
 		TestEqual(TEXT("Hound Swipe1 BrokenReach"), Hound.Primary.BrokenReachCm, 220.0f, 1e-3f);
-		TestEqual(TEXT("Hound Swipe2 Damage"), Hound.Secondary.Damage, 22);
+		TestEqual(TEXT("Hound Swipe2 Damage"), Hound.Secondary.Damage, 17);
 		TestEqual(TEXT("Hound Swipe2 Reach"), Hound.Secondary.ReachCm, 305.0f, 1e-3f);
+		TestTrue(TEXT("Half a second and more between the first bite and the second"), Hound.Primary.DurationSec - Hound.Primary.HitTimeSec + Hound.Secondary.HitTimeSec >= 0.5f);
 		TestTrue(TEXT("Hound Swipe2 intact"), CalyxMachines::IsAttackAvailable(Hound.Secondary, 0));
 		TestFalse(TEXT("Hound Swipe2 disabled on jaw break (0x01)"), CalyxMachines::IsAttackAvailable(Hound.Secondary, 0x01));
 		TestEqual(TEXT("Hound DegradedBrokenMask"), static_cast<int32>(Hound.DegradedBrokenMask), 0x01);
@@ -43,9 +44,9 @@ bool FCalyxMachineDataCatalogTest::RunTest(const FString& Parameters)
 		{
 			TestEqual(TEXT("Jaw index/bit is 0"), static_cast<int32>(Jaw->Bit), 0);
 			TestTrue(TEXT("Jaw is breakable"), Jaw->bBreakable);
-			TestEqual(TEXT("Jaw SoloHp"), Jaw->SoloHp, 66);
-			TestEqual(TEXT("Jaw ScalePartHp(220)"), CalyxMachines::ScalePartHp(*Jaw, 220), 66);
-			TestEqual(TEXT("Jaw ScalePartHp(340)"), CalyxMachines::ScalePartHp(*Jaw, 340), 102);
+			TestEqual(TEXT("Jaw SoloHp"), Jaw->SoloHp, 438);
+			TestEqual(TEXT("Jaw ScalePartHp(1460)"), CalyxMachines::ScalePartHp(*Jaw, 1460), 438);
+			TestEqual(TEXT("Jaw ScalePartHp(2256)"), CalyxMachines::ScalePartHp(*Jaw, 2256), 677);
 			TestEqual(TEXT("Jaw CritMultiplier"), Jaw->CritMultiplier, 1.75f, 1e-5f);
 		}
 		const FCalMachinePart* Cell = CalyxMachines::FindPartByBit(ECalMachine::Hound, 1);

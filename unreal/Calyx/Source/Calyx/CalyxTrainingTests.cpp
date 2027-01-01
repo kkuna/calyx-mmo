@@ -144,34 +144,34 @@ bool FCalyxTrainingDamageAndEffectsTest::RunTest(const FString& Parameters)
 	Core.WindupEndTime = 11.75; // 1.05s left at t=10.70
 	Core.ApplyHit(10.70, 10, false, ECalAction::Frost, false, Dir, BodyLoc);
 	TestEqual(TEXT("Chill caps remaining windup at 1.15s"), FTrainingDummyCore::ComputeRemainingWindupSec(Core.State, Core.Hp, Core.WindupEndTime, 10.70), FTrainingDummyCore::WindupSec, 1e-4f);
-	TestEqual(TEXT("Exposed applied 1.5x to 10 -> 15"), Core.LastHit.Damage, 15);
+	TestEqual(TEXT("Exposed applied 1.3x to 10 -> 13"), Core.LastHit.Damage, 13);
 	TestTrue(TEXT("Exposed flag stored on hit"), Core.LastHit.IsExposed());
 
-	// Empowered Arc Slam while Exposed: caller supplies pre-empowered RawDamage (80) -> 1.5x = 120,
+	// Empowered Arc Slam while Exposed: caller supplies pre-empowered RawDamage (80) -> 1.3x = 104,
 	// cancels active windup into Engaged, schedules 2.2s stagger delay, never shortens longer Frost exposure.
 	const double PrevExposedEnd = Core.ExposedEndTime; // 16.70
 	const int32 DmgSlam = Core.ApplyHit(11.0, 80, false, ECalAction::Slam, true, Dir, BodyLoc);
-	TestEqual(TEXT("Empowered Slam under Exposed deals 120 (not double-empowered)"), DmgSlam, 120);
+	TestEqual(TEXT("Empowered Slam under Exposed deals 104 (not double-empowered)"), DmgSlam, 104);
 	TestTrue(TEXT("Empowered flag stored"), Core.LastHit.IsEmpowered());
 	TestEqual(TEXT("Slam stagger cancels windup into Engaged"), Core.State, ETrainingDummyState::Engaged);
 	TestEqual(TEXT("Slam stagger pushes NextPulseReadyTime to 13.2"), Core.NextPulseReadyTime, 13.2, 1e-4);
 	TestEqual(TEXT("Longer Frost exposure preserved over shorter Slam exposure"), Core.ExposedEndTime, PrevExposedEnd, 1e-4);
 
-	// Burn tick (ECalAction::None) while Exposed applies 1.5x without altering stagger or provoking windup.
+	// Burn tick (ECalAction::None) while Exposed applies 1.3x without altering stagger or provoking windup.
 	const int32 DmgBurn = Core.ApplyHit(11.5, 12, false, ECalAction::None, false, Dir, BodyLoc);
-	TestEqual(TEXT("Burn tick under Exposed deals 18"), DmgBurn, 18);
+	TestEqual(TEXT("Burn tick under Exposed deals 16"), DmgBurn, 16);
 	TestEqual(TEXT("Burn tick keeps dummy staggered in Engaged"), Core.State, ETrainingDummyState::Engaged);
 	TestEqual(TEXT("Burn tick preserves stagger cooldown"), Core.NextPulseReadyTime, 13.2, 1e-4);
 
 	// Pulse Taunt during stagger immediately provokes windup.
 	const int32 DmgTaunt = Core.ApplyHit(12.0, 18, false, ECalAction::Taunt, false, Dir, BodyLoc);
-	TestEqual(TEXT("Taunt under Exposed deals 27"), DmgTaunt, 27);
+	TestEqual(TEXT("Taunt under Exposed deals 23"), DmgTaunt, 23);
 	TestEqual(TEXT("Taunt provokes WindingUp immediately"), Core.State, ETrainingDummyState::WindingUp);
 	TestEqual(TEXT("Provoked windup ends at 13.15"), Core.WindupEndTime, 13.15, 1e-4);
 
 	// Tearblast delayed blast callback (ECalAction::Tear) staggers for 1.8s and extends Exposed to t + 4.0s.
 	const int32 DmgTear = Core.ApplyHit(12.5, 34, true, ECalAction::Tear, false, Dir, BodyLoc);
-	TestEqual(TEXT("Tear blast under Exposed deals 51"), DmgTear, 51);
+	TestEqual(TEXT("Tear blast under Exposed deals 44"), DmgTear, 44);
 	TestEqual(TEXT("Tear staggers out of WindingUp"), Core.State, ETrainingDummyState::Engaged);
 	TestEqual(TEXT("Tear stagger pushes NextPulseReadyTime to 14.3"), Core.NextPulseReadyTime, 14.3, 1e-4);
 
@@ -274,9 +274,9 @@ bool FCalyxTrainingDownRespawnAndEpochTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Epoch starts at 1"), Core.Epoch, 1u);
 	const uint32 CapturedEpoch = Core.Epoch;
 
-	// Remaining HP = 400; RawDamage 300 under 1.5x Exposed = 450 -> downs the dummy.
-	const int32 LethalDmg = Core.ApplyHit(10.5, 300, true, ECalAction::Arrow, false, Dir, BodyLoc);
-	TestEqual(TEXT("Lethal hit returns full post-exposed damage"), LethalDmg, 450);
+	// Remaining HP = 400; RawDamage 320 under 1.3x Exposed = 416 -> downs the dummy.
+	const int32 LethalDmg = Core.ApplyHit(10.5, 320, true, ECalAction::Arrow, false, Dir, BodyLoc);
+	TestEqual(TEXT("Lethal hit returns full post-exposed damage"), LethalDmg, 416);
 	TestEqual(TEXT("Hp clamped to 0"), Core.Hp, 0);
 	TestEqual(TEXT("State is Down"), Core.State, ETrainingDummyState::Down);
 	TestTrue(TEXT("Downed flag recorded on hit feedback"), Core.LastHit.WasDowned());
