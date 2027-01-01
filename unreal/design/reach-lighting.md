@@ -1,6 +1,6 @@
-# Workshop light and tree shadows
+# Lighting the workshop and western trails
 
-Written from the route shots and log of 1 January 2027 (`results/route-20270101-053809`). The light values are calculated, not yet seen in the engine.
+The [light setup](../Calyx/Source/Calyx/ReachLighting.cpp) places local lights by hand. The earlier workshop notes draw on the route captures and log of 1 January 2027. Strengths below are estimates from the light settings.
 
 ## Workshop light
 
@@ -19,6 +19,12 @@ Written from the route shots and log of 1 January 2027 (`results/route-20270101-
 
 To tune: change `Strength` of `WeaverBounce` first, in steps of 0.3.
 
+## Western daylight
+
+The [cart and lookout](west-reach.md) sit under pines. In the first captures the dark wood swallowed the pine marks, harness and Seeker's shoulders. Soft light from the trail brings those details back. Two shorter lights at West Depot pick out the shaded supply stacks and the awning by the fire. The rest of the valley keeps its exposure and sunlight.
+
+The four western lights have no shadow maps, indirect lighting or fog contribution. They fade between 23 and 32 metres. Check the cart and ridge from the approach path and the depot from both the shift board and the broken span.
+
 ## The shadow queue warning
 
 `[VSM] Non-Nanite Marking Job Queue overflow` comes from `VirtualShadowMapBuildPerPageDrawCommands.usf`. Each batch of 64 instances has 128 slots. An instance takes one slot for every shadow level where it covers more than 8 pages that need drawing. Wind redraws those pages every frame.
@@ -36,4 +42,4 @@ The excess is the pines and bushes on the left hillside. The fix is `EShadowCach
 
 - Halving the sun's shadow resolution was tried in the model and did not help (loom 99).
 - An instant 57 degree turn still reaches 77 at the loom for one frame, so a single warning on a camera cut is possible.
-- If it still warns, set `r.Shadow.Virtual.NonNanite.NumPageAreaDiagSlots 8` to list the largest casters. The next step would be Nanite pines and bushes.
+- Two compact offscreen runs each logged one overflow in the first six frames after fast travel from Pine Lookout to Sunreach Camp. Both trips and hand-ins completed. The shader processes excess work on the current thread. The cost of that frame is unmeasured. If it recurs during ordinary movement, set `r.Shadow.Virtual.NonNanite.NumPageAreaDiagSlots 8` to list the largest casters. The next step would be Nanite pines and bushes.

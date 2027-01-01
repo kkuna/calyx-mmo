@@ -1,5 +1,6 @@
 # Imports the combat effects into /Game/Hunt/BattleFx: one texture, four materials, four meshes. Run inside the Unreal
 # editor or its Python commandlet, with rendering allowed so the shaders compile now:  python scripts/local_runtime.py battlefx_import.py
+# battlefx_ground_import.py, or -battlefxgroundonly on the editor's command line, rebuilds M_BattleFxGround alone, in place. Enough when only LIFT, CREST or GROUND changed.
 # Re-run any time: it overwrites that folder only. No map is touched. Reads assets/battlefx (made by battlefx_build.py).
 # scripts/battlefx_preview.py draws these same shader texts offline, and battlefx_check.py compiles them.
 import array, json, os, re, time
@@ -7,13 +8,16 @@ import unreal
 HERE = os.path.dirname(os.path.abspath(__file__)); ART = os.path.join(os.path.dirname(HERE), 'assets', 'battlefx'); ROOT = '/Game/Hunt/BattleFx'
 EAL = unreal.EditorAssetLibrary; MEL = unreal.MaterialEditingLibrary; MP = unreal.MaterialProperty; ST = unreal.MaterialSamplerType
 tools = unreal.AssetToolsHelpers.get_asset_tools(); T0 = time.time(); problems = []
+GROUND_ONLY = globals().get('GROUND_ONLY', False) or '-battlefxgroundonly' in unreal.SystemLibrary.get_command_line().lower().replace('"', ' ').split()
 MAN = json.load(open(os.path.join(ART, 'battlefx.json'))); BLOB = open(os.path.join(ART, 'battlefx.bin'), 'rb').read()
 
 # ------------------------------------------------------------------ the noise: R clouds, G branching veins, B grain
-task = unreal.AssetImportTask()
-for k, v in dict(filename=os.path.join(ART, 'T_BattleFxNoise.png'), destination_path=ROOT, destination_name='T_BattleFxNoise', automated=True, replace_existing=True, save=False, factory=unreal.TextureFactory()).items(): task.set_editor_property(k, v)
-tools.import_asset_tasks([task]); NOISE = unreal.load_asset(ROOT + '/T_BattleFxNoise'); assert NOISE, 'the noise texture did not import'
-NOISE.set_editor_property('srgb', False); NOISE.set_editor_property('compression_settings', unreal.TextureCompressionSettings.TC_VECTOR_DISPLACEMENTMAP); EAL.save_asset(ROOT + '/T_BattleFxNoise', False)
+if not GROUND_ONLY:
+  task = unreal.AssetImportTask()
+  for k, v in dict(filename=os.path.join(ART, 'T_BattleFxNoise.png'), destination_path=ROOT, destination_name='T_BattleFxNoise', automated=True, replace_existing=True, save=False, factory=unreal.TextureFactory()).items(): task.set_editor_property(k, v)
+  tools.import_asset_tasks([task])
+NOISE = unreal.load_asset(ROOT + '/T_BattleFxNoise'); assert NOISE, 'the noise texture did not import'
+if not GROUND_ONLY: NOISE.set_editor_property('srgb', False); NOISE.set_editor_property('compression_settings', unreal.TextureCompressionSettings.TC_VECTOR_DISPLACEMENTMAP); EAL.save_asset(ROOT + '/T_BattleFxNoise', False)
 
 # ------------------------------------------------------------------ shaders
 # What CalyxBattleFx.cpp sends once when an effect starts. The shaders work out the rest from the clock.
@@ -43,6 +47,7 @@ return c * a * Glow;'''
 # ---- everything that lies on the ground. Kind 0: the dome's edge. 1: the taunt, running out. 2: the slam, tearing forward.
 # S is distance over the reach, and the turn. X0: floor height, X1: 1 to follow the terrain, X2: reach in cm, X3: half angle.
 # The crest physically rises, so it still reads through knee-high grass.
+# Heights is the map CalyxBattleFx.cpp fills when the game starts. The corner and size in LIFT are the ones it uses.
 CREST = r'''float age = max(T - Birth, 0), r = S.x, q = S.y * 6.2831853, u = saturate(age / Life), off = abs(q - 6.2831853 * step(3.1415927, q));
 float front, crest, fade;
 if (Kind < .5) { front = 1 - pow(1 - saturate(age / .3), 3); fade = saturate((Life - age) / .45); crest = smoothstep(front - .05, front - .005, r) * (1 - smoothstep(front + .002, front + .025, r)); }
@@ -50,7 +55,7 @@ else if (Kind < 1.5) { front = 1 - pow(1 - u, 2.2); fade = 1 - smoothstep(.62, 1
 else { front = 1 - pow(1 - saturate(u * 3.6), 2); fade = 1 - smoothstep(.3, 1, u); crest = smoothstep(front - .2, front, r) * (1 - smoothstep(front, front + .05, r)) * (1 - smoothstep(X3 - .22, X3, off)) * (1 - smoothstep(.25, .5, u)); }
 '''
 LIFT = CREST + r'''float torn = Kind < 1.5 ? 1 : .3 + 1.1 * Tex.SampleLevel(TexSampler, float2(S.y * 5, Seed), 2).r;
-float rise = Kind < .5 ? 22 : Kind < 1.5 ? 30 : 36, land = Heights.SampleLevel(HeightsSampler, P.xy / 11200 + .5, 0).r;
+float rise = Kind < .5 ? 22 : Kind < 1.5 ? 30 : 36, land = Heights.SampleLevel(HeightsSampler, (P.xy + float2(14000, 5600)) / float2(19600, 11200), 0).r;
 return float3(0, 0, lerp(X0, land, X1) + 4 + crest * torn * rise * fade - P.z);'''
 GROUND = CREST + r'''float3 Hue = float3(HueR, HueG, HueB), pale = float3(1, .93, .7), c = Hue;
 float m = r * X2, a = 0, px = max(fwidth(r), .0001); float2 spot = float2(cos(q), sin(q)) * m;
@@ -191,7 +196,13 @@ def material(name, look, place=None):
     g = Graph(name); c = g.code(F3, look, dict(Cover=F1)); g.out(MP.MP_EMISSIVE_COLOR, c, 'return'); g.out(MP.MP_OPACITY, c, 'Cover')
     if place: g.out(MP.MP_WORLD_POSITION_OFFSET, g.code(F3, place))
     return g.done()
-MAT = dict(Dome=material('M_BattleFxDome', DOME), Ground=material('M_BattleFxGround', GROUND, LIFT), Streak=material('M_BattleFxStreak', STREAK, TAPE), Burst=material('M_BattleFxBurst', CARD + SPARK, CARD + THROW))
+if GROUND_ONLY: # the mesh points at this material by name, so neither it nor anything else is written
+    for n in ('/M_BattleFxGround', '/SM_BattleFxGround'): assert EAL.does_asset_exist(ROOT + n), 'nothing to update. Run the whole import first: ' + ROOT + n
+    done = material('M_BattleFxGround', GROUND, LIFT); worn = unreal.load_asset(ROOT + '/SM_BattleFxGround').get_material(0); assert worn == done, 'the ground ring does not wear the material that was rebuilt'
+    for p in problems: unreal.log_warning('BATTLEFX PROBLEM ' + p)
+    unreal.log('BATTLEFX GROUND COMPLETE: 1 material, %d problems  (%.0fs)' % (len(problems), time.time() - T0))
+else:
+  MAT = dict(Dome=material('M_BattleFxDome', DOME), Ground=material('M_BattleFxGround', GROUND, LIFT), Streak=material('M_BattleFxStreak', STREAK, TAPE), Burst=material('M_BattleFxBurst', CARD + SPARK, CARD + THROW))
 
 # ------------------------------------------------------------------ meshes
 def mesh(name, info):
@@ -211,6 +222,7 @@ def mesh(name, info):
     box = sm.get_bounding_box(); got = (box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z)
     if any(abs(x - y) > .5 for x, y in zip(got, info['min'] + info['max'])): problems.append('%s: bounds %s, not %s' % (name, got, info['min'] + info['max']))
     return info['triangles']
-total = sum(mesh(k, v) for k, v in MAN['parts'].items())
-for p in problems: unreal.log_warning('BATTLEFX PROBLEM ' + p)
-unreal.log('BATTLEFX IMPORT COMPLETE: %d meshes, %d triangles, %d problems  (%.0fs)' % (len(MAN['parts']), total, len(problems), time.time() - T0))
+if not GROUND_ONLY:
+  total = sum(mesh(k, v) for k, v in MAN['parts'].items())
+  for p in problems: unreal.log_warning('BATTLEFX PROBLEM ' + p)
+  unreal.log('BATTLEFX IMPORT COMPLETE: %d meshes, %d triangles, %d problems  (%.0fs)' % (len(MAN['parts']), total, len(problems), time.time() - T0))

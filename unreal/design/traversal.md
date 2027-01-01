@@ -1,6 +1,6 @@
 # Walking the Reach
 
-Players can leave the hunting ground. They can wade or ford the creek, climb to the broken relay, walk through the old gate to the workshop, and climb a stack of fallen blocks to a ledge above the plunge pool. The walkable valley is 48.5 m in radius.
+Players can leave the hunting ground. They can wade or ford the creek, climb to the broken relay, walk through the old gate to the workshop, and climb a stack of fallen blocks to a ledge above the plunge pool. The [western route](west-reach.md) adds 84 m toward the highway depot. A 48.5 m radius swept along that extension encloses a valley 181 m long and 97 m wide.
 
 ## Files
 
@@ -12,11 +12,11 @@ Players can leave the hunting ground. They can wade or ford the creek, climb to 
 
 ## How it works
 
-- **Ground.** `SM_WalkGround` has the same triangles as `SM_ReachGround` inside 57 m, used directly as collision. It is a separate mesh because the visible one is Nanite, whose collision comes from a simplified copy.
+- **Ground.** `SM_WalkGround` has the same triangles as `SM_ReachGround` along the valley and for another 8.5 m past the boundary, used directly as collision. It is a separate mesh because the visible one is Nanite, whose collision comes from a simplified copy.
 - **One source.** `Scene()` places everything except the meadow. The drawing code and `ReachSolids()` both read it, so a moved stone moves its collision too.
 - **Every machine.** The component builds during actor initialisation on servers, clients and `-nullrhi` runs. Piece names follow the list order and are net addressable. A build with a changed layout must not join an older server.
 - **Shapes.** Masonry and blocks are boxes, boulders and rubble are single convex hulls, and trunks are capsules. Hazel, grass and boulders under 0.3 scale are not solid.
-- **Rim.** Invisible walls at 48.5 m stop Seekers. Arrows and the camera pass. Boulders and hazel mark the line.
+- **Rim.** Invisible walls follow the long sides and rounded ends defined in `WestReach.h`. Arrows and the camera pass. Boulders and hazel mark the line.
 
 ## Places, in world cm
 
@@ -29,13 +29,16 @@ Players can leave the hunting ground. They can wade or ford the creek, climb to 
 | Aqueduct steps | From (4546, 551) up to a ledge at Z 292, about (4240, 1060) |
 | Gate | Open between its piers at (330, -1810), 236 cm wide |
 | Workshop | Clear from X -330 to 730 and Y -3400 to -2170. Its own collision belongs to the workshop |
+| Overturned cart | (-6650, 1960) on the low trail |
+| West Depot | (-10700, -350) at the shift board |
+| Pine Lookout | (-7630, -3180) on the high trail |
 | Reedbinder | No stones within 4.2 m of (3330, -1100) |
 
 ## Rules to keep
 
 - Nothing solid stands within 14 m of the centre. The hand-placed stones there kept their old boxes, except the gate.
 - Each step rises 32 cm or less. The character can step 45 cm.
-- The steepest ground inside the rim is about 43 degrees. The character can walk up to 44.7.
+- The character can walk up slopes of up to 44.7 degrees. Keep the roads and nearby shortcuts clear of the steeper rock shoulders along the rim.
 - After moving the relay, its pennants or its beacons in `RelayLandmark.cpp`, update the matching numbers at the end of `ReachSolids()`.
 - After changing the terrain, run `reach_layout.py`, `reach_build.py -- land`, `reach_import.py` and then `traversal_import.py`.
 

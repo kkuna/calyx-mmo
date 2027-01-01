@@ -45,7 +45,7 @@ Each has its own shape, so none depends on colour alone. Turquoise belongs to th
 - Dome 1,464 triangles, ground ring 3,552, tape 74, burst 60. No shadows, collision, navigation or Lumen.
 - One light without shadows per character, only for fire, frost and tear within 35 m of the camera, and at most six in the world.
 - Strikes and hits beyond 70 m are skipped. Other players' are drawn at 65%. Domes that stand together each dim, down to 40%.
-- One 160 x 160 height map for the whole valley, filled from `ReachTraversal::SurfaceZ` in about 3 ms with the first character. All rings share it and one material instance.
+- One 280 x 160 height map for the whole valley out to the depot, a value every 70 cm, filled from `ReachTraversal::SurfaceZ` in a few ms with the first character. Its corner and size stand in both `CalyxBattleFx.cpp` and `LIFT` in `battlefx_import.py`. Build and import together when they change. All rings share it and one material instance.
 - A dedicated server or `-nullrhi` client returns from every call before it loads anything.
 
 ## Rebuilding
@@ -54,7 +54,7 @@ From `game/unreal`:
 
 1. `python scripts/battlefx_build.py` writes the meshes and the texture. 1 second.
 2. `python scripts/battlefx_check.py` checks sizes, runs the importer twice against a stand-in editor, compiles every shader text and the C++ for syntax. 3 seconds.
-3. `python scripts/local_runtime.py battlefx_import.py` creates `/Game/Hunt/BattleFx`.
+3. `python scripts/local_runtime.py battlefx_import.py` creates `/Game/Hunt/BattleFx`. `battlefx_ground_import.py` in its place rebuilds `M_BattleFxGround` and nothing else, as does `-battlefxgroundonly` on the editor's command line.
 4. `scripts/battlefx_preview.py` in Blender draws 20 views with the real shader text to `assets/battlefx/preview`, half of them over a captured frame of the valley. 13 seconds.
 
 To tune brightness, change the one `Glow` value in `battlefx_import.py` and import again. It is 2.4. The preview has the same number.

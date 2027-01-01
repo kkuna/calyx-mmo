@@ -30,12 +30,12 @@ constexpr float MaxWalkableNormalZ = 0.69f;
 constexpr float DefaultRepathIntervalSec = 0.30f;
 constexpr float DefaultGoalRepathThresholdCm = 90.f;
 
-/** Bounds padding beyond ReachTraversal::Rim and vertical valley envelope (cm). */
+/** Bounds padding beyond the walkable edge and vertical valley envelope (cm). The western flanks climb to about 2200. */
 constexpr float DefaultBoundsPadXYCm = 350.f;
 constexpr float DefaultBoundsMinZCm = -500.f;
-constexpr float DefaultBoundsMaxZCm = 2000.f;
+constexpr float DefaultBoundsMaxZCm = 2700.f;
 
-/** Default valley navigation bounds derived from ReachTraversal::Rim. */
+/** Default valley navigation bounds: ReachTraversal::Rim round the line WestReach.h draws from the hunting ground to the depot. */
 FBox DefaultValleyBounds();
 
 /** Sphere-sweep center height above ground that clears 44.5 deg slopes and 36 cm steps while catching obstacles. */

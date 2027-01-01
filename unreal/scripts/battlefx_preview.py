@@ -66,7 +66,7 @@ def solid(data): return batch_for_shader(PLAIN, 'TRIS', dict(pos=np.ascontiguous
 def texture(img, fmt): return gpu.types.GPUTexture((img.shape[1], img.shape[0]), format=fmt, data=gpu.types.Buffer('FLOAT', img.size, img.ravel().astype('f4')))
 def load(path): im = bpy.data.images.load(path); im.colorspace_settings.name = 'Non-Color'; im.alpha_mode = 'CHANNEL_PACKED'; w, h = im.size; return np.array(im.pixels[:], 'f4').reshape(h, w, 4)
 NOISE = texture(load(os.path.join(ART, 'T_BattleFxNoise.png'))[::-1], 'RGBA8'); NOISE.extend_mode('REPEAT'); NOISE.filter_mode(True)
-c = (np.arange(160) + .5) / 160 * 11200 - 5600; hx, hy = np.meshgrid(c, c); flat = hx * 0
+hx, hy = np.meshgrid((np.arange(280) + .5) * 70 - 14000, (np.arange(160) + .5) * 70 - 5600); flat = hx * 0
 HEIGHTS = {k: texture(np.dstack([h, flat, flat, flat + 1]), 'RGBA16F') for k, h in dict(field=height(hx, hy), real=flat).items()}
 for t in HEIGHTS.values(): t.extend_mode('EXTEND'); t.filter_mode(True)
 def film(x): x = np.clip(x, 0, 60) * .75; return np.clip(x * (2.51 * x + .03) / (x * (2.43 * x + .59) + .14), 0, 1) ** (1 / 2.2)

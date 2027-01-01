@@ -28,6 +28,7 @@
 #include "ScrapHound.h"
 #include "ReachMachine.h"
 #include "ReachMachineCheck.h"
+#include "WestReach.h"
 #include "CalyxPartyCheck.h"
 #include "CalyxProfileCheck.h"
 #include "CalyxArmoryCheck.h"
@@ -262,27 +263,65 @@ namespace
 {
 // Leave the training court, loom path and starting ring open. A tree or authored rock
 // can move as the landscape changes, so require a body-width free patch at ground level.
-void PlaceMachine(UWorld& World, ECalMachine Kind, FVector2D Site, float Yaw)
+// Each ring of eight tries stands 175 cm further out.
+bool FindOpenGround(const UWorld& World, const FVector2D& Site, float Radius, int32 Rings, FVector& OutAt)
 {
-	const float Radius = Kind == ECalMachine::Fanear ? 108.f : 120.f;
-	for (int32 I = 0; I < 25; ++I)
+	for (int32 I = 0; I <= Rings * 8; ++I)
 	{
 		const double Angle = (I - 1) * UE_PI * 0.25;
 		const double R = I == 0 ? 0.0 : 175.0 * (1 + (I - 1) / 8);
-		const FVector2D P = Site + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * R;
-		const FVector At(P, ReachTraversal::SurfaceZ(P));
+		const FVector At = WestReach::Feet(Site + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * R);
 		if (World.OverlapBlockingTestByChannel(At + FVector(0, 0, Radius + 32.f), FQuat::Identity,
 			ECC_Pawn, FCollisionShape::MakeSphere(Radius))) continue;
+		OutAt = At;
+		return true;
+	}
+	return false;
+}
+
+void PlaceMachine(UWorld& World, ECalMachine Kind, FVector2D Site, float Yaw)
+{
+	const float Radius = Kind == ECalMachine::Fanear ? 108.f : 120.f;
+	FVector At;
+	if (FindOpenGround(World, Site, Radius, 3, At))
+	{
 		const FTransform Transform(FRotator(0, Yaw, 0), At);
-		AReachMachine* Animal = World.SpawnActorDeferred<AReachMachine>(AReachMachine::StaticClass(), Transform,
-			nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
-		if (!Animal) break;
-		Animal->Configure(Kind);
-		Animal->FinishSpawning(Transform);
-		UE_LOG(LogCalyx, Display, TEXT("Wildlife: %s at %s"), Animal->DisplayName(), *Animal->GetActorLocation().ToString());
-		return;
+		if (AReachMachine* Animal = World.SpawnActorDeferred<AReachMachine>(AReachMachine::StaticClass(), Transform,
+			nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn))
+		{
+			Animal->Configure(Kind);
+			Animal->FinishSpawning(Transform);
+			UE_LOG(LogCalyx, Display, TEXT("Wildlife: %s at %s"), Animal->DisplayName(), *Animal->GetActorLocation().ToString());
+			return;
+		}
 	}
 	UE_LOG(LogCalyx, Error, TEXT("No open ground for machine %d near %s"), int32(Kind), *Site.ToString());
+}
+
+/**
+ * The old road west has one Hound on it and a Sower on the slope above the lost cart.
+ * The ridge and meadow paths both pass well outside what either can notice, so nobody has to fight to reach the depot.
+ */
+void PlaceWestWildlife(UWorld& World)
+{
+	// Its leash is 1550 from here and the depot is 1970 away. One ring keeps the shift board out of its reach.
+	const FVector2D Scavenge(-8750, -50);
+	FVector At;
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	const AScrapHound* Hound = FindOpenGround(World, Scavenge, 120.f, 1, At)
+		? World.SpawnActor<AScrapHound>(At, FRotator(0, 150, 0), Params) : nullptr;
+	if (Hound)
+	{
+		UE_LOG(LogCalyx, Display, TEXT("Wildlife: %s at %s"), Hound->DisplayName(), *Hound->GetActorLocation().ToString());
+	}
+	else
+	{
+		UE_LOG(LogCalyx, Error, TEXT("No open ground for the west road Scrap-Hound near %s"), *Scavenge.ToString());
+	}
+
+	// West of the oaks. It wanders up to 680, which stays clear of the cart, the meadow path and the gathering spots.
+	PlaceMachine(World, ECalMachine::Sower, FVector2D(-6100, 3400), -25.f);
 }
 }
 
@@ -326,6 +365,7 @@ void ACalyxGameMode::StartPlay()
 		PlaceMachine(*GetWorld(), ECalMachine::Fanear, FVector2D(280, 2770), -80.f);
 		PlaceMachine(*GetWorld(), ECalMachine::Sower, FVector2D(-2310, -1440), 20.f);
 		PlaceMachine(*GetWorld(), ECalMachine::Sower, FVector2D(-2750, -820), -10.f);
+		PlaceWestWildlife(*GetWorld());
 	}
 }
 

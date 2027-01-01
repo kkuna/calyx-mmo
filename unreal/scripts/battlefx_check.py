@@ -22,7 +22,11 @@ def contract():
     assert all(len(v) == 2 and v[0] == v[1] for (a, b), v in low.items() if min(a[2], b[2]) > 0), 'the lattice has a gap or an uneven edge'
     petals = sum(v[0] for v in low.values()); assert 40 < petals < 160, petals
     fresh = {k: (len(r), len(i)) for k, (r, i) in dict(Dome=(rows, index), Ground=B.ground(), Streak=B.streak(), Burst=B.burst()).items()}; assert fresh == {k: (v['vertices'], v['triangles']) for k, v in man['parts'].items()}, 'run battlefx_build.py again'
-    span = float(re.search(r'HeightSpan = ([\d.]+)f', src).group(1)); assert 'P.xy / %d + .5' % span in text; rim = float(re.search(r'Rim = ([\d.]+)f', open(os.path.join(SOURCE, 'ReachTraversal.h'), encoding='utf-8').read()).group(1)); assert span / 2 >= rim + 650 + 35, 'the height map ends inside the walkable valley'
+    num = lambda name: float(re.search(r'\b%s = (-?[\d.]+)' % name, src).group(1)); cell, nx, ny, x0, y0 = map(num, ('HeightCell', 'HeightCellsX', 'HeightCellsY', 'HeightWest', 'HeightNorth')); x1, y1 = x0 + nx * cell, y0 + ny * cell
+    assert '(P.xy + float2(%d, %d)) / float2(%d, %d)' % (-x0, -y0, x1 - x0, y1 - y0) in text, 'the ground shader and CalyxBattleFx.cpp read the height map differently'
+    west = open(os.path.join(SOURCE, 'WestReach.h'), encoding='utf-8').read(); rim, long_ = (float(re.search(r'constexpr float %s = ([\d.]+)f' % k, west).group(1)) for k in ('Radius', 'Extension')); edge = rim + 650 + 35
+    assert x0 <= -long_ - edge and x1 >= edge and y0 <= -edge and y1 >= edge, 'the height map ends inside the walkable valley'
+    assert (x0 + 5600) % cell == 0 and (y0 + 5600) % cell == 0 and cell == 70, 'the samples in the eastern valley have moved'
     rules = json.load(open(os.path.join(ROOT, 'Calyx', 'Config', 'Weapons.json')))['weapons']['spear']['skills']; by = {s['action']: s for s in rules}; assert by['dome']['radius'] == 4.5 and by['taunt']['radius'] == 6.5
     assert by['dome']['durationMs'] / 1000 > .45 + .7, 'the dome would close before it has opened'
     assert all('Mesh == 0' in src and 'TEXT("%s")' % k in src for k in man['parts'])
@@ -38,13 +42,14 @@ def importer():
         if cls not in cache: s = read('Public', 'Materials', cls + '.h'); up = re.search(r'class\s+(?:\w+\s+)?U%s\s*(?:final\s*)?:\s*public\s+U(\w+)' % cls, s).group(1); cache[cls] = names(s) | (props(up) if up != 'MaterialExpression' and os.path.exists(os.path.join(pub, 'Public', 'Materials', up + '.h')) else set())
         return cache[cls]
     enums = header + ''.join(read(*p) for p in (('Public', 'SceneTypes.h'), ('Public', 'Materials', 'MaterialExpressionCustom.h'), ('Public', 'Materials', 'MaterialExpressionTransform.h'), ('Public', 'Materials', 'MaterialExpressionTextureBase.h'), ('Classes', 'Engine', 'TextureDefines.h'))); enums += open(UE + r'\Source\Runtime\Engine\Public\MaterialValueType.h', errors='ignore').read() if os.path.exists(UE + r'\Source\Runtime\Engine\Public\MaterialValueType.h') else ''
-    log, warned, made, shaders = [], [], {}, []
+    log, warned, made, shaders, saved, line = [], [], {}, [], [], ['']
     class Thing:
         def __init__(s, kind): s.__dict__.update(kind=kind, d={}, wires={})
         def set_editor_property(s, k, v):
             if s.kind.startswith('MaterialExpression'): assert k in props(s.kind), (s.kind, 'has no', k)
             elif s.kind in ('Material', 'Texture', 'Options', 'Buffers', 'Task', 'StaticMesh'): assert k in known, (s.kind, 'has no', k)
             s.d[k] = v
+        def get_material(s, i): return s.d['static_materials'][i]['material_interface']
         def get_bounding_box(s): v = s.d['mesh']; return types.SimpleNamespace(**{n: types.SimpleNamespace(**{a: f(p[i] for p in v) for i, a in enumerate('xyz')}) for n, f in (('min', min), ('max', max))})
     class Enum:
         def __init__(s, n): s.n = n
@@ -71,12 +76,17 @@ def importer():
     def append(dm, b, i): n = len(b.d['vertices']); assert n == len(b.d['normals']) == len(b.d['uv0']) == len(b.d['uv2']) == len(b.d['vertex_colors']) and max(map(max, b.d['triangles'])) < n; dm.d['mesh'] = b.d['vertices']
     def bake(dm, path, o): assert path not in made, 'the old mesh is still there'; made[path] = Thing('StaticMesh'); made[path].d['mesh'] = dm.d['mesh']
     u = Mod('unreal'); u.log = log.append; u.log_warning = warned.append; u.DynamicMesh = lambda: Thing('Dyn'); u.Vector = u.Vector2D = u.IntVector = u.LinearColor = lambda *a: a; u.StaticMaterial = lambda **k: k; u.CustomInput = lambda: Thing('CustomInput'); u.CustomOutput = lambda: Thing('CustomOutput'); u.TextureFactory = u.MaterialFactoryNew = lambda: Thing('Factory'); u.AssetImportTask = lambda: Thing('Task'); u.GeometryScriptSimpleMeshBuffers = lambda: Thing('Buffers'); u.GeometryScriptCreateNewStaticMeshAssetOptions = lambda: Thing('Options'); u.load_asset = made.get
-    u.GeometryScript_MeshEdits = types.SimpleNamespace(append_buffers_to_mesh=append); u.GeometryScript_NewAssetUtils = types.SimpleNamespace(create_new_static_mesh_asset_from_mesh=bake); u.EditorAssetLibrary = types.SimpleNamespace(does_asset_exist=lambda p: p in made, save_asset=lambda *a: True, delete_asset=made.pop)
+    u.GeometryScript_MeshEdits = types.SimpleNamespace(append_buffers_to_mesh=append); u.GeometryScript_NewAssetUtils = types.SimpleNamespace(create_new_static_mesh_asset_from_mesh=bake); u.EditorAssetLibrary = types.SimpleNamespace(does_asset_exist=lambda p: p in made, save_asset=lambda p, *a: saved.append(p) or True, delete_asset=made.pop)
     u.AssetToolsHelpers = types.SimpleNamespace(get_asset_tools=lambda: types.SimpleNamespace(import_asset_tasks=bring, create_asset=lambda n, p, *a: made.setdefault(p + '/' + n, Thing('Material'))))
     u.MaterialEditingLibrary = types.SimpleNamespace(create_material_expression=create, connect_material_expressions=connect, connect_material_property=finish, get_material_expression_input_names=pins, get_material_expression_output_names=lambda e: [], recompile_material=lambda m: [], delete_all_material_expressions=lambda m: m.d.pop('nodes', None))
-    sys.modules['unreal'] = u
+    u.SystemLibrary = types.SimpleNamespace(get_command_line=lambda: line[0]); sys.modules['unreal'] = u
     for _ in range(2): shaders.clear(); exec(compile(text, IMPORT, 'exec'), {'__file__': IMPORT, '__name__': '__main__'}) # twice, as anyone may run it again
     assert not warned and len(log) == 2 and ' 0 problems' in log[1] and len(made) == 9, (warned, log, sorted(made)); assert all(p.startswith('/Game/Hunt/BattleFx/') for p in made)
+    whole, before = list(shaders), dict(made); shaders.clear(); saved.clear(); line[0] = 'UnrealEditor-Cmd.exe -run=pythonscript -BattleFxGroundOnly'
+    exec(compile(text, IMPORT, 'exec'), {'__file__': IMPORT, '__name__': '__main__'}); ground = '/Game/Hunt/BattleFx/M_BattleFxGround' # the short way writes one material, the same as the whole import makes
+    assert saved == [ground] and made == before and not warned and 'GROUND COMPLETE: 1 material, 0 problems' in log[2], (saved, log[2:]); code = lambda es: [e.d['code'] for e in es if e.d['description'] == 'M_BattleFxGround']; assert code(shaders) == code(whole) and len(shaders) == len(code(whole)); shaders[:] = whole
+    line[0] = ''; shaders.clear(); saved.clear(); log.pop(); short = os.path.join(HERE, 'battlefx_ground_import.py'); exec(compile(open(short, encoding='utf-8').read(), short, 'exec'), {'__file__': short, '__name__': '__main__'}) # and so does its own script
+    assert saved == [ground] and made == before and not warned and 'GROUND COMPLETE: 1 material, 0 problems' in log[2] and code(shaders) == code(whole); shaders[:] = whole
     sent = {}
     for p, m in made.items():
         for e in m.d.get('nodes', []):
@@ -97,7 +107,7 @@ def importer():
             r = subprocess.run([dxc, '-T', stage + '_6_0', '-E', 'main', '-Fo', 'NUL', path], capture_output=True, text=True); assert r.returncode == 0, r.stdout + r.stderr
             if 'warning' in r.stderr: print(r.stderr[:1500])
     assert counts['ps'] >= 4 and counts['vs'] >= 3, counts
-    return log[1].split('  (')[0] + ', the same twice over, %d pixel and %d vertex texts compile' % (counts['ps'], counts['vs'])
+    return log[1].split('  (')[0] + '; -battlefxgroundonly writes one material; %d pixel and %d vertex texts compile' % (counts['ps'], counts['vs'])
 
 def cpp():
     """As training_check.py does it. Only Unreal's own tool can write the generated header, so the Scrap-Hound's stands in under this class's name."""

@@ -17,6 +17,8 @@
 #include "Reedbinder.h"
 #include "ReachVista.h"
 #include "ReachLighting.h"
+#include "WestReach.h"
+#include "WestReachArt.h"
 #include "Calyx.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
@@ -39,7 +41,7 @@
 namespace
 {
 // >>> layout
-// Pure maths with no engine calls beyond FMath. scripts/reach_layout.py compiles this block on its own
+// Pure maths with no engine calls beyond FMath and WestReach.h. scripts/reach_layout.py compiles this block on its own
 // to build the terrain mesh, the previews and the clearance checks, so the three can never disagree.
 // Centimetres. X is the way the hunter faces at the start, Y is to the right.
 namespace Reach
@@ -63,7 +65,7 @@ const FVector2D FallBase(4009, 1483); // below the last whole stretch of channel
 const FVector2D RelaySite(3900, 430); // the broken ring stands here on its plinth, built elsewhere. Kept clear of plants and stones
 constexpr float RelayYaw = 198.f, RelayTop = 120.f; // its front faces the hunter, across the creek
 const FVector2D ReedbinderSite(3330, -1100); // a peaceful machine works in the creek here
-constexpr float Rim = 4850.f; // how far a Seeker can walk from the middle
+constexpr float Rim = 4850.f; // how far a Seeker can walk from the middle, or from the line WestReach draws west of it
 
 inline float Smooth(float A, float B, float X) { const float T = FMath::Clamp((X - A) / (B - A), 0.f, 1.f); return T * T * (3 - 2 * T); }
 inline float Hash(int32 A, int32 B = 0)
@@ -113,6 +115,38 @@ inline float Height(const FVector2D& P)
 	const float Cut = 1 - Smooth(210, 640, C);
 	return Out * (Bank * (Sides + Back + Lumps + Knolls) - 190.f * Cut + 14.f * (1 - Cut));
 }
+/**
+ * The height the ground mesh really has. Its cells are 75 cm wide near the middle and up to 4 m wide at the far end of the
+ * western valley, where the finest lumps in Height() fall between its corners. Same axis and diagonals as scripts/reach_layout.py.
+ */
+struct FFarGround
+{
+	static constexpr int32 Cols = 45, Rows = 161;
+	float West[Cols]; // cm west of the middle
+	float Z[Rows][Cols];
+	FFarGround()
+	{
+		float Step = 75.f;
+		West[0] = 6000.f;
+		for (int32 I = 1; I < Cols; ++I) { Step *= 1.045f; West[I] = West[I - 1] + Step; }
+		for (int32 J = 0; J < Rows; ++J)
+			for (int32 I = 0; I < Cols; ++I) Z[J][I] = Height(FVector2D(-West[I], (J - 80) * 75.f));
+	}
+};
+inline float Surface(const FVector2D& P)
+{
+	if (P.X >= -6000 || P.Y <= -6000 || P.Y >= 6000) return Height(P);
+	static const FFarGround Far;
+	int32 I = 1;
+	while (I < FFarGround::Cols && Far.West[I] < -P.X) ++I;
+	if (I == FFarGround::Cols) return Height(P);
+	const int32 J = (int32)FMath::Floor(P.Y / 75.0) + 80;
+	const float U = (float)((Far.West[I] + P.X) / (Far.West[I] - Far.West[I - 1])), V = (float)(P.Y / 75.0 - (J - 80));
+	const float A = Far.Z[J][I], B = Far.Z[J + 1][I - 1];
+	if (U > V) { const float C = Far.Z[J][I - 1]; return A + U * (C - A) + V * (B - C); }
+	const float C = Far.Z[J + 1][I];
+	return A + V * (C - A) + U * (B - C);
+}
 /** Signed distances in the aqueduct's own frame: X along the span, Y behind it. */
 inline FVector2D SpanFrame(const FVector2D& P) { const FVector2D Q = P - SpanOrigin; return FVector2D(Q.X * SpanDir.X + Q.Y * SpanDir.Y, -Q.X * SpanDir.Y + Q.Y * SpanDir.X); }
 inline FVector2D OnSpan(float S, float Back = 0) { return SpanOrigin + SpanDir * S + FVector2D(-SpanDir.Y, SpanDir.X) * Back; }
@@ -144,6 +178,65 @@ inline float Worn(const FVector2D& P)
 	const float Patches = (1 - Smooth(1500, 2300, R)) * Smooth(0.66f, 0.80f, Noise(P * 0.0031 + FVector2D(11, 2)));
 	return FMath::Max(Trail * 0.95f, FMath::Max(Scuff * 0.85f, Patches * 0.7f));
 }
+
+// ---- the western valley. Its ways and sites come from WestReach.h; the woods and stones between them are set out here
+/** Within this far of the old highway, or of one of the two byways. */
+inline bool OnWay(const FVector2D& P, double Road, double Byway) { return P.X < -2400 && (WestReach::RoadDistance(P) < Road || WestReach::BywayDistance(P) < Byway); }
+/** Ground a site or something to gather needs for itself. */
+inline bool Taken(const FVector2D& P, double Extra) { return WestReach::InClearing(P, Extra) || WestReach::NearGather(P, Extra); }
+/** Walkable ground beyond the first 48.5 m, and a margin round it. */
+inline bool Westward(const FVector2D& P, double Margin) { return P.X < 0 && P.Size() > Rim - 100 && WestReach::DistanceToSpine(P) < Rim + Margin; }
+/** How far into the nearest site a point is: 0 in the middle, 1 at its edge. */
+inline float SiteEdge(const FVector2D& P)
+{
+	return (float)FMath::Min((P - WestReach::Depot).Size() / 1050, FMath::Min((P - WestReach::LostCart).Size() / 590, (P - WestReach::Lookout).Size() / 480));
+}
+/** Cm outside the western edge at a distance along it: down the right flank, round the far end and back up the left. */
+constexpr float EdgeLong = 2 * WestReach::Extension + PI * Rim;
+inline FVector2D OnRim(float Along, float Off)
+{
+	if (Along < WestReach::Extension) return FVector2D(-Along, Rim + Off);
+	const float Turn = (Along - WestReach::Extension) / Rim;
+	if (Turn < PI) return FVector2D(-WestReach::Extension - FMath::Sin(Turn) * (Rim + Off), FMath::Cos(Turn) * (Rim + Off));
+	return FVector2D(Along - EdgeLong, -(Rim + Off));
+}
+/** Which way the edge is made at a place: thicket when low, broken rock when high. */
+inline float EdgeMood(float Along) { return Noise(FVector2D(Along * 0.00105f + 3, 61.5)); }
+/**
+ * Stands of trees. They hide the next site behind each bend of the road and leave broad grass between.
+ * Pine is the share that are pines. Gap is the space between trunks, which the scatter can close by a quarter.
+ */
+struct FGrove { float X, Y, HalfX, HalfY, Yaw, Pine, Gap; };
+inline const FGrove Groves[] = {
+	{ -5650, 640, 760, 450, 12, 0.88f, 420 },     // inside the first bend
+	{ -5750, -1560, 740, 470, -14, 0.20f, 600 },  // oaks between the road and the ridge path
+	{ -7420, 860, 880, 470, 6, 0.92f, 410 },      // hides the depot until the road comes round it
+	{ -7050, -1780, 660, 450, 20, 0.45f, 540 },
+	{ -8850, -1120, 680, 450, -24, 0.95f, 410 },  // the lookout sees over the near end of these to the depot
+	{ -8420, 3330, 1080, 560, -6, 0.93f, 420 },   // up the right-hand slope
+	{ -5450, 3120, 1020, 600, 8, 0.50f, 500 },
+	{ -10550, 2480, 900, 680, 28, 0.82f, 430 },
+	{ -12150, 1260, 600, 950, 10, 0.95f, 410 },   // dark behind the depot, so its frames stand out
+	{ -12300, -1750, 600, 880, -16, 0.92f, 420 },
+	{ -10750, -2950, 960, 560, 18, 0.42f, 540 },
+	{ -6050, -3950, 1040, 470, 4, 0.95f, 410 },   // the high wood above the ridge path
+	{ -9000, -4020, 800, 420, -8, 0.92f, 420 },
+	// where the flanks steepen, so the wood comes down to meet the meadow
+	{ -7050, 4180, 620, 380, -4, 0.95f, 420 }, { -4150, 4150, 760, 400, 6, 0.65f, 470 }, { -4050, -4150, 720, 380, -4, 0.90f, 430 }, { -7650, -4420, 460, 260, 0, 0.95f, 420 }, { -9950, 3980, 560, 360, 24, 0.90f, 430 },
+};
+/** Under 1 inside a grove, with a ragged edge. */
+inline float GroveEdge(const FGrove& G, const FVector2D& P)
+{
+	const float A = FMath::DegreesToRadians(G.Yaw), C = FMath::Cos(A), S = FMath::Sin(A), X = (float)P.X - G.X, Y = (float)P.Y - G.Y;
+	return (float)FVector2D((X * C + Y * S) / G.HalfX, (Y * C - X * S) / G.HalfY).Size() + 0.5f * (Noise(P * 0.0034 + FVector2D(19, 3)) - 0.5f);
+}
+inline float NearestGrove(const FVector2D& P) { float E = 9; for (const FGrove& G : Groves) E = FMath::Min(E, GroveEdge(G, P)); return E; }
+/** Stones breaking through the open grass: cover in a fight, and something to steer by. */
+struct FOutcrop { float X, Y, Size; };
+inline const FOutcrop Outcrops[] = {
+	{ -4750, -640, 1.4f }, { -4380, 840, 1.3f }, { -6480, 420, 1.9f }, { -6420, -2050, 1.5f }, { -4300, -3150, 2.0f }, { -8180, -950, 1.6f },
+	{ -8650, 830, 2.1f }, { -9180, 2450, 1.7f }, { -6900, 3150, 2.2f }, { -9350, -3050, 1.9f }, { -11250, -1850, 1.6f }, { -11780, 2760, 1.8f }, { -4450, 2350, 1.7f },
+};
 
 /** Things placed by hand around the hunting ground. Half extents are for collision; zero means walk through. */
 struct FSpot { EKind Kind; FVector At; FRotator Rot; float Scale; FVector Half; };
@@ -187,13 +280,18 @@ inline const TArray<FDrift>& Drifts()
 		{ Daisy, -420, 560, 330, 150, 0.50f, 0.85f }, { Bell, 60, 860, 430, 210, 0.52f, 0.78f }, { Poppy, 720, 1180, 500, 240, 0.58f, 0.90f }, { GrassSeed, -120, 1330, 600, 230, 0.66f, 0.90f },
 		// beyond the low walls, leading the eye on to the relay
 		{ Poppy, 2380, -800, 480, 260, 0.55f, 0.95f }, { Daisy, 2450, 1000, 480, 260, 0.52f, 0.90f }, { GrassSeed, 2250, -1750, 620, 420, 0.70f, 1.05f },
+		// west: broad bands that cross from one way to the next, so there is always something to walk towards off the road
+		{ Daisy, -3800, -480, 560, 260, 0.60f, 0.90f }, { Bell, -4750, 860, 640, 300, 0.62f, 0.90f }, { GrassSeed, -4650, -1250, 820, 420, 0.72f, 1.05f }, { Poppy, -5950, -1020, 520, 230, 0.60f, 0.95f },
+		{ Butter, -6480, 20, 700, 300, 0.60f, 0.90f }, { Daisy, -6150, 2520, 700, 330, 0.62f, 0.95f }, { GrassSeed, -7500, 2950, 620, 300, 0.72f, 1.10f }, { Bell, -7850, -1350, 560, 340, 0.62f, 0.95f },
+		{ GrassSeed, -6350, -2450, 820, 300, 0.70f, 1.05f }, { Poppy, -8200, -3680, 620, 260, 0.58f, 0.90f }, { Poppy, -8900, 760, 560, 300, 0.60f, 0.95f }, { Daisy, -9450, -700, 420, 420, 0.60f, 0.90f },
+		{ GrassSeed, -9700, 1950, 560, 420, 0.72f, 1.05f }, { Bell, -10900, 1250, 620, 300, 0.62f, 0.95f }, { Butter, -12050, -350, 360, 620, 0.60f, 0.95f }, { Daisy, -10200, -2050, 560, 300, 0.60f, 0.90f }, { GrassSeed, -4300, 2850, 600, 420, 0.70f, 1.05f },
 	};
 	return List;
 }
-/** Groves where the oaks have begun to turn, and the two that frame the view. */
+/** Groves where the oaks have begun to turn, the two that frame the view, and the one that marks the depot from afar. */
 inline bool Turning(const FVector2D& P)
 {
-	return (P - FVector2D(4300, -800)).Size() < 200 || (P - FVector2D(1950, 2250)).Size() < 200 || Noise(P * 0.00047 + FVector2D(21, 5)) > 0.60f;
+	return (P - FVector2D(4300, -800)).Size() < 200 || (P - FVector2D(1950, 2250)).Size() < 200 || (P - FVector2D(-9560, -820)).Size() < 200 || Noise(P * 0.00047 + FVector2D(21, 5)) > 0.60f;
 }
 /** Trees that compose the view or throw the dappled shade. The wood behind them is scattered. */
 inline const TArray<FTree>& HeroTrees()
@@ -204,6 +302,8 @@ inline const TArray<FTree>& HeroTrees()
 		{ OakB, -2450, 900, 1.0f }, { OakA, -2350, -1500, 1.1f }, { PineB, -1700, 2500, 1.0f },
 		// a small gold oak and stepped pines left of the relay. Nothing stands behind its opening
 		{ OakA, 4300, -800, 0.50f }, { PineA, 6300, -700, 0.90f }, { PineA, 7000, -1500, 1.2f }, { PineB, 7900, -650, 0.70f }, { PineA, 8200, -1900, 1.0f }, { OakA, 6100, 2100, 1.0f },
+		// west: single trees with room round them. The gold one stands short of the depot, off the line of the road
+		{ OakA, -9560, -820, 1.15f }, { OakB, -7330, 1380, 0.95f }, { PineB, -7030, -3560, 1.05f }, { OakB, -5080, -820, 1.0f }, { OakA, -8280, 2420, 1.1f }, { PineA, -6280, 1080, 0.85f }, { OakA, -10150, 1120, 0.95f }, { PineA, -11650, -1350, 1.2f }, { OakB, -4200, -1420, 0.9f },
 	};
 	return Trees;
 }
@@ -321,10 +421,103 @@ template <class F> void Scene(F&& Put)
 	{
 		const float A = 2 * PI * (I + 0.4f * Hash(I, 96)) / 120, R = Rim + 60 + 90 * Hash(I, 97), Size = 1.0f + 0.6f * Hash(I, 98);
 		const FVector2D P(FMath::Cos(A) * R, FMath::Sin(A) * R), S = SpanFrame(P);
+		if (P.X < 0) continue; // open to the west
 		if (FMath::Abs(S.Y) < 330 && S.X < -900) continue; // the piers stand here
 		const FRotator Spin(0, 360 * Hash(I, 99), 0);
 		if (I % 2 == 0 || CreekDistance(P) < 480) Put(I % 4 ? BoulderA : BoulderB, FVector(P, Height(P) - 20 * Size), Spin, One * Size);
 		else Put(Bush, FVector(P, Height(P) - 8), Spin, One * Size);
+	}
+
+	// The western edge changes as you follow it: shoulders of broken rock, then thicket, with the wood standing close behind.
+	// Nothing in it leaves a gap that looks like a way through.
+	for (int32 I = 0; I < 140; ++I)
+	{
+		const float Along = (I + 0.5f * Hash(I, 201)) * EdgeLong / 140, Mood = EdgeMood(Along), Turn = 360 * Hash(I, 202);
+		if (Mood > 0.52f || I % 3 == 0)
+		{
+			const float Size = (Mood > 0.52f ? 1.5f : 1.1f) + 0.8f * Hash(I, 203);
+			const FVector2D P = OnRim(Along, 50 + 52 * Size);
+			Put(I % 2 ? BoulderA : BoulderB, FVector(P, Surface(P) - 16 * Size), FRotator(16 * Hash(I, 204) - 8, Turn, 0), FVector(Size, Size, Size * (0.9f + 0.5f * Hash(I, 205))));
+			if (Mood < 0.52f || Hash(I, 206) > 0.6f) continue;
+			const float Small = 0.35f + 0.5f * Hash(I, 207); // what has rolled off it
+			const FVector2D Q = OnRim(Along + 120, -30 - 190 * Hash(I, 208));
+			Put(I % 2 ? BoulderB : BoulderA, FVector(Q, Surface(Q) - 18 * Small), FRotator(20 * Hash(I, 209), Turn + 90, 0), One * Small);
+		}
+		else for (int32 J = 0; J < 2; ++J)
+		{
+			const float Size = 1.0f + 0.65f * Hash(I, 210 + J);
+			const FVector2D P = OnRim(Along + 115 * J, 40 + 150 * J);
+			Put(Bush, FVector(P, Surface(P) - 10), FRotator(0, Turn + 130 * J, 0), One * Size);
+		}
+	}
+	for (int32 I = 0; I < 190; ++I) // the wood behind it, thinner over the rock
+	{
+		const float Along = (I + 0.6f * Hash(I, 221)) * EdgeLong / 190, Mood = EdgeMood(Along), Size = 0.85f + 0.55f * Hash(I, 222);
+		if (Along < 500 || Along > EdgeLong - 500 || Hash(I, 223) < 0.9f * Smooth(0.5f, 0.75f, Mood)) continue;
+		const FVector2D P = OnRim(Along, 190 + 1000 * ((I * 89) % 144) / 144.f); // neighbours along the edge stand far apart in depth
+		Put(Hash(I, 224) < 0.8f ? (I % 2 ? PineA : PineB) : (I % 2 ? OakA : OakB), FVector(P, Surface(P) - 15), FRotator(0, 360 * Hash(I, 225), 0), FVector(Size, Size, Size * (0.95f + 0.25f * Hash(I, 226))));
+	}
+	// Tall pines along the crest. The far ranges were cut to what the eastern disc can see, and from the high flanks
+	// a strip of empty sky would show under some of them.
+	for (int32 I = 0; I < 100; ++I)
+	{
+		const float Along = 700 + (I + 0.5f * Hash(I, 311)) * (EdgeLong - 1400) / 100, Size = 1.05f + 0.35f * Hash(I, 312);
+		const FVector2D P = OnRim(Along, 1300 + 1300 * ((I * 37) % 64) / 64.f);
+		Put(I % 2 ? PineB : PineA, FVector(P, Height(P) - 20), FRotator(0, 360 * Hash(I, 313), 0), FVector(Size, Size, Size * (1 + 0.2f * Hash(I, 314))));
+	}
+	for (int32 I = 0; I < 15; ++I) // cliffs above it, out of the camera's reach
+	{
+		const float Size = 0.9f + 0.8f * Hash(I, 231);
+		const FVector2D P = OnRim((I + 0.2f + 0.6f * Hash(I, 232)) * EdgeLong / 15, 430 + 520 * Size);
+		if (P.X > -1200) continue;
+		Put(Crag, FVector(P, Height(P) - 200 * Size), FRotator(0, 360 * Hash(I, 233), 0), FVector(1, 1, 0.8f + 0.6f * Hash(I, 234)) * Size);
+	}
+
+	// ---- the western valley: groves, their skirts and stones in the grass
+	int32 Id = 0;
+	for (const FGrove& G : Groves)
+	{
+		const float A = FMath::DegreesToRadians(G.Yaw), C = FMath::Cos(A), Sin = FMath::Sin(A);
+		const int32 Seed = 1000 + 400 * Id++, NI = (int32)(1.3f * G.HalfX / G.Gap) + 1, NJ = (int32)(1.5f * G.HalfY / G.Gap) + 1;
+		for (int32 J = -NJ; J <= NJ; ++J)
+			for (int32 I = -NI; I <= NI; ++I)
+			{
+				const int32 K = Seed + (J + NJ) * (2 * NI + 1) + I + NI;
+				const float X = (I + ((J + NJ) % 2) * 0.5f + 0.26f * (Hash(K, 241) - 0.5f)) * G.Gap, Y = (J * 0.87f + 0.26f * (Hash(K, 242) - 0.5f)) * G.Gap;
+				const FVector2D P(G.X + X * C - Y * Sin, G.Y + X * Sin + Y * C);
+				const float E = GroveEdge(G, P);
+				if (E > 1 || Hash(K, 243) < 0.10f) continue; // a glade here and there
+				const bool bPine = Hash(K, 244) < G.Pine;
+				if (!Westward(P, -270) || OnWay(P, bPine ? 300 : 380, bPine ? 200 : 240) || Taken(P, 110)) continue;
+				bool bNear = false;
+				for (const FTree& T : HeroTrees()) bNear |= FMath::Square(P.X - T.X) + FMath::Square(P.Y - T.Y) < 220000;
+				for (const FOutcrop& O : Outcrops) bNear |= (P - FVector2D(O.X, O.Y)).Size() < 70 + 200 * O.Size;
+				if (bNear) continue;
+				const float Size = (bPine ? 0.95f : 0.85f) + 0.35f * Hash(K, 245) - 0.28f * Smooth(0.55f, 1.f, E); // the young ones are outside
+				Put(bPine ? (K % 2 ? PineA : PineB) : (K % 2 ? OakA : OakB), FVector(P, Surface(P) - 15), FRotator(0, 360 * Hash(K, 246), 0), FVector(Size, Size, Size * (0.92f + 0.25f * Hash(K, 247))));
+			}
+		const int32 Brush = (int32)((G.HalfX + G.HalfY) / 42); // broken skirts of hazel, never a hedge
+		for (int32 I = 0; I < Brush; ++I)
+		{
+			const float T = 2 * PI * (I + Hash(Seed + I, 251)) / Brush, Out = 0.72f + 0.42f * Hash(Seed + I, 252);
+			const float X = FMath::Cos(T) * G.HalfX * Out, Y = FMath::Sin(T) * G.HalfY * Out;
+			const FVector2D P(G.X + X * C - Y * Sin, G.Y + X * Sin + Y * C);
+			if (Noise(P * 0.0026 + FVector2D(2, 8)) < 0.42f || !Westward(P, 0) || OnWay(P, 260, 150) || Taken(P, 70)) continue;
+			Put(Bush, FVector(P, Surface(P) - 10), FRotator(0, 360 * Hash(Seed + I, 253), 0), One * (0.6f + 0.65f * Hash(Seed + I, 254)));
+		}
+	}
+	for (const FOutcrop& O : Outcrops)
+	{
+		const int32 Seed = (int32)O.X;
+		for (int32 I = 0; I < 6; ++I)
+		{
+			const float Size = I ? O.Size * (0.22f + 0.34f * Hash(Seed, 260 + I)) : O.Size, T = 2 * PI * (I + Hash(Seed, 270 + I)) / 5, Out = I ? O.Size * (105 + 95 * Hash(Seed, 280 + I)) : 0.f;
+			const FVector2D P(O.X + FMath::Cos(T) * Out, O.Y + FMath::Sin(T) * Out);
+			if (OnWay(P, 240 + 100 * Size, 120 + 100 * Size) || Taken(P, 40 + 100 * Size)) continue;
+			if (I == 4) Put(Bush, FVector(P, Surface(P) - 10), FRotator(0, 360 * T, 0), One * 0.8f);
+			else Put((I + Id) % 2 ? BoulderA : BoulderB, FVector(P, Surface(P) - 18 * Size), FRotator(18 * Hash(Seed, 290 + I) - 9, 360 * Hash(Seed, 300 + I), 0), One * Size);
+		}
+		++Id;
 	}
 
 	// ---- creek stones, crags and woods
@@ -342,8 +535,10 @@ template <class F> void Scene(F&& Put)
 		const float A = 2 * PI * Hash(I, 61), R = 5200 + 9500 * Hash(I, 62);
 		const FVector2D P(FMath::Cos(A) * R, FMath::Sin(A) * R), S = SpanFrame(P);
 		const float Z = Height(P);
+		const float Size = 0.8f + 1.1f * Hash(I, 65);
 		if (Z < 900 || (FMath::Abs(S.Y) < 1400 && S.X > -6800 && S.X < 7800)) continue;
-		Put(Crag, FVector(P, Z - 160), FRotator(0, 360 * Hash(I, 63), 0), FVector(1, 1, 0.8 + 0.7 * Hash(I, 64)) * (0.8f + 1.1f * Hash(I, 65)));
+		if (Westward(P, 430 + 520 * Size)) continue; // crags are scenery, so none within reach of a Seeker or the camera
+		Put(Crag, FVector(P, Z - 160), FRotator(0, 360 * Hash(I, 63), 0), FVector(1, 1, 0.8 + 0.7 * Hash(I, 64)) * Size);
 	}
 	// tall stacks that break the skyline left of the relay, paler with each step back
 	for (const FVector& C : { FVector(9400, -3900, 2.0), FVector(10200, -5400, 2.3), FVector(10500, -1500, 1.35), FVector(11700, -1150, 1.0) })
@@ -351,7 +546,7 @@ template <class F> void Scene(F&& Put)
 		const FVector2D P(C.X, C.Y);
 		Put(Crag, FVector(P, Height(P) - 190 * C.Z), FRotator(0, 360 * Hash((int32)C.X, 66), 0), FVector(0.85, 0.85, 1.6) * C.Z);
 	}
-	for (const FTree& T : HeroTrees()) { const FVector2D P(T.X, T.Y); Put(T.Kind, FVector(P, Height(P) - 15), FRotator(0, 360 * Hash((int32)T.X, (int32)T.Y), 0), One * T.Scale); }
+	for (const FTree& T : HeroTrees()) { const FVector2D P(T.X, T.Y); Put(T.Kind, FVector(P, Surface(P) - 15), FRotator(0, 360 * Hash((int32)T.X, (int32)T.Y), 0), One * T.Scale); }
 	for (int32 I = 0; I < 2100; ++I)
 	{
 		const float A = 2 * PI * Hash(I, 71), R = 2700 + 13500 * FMath::Pow(Hash(I, 72), 0.75f);
@@ -364,12 +559,13 @@ template <class F> void Scene(F&& Put)
 		// and nothing may shade the machine: step back along the sun from the hunting ground
 		const bool bSunLane = P.Y < 0 && FMath::Abs((float)P.X - 300 - (float)P.Y * 0.625f) < 650 && P.Y > -3700;
 		if (WorkshopDistance(P) < 650 || PathDistance(P) < 300) continue;
+		if (Westward(P, 190) || OnWay(P, 380, 240)) continue; // the groves above stand there instead
 		if (bSpan || bView || bSunLane || C < 620 || Grove < FMath::Lerp(0.56f, 0.34f, Smooth(300, 2600, Z))) continue;
 		bool bNear = false;
 		for (const FTree& T : HeroTrees()) bNear |= FMath::Square(P.X - T.X) + FMath::Square(P.Y - T.Y) < 360000;
 		if (bNear) continue;
 		const float Pine = Smooth(200, 2400, Z) * 0.65f + 0.2f, K = Hash(I, 73), Size = 0.75f + 0.55f * Hash(I, 74);
-		Put(K < Pine ? (I % 2 ? PineA : PineB) : (I % 2 ? OakA : OakB), FVector(P, Z - 15), FRotator(0, 360 * Hash(I, 75), 0), FVector(Size, Size, Size * (0.9f + 0.25f * Hash(I, 76))));
+		Put(K < Pine ? (I % 2 ? PineA : PineB) : (I % 2 ? OakA : OakB), FVector(P, Surface(P) - 15), FRotator(0, 360 * Hash(I, 75), 0), FVector(Size, Size, Size * (0.9f + 0.25f * Hash(I, 76))));
 	}
 	for (int32 I = 0; I < 1700; ++I)
 	{
@@ -380,7 +576,8 @@ template <class F> void Scene(F&& Put)
 		const bool bLow = P.X > 1500 && FMath::Abs((float)P.Y) < 1500; // open view down the valley
 		if (FMath::Abs(S.Y) < 260 || (P - RelaySite).Size() < 760) continue;
 		if (WorkshopDistance(P) < 110 || PathDistance(P) < 210 || FordDistance(P) < 300 || StepsDistance(P) < 260 || (P - ReedbinderSite).Size() < 420) continue;
-		Put(Bush, FVector(P, Height(P) - 10), FRotator(0, 360 * Hash(I, 83), 0), One * ((bLow ? 0.45f : 0.7f) + 0.55f * Hash(I, 84)));
+		if (OnWay(P, 260, 150) || Taken(P, 70)) continue;
+		Put(Bush, FVector(P, Surface(P) - 10), FRotator(0, 360 * Hash(I, 83), 0), One * ((bLow ? 0.45f : 0.7f) + 0.55f * Hash(I, 84)));
 	}
 
 }
@@ -396,23 +593,36 @@ template <class F> void Grasses(F&& Put)
 {
 	// ---- meadow. One jittered grid picks at most one plant per cell, so nothing ever stacks up.
 	const float Cell = 27.f, Radius = 5600.f;
-	const int32 N = (int32)(Radius / Cell);
+	const int32 N = (int32)(Radius / Cell), Far0 = (int32)(WestReach::Extension / Cell);
 	for (int32 J = -N; J < N; ++J)
-		for (int32 I = -N; I < N; ++I)
+		for (int32 I = -N - Far0; I < N; ++I)
 		{
 			const int32 Id = J * 4096 + I;
 			const FVector2D P((I + Hash(Id, 1)) * Cell, (J + Hash(Id, 2)) * Cell);
 			const float R = (float)P.Size();
-			if (R > Radius) continue;
-			const float Thin = FMath::Lerp(1.f, 0.30f, Smooth(1700, Radius, R));
+			const float Edge0 = (float)WestReach::DistanceToSpine(P); // the same as R in the east
+			if (Edge0 > Radius) continue;
+			float Thin = FMath::Lerp(1.f, 0.30f, Smooth(1700, Radius, R));
+			const float West = P.X < -3000 ? Smooth(3000, 5000, -(float)P.X) : 0.f;
+			if (West > 0) // deep meadow in some stretches and light sward in others, thinning only past the edge
+				Thin = FMath::Lerp(Thin, FMath::Lerp(0.36f, 0.62f, Smooth(0.38f, 0.62f, Noise(P * 0.00092 + FVector2D(51, 9)))) * (1 - 0.5f * Smooth(4500, Radius, Edge0)), West);
 			const float Bare = Worn(P);
 			if (Hash(Id, 3) > Thin * (1 - Bare * 1.04f)) continue;
 			const float C = CreekDistance(P);
 			if ((R > 2100 && C < 395) || (P - RelaySite).Size() < 470) continue;
 			if (WorkshopDistance(P) < 15 || PathDistance(P) < 55 + 55 * Hash(Id, 7) || StepsDistance(P) < 100) continue;
+			float Shade = 0, Trodden = 0;
+			if (P.X < -2600)
+			{
+				const float Road = (float)WestReach::RoadDistance(P), Byway = (float)WestReach::BywayDistance(P), Site = SiteEdge(P);
+				if (Road < 150 + 80 * Hash(Id, 7) || Byway < 35 + 60 * Hash(Id, 7) || WestReach::NearGather(P)) continue;
+				if (Hash(Id, 9) > 0.12f + 0.88f * Smooth(0.35f, 1.05f, Site)) continue;
+				Trodden = FMath::Max(1 - Smooth(0.7f, 1.2f, Site), FMath::Max(1 - Smooth(190, 520, Road), 1 - Smooth(70, 220, Byway)));
+				Shade = 1 - Smooth(0.75f, 1.12f, NearestGrove(P));
+			}
 			const float Big = Noise(P * 0.0019), Fine = Noise(P * 0.0083 + FVector2D(4, 4)), Kind = Hash(Id, 4), Size = Hash(Id, 5);
 			const float Meadow = Smooth(900, 1900, R), Wet = (1 - Smooth(450, 1100, C)) * Smooth(2000, 2500, R);
-			const FVector At(P, Height(P) - 1.5f);
+			const FVector At(P, Surface(P) - 1.5f);
 			const float Uneven = 0.74f + 0.52f * Noise(P * 0.0105 + FVector2D(7, 23)); // seed heads rise and dip every metre or so
 			const float Far = 1 + 0.5f * Smooth(2600, Radius, R); // wider clumps cover thinner planting
 			auto Plant = [&](EKind K, float Wide, float Tall)
@@ -420,13 +630,15 @@ template <class F> void Grasses(F&& Put)
 				const float Yaw = K >= Daisy ? SunYaw + 180 + 150 * (Hash(Id, 6) - 0.5f) : 360 * Hash(Id, 6); // flowers turn to the sun
 				Put(K, At, FRotator(0, Yaw, 0), FVector(Wide * Far, Wide * Far, Tall));
 			};
+			// under the trees: fern and clover, with the meadow coming in where the light does
+			if (Kind < 0.72f * Shade) { Plant(Kind < 0.34f * Shade ? Fern : Clover, 0.9f + 0.5f * Size, 0.8f + 0.5f * Size); continue; }
 			bool bDrift = false;
 			for (const FDrift& D : Drifts())
 			{
 				const float Edge2 = (float)(FMath::Square((P.X - D.X) / D.HalfX) + FMath::Square((P.Y - D.Y) / D.HalfY)) + 1.2f * (Fine - 0.5f);
 				if (Kind >= D.Fill * (1 - Smooth(0.45f, 1.20f, Edge2))) continue;
 				const bool bGuest = D.Kind != GrassSeed && Hash(Id, 8) > 0.90f; // a few neighbours of another colour
-				Plant(!bGuest ? D.Kind : D.Kind == Poppy ? Daisy : Butter, 0.95f + 0.45f * Size, D.Tall * (0.66f + 0.5f * Size) * (D.Kind == GrassSeed ? Uneven : 1.f));
+				Plant(!bGuest ? D.Kind : D.Kind == Poppy || D.Kind == Butter ? Daisy : Butter, 0.95f + 0.45f * Size, D.Tall * (1 - 0.4f * Trodden) * (0.66f + 0.5f * Size) * (D.Kind == GrassSeed ? Uneven : 1.f));
 				bDrift = true;
 				break;
 			}
@@ -446,10 +658,10 @@ template <class F> void Grasses(F&& Put)
 			// a low sward towards the pool, so water shows under the arches
 			const float Look = FMath::RadiansToDegrees(FMath::Atan2((float)P.Y, (float)P.X + 1400));
 			const float Open = Smooth(3, 8, Look) * Smooth(36, 29, Look) * Smooth(1500, 2100, R);
-			const float Tall = FMath::Lerp(0.55f, 1.12f, Meadow) * (0.66f + 0.5f * Big + 0.28f * Fine) * (1 - 0.45f * Bare) * (1 - 0.58f * Open);
+			const float Tall = FMath::Lerp(0.55f, 1.12f, Meadow) * (0.66f + 0.5f * Big + 0.28f * Fine) * (1 - 0.45f * Bare) * (1 - 0.58f * Open) * (1 - 0.5f * Trodden);
 			if (Kind > 0.90f - 0.2f * Fine && R < 3200) Plant(Clover, 0.9f + 0.5f * Size, 0.8f + 0.4f * Size);
-			else if (Meadow > 0.3f && Open < 0.3f && Kind > 0.80f - 0.45f * Smooth(0.5f, 0.75f, Big)) Plant(GrassSeed, 0.9f + 0.35f * Size, Tall * (0.8f + 0.4f * Size) * Uneven);
-			else if (Meadow < 0.55f && Kind < 0.45f) Plant(GrassShort, 0.95f + 0.4f * Size, 0.7f + 0.5f * Size);
+			else if (Meadow > 0.3f && Open < 0.3f && Trodden < 0.5f && Kind > 0.80f - 0.45f * Smooth(0.5f, 0.75f, Big)) Plant(GrassSeed, 0.9f + 0.35f * Size, Tall * (0.8f + 0.4f * Size) * Uneven);
+			else if ((Meadow < 0.55f || Trodden > 0.6f) && Kind < 0.45f) Plant(GrassShort, 0.95f + 0.4f * Size, 0.7f + 0.5f * Size);
 			else Plant(GrassA, 0.9f + 0.4f * Size, Tall * (0.8f + 0.4f * Size));
 		}
 }
@@ -581,9 +793,9 @@ bool PaintMesh(UStaticMeshComponent* H, const UStaticMesh* Mesh, const EPaint Pa
 
 // ---------------------------------------------------------------- what is solid
 
-static_assert(Reach::Rim == ReachTraversal::Rim, "The stones at the edge must stand where the edge is");
+static_assert(Reach::Rim == ReachTraversal::Rim && Reach::Rim == WestReach::Radius, "The stones at the edge must stand where the edge is");
 
-float ReachTraversal::SurfaceZ(const FVector2D& XY) { return Reach::Height(XY); }
+float ReachTraversal::SurfaceZ(const FVector2D& XY) { return Reach::Surface(XY); }
 
 TArray<FReachSolid> ReachSolids()
 {
@@ -627,7 +839,7 @@ TArray<FReachSolid> ReachSolids()
 	// ---- everything else that stands within reach, from the placements that are drawn
 	Reach::Scene([&](const Reach::EKind K, const FVector& At, const FRotator& Rot, const FVector& Scale)
 	{
-		const double R = FVector2D(At.X, At.Y).Size();
+		const double R = WestReach::DistanceToSpine(FVector2D(At.X, At.Y)); // from the middle, or from the line west of it
 		const FTransform Frame(Rot, At, Scale);
 		const float Wide = (float)Scale.X;
 		switch (K)
@@ -690,6 +902,7 @@ TArray<FReachSolid> ReachSolids()
 		const bool bTerrace = I == 2;
 		AddTrunk(Beacons[I] + FVector(0, 0, bTerrace ? 92 : 120), bTerrace ? 30.f : 38.f, bTerrace ? 120.f : 150.f);
 	}
+	WestReachArt::AppendSolids(Out);
 	return Out;
 }
 
@@ -713,6 +926,7 @@ void ACalyxClearing::BeginPlay()
 	BuildRelayLandmark(this);
 	if (FParse::Param(FCommandLine::Get(), TEXT("nullrhi"))) return;
 	BuildReachVista(this);
+	WestReachArt::Build(this);
 	BuildReachLighting(this);
 	URoadCartComponent* Cart = NewObject<URoadCartComponent>(this, TEXT("RoadCart"));
 	Cart->SetupAttachment(RootComponent);

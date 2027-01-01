@@ -5,13 +5,18 @@
 Reads the same assets/reach/mesh files as reach_import.py, so the ground a player walks on has exactly the triangles of
 the ground they see. Writes that one folder and nothing else. Run again after any change to the terrain or the stones.
 """
-import array, os, struct
+import array, os, re, struct
 import unreal
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ART = os.path.join(os.path.dirname(HERE), 'assets', 'reach', 'mesh')
 ROOT = '/Game/Hunt/Reach/Collision'
-REACH = 5700.  # cm. The rim is at 4850, so the ground always runs on beyond it
+# The visible valley and its hidden physics surface use the same vertex positions.
+# Keep extra triangles behind both rounded ends, including the coarse cells in the west.
+with open(os.path.join(os.path.dirname(HERE), 'Calyx', 'Source', 'Calyx', 'WestReach.h'), encoding='utf-8') as header:
+    extent = dict(re.findall(r'constexpr float (Radius|Extension) = ([0-9.]+)f;', header.read()))
+REACH = float(extent['Radius']) + 850.
+WEST = -float(extent['Extension'])
 EAL = unreal.EditorAssetLibrary
 
 def read(name):
@@ -28,7 +33,7 @@ def read(name):
 
 def near(verts, tris):
     """Only the ground a player can reach, with unused corners dropped."""
-    inside = [x * x + y * y < REACH * REACH for x, y, _ in verts]
+    inside = [(x - min(0., max(WEST, x))) ** 2 + y * y < REACH * REACH for x, y, _ in verts]
     tris = [t for t in tris if inside[t[0]] or inside[t[1]] or inside[t[2]]]
     new, out = {}, []
     for t in tris:
@@ -68,7 +73,8 @@ if not EAL.save_asset(path, False): raise RuntimeError('could not save ' + path)
 unreal.log('TRAVERSAL ground: %d triangles' % built)
 
 # ---- stones. One convex hull each, so there is no crevice for a capsule to catch in
-for name in ('BoulderA', 'BoulderB', 'Rubble'):
+ground_only = '-reachgroundonly' in unreal.SystemLibrary.get_command_line().lower().split()
+for name in (() if ground_only else ('BoulderA', 'BoulderB', 'Rubble')):
     mesh = dynamic(*read(name))
     path, sm = asset(name, mesh, SIMPLE)
     o = unreal.GeometryScriptCollisionFromMeshOptions()

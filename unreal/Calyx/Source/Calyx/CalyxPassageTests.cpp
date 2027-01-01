@@ -1,4 +1,5 @@
 #include "CalyxPassage.h"
+#include "WestReach.h"
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -34,6 +35,26 @@ FCalPassageCheck MakeValidLeaveCheck()
 	Check.FeetZ = 0.0;
 	return Check;
 }
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FCalyxReachCheckpointBounds,
+	"Calyx.Passage.WestReachCheckpoints",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxReachCheckpointBounds::RunTest(const FString& Parameters)
+{
+	using CalyxPassage::IsInsideReachPlayableRim;
+	for (const FVector2D& P : { WestReach::LostCart, WestReach::Lookout, WestReach::Depot, FVector2D(-4875, 0) })
+	{
+		TestTrue(TEXT("The western routes accept a normal saved location"), IsInsideReachPlayableRim(P));
+	}
+	TestTrue(TEXT("The path along the north bank remains playable"), IsInsideReachPlayableRim(FVector2D(-6850, -4400)));
+	TestFalse(TEXT("The south wall bounds the new section"), IsInsideReachPlayableRim(FVector2D(-6500, 4900)));
+	TestFalse(TEXT("The northwest corner outside the hillside is scenery"), IsInsideReachPlayableRim(FVector2D(-12400, -3200)));
+	TestFalse(TEXT("Do not restore a capsule against the west wall"), IsInsideReachPlayableRim(FVector2D(-13190, 0)));
+	TestFalse(TEXT("Keep the boundary behind the ford"), IsInsideReachPlayableRim(FVector2D(4800, 0)));
+	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(

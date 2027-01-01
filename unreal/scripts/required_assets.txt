@@ -21,6 +21,16 @@
 /Game/Hunt/Hound/Cell/SM_Hound_Cell
 /Game/Hunt/Hound/Cell/M_Hound_Cell
 /Game/Hunt/Reach/Meshes/SM_ReachGround
+/Game/Hunt/Reach/Meshes/SM_ReachIvyHang
+/Game/Hunt/Reach/Meshes/SM_ReachIvyWall
+/Game/Hunt/Reach/Meshes/SM_ReachBush
+/Game/Hunt/Reach/Meshes/SM_ReachPaver
+/Game/Hunt/Reach/Meshes/SM_ReachBlock
+/Game/Hunt/Reach/Meshes/SM_ReachPineA
+/Game/Hunt/Relay/Materials/M_RelayCasing
+/Game/Hunt/Reach/Materials/M_ReachGround
+/Game/Hunt/BattleFx/M_BattleFxGround
+/Game/Hunt/BattleFx/SM_BattleFxGround
 /Game/Hunt/Reach/Meshes/SM_ReachFern
 /Game/Hunt/Reach/Collision/SM_WalkGround
 /Game/Hunt/Reach/Collision/SM_WalkBoulderA

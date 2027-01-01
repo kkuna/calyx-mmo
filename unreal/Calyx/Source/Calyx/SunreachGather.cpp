@@ -6,6 +6,7 @@
 #include "CalyxProfileComponent.h"
 #include "CalyxWorld.h"
 #include "ReachTraversal.h"
+#include "WestReach.h"
 #include "SunreachCamp.h"
 #include "CollisionQueryParams.h"
 #include "Components/CapsuleComponent.h"
@@ -27,9 +28,9 @@ namespace SunreachField // named, since a unity build shares short names between
 // ---------------------------------------------------------------- places
 
 /** Yaw is where the plate of a heap or the heads of a plant face. The sun stands at 238. */
-struct FPlace { bool bLeaf; double X, Y, Yaw, Size; };
+using FPlace = WestReach::FFind;
 /** The id is the row plus one. Append only. Clear of the solids, the cart's road and its walker, and the other places that use F. */
-const FPlace Places[] = {
+const FPlace LocalSpots[] = {
 	{ true, 690, -2060, 232, 1.00 },   //  1 beside the arrival ground, east of the broken gate
 	{ false, 815, -2465, 156, 1.00 },  //  2 between the cookfire and the forge yard
 	{ true, -80, -2260, 250, 1.08 },   //  3 on the way to the stash and the Lodge board
@@ -41,6 +42,14 @@ const FPlace Places[] = {
 	{ true, 1250, 1050, 236, 1.00 },   //  9 the south meadow
 	{ false, -1350, 350, -41, 0.95 },  // 10 beside the trailhead
 };
+
+const TArray<FPlace> Places = []
+{
+	TArray<FPlace> All;
+	All.Append(LocalSpots, UE_ARRAY_COUNT(LocalSpots));
+	All.Append(WestReach::Finds, UE_ARRAY_COUNT(WestReach::Finds));
+	return All;
+}();
 
 constexpr double Reach = 165;     // across the ground
 constexpr double Late = 45;       // what the server allows for somebody who moved while the key press travelled
@@ -545,7 +554,7 @@ const TArray<FCalGatherSpot>& SunreachGather::Spots()
 			FCalGatherSpot& Spot = Out.AddDefaulted_GetRef();
 			Spot.Id = Out.Num();
 			Spot.bLeaf = Place.bLeaf;
-			Spot.Feet = FVector(Place.X, Place.Y, ReachTraversal::SurfaceZ(FVector2D(Place.X, Place.Y)));
+			Spot.Feet = WestReach::Feet(FVector2D(Place.X, Place.Y));
 		}
 		return Out;
 	}();

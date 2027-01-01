@@ -140,14 +140,16 @@ AScrapHound* FCalyxReturnCheck::FindHound(UWorld* World)
 	{
 		return nullptr;
 	}
+	// Actor order can differ between a host and a client. This trip uses the ford.
+	AScrapHound* Best = nullptr;
+	double Gap = 3000.0;
 	for (TActorIterator<AScrapHound> It(World); It; ++It)
 	{
-		if (IsValid(*It))
-		{
-			return *It;
-		}
+		if (!IsValid(*It) || It->IsActorBeingDestroyed()) continue;
+		const double D = FVector::Dist2D(It->GetActorLocation(), HoundHome);
+		if (D < Gap) { Best = *It; Gap = D; }
 	}
-	return nullptr;
+	return Best;
 }
 
 ACalyxCharacter* FCalyxReturnCheck::FindPartner(UWorld* World, const ACalyxCharacter& Self)

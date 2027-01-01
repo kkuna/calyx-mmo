@@ -1,6 +1,7 @@
 #include "ReachNavigation.h"
 #include "Calyx.h"
 #include "ReachTraversal.h"
+#include "WestReach.h"
 #include "CollisionQueryParams.h"
 #include "Components/BrushComponent.h"
 #include "Components/PrimitiveComponent.h"
@@ -106,7 +107,7 @@ FBox DefaultValleyBounds()
 {
 	const double HalfXY = static_cast<double>(ReachTraversal::Rim + DefaultBoundsPadXYCm);
 	return FBox(
-		FVector(-HalfXY, -HalfXY, static_cast<double>(DefaultBoundsMinZCm)),
+		FVector(-HalfXY - static_cast<double>(WestReach::Extension), -HalfXY, static_cast<double>(DefaultBoundsMinZCm)),
 		FVector(HalfXY, HalfXY, static_cast<double>(DefaultBoundsMaxZCm)));
 }
 
@@ -588,7 +589,7 @@ void TickDiagnostic(UWorld* World, float Dt)
 
 	State.WaitElapsed += FMath::Max(0.f, Dt);
 
-	constexpr float BuildTimeoutSec = 15.f;
+	constexpr float BuildTimeoutSec = 30.f; // twice the ground it used to cover
 	if (!IsReady(World))
 	{
 		if (State.WaitElapsed >= BuildTimeoutSec)
@@ -629,12 +630,15 @@ void TickDiagnostic(UWorld* World, float Dt)
 	};
 
 	// 1. Projections on flat clearing, sloped meadow, workshop terrace, and relay plinth.
+	auto West = [](double X, double Y) { return FVector(X, Y, ReachTraversal::SurfaceZ(FVector2D(X, Y))); };
 	struct FProjProbe { const TCHAR* Name; FVector Input; float ExpectedMinZ; float ExpectedMaxZ; };
 	const FProjProbe ProjProbes[] = {
 		{ TEXT("proj_clearing"), FVector(300.0, 0.0, 0.0), -25.f, 25.f },
 		{ TEXT("proj_meadow_slope"), FVector(2200.0, -400.0, ReachTraversal::SurfaceZ(FVector2D(2200.0, -400.0))), -150.f, 250.f },
 		{ TEXT("proj_workshop_terrace"), FVector(176.0, -2840.0, 165.0), 140.f, 195.f },
 		{ TEXT("proj_relay_plinth"), FVector(3515.0, 365.0, 120.0), 95.f, 185.f },
+		{ TEXT("proj_west_road"), West(-9460.0, 108.0), 830.f, 950.f },
+		{ TEXT("proj_west_high_flank"), West(-9954.0, 4029.0), 1470.f, 1660.f },
 	};
 	for (const FProjProbe& P : ProjProbes)
 	{
@@ -651,6 +655,17 @@ void TickDiagnostic(UWorld* World, float Dt)
 		const bool bHit = ProjectToGround(*World, OutsideRim, Projected, nullptr, 150.f);
 		const bool bContained = !bHit || FVector2D(Projected.X, Projected.Y).Size() <= static_cast<double>(ReachTraversal::Rim + 20.f);
 		Record(TEXT("rim_containment"), bContained, FString::Printf(TEXT("hit=%d dist=%.1f"), bHit ? 1 : 0, bHit ? FVector2D(Projected.X, Projected.Y).Size() : 0.0));
+	}
+	// The same past the flank and the far end of the western valley.
+	{
+		const double Past = ReachTraversal::Rim + 750.0, Half = WestReach::Extension * 0.5;
+		bool bContained = true;
+		for (const FVector& Outside : { West(-Half, Past), West(-Half, -Past), West(-WestReach::Extension - Past, 0.0) })
+		{
+			FVector Projected = FVector::ZeroVector;
+			if (ProjectToGround(*World, Outside, Projected, nullptr, 150.f)) bContained &= WestReach::Contains(FVector2D(Projected), -20.0);
+		}
+		Record(TEXT("west_rim_containment"), bContained, TEXT("both flanks and the far end"));
 	}
 
 	// 3. Multi-obstacle and slope routes.
@@ -672,6 +687,11 @@ void TickDiagnostic(UWorld* World, float Dt)
 		{ TEXT("route_around_reedbinder"), FVector(2800, -1100, ReachTraversal::SurfaceZ(FVector2D(2800, -1100))), FVector(3850, -1100, ReachTraversal::SurfaceZ(FVector2D(3850, -1100))), DefaultAgentRadiusCm, 0.f, false, FVector2D(3330, -1100), 90.f },
 		{ TEXT("route_around_edge_wall"), FVector(650, -1250, 0), FVector(1100, -2100, ReachTraversal::SurfaceZ(FVector2D(1100, -2100))), DefaultAgentRadiusCm, 0.f, true, FVector2D::ZeroVector, 0.f },
 		{ TEXT("route_large_beast_100cm"), FVector(300, 0, 0), FVector(2200, -400, ReachTraversal::SurfaceZ(FVector2D(2200, -400))), 100.f, 0.f, false, FVector2D::ZeroVector, 0.f },
+		// the old highway up to the depot's edge, and the two byways past their sites
+		{ TEXT("route_west_road"), West(-4820, 55), West(-9460, 108), DefaultAgentRadiusCm, 500.f, false, FVector2D::ZeroVector, 0.f },
+		{ TEXT("route_west_meadow"), West(-4020, 1270), West(-7530, 2040), DefaultAgentRadiusCm, 500.f, false, FVector2D::ZeroVector, 0.f },
+		{ TEXT("route_west_ridge"), West(-4080, -2340), West(-8560, -2810), DefaultAgentRadiusCm, 600.f, false, FVector2D::ZeroVector, 0.f },
+		{ TEXT("route_west_large_beast_100cm"), West(-8040, -75), West(-9650, -10), 100.f, 0.f, false, FVector2D::ZeroVector, 0.f },
 	};
 
 	TArray<FVector> Path;

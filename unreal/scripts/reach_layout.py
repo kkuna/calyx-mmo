@@ -29,6 +29,7 @@ struct FMath {
   template <class T> static T Clamp(T X, T A, T B) { return X < A ? A : X < B ? X : B; }
   template <class T> static T Min(T A, T B) { return A < B ? A : B; } template <class T> static T Max(T A, T B) { return A > B ? A : B; }
   template <class T> static T Lerp(T A, T B, float T_) { return (T)(A + T_ * (B - A)); } template <class T> static T Square(T A) { return A * A; }
+  static double Sqrt(double X) { return std::sqrt(X); }
   static float Sin(float X) { return std::sin(X); } static double Sin(double X) { return std::sin(X); } static float Cos(float X) { return std::cos(X); }
   static double Floor(double X) { return std::floor(X); } static float Abs(float X) { return std::fabs(X); } static double Abs(double X) { return std::fabs(X); }
   static float Atan2(float A, float B) { return std::atan2(A, B); } static float Pow(float A, float B) { return std::pow(A, B); }
@@ -59,7 +60,9 @@ int main(int, char** A) {
 
 def block():
     s = open(CPP, encoding='utf-8').read()
-    return s.split('// >>> layout')[1].split('// <<< layout')[0]
+    with open(os.path.join(os.path.dirname(CPP), 'WestReach.h'), encoding='utf-8') as header:
+        west = header.read().split('// >>> west layout')[1].split('// <<< west layout')[0]
+    return west + s.split('// >>> layout')[1].split('// <<< layout')[0]
 
 def kinds():
     body = block().split('enum EKind : int32')[1].split('{')[1].split('}')[0]

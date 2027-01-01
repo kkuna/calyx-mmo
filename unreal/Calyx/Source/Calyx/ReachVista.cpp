@@ -1,5 +1,6 @@
 // What lies beyond the walkable valley. Shapes come from scripts/vista_build.py, materials from scripts/vista_import.py.
 #include "ReachVista.h"
+#include "WestReach.h"
 #include "Calyx.h"
 #include "Components/DecalComponent.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
@@ -352,6 +353,17 @@ const FVector SpanOrigin(5200, 0, 0), SpanAlong(0.5, -0.8660254, 0), SpanBack(0.
 constexpr float SpanYaw = -60.f;
 const FVector FallAt(4009, 1483, -95);
 
+/**
+ * True for a piece that stands on ground a Seeker can now reach. The table was baked when only the eastern disc was open, and nothing
+ * in it is solid. Ledges lie across the slope, so their half length counts. The aqueduct and everything on it is east of the middle.
+ */
+bool OnWalkableWest(const FPiece& P)
+{
+	static constexpr float HalfLong[] = { 730, 520, 990, 110, 130, 75, 140, 60, 45, 45, 60, 60, 0, 0 }; // at full size, in the order of Kinds
+	static_assert(UE_ARRAY_COUNT(HalfLong) == UE_ARRAY_COUNT(Kinds));
+	return P.X < 0 && WestReach::Contains(FVector2D(P.X, P.Y), -(HalfLong[P.Kind] * P.Wide * 0.01 + 60));
+}
+
 UStaticMesh* Mesh(const TCHAR* Name)
 {
 	const TCHAR* Folder = FCString::Strstr(Name, TEXT("SM_Vista")) ? TEXT("Vista") : TEXT("Reach");
@@ -406,7 +418,7 @@ void BuildReachVista(AActor* Owner)
 	// ---- outcrops, talus and growth
 	TArray<FTransform> Places[UE_ARRAY_COUNT(Kinds)];
 	for (const FPiece& P : Pieces)
-		Places[P.Kind].Add(FTransform(FRotator(P.Pitch, P.Yaw, P.Roll), FVector(P.X, P.Y, P.Z), FVector(P.Wide, P.Wide, P.Tall) * 0.01));
+		if (!OnWalkableWest(P)) Places[P.Kind].Add(FTransform(FRotator(P.Pitch, P.Yaw, P.Roll), FVector(P.X, P.Y, P.Z), FVector(P.Wide, P.Wide, P.Tall) * 0.01));
 	int32 Count = 0;
 	for (int32 K = 0; K < UE_ARRAY_COUNT(Kinds); ++K)
 	{

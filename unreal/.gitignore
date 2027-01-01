@@ -5,6 +5,8 @@
 /Calyx/DerivedDataCache/
 /Calyx/Content/Characters/Mannequins/
 /Calyx/Content/Developers/
+# Local marketplace imports. Optional dressing is cooked only on machines with the pack.
+/Calyx/Content/Hunt/LocalFab/
 /Calyx/Content/Collections/
 /Calyx/Plugins/*/Intermediate/
 /Calyx/Plugins/*/Binaries/

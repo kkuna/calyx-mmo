@@ -349,6 +349,10 @@ def editor_script(file):
     with LocalRuntime(out) as rt:
         render = script.stem.endswith("_import") or script.stem == "bake"
         mode = ["-AllowCommandletRendering", "-RenderOffscreen"] if render else ["-nullrhi"]
+        if script.stem == "workshop_props":
+            # Match the explicit factories used by this pack's scale and material checks.
+            mode.append("-ini:Engine:[ConsoleVariables]:Interchange.FeatureFlags.Import.FBX=False,"
+                        "[ConsoleVariables]:Interchange.FeatureFlags.Import.Texture=False")
         p = rt.start("editor", ["-run=pythonscript", "-script=" + str(script), *mode])
         rt.until(lambda: p.poll() is not None, 1200, f"Timed out, see {out}")
     log = out / "editor.log"

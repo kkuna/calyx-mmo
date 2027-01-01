@@ -6,9 +6,9 @@
 /** Everything a Seeker can stand on or walk into in the valley, apart from the Scrap-Hound. See design/traversal.md. */
 namespace ReachTraversal
 {
-/** Walkable radius from the middle of the hunting ground, in cm. EmeraldReach.cpp checks that its stones and brush agree. */
+/** Walkable radius from the middle of the hunting ground, in cm, and from the line WestReach.h draws west of it. EmeraldReach.cpp checks that its stones and brush agree. */
 constexpr float Rim = 4850.f;
-/** Ground height in world cm, shared by scenery and the collision for its footings. */
+/** Ground height in world cm, shared by scenery and the collision for its footings. Follows the mesh where its cells widen, west of X -6000. */
 float SurfaceZ(const FVector2D& XY);
 }
 

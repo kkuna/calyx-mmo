@@ -1,5 +1,6 @@
 #include "ReachNavigation.h"
 #include "ReachTraversal.h"
+#include "WestReach.h"
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -14,14 +15,47 @@ bool FReachNavigationBoundsAndClearanceMathTest::RunTest(const FString& Paramete
 	const FBox Valley = ReachNavigation::DefaultValleyBounds();
 	TestTrue(TEXT("Valley bounds valid"), Valley.IsValid != 0);
 
-	// Bounds must cover the entire 48.5 m walkable rim plus margin, creek bed (-190), and aqueduct ledge (292).
+	// Bounds must cover the 48.5 m walkable rim and the valley west of it plus margin, creek bed (-190), and aqueduct ledge (292).
 	const double ExpectedHalfXY = static_cast<double>(ReachTraversal::Rim + ReachNavigation::DefaultBoundsPadXYCm);
-	TestEqual(TEXT("Bounds Min X"), Valley.Min.X, -ExpectedHalfXY, 1e-3);
+	TestEqual(TEXT("Bounds Min X"), Valley.Min.X, -ExpectedHalfXY - static_cast<double>(WestReach::Extension), 1e-3);
 	TestEqual(TEXT("Bounds Max X"), Valley.Max.X, ExpectedHalfXY, 1e-3);
 	TestEqual(TEXT("Bounds Min Y"), Valley.Min.Y, -ExpectedHalfXY, 1e-3);
 	TestEqual(TEXT("Bounds Max Y"), Valley.Max.Y, ExpectedHalfXY, 1e-3);
 	TestTrue(TEXT("Bounds cover creek bed"), Valley.Min.Z <= -250.0);
 	TestTrue(TEXT("Bounds cover hillsides and relay"), Valley.Max.Z >= 1500.0);
+
+	// The western flanks are the highest walkable ground. A machine on top of them still has to fit under the bounds.
+	double Highest = -UE_BIG_NUMBER, Lowest = UE_BIG_NUMBER;
+	for (double X = -WestReach::Extension - WestReach::Radius; X <= WestReach::Radius; X += 75.0)
+		for (double Y = -WestReach::Radius; Y <= WestReach::Radius; Y += 75.0)
+		{
+			const FVector2D P(X, Y);
+			if (!WestReach::Contains(P)) continue;
+			const double Z = ReachTraversal::SurfaceZ(P);
+			Highest = FMath::Max(Highest, Z);
+			Lowest = FMath::Min(Lowest, Z);
+		}
+	TestTrue(TEXT("Bounds clear the highest walkable ground by 3 m"), Valley.Max.Z >= Highest + 300.0);
+	TestTrue(TEXT("Bounds clear the lowest walkable ground by 1 m"), Valley.Min.Z <= Lowest - 100.0);
+
+	// Walkable region: one rounded strip that keeps the whole eastern disc and roughly doubles the area.
+	TestEqual(TEXT("Walkable region and rim agree"), WestReach::Radius, ReachTraversal::Rim);
+	TestTrue(TEXT("East edge kept"), WestReach::Contains(FVector2D(4849.0, 0.0)) && !WestReach::Contains(FVector2D(4851.0, 0.0)));
+	TestTrue(TEXT("Flanks run straight"), WestReach::Contains(FVector2D(-4200.0, 4849.0)) && !WestReach::Contains(FVector2D(-4200.0, -4851.0)));
+	TestTrue(TEXT("Far end is rounded"), WestReach::Contains(FVector2D(-13249.0, 0.0)) && !WestReach::Contains(FVector2D(-13000.0, 2500.0)));
+	const double Disc = UE_DOUBLE_PI * FMath::Square(double(WestReach::Radius)), Strip = 2.0 * WestReach::Radius * WestReach::Extension;
+	TestTrue(TEXT("Walkable area at least doubles"), Disc + Strip >= 2.0 * Disc);
+
+	// Nothing solid from the layout may close the highway before the depot.
+	int32 Blocking = 0;
+	for (const FReachSolid& Solid : ReachSolids())
+	{
+		const FVector2D P(Solid.At.GetLocation());
+		if (Solid.Shape == EReachShape::Box || P.X > -3000.0 || WestReach::InClearing(P, 200.0)) continue;
+		const double Wide = Solid.Shape == EReachShape::Trunk ? Solid.Half.X : 118.0 * Solid.At.GetScale3D().X;
+		if (WestReach::RoadDistance(P) - Wide < 110.0) ++Blocking;
+	}
+	TestEqual(TEXT("Trees and boulders standing on the highway"), Blocking, 0);
 
 	// Swept sphere clearance for standard (52 cm) and large beasts (90-110 cm):
 	// bottom must clear 36 cm stairs and center must clear 44.5 deg walkable slopes (1 / cos(44.5) ~= 1.402).

@@ -23,6 +23,7 @@
 #include "ReachTraversal.h"
 #include "ScrapHound.h"
 #include "TextureResource.h"
+#include "WestReach.h"
 
 namespace BattleFx
 {
@@ -35,8 +36,13 @@ constexpr float EdgeKind = 0, TauntKind = 1, SlamKind = 2;
 constexpr float PlainTape = 0, FireTape = 1, FrostTape = 2, TearTape = 3, VolleyTape = 4, LungeTape = 5;
 constexpr float SteelBurst = 0, FireBurst = 1, FrostBurst = 2, TearBurst = 3, ArrowBurst = 4, HoldBurst = 5;
 
-constexpr int32 HeightCells = 160;
-constexpr float HeightSpan = 11200.f;   // the same number stands in scripts/battlefx_import.py
+// The height map: one value every 70 cm, from a corner behind the far end of the western valley. LIFT in scripts/battlefx_import.py
+// holds the same corner and size. Rings reach 650 cm past whoever stands at the edge, so the map runs 7.5 m beyond it.
+constexpr float HeightCell = 70.f;
+constexpr int32 HeightCellsX = 280, HeightCellsY = 160;
+constexpr float HeightWest = -14000.f, HeightNorth = -5600.f;
+static_assert(HeightWest <= -WestReach::Extension - WestReach::Radius - 685.f && HeightNorth <= -WestReach::Radius - 685.f);
+static_assert(HeightWest + HeightCellsX * HeightCell >= WestReach::Radius + 685.f && HeightNorth + HeightCellsY * HeightCell >= WestReach::Radius + 685.f);
 constexpr float DomeClose = 0.45f;      // how long a dome that is cut short takes to go
 constexpr float OtherLevel = 0.65f;     // other players' strikes and arrows, next to one's own
 constexpr int32 MaxLamps = 6;           // lit at once in one world
@@ -50,7 +56,7 @@ TArray<TWeakObjectPtr<UCalyxBattleFx>> Live;
 
 UTexture2D* MakeHeights()
 {
-	UTexture2D* Map = UTexture2D::CreateTransient(HeightCells, HeightCells, PF_FloatRGBA);
+	UTexture2D* Map = UTexture2D::CreateTransient(HeightCellsX, HeightCellsY, PF_FloatRGBA);
 	if (!Map) return nullptr;
 	Map->SRGB = false;
 	Map->Filter = TF_Bilinear;
@@ -58,9 +64,9 @@ UTexture2D* MakeHeights()
 	Map->NeverStream = true;
 	FTexture2DMipMap& Mip = Map->GetPlatformData()->Mips[0];
 	FFloat16Color* Out = static_cast<FFloat16Color*>(Mip.BulkData.Lock(LOCK_READ_WRITE));
-	for (int32 J = 0; J < HeightCells; ++J)
-		for (int32 I = 0; I < HeightCells; ++I)
-			*Out++ = FFloat16Color(FLinearColor(ReachTraversal::SurfaceZ(FVector2D((I + 0.5f) / HeightCells - 0.5f, (J + 0.5f) / HeightCells - 0.5f) * HeightSpan), 0, 0, 1));
+	for (int32 J = 0; J < HeightCellsY; ++J)
+		for (int32 I = 0; I < HeightCellsX; ++I)
+			*Out++ = FFloat16Color(FLinearColor(ReachTraversal::SurfaceZ(FVector2D(HeightWest + (I + 0.5f) * HeightCell, HeightNorth + (J + 0.5f) * HeightCell)), 0, 0, 1));
 	Mip.BulkData.Unlock();
 	Map->UpdateResource();
 	return Map;

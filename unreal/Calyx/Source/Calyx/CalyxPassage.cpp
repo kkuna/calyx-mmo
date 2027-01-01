@@ -1,4 +1,5 @@
 #include "CalyxPassage.h"
+#include "WestReach.h"
 
 namespace CalyxPassage
 {
@@ -97,8 +98,9 @@ bool IsInFoundryReturnZone(const FVector& Location, double FeetZ)
 
 bool IsInsideReachPlayableRim(const FVector2D& XY, float CapsuleRadiusCm)
 {
-	const double MaxR = FMath::Max(0.0, static_cast<double>(ReachRimCm) - static_cast<double>(FMath::Max(0.0f, CapsuleRadiusCm)) - static_cast<double>(ReachReturnRimMarginCm));
-	return XY.SizeSquared() <= MaxR * MaxR;
+	static_assert(ReachRimCm == WestReach::Radius);
+	const double Margin = double(FMath::Max(0.f, CapsuleRadiusCm)) + ReachReturnRimMarginCm;
+	return WestReach::Contains(XY, Margin);
 }
 
 double ExpectedReachReturnSurfaceZ(const FVector2D& XY, double FallbackTerrainZ)
