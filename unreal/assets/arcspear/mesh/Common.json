@@ -1,0 +1,56 @@
+{
+ "units": "cm, Unreal axes",
+ "stride": 8,
+ "sheet": 1024,
+ "levels": [
+  {
+   "triangles": 4224,
+   "vertices": 5381,
+   "min": [
+    -78.001,
+    -5.621,
+    -2.235
+   ],
+   "max": [
+    149.889,
+    5.621,
+    2.24
+   ],
+   "facing": 1.0,
+   "sha256": "bcbbef82e055c57b1b4b4f342192dc79fceb2df5fabbd020e3fdd123f8a72197"
+  },
+  {
+   "triangles": 1553,
+   "vertices": 2139,
+   "min": [
+    -78.004,
+    -5.621,
+    -2.126
+   ],
+   "max": [
+    149.889,
+    5.621,
+    2.138
+   ],
+   "facing": 1.0,
+   "sha256": "25e25da76d84e7af7fedfb9be2e65fe5bd428481fc213a3210af9d3388ef25f2"
+  },
+  {
+   "triangles": 674,
+   "vertices": 1132,
+   "min": [
+    -78.026,
+    -5.621,
+    -2.108
+   ],
+   "max": [
+    149.889,
+    5.621,
+    2.045
+   ],
+   "facing": 1.0,
+   "sha256": "77ff732619598ae17bb26d70f92d5208e237c3b8a28694d243a83ec4669d82c1"
+  }
+ ],
+ "texelsPerCm": 11.5
+}

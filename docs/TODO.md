@@ -153,7 +153,8 @@ The game lagged at 2560×1440 on Epic. Measured cause: the graphics card is the 
 
 ### Gear art and asset packs
 
-- [ ] **(now)** Tripo test: Arc-Spear in common, rare and epic looks
+- [x] Tripo test: Arc-Spear in common, rare and epic looks. About 230 credits. Quality reads well on the back, weakly in hand from behind. Not wired into loot
+- [ ] Decide whether to roll spear looks out: wire quality to the look, and move the quality cues to the upper shaft, collar and butt, where the camera sees them
 - [ ] **(now)** Tripo test: one helm and pauldrons from a single design
 - [ ] Gear models per quality for the full set, if the tests hold up
 - [ ] Looks: dyes, appearance over gear, trophies
