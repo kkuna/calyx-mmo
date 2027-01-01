@@ -8,12 +8,6 @@ Last updated: 1 January 2027
 
 ## Waiting on a decision
 
-- [ ] **Claim free Fab listings.** Only the account holder can accept a licence. Add these to your Fab library (choose the free tier), then say so. The full table is in [art/README.md](../art/README.md#world-and-ground).
-  - [ ] By 12 January 2027, normally paid: [Forest Strip, PCG Biome Generator](https://www.fab.com/listings/473b11b3-12c7-463e-8627-c37c8b4a68aa) and [Sandstorm FX](https://www.fab.com/listings/707760fe-c844-477b-8463-bab6230d9bd8)
-  - [ ] Ground for the Reach: [Forest Floor](https://www.fab.com/listings/dae56d09-862c-4f77-9e72-a41281c49633), [Uncut Grass](https://www.fab.com/listings/69f0e5f2-0fce-43f5-b737-b3d18de2eb62), [Forest Path](https://www.fab.com/listings/6614ed94-d322-48eb-aa7c-658c2d7db47e), [Pebble Ground](https://www.fab.com/listings/46b12aaf-9ea8-4246-af71-56512059a77d)
-  - [ ] Rocks for the Reach: [Mossy Forest Boulder](https://www.fab.com/listings/8cf6b5fa-fc74-4e00-aa37-8cb239bf9782), [Nordic Forest Cliff Large](https://www.fab.com/listings/3a67a52f-0d3c-4f84-aa60-67b771062e0a)
-  - [ ] Trees: [DZ Sample Trees](https://www.fab.com/listings/7c95ac5f-246e-42fb-9d2a-4807db87f69d)
-  - [ ] Town: [Medieval Village Megascans Sample](https://www.fab.com/listings/2e11a225-a6ea-4781-a3e1-fe975b461894)
 - [ ] **Enemy roster.** The [plan](10-enemy-roster.md) is written. Four choices in it are still yours; all have a recommendation:
   - [ ] Add the Lantern Crane, a machine that calls others and is not in the world bible? Recommended: yes
   - [ ] A beaten Raider drops their weapon and runs? Recommended: yes
@@ -34,18 +28,19 @@ Settled on 1 January 2027, all as recommended.
 - **Page file:** raised to 32–64 GB by the owner. Windows can now commit 65 GB, so more than one Unreal run fits in memory. The scripts still allow one at a time.
 - **Level gaps:** a real penalty, not numbers only. Blows glance off a machine above your level and it hits harder; two levels above means level up elsewhere first. See [Levels and experience](11-levels-and-experience.md).
 - **Levelling pace:** about 30 hours to level 20 (the owner's figure; first drafted at 40). Experience from machines, jobs, and a little from crafting, gathering and discoveries. Parties share.
+- **Fab listings claimed:** the owner added the first batch to the Fab library on 1 January 2027: four ground scans, two rocks, DZ Sample Trees, the Medieval Village sample, and the two limited-time listings. Every contributor has to claim the same free listings on their own account.
 - **Glancing blows, not misses:** agreed by the owner.
 - **Weapon pace:** attacks go at the weapon's pace, skills share a one-second cooldown, a bow must be drawn, and aiming slows you to a walk instead of rooting you. See [Combat pacing](12-combat-pacing.md). The owner asked for the idea to be thought through; the no-rooting choice is Claude's, say so to change it.
 - **Tempering small pieces:** a temper never charges for a level that adds nothing. One press goes to the next level that improves a stat, at the summed price. Power is unchanged. (Decided by Claude while the owner was away; say so to change it.)
 
 ## In progress
 
-Four helpers are working. Each line below is marked **(now)** further down.
+Five helpers are working. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. A second helper is on Bull valve commissions, better retuning and the temper rule
 2. **World stage 2:** done and committed
 5. **Enemies step A:** placing machines from a table, levels, the level-gap rule, groups, and filling the Reach
-6. **Fab search:** done. Megascans are free again; a shortlist for every region is in [art/README.md](../art/README.md#world-and-ground). Waiting for the owner to claim the first batch
+6. **Fab search:** done. Megascans are free again; a shortlist for every region is in [art/README.md](../art/README.md#world-and-ground). The first batch is claimed and a trial in the Reach is under way
 8. **Combat pacing:** weapon pace, shared skill cooldown, bow draw and movement, following [the rules](12-combat-pacing.md)
 9. **Debug menu:** F9 opens a panel for testing: set level, give gear, teleport, spawn machines, change combat numbers live
 7. **Levels and experience:** [rules written](11-levels-and-experience.md). The build starts when the economy helper finishes, because both change the same files
@@ -246,7 +241,7 @@ The game lagged at 2560×1440 on Epic. Measured cause: the graphics card is the 
 - [ ] Gear models per quality for the full set, if the tests hold up
 - [ ] Looks: dyes, appearance over gear, trophies
 - [x] Look on Fab for free ground, trees, rocks, ruins, whole environments and world-building tools. Megascans are free again. Shortlist for all four regions in [art/README.md](../art/README.md#world-and-ground). Fit was judged from listing text, not pictures
-- [ ] First Fab trial in the Reach, once the listings are claimed: scanned ground on today's ground meshes, mossy boulders and a cliff, DZ trees against the present trees for shadow cost, and village pieces for Sunreach. Import at 2K, check with the game camera
+- [ ] **(now)** First Fab trial in the Reach: scanned ground on today's ground meshes, mossy boulders and a cliff, DZ trees against the present trees for shadow cost, and village pieces for Sunreach. Import at 2K, check with the game camera
 - [ ] Later Fab batches: red sandstone cliffs and canyon ground for Redrock, snow and ice for Frostveil, volcanic rock for the Crater, concrete frames and pipes for the ruins and Foundry
 
 ### Look polish
