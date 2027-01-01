@@ -5,10 +5,51 @@
   color: #f5efe4;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+.calyx-hud::before,
+.calyx-hud::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  transition: opacity 220ms ease;
+}
+
+.calyx-hud::before {
   background:
     radial-gradient(ellipse 430px 240px at top left, #06151cbd, transparent),
     radial-gradient(ellipse 390px 124px at top center, #06151caa, transparent),
     linear-gradient(0deg, #06151c82, transparent 110px);
+  opacity: 1;
+}
+
+.calyx-hud::after {
+  background:
+    radial-gradient(ellipse 250px 92px at top left, #06151c45, transparent),
+    radial-gradient(ellipse 350px 92px at top center, #06151c66, transparent);
+  opacity: 0;
+}
+
+.calyx-hud-top-left {
+  display: grid;
+  align-items: start;
+  justify-items: start;
+}
+
+.calyx-hud-top-left > * {
+  grid-area: 1 / 1;
+}
+
+.calyx-hud-idle {
+  opacity: 1;
+  transition: opacity 180ms ease-out, transform 180ms ease-out;
+}
+
+.calyx-hud-objective {
+  transform: translateY(3.5rem);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .calyx-hud :focus-visible {
@@ -40,6 +81,7 @@
   width: clamp(218px, 34vw, 440px);
   height: 44px;
   filter: drop-shadow(0 1px 2px #00110dbb);
+  transition: opacity 220ms ease;
 }
 
 .calyx-objective {
@@ -49,6 +91,57 @@
   padding: 0.5rem 2rem 0.5rem 0.55rem;
   border-left: 2px solid #ebbf7c;
   background: linear-gradient(90deg, #071c24a8, #071c2478 72%, transparent);
+  transition: border-color 220ms ease;
+}
+
+.calyx-hud footer .calyx-scrim {
+  transition: opacity 220ms ease, background-color 220ms ease, box-shadow 220ms ease;
+}
+
+/* Native pointer capture: fade idle chrome and lift objective into top-left */
+#game[data-active] ~ #hud .calyx-hud::before {
+  opacity: 0;
+}
+
+#game[data-active] ~ #hud .calyx-hud::after {
+  opacity: 1;
+}
+
+#game[data-active] ~ #hud .calyx-hud-idle {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 240ms ease-out, transform 240ms ease-out, visibility 0s linear 240ms;
+}
+
+#game[data-active] ~ #hud .calyx-hud-top-left > .calyx-hud-idle {
+  transform: translateY(-4px);
+}
+
+#game[data-active] ~ #hud .calyx-hud-idle * {
+  pointer-events: none;
+}
+
+#game[data-active] ~ #hud .calyx-hud-objective {
+  transform: translateY(0);
+  transition-duration: 260ms;
+}
+
+#game[data-active] ~ #hud .calyx-objective {
+  border-left-color: #ebbf7ccc;
+  background: linear-gradient(90deg, #071c2475, #071c2442 68%, transparent);
+}
+
+#game[data-active] ~ #hud .calyx-compass {
+  opacity: 0.92;
+}
+
+#game[data-active] ~ #hud footer .calyx-scrim {
+  opacity: 0.88;
+  background: rgba(11, 19, 24, 0.42);
+  box-shadow:
+    0 2px 14px rgba(5, 10, 14, 0.24),
+    inset 0 1px 0 rgba(245, 239, 228, 0.08);
 }
 
 .calyx-play {
@@ -254,5 +347,20 @@
   .calyx-animate-pulse-soft,
   .calyx-animate-low-stamina {
     animation: none;
+  }
+
+  .calyx-hud::before,
+  .calyx-hud::after,
+  .calyx-hud-idle,
+  #game[data-active] ~ #hud .calyx-hud-idle,
+  .calyx-hud-objective,
+  .calyx-objective,
+  .calyx-compass,
+  .calyx-hud footer .calyx-scrim {
+    transition: none;
+  }
+
+  #game[data-active] ~ #hud .calyx-hud-top-left > .calyx-hud-idle {
+    transform: none;
   }
 }

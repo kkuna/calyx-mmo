@@ -22,23 +22,24 @@ export function HudApp() {
     <div className="calyx-hud pointer-events-none fixed inset-0 z-20 overflow-hidden select-none">
       {showPlayHud && (
         <>
-          {/* Top HUD Region: Responsive 3-column on sm+, stacked non-overlapping down to 320px */}
-          <header className="pointer-events-none fixed inset-x-0 top-0 z-10 px-3 pt-2.5 sm:px-4 sm:pt-4 md:px-6 md:pt-5">
-            <div className="grid grid-cols-[1fr_auto] items-start gap-y-1.5 sm:grid-cols-[1fr_auto_1fr] sm:gap-x-3 sm:gap-y-0">
-              <div className="col-start-1 row-start-1 justify-self-start">
-                <BrandWordmark />
+          {/* Top HUD Region: Desktop 3-column layout; objective lifts into top-left on capture */}
+          <header className="pointer-events-none fixed inset-x-0 top-0 z-10 px-4 pt-4 md:px-6 md:pt-5">
+            <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-x-3">
+              <div className="calyx-hud-top-left col-start-1 row-start-1 justify-self-start">
+                <div className="calyx-hud-idle">
+                  <BrandWordmark />
+                </div>
+                <div className="calyx-hud-objective">
+                  <ObjectiveTracker />
+                </div>
               </div>
 
-              <div className="col-start-2 row-start-1 justify-self-end sm:col-start-3">
-                <TopRightControls gearButtonRef={gearButtonRef} />
-              </div>
-
-              <div className="col-span-2 row-start-2 justify-self-center sm:col-span-1 sm:col-start-2 sm:row-start-1 sm:pt-0.5">
+              <div className="col-start-2 row-start-1 justify-self-center pt-0.5">
                 <CompassRibbon />
               </div>
 
-              <div className="col-span-2 row-start-3 justify-self-start sm:col-span-1 sm:col-start-1 sm:row-start-2 sm:mt-2.5">
-                <ObjectiveTracker />
+              <div className="calyx-hud-idle col-start-3 row-start-1 justify-self-end">
+                <TopRightControls gearButtonRef={gearButtonRef} />
               </div>
             </div>
           </header>
@@ -53,9 +54,11 @@ export function HudApp() {
           <PlayCue />
 
           {/* Bottom HUD Region: Stamina Left + Concise Controls Right */}
-          <footer className="pointer-events-none fixed inset-x-0 bottom-0 z-10 flex items-end justify-between gap-2 px-3 pb-3 sm:px-5 sm:pb-5 md:px-6 md:pb-6">
+          <footer className="pointer-events-none fixed inset-x-0 bottom-0 z-10 flex items-end justify-between gap-2 px-5 pb-5 md:px-6 md:pb-6">
             <StaminaGauge />
-            <ControlsHint />
+            <div className="calyx-hud-idle">
+              <ControlsHint />
+            </div>
           </footer>
 
           {/* Settings Dialog — opens strictly on explicit gear activation */}
