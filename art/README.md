@@ -21,9 +21,11 @@ Before making a new rig, compare these options at the loom and in a crowded clea
 
 Neither pack is shipped with Calyx. Test a sprint, a hard turn, a blink, a roll, a bow draw and a gear change before committing to a new base. Record sources, permissions and attribution with any imported files.
 
-## When the design needs Tripo
+## From Tripo Studio to Unreal
 
-Generate **one complete model in one job**. Show the whole design in a neutral, well-separated pose. For a hunter, include the boots, hands and all worn layers. For a machine, show its working mechanism, feet and tail. Keep a local copy of the intact result as the scale and material reference.
+For a new design, **Tripo Studio generates the complete model in one job**. Claude Opus 5.6 High takes that result through Blender cleanup, rigging, collision, levels of detail and Unreal integration. Show the whole design in a neutral, well-separated pose. For a hunter, include the boots, hands and all worn layers. For a machine, show its working mechanism, feet and tail. Keep a local copy of the intact result as the scale and material reference.
+
+Use the [playable Seeker](../unreal/design/seeker.md) for scale and the [Scrap-Hound](../unreal/design/hound.md) for finding a pivot inside a generated joint. The [Bellow-Bull](../unreal/design/bull.md) illustrates how to make a broken valve readable from a distance.
 
 Make cuts on a working copy in Blender. Fill hidden surfaces under an outfit. Split rigid plates, tools and equipment at their real joints and straps. Reuse the same base for the next variation. A broken spool, for example, needs a local cut, an exposed socket and a changed animation. It can keep the surrounding machine.
 
