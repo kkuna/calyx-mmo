@@ -131,6 +131,7 @@ Two helpers are working: machine tuning and planting the Reach. Each line below 
   - [x] The first machines a new Seeker meets came down a level: the hunting-ground Scrap-Hound to 1 and the first job's Fanear to 2
   - [x] Job markers skip machines two or more levels above the player, so a marker never points at the Alpha
   - [x] The Bellow-Bull is level 6, comes under the level-gap rule and has health for a fight of a minute or more
+  - [ ] The Bellow-Bull is short for one Seeker, 97 s against an aim of two to three minutes. Time it in level 6 gear, then set its health
   - [x] Drops take their item level from the machine's level
   - [x] Experience by tier (Alpha, Corrupted, Apex) is in the data and tested. No Corrupted or Apex machine is placed yet
   - [x] The four-player hunt test passes again, 13 of 13. The scripted hunters were putting the bow away one arrow before the jaw broke

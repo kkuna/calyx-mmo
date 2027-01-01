@@ -100,14 +100,17 @@ same group, and long enough to see every attack.
 
 | Seekers | Health, before → now | Each valve | Measured |
 | ---: | ---: | ---: | ---: |
-| 1 | 1,400 → 6,000 | 1,320 | not measured yet |
+| 1 | 1,400 → 6,000 | 1,320 | 97 s, one fight with the bow, under the aim |
 | 4 | 3,650 → 17,400 | 3,828 | 59 s, valves broken at 35 s and 52 s |
 | 20 | 18,050 → 100,600 | 22,132 | 65 s |
 
 The Bull is level 6 and follows the [level gap](population.md#levels-in-two-layers) like every other machine, both ways. Its damage is unchanged.
 The scripted group checks use new characters, so they start the server with `-CalyxSeekerLevels`, which counts them as level 6.
+They keep their starting gear, so a group in level 6 gear will be quicker than these times.
 
 ## Not settled
 
+- **The Bull is too short for one Seeker**, 97 s against an aim of two to three minutes. By the same pace 7,400 health would take two minutes.
+  The times for groups should be taken again in level 6 gear before its health is changed.
 - No person has played against these numbers. A person who dodges more and hits less will take longer than the table says.
 - A scripted Seeker does not use the Sower's fuel on purpose, and nobody measured mixed groups of weapons.
