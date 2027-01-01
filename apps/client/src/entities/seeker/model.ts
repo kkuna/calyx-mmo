@@ -4,7 +4,7 @@ import { buildChest } from './chest';
 import { buildCloak } from './cloak';
 import { SkinnedMeshBuilder } from './geometry';
 import { buildGloves } from './gloves';
-import { buildHair, buildHead, buildHeadgear } from './head';
+import { buildGather, buildHair, buildHead, buildHeadForm, buildHeadgear, buildTail } from './head';
 import { buildLegs } from './legs';
 import { buildBlade, buildBow } from './weapons';
 
@@ -25,9 +25,18 @@ const OUTFIT = {
   kit: buildBelt,
 } satisfies Record<string, Builder>;
 
-/** Bakes the Seeker into one skinned, vertex-coloured geometry. */
-export function buildSeekerBody(): THREE.BufferGeometry {
+/**
+ * Bakes the Seeker into one skinned, vertex-coloured geometry. With a sculpted head the face and scalp are
+ * left out, and only shade the kit that sits against them.
+ */
+export function buildSeekerBody(sculpted = false): THREE.BufferGeometry {
   const b = new SkinnedMeshBuilder();
-  for (const build of [...BODY, ...Object.values(OUTFIT)]) build(b);
+  if (sculpted) {
+    buildHeadForm(b);
+    b.asBackdrop();
+    buildGather(b);
+    buildTail(b);
+  } else for (const build of BODY) build(b);
+  for (const build of Object.values(OUTFIT)) build(b);
   return b.build();
 }

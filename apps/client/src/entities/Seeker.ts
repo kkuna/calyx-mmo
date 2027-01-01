@@ -4,11 +4,16 @@ import { SeekerCloth } from './seeker/cloth';
 import type { ClothFrame } from './seeker/cloth';
 import { ATLAS_METRES, createClothTexture } from './seeker/clothTexture';
 import { createDetailTexture } from './seeker/detailTexture';
+import { buildEyes } from './seeker/eyes';
 import { buildFinery } from './seeker/finery';
 import { clamp, smooth } from './seeker/geometry';
-import { createBodyMaterial, createClothMaterial, createContactShadow, createUniforms } from './seeker/materials';
+import { createBodyMaterial, createClothMaterial, createContactShadow, createEyeMaterial, createHeadMaterial, createUniforms } from './seeker/materials';
 import { buildSeekerBody } from './seeker/model';
+import type { SeekerHead } from './seeker/sculpt';
 import { B, bindPosition, createRig } from './seeker/skeleton';
+
+export { loadSeekerHead } from './seeker/sculpt';
+export type { SeekerHead } from './seeker/sculpt';
 
 export interface SeekerPose {
   /** World position of the feet. */
@@ -43,18 +48,35 @@ export interface Seeker {
 
 const MAX_DT = 0.05;
 
+/** What a roll rests on is measured over the body and the separately drawn head together. */
+function joinOutline(...parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const joined = new THREE.BufferGeometry();
+  for (const [name, size] of [['position', 3], ['skinIndex', 4], ['skinWeight', 4]] as const) {
+    const sources = parts.map((part) => part.getAttribute(name));
+    const out = new Float32Array(sources.reduce((n, source) => n + source.count, 0) * size);
+    let at = 0;
+    for (const source of sources) {
+      for (let i = 0; i < source.count; i++) for (let c = 0; c < size; c++) out[at++] = source.getComponent(i, c);
+    }
+    joined.setAttribute(name, new THREE.BufferAttribute(out, size));
+  }
+  return joined;
+}
+
 /**
- * The playable Seeker: one skinned body, one mesh for all loose cloth and one contact shadow (3 draw calls), plus one more
- * while any workshop piece is fitted.
+ * The playable Seeker: one skinned body, one mesh for all loose cloth and one contact shadow (3 draw calls), two more for
+ * the sculpted head and its eyes, and one more while any workshop piece is fitted.
+ *
+ * `head` comes from `loadSeekerHead()` and belongs to the Seeker from here on. Without it a plain modelled head stands in.
  */
-export function createSeeker(scene: THREE.Scene): Seeker {
+export function createSeeker(scene: THREE.Scene, head?: SeekerHead): Seeker {
   const root = new THREE.Group();
   root.name = 'Seeker';
 
   const detail = createDetailTexture();
   const uniforms = createUniforms(detail);
   const { bones, skeleton } = createRig();
-  const bodyGeometry = buildSeekerBody();
+  const bodyGeometry = buildSeekerBody(head !== undefined);
   const bodyMaterial = createBodyMaterial(uniforms);
   const body = new THREE.SkinnedMesh(bodyGeometry, bodyMaterial);
   body.name = 'SeekerBody';
@@ -73,7 +95,23 @@ export function createSeeker(scene: THREE.Scene): Seeker {
   cloak.receiveShadow = true;
   cloak.frustumCulled = false;
 
-  const supports = collectSupports(bodyGeometry, bindPosition);
+  const face: THREE.SkinnedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
+  if (head) {
+    for (const [name, geometry, material] of [
+      ['SeekerHead', head.geometry, createHeadMaterial(uniforms, head.map, head.normalMap)],
+      ['SeekerEyes', buildEyes(), createEyeMaterial(uniforms)],
+    ] as const) {
+      const mesh = new THREE.SkinnedMesh(geometry, material);
+      mesh.name = name;
+      mesh.castShadow = name === 'SeekerHead';
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      mesh.bind(skeleton, new THREE.Matrix4());
+      face.push(mesh);
+    }
+  }
+
+  const supports = collectSupports(head ? joinOutline(bodyGeometry, head.geometry) : bodyGeometry, bindPosition);
   const finery = buildFinery(supports);
   const worn = new THREE.SkinnedMesh(finery.geometry, bodyMaterial);
   worn.name = 'SeekerFinery';
@@ -88,7 +126,7 @@ export function createSeeker(scene: THREE.Scene): Seeker {
 
   const contact = createContactShadow();
   contact.mesh.frustumCulled = false;
-  root.add(body, cloak, worn, contact.mesh);
+  root.add(body, cloak, worn, ...face, contact.mesh);
   scene.add(root);
 
   const animator = new SeekerAnimator(bones, supports);
@@ -143,6 +181,7 @@ export function createSeeker(scene: THREE.Scene): Seeker {
       const shown = visibility > 0.02;
       body.visible = shown;
       cloak.visible = shown;
+      for (const mesh of face) mesh.visible = shown;
       worn.visible = shown && (fitted || !primed);
       contact.mesh.visible = shown;
       shade(pose);
@@ -161,6 +200,16 @@ export function createSeeker(scene: THREE.Scene): Seeker {
       bodyGeometry.dispose();
       finery.geometry.dispose();
       bodyMaterial.dispose();
+      for (const mesh of face) {
+        mesh.geometry.dispose();
+        mesh.material.dispose();
+      }
+      if (head) {
+        for (const texture of [head.map, head.normalMap]) {
+          texture.dispose();
+          if (typeof ImageBitmap !== 'undefined' && texture.image instanceof ImageBitmap) texture.image.close();
+        }
+      }
       cloth.geometry.dispose();
       clothMaterial.dispose();
       clothTexture.dispose();

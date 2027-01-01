@@ -1,4 +1,4 @@
-import { boss, clamp, mix, ngon, place, shell, smooth, spline, strand, superellipse, tube } from './geometry';
+import { boss, clamp, loft, mix, ngon, place, shell, smooth, spline, strand, superellipse, tube } from './geometry';
 import type { SkinFn, SkinnedMeshBuilder, Surface, V3 } from './geometry';
 import { TAU, bump, headSkin, stud } from './body';
 import { M } from './palette';
@@ -6,8 +6,8 @@ import { B, EYE, EYE_RADIUS } from './skeleton';
 
 /* ------------------------------------------------------------ head surface */
 
-/** The cranium is an exact ellipsoid, so hair and headgear can be laid on it by direction. */
-export const SKULL = { at: [0, 1.69, 0.008] as V3, r: [0.0755, 0.105, 0.098] as V3 };
+/** The ellipsoid nearest to the sculpted scalp, so hair and headgear can be laid on it by direction. */
+export const SKULL = { at: [0, 1.69, 0.0105] as V3, r: [0.0795, 0.1035, 0.0985] as V3 };
 
 /** Below the cheekbones: [y, half width, front z, back z, squareness]. */
 const JAW: ReadonlyArray<readonly number[]> = [
@@ -18,7 +18,7 @@ const JAW: ReadonlyArray<readonly number[]> = [
   [1.606, 0.0565, -0.0865, 0.066, 2.2],
   [1.635, 0.065, -0.087, 0.086, 2.15],
   [1.665, 0.0715, -0.0888, 0.1, 2.1],
-  [1.69, 0.0755, -0.09, 0.106, 2],
+  [1.69, 0.0795, -0.088, 0.109, 2],
 ];
 
 /** Half width, front and back extents, squareness. */
@@ -179,12 +179,21 @@ export function buildHead(b: SkinnedMeshBuilder): void {
 
 const HALO = { tilt: 0.36, front: 1.7365 };
 
+/** How far the sculpted head stands proud of the ellipsoid along the wrap, millimetres every 15° from the right side backward. */
+const WRAP_FIT = [3.4, 4.9, 2, 0, -1.5, 0, 0.5, 0, 2.5, 4.3, 4.6, 5, 3.5, 2, 0.5, -1, -1, 1.9, 3, 2, 0.5, -0.8, 2.5, 4.5];
+
+function wrapFit(t: number): number {
+  const n = WRAP_FIT.length, k = (((t / TAU) % 1) + 1) % 1 * n, i = Math.floor(k);
+  return mix(WRAP_FIT[i % n]!, WRAP_FIT[(i + 1) % n]!, smooth(0, 1, k - i)) / 1000;
+}
+
 /** A point on the tilted line where the headwrap sits, `across` metres up its width. */
 export function onWrap(t: number, across: number, lift: number): V3 {
   // Front sits on the brow, back drops toward the nape.
   const z = Math.sin(t), y = HALO.front - HALO.tilt * 0.1 * (1 + z) * 0.72 + across;
   const k = Math.sqrt(Math.max(0.02, 1 - ((y - SKULL.at[1]) / SKULL.r[1]) ** 2));
-  return [Math.cos(t) * (SKULL.r[0] * k + lift), y, SKULL.at[2] + z * (SKULL.r[2] * k + lift)];
+  const out = lift + wrapFit(t) - 0.0052;
+  return [Math.cos(t) * (SKULL.r[0] * k + out), y, SKULL.at[2] + z * (SKULL.r[2] * k + out)];
 }
 
 /** Head slot: a woven brow wrap knotted behind, with a salvaged listening shell over the left ear. */
@@ -200,7 +209,7 @@ export function buildHeadgear(b: SkinnedMeshBuilder): void {
   ring(-0.004, -0.0135, 0.0086, M.ochre, M.ochreDull, 0.0016);
 
   // Listening shell: machine enamel, a bone cheek-piece and one antenna vane raked back.
-  const hub: V3 = [-0.0925, 1.69, 0.012];
+  const hub: V3 = [-0.0872, 1.69, 0.012];
   const turn: V3 = [0, -Math.PI / 2 - 0.1, 0];
   b.add(place(boss(ngon(8, 0.022, 0.026), 0.012, 0.24, M.verdigris, M.steelDark), { at: hub, rot: turn }), B.head, 24);
   b.add(place(boss(ngon(6, 0.0105), 0.008, 0.3, M.brass, M.steel), { at: [hub[0] - 0.011, hub[1] + 0.003, hub[2]], rot: turn }), B.head, 24);
@@ -219,6 +228,13 @@ export function buildHeadgear(b: SkinnedMeshBuilder): void {
     b.add(strand([[x * 0.3, back[1], back[2] + 0.002], [x, back[1] - l * 0.4, back[2] + 0.011], [x * 1.7, back[1] - l, back[2] + 0.004]], 6, 6, (v) => [0.005 + 0.0035 * v, 0.0016], m, [1, 0, 0]), B.head, 50);
   }
   b.add(place(stud(0.0055, M.bone), { at: [0, back[1] + 0.001, back[2] + 0.011] }), B.head, 30);
+}
+
+/** Rough volume of the sculpted head, only there to shade the kit that touches it. */
+export function buildHeadForm(b: SkinnedMeshBuilder): void {
+  const [x, y, z] = SKULL.at, [rx, ry, rz] = SKULL.r;
+  b.add(loft([-1, -0.7, 0, 0.7, 1].map((k) => [y + ry * k, rx * Math.sqrt(1 - k * k), rz * Math.sqrt(1 - k * k), x, z, 2]), 12, 8, M.hair), B.head);
+  b.add(loft([[1.445, 0.075, 0.054, 0, 0.012, 2], [1.5, 0.053, 0.049, 0, 0.0125, 2], [1.62, 0.046, 0.047, 0, 0.016, 2]], 12, 6, M.skin), B.neck);
 }
 
 /* -------------------------------------------------------------------- hair */
@@ -277,8 +293,55 @@ export function buildHair(b: SkinnedMeshBuilder): void {
       tone > 0.45 ? M.hairLight : tone < -0.55 ? M.hairDeep : M.hair, side), B.head, 62);
   }
 
+  buildTail(b);
+
+  // Wisps that escaped the tie: temples and nape.
+  for (const [s, y, dx, dy, dz] of [
+    [1.02, 1.716, 0.006, -0.075, 0.006], [-1.04, 1.712, -0.006, -0.07, 0.006],
+    [2.75, 1.606, 0.01, -0.045, 0.006], [-2.8, 1.604, -0.012, -0.04, 0.006], [3.1, 1.6, 0.003, -0.034, 0.01],
+  ] as const) {
+    const p = onHead(s, y, 0.003);
+    b.add(strand([p, [p[0] + dx * 1.3, p[1] + dy * 0.45, p[2] + dz], [p[0] + dx * 0.6, p[1] + dy, p[2] + dz * 0.4]], 5, 7, (v) => [0.0042 * (1 - v * 0.9), 0.0022 * (1 - v * 0.85)], M.hair, [0, 0, 1]), B.head, 60);
+  }
+}
+
+/** Scalp height over the ellipsoid round the knot, millimetres: rows at 0, 20, 35, 50 and 65° from it, columns every 45°. */
+const CROWN_FIT = [
+  [2.4, 2.4, 2.4, 2.4, 2.4, 2.4, 2.4, 2.4], [0.5, 2.8, 1.9, -1.2, -2.3, -2.3, 0.6, 3], [-1.7, 2.9, 5.3, -0.5, 1.3, -2.8, 4.3, 0.6],
+  [-2.9, 1.8, 6, -1.3, -0.4, -0.3, 3.3, 1.2], [0.4, 6.4, 5.9, 0.5, -2.3, -0.1, 3.3, 2.9],
+] as const;
+const CROWN_AT = [0, 20, 35, 50, 65] as const;
+
+/** Over the sculpted scalp: sections drawn up into the binding. */
+export function buildGather(b: SkinnedMeshBuilder): void {
+  const rnd = scatter(4421);
+  const l = Math.hypot(0.8, 0.68), K: V3 = [0, 0.8 / l, 0.68 / l], U: V3 = [0, K[2], -K[1]], W: V3 = [-1, 0, 0];
+  const onScalp = (away: number, turn: number, lift: number): V3 => {
+    const row = Math.min(3, CROWN_AT.findIndex((_, i) => away < (CROWN_AT[i + 1] ?? 90))), v = clamp((away - CROWN_AT[row]!) / (CROWN_AT[row + 1]! - CROWN_AT[row]!), 0, 1);
+    const q = (((turn / TAU) % 1) + 1) % 1 * 8, c = Math.floor(q) % 8, u = q - Math.floor(q);
+    const at = (r: number): number => mix(CROWN_FIT[r]![c]!, CROWN_FIT[r]![(c + 1) % 8]!, u);
+    const out = lift + mix(at(row), at(row + 1), v) / 1000, a = (away * Math.PI) / 180;
+    return [0, 1, 2].map((k) => SKULL.at[k]! + (K[k]! * Math.cos(a) + (U[k]! * Math.cos(turn) + W[k]! * Math.sin(turn)) * Math.sin(a)) * (SKULL.r[k]! + out)) as V3;
+  };
+  const sections = 30;
+  for (let k = 0; k < sections; k++) {
+    const turn = ((k + 0.5 + rnd() * 0.25) / sections) * TAU, far = 50 + 9 * rnd(), sway = 0.1 * rnd();
+    const path = [1, 0.8, 0.6, 0.42].map((t, i) => onScalp(far * t, turn + sway * t, [-0.0036, 0.0002, 0.0021, 0.0042][i]! + 0.0007 * rnd()));
+    // Up through the cord: the ring stands square to the tail's first direction.
+    const ring = (r: number, along: number): V3 => [-Math.sin(turn) * r, 1.776 + 0.6816 * along + Math.cos(turn) * r * 0.7317, 0.074 + 0.7317 * along - Math.cos(turn) * r * 0.6816];
+    path.push(ring(0.0215, -0.0035), ring(0.0165, 0.012));
+    const w = 0.0068 + 0.0012 * rnd(), tone = rnd(), a = path[0]!, z = path[3]!, d: V3 = [z[0] - a[0], z[1] - a[1], z[2] - a[2]], n: V3 = [a[0] - SKULL.at[0], a[1] - SKULL.at[1], a[2] - SKULL.at[2]];
+    const side: V3 = [d[1] * n[2] - d[2] * n[1], d[2] * n[0] - d[0] * n[2], d[0] * n[1] - d[1] * n[0]];
+    b.add(strand(path, 6, 10, (v) => [w * smooth(0, 0.55, v) * mix(1, 0.5, smooth(0.55, 1, v)), 0.0031 * smooth(-0.05, 0.6, v)],
+      tone > 0.5 ? M.hairLight : tone < -0.5 ? M.hairDeep : M.hair, side), B.head, 62);
+  }
+}
+
+/** The bound tail and its braids, which swing with the hair bones. */
+export function buildTail(b: SkinnedMeshBuilder): void {
+  const rnd = scatter(1253733024);
   // Binding: cord, a carved bone ring, cord.
-  const out = norm([0, 0.68, 0.73]);
+  const out: V3 = [0, 0.68 / Math.hypot(0.68, 0.73), 0.73 / Math.hypot(0.68, 0.73)];
   const collar = (along: number, r: number, thick: number, mat: Surface): void => {
     const path: V3[] = [];
     for (let i = 0; i <= 14; i++) {
@@ -341,13 +404,4 @@ export function buildHair(b: SkinnedMeshBuilder): void {
   };
   braid(0.046, 0.016, 1.16, M.brass);
   braid(-0.044, 0.02, 1.02, M.bone);
-
-  // Wisps that escaped the tie: temples and nape.
-  for (const [s, y, dx, dy, dz] of [
-    [1.02, 1.716, 0.006, -0.075, 0.006], [-1.04, 1.712, -0.006, -0.07, 0.006],
-    [2.75, 1.606, 0.01, -0.045, 0.006], [-2.8, 1.604, -0.012, -0.04, 0.006], [3.1, 1.6, 0.003, -0.034, 0.01],
-  ] as const) {
-    const p = onHead(s, y, 0.003);
-    b.add(strand([p, [p[0] + dx * 1.3, p[1] + dy * 0.45, p[2] + dz], [p[0] + dx * 0.6, p[1] + dy, p[2] + dz * 0.4]], 5, 7, (v) => [0.0042 * (1 - v * 0.9), 0.0022 * (1 - v * 0.85)], M.hair, [0, 0, 1]), B.head, 60);
-  }
 }

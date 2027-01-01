@@ -34,9 +34,9 @@ export const HIP_X = 0.096;
 export const HIP_JOINT_Y = ANKLE + SHIN + THIGH;
 export const SHOULDER: V3 = [0.2, 1.425, 0];
 
-/** Centre of the right eyeball. */
-export const EYE: V3 = [0.0302, 1.6785, -0.0632];
-export const EYE_RADIUS = 0.0122;
+/** Centre of the right eyeball. Shared with `art/seeker/build.py`, which shapes the lids around it. */
+export const EYE: V3 = [0.0321, 1.6737, -0.0612];
+export const EYE_RADIUS = 0.0135;
 
 /** Bow frame: origin on the string, +Y along the bow, +X toward the riser. */
 export const BOW_AT: V3 = [0.04, 1.3, 0.24];

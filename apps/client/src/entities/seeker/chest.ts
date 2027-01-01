@@ -23,7 +23,19 @@ function shirt(b: SkinnedMeshBuilder): void {
     const y = mix(1.27, 1.485, v);
     return onTorso(t, y, 0.0026 * Math.sin(t * 11 + y * 40) * smooth(1.33, 1.42, y));
   }, M.teal), torsoSkin, 70);
+  // Soft collar: climbs the slope of the shoulders to the neck, dipped and notched over the breastbone.
+  const collar = (u: number, v: number): V3 => {
+    const t = u * TAU, front = Math.max(0, -Math.sin(t)), dip = 0.018 * front ** 2 + 0.009 * bump(t, TAU * 0.75, 0.16);
+    const [rx, rz, y] = spline([[0, 0.0545, 0.0535, 1.512], [0.16, 0.0585, 0.0555, 1.506], [0.45, 0.074, 0.065, 1.492], [0.75, 0.095, 0.077, 1.476], [1, 0.115, 0.086, 1.456]], v) as V3;
+    const pucker = 0.0011 * Math.sin(t * 17 + 2 * Math.sin(t * 3)) * smooth(0.1, 0.4, v) + 0.0016 * Math.sin(t * 5 + v * 4) * v;
+    return [Math.cos(t) * (rx + pucker), y - dip * (1 - 0.75 * v) + 0.012 * (1 - front) * bump(v, 0.42, 0.3) + 0.0012 * Math.sin(t * 3 + 1), 0.0125 + Math.sin(t) * (rz + pucker)];
+  };
+  b.add(shell(40, 7, collar, { thickness: 0.0026, closedU: true, lean: true, centre: [0, 1.44, 0.0125], face: M.teal, edge: M.tealDeep, edgeV: 0.1, bead: 1.4 }), collarSkin, 65);
+  b.add(strand(Array.from({ length: 41 }, (_, i) => collar(i / 40, 0)), 5, 48, 0.0021, M.ochreDull), collarSkin, 70);
 }
+
+/** Gives with the neck at its edge and lies on the chest below. */
+const collarSkin: SkinFn = (_x, y) => { const k = 0.45 * smooth(1.478, 1.51, y); return [[B.chest, 1 - k], [B.neck, k]]; };
 
 /** Mirror a panel given by (theta, y): angles reflect about the spine. */
 const both = (b: SkinnedMeshBuilder, part: Part, crease: number, jitter = 0.02): void => {

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { EYE_FRAGMENT, EYE_VERTEX } from './eyes';
 import { GLOW_RANGE } from './geometry';
 
 /** Uniforms shared by every Seeker material. */
@@ -126,7 +127,7 @@ const RIM = /* glsl */ `
 			float against = saturate( 0.25 - dot( rimSun, rimView ) );
 			rim += pow( graze, 2.0 ) * against * saturate( 0.35 + dot( normal, rimSun ) ) * 1.5;
 		#endif
-		outgoingLight += uRimColor * ( 0.2 + 1.25 * diffuseColor.rgb ) * rim * uRimStrength;
+		outgoingLight += uRimColor * ( 0.2 + 1.25 * diffuseColor.rgb ) * rim * uRimStrength * EDGE;
 		float fill = 0.25 + 0.75 * saturate( dot( normal, normalize( rimView + rimUp * 0.55 ) ) );
 		outgoingLight += diffuseColor.rgb * vec3( 1.0, 0.98, 0.94 ) * ( uFill * fill );
 	}
@@ -140,7 +141,7 @@ function decorate(material: THREE.MeshStandardMaterial, uniforms: SeekerUniforms
     patch(shader);
     shader.fragmentShader = FRAGMENT_HEAD + shader.fragmentShader
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${DITHER}`)
-      .replace('#include <opaque_fragment>', RIM);
+      .replace('#include <opaque_fragment>', RIM.replace('EDGE', shader.fragmentShader.includes('float edge =') ? 'edge' : '1.0'));
   };
   material.customProgramCacheKey = () => key;
 }
@@ -160,6 +161,43 @@ export function createBodyMaterial(uniforms: SeekerUniforms): THREE.MeshStandard
 	totalEmissiveRadiance += diffuseColor.rgb * vSurf.z * ( ${(GLOW_RANGE / 255).toFixed(6)} * uPulse );
 	// Blood under thin skin: shadowed and grazing areas stay warm instead of going grey.
 	if ( kind == 5.0 ) totalEmissiveRadiance += diffuseColor.rgb * vec3( 0.16, 0.05, 0.028 );`);
+  });
+  return material;
+}
+
+/**
+ * The sculpted head, skin and scalp together: skin keeps blood beneath it and a soft sheen, hair is rougher.
+ * `aShade` is how open each point is to the light, baked with the model.
+ */
+export function createHeadMaterial(uniforms: SeekerUniforms, map: THREE.Texture, normalMap: THREE.Texture): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ map, normalMap, roughness: 1, metalness: 0 });
+  decorate(material, uniforms, 'calyx-seeker-head', (shader) => {
+    shader.vertexShader = `attribute float aShade;\nvarying float vShade;\n${shader.vertexShader}`
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvShade = aShade;');
+    shader.fragmentShader = `varying float vShade;\n${shader.fragmentShader}`
+      .replace('#include <map_fragment>', `#include <map_fragment>
+	// Nothing on the face is as dark as hair, so the colour itself says which is which.
+	float hairy = 1.0 - smoothstep( 0.045, 0.12, dot( diffuseColor.rgb, vec3( 0.3, 0.6, 0.1 ) ) );
+	// Cavities fill with warm bounce, so skin darkens toward red and never toward grey.
+	diffuseColor.rgb *= mix( pow( vec3( vShade ), vec3( 0.7, 1.12, 1.2 ) ), vec3( vShade ), hairy );
+	float pore = texture2D( uDetail, vMapUv * 23.0 ).b;`)
+      .replace('#include <roughnessmap_fragment>', `float roughnessFactor = mix( 0.6 + ( pore - 0.5 ) * 0.12 + 0.25 * ( 1.0 - vShade ), 0.66, hairy );`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+	totalEmissiveRadiance += diffuseColor.rgb * vec3( 0.16, 0.05, 0.028 ) * ( 1.0 - hairy );`)
+      // Edge light reaches neither into cavities nor between lashes.
+      .replace('#include <opaque_fragment>', 'float edge = vShade * vShade;\n#include <opaque_fragment>');
+  });
+  return material;
+}
+
+/** Wet globes: a tight highlight over the iris drawn in `eyes.ts`. */
+export function createEyeMaterial(uniforms: SeekerUniforms): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ roughness: 0.09, metalness: 0 });
+  decorate(material, uniforms, 'calyx-seeker-eye', (shader) => {
+    shader.vertexShader = EYE_VERTEX.head + shader.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>${EYE_VERTEX.body}`);
+    shader.fragmentShader = EYE_FRAGMENT.head + shader.fragmentShader
+      .replace('#include <color_fragment>', EYE_FRAGMENT.color)
+      .replace('#include <emissivemap_fragment>', EYE_FRAGMENT.light);
   });
   return material;
 }
