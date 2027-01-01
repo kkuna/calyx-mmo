@@ -12,7 +12,7 @@ Last updated: 1 January 2027
   - [ ] Is ten Bellow-Bulls an evening about right? A commission costs 30 valves, which is 1.5 to 3 evenings at that rate
   - [ ] Is a large single temper price acceptable? One press can now cover several levels: 264 shards for an Uncommon Reed Crown at level 20, 726 at the extreme
 - [ ] **The main readme.** Four fifths of it describes the paused browser build, and the owner's own uncommitted edits are in that part. Recommended: move the browser material to its own file so the readme is about the Unreal game
-- [ ] **Retire the research repository.** Its documents are being brought into `docs/research/background`. Once that is checked, archive or delete `kkuna/mmorpg-research` on GitHub and remove the local folder
+- [ ] **Retire the research repository.** Its nine documents are now in `docs/research/background`, checked, with an index at `docs/research/README.md`. Two links in documents 06 and 07 are still being moved over by the alignment helper. After that, archive or delete `kkuna/mmorpg-research` on GitHub and remove the local folder
 - [ ] **Enemy roster.** The [plan](10-enemy-roster.md) is written. Three choices in it are still yours; all have a recommendation:
   - [ ] Add the Lantern Crane, a machine that calls others and is not in the world bible? Recommended: yes
   - [ ] A beaten Raider drops their weapon and runs? Recommended: yes
@@ -41,7 +41,7 @@ Settled on 1 January 2027, all as recommended.
 
 ## In progress
 
-Seven helpers are working. Each line below is marked **(now)** further down.
+Six helpers are working. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. Bull valve commissions, choose-after-you-see retuning and the temper rule are done and committed. Save format 6
 2. **World stage 2:** done and committed
@@ -50,7 +50,7 @@ Seven helpers are working. Each line below is marked **(now)** further down.
 8. **Combat pacing:** weapon pace, shared skill cooldown, bow draw and movement, following [the rules](12-combat-pacing.md)
 9. **Debug menu:** F9 opens a panel for testing: set level, give gear, teleport, spawn machines, change combat numbers live
 7. **Levels and experience:** building to [the rules](11-levels-and-experience.md)
-10. **Documents:** the background research is being brought in and cleaned, and documents 01 to 08, the setup guide and the design notes are being aligned with the game as it is. A new `docs/README.md` will be the way in
+10. **Documents:** the background research is in and cleaned. Documents 01 to 08, the setup guide and the design notes are being aligned with the game as it is. A new `docs/README.md` will be the way in
 3. **Gear looks:** done and committed for all five weapons, the helm and the pauldrons
 4. **Screens and small fixes:** done and committed
 
