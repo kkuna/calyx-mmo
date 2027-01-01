@@ -13,7 +13,7 @@ Outfit->SetMantleEquipped(true);   // cosmetic, safe before BeginPlay and on any
 2. Run `scripts/seeker_import.py` in the Unreal 5.9 Python commandlet. It reads `assets/seeker/import/` and writes `/Game/Hunt/Seeker/`.
 3. Look for `SEEKER IMPORT OK`. The script stops with an error if the imported skeleton differs from Manny's.
 
-Interchange, Unreal's newer importer, is off in this project, so the script names the built-in FBX importer. If the assets are missing, the mannequin stays visible and the log says so. The component hides the placeholder `Pauldron`. Quiver, satchel, spear and bow are untouched.
+The launcher turns off Interchange, Unreal's newer importer, so the script names the built-in FBX importer. If the assets are missing, the mannequin stays visible and the log says so. The component hides the placeholder `Pauldron`. Quiver, satchel, spear and bow are untouched.
 
 ## Design
 
