@@ -50,7 +50,7 @@ Settled on 1 January 2027, all as recommended.
 
 ## In progress
 
-Two helpers are working: machine tuning and planting the Reach. Each line below is marked **(now)** further down.
+Three helpers are working: machine tuning and planting the Reach, both on their last checks, and parallel Unreal runs. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. Bull valve commissions, choose-after-you-see retuning and the temper rule are done and committed. Save format 6
 2. **World stage 2:** done and committed
@@ -311,7 +311,7 @@ From a checklist of rendering terms the owner shared on 1 January 2027. Most of 
 - [ ] Combined build and full checks of `main`. Everything the build needs is committed as of 19:25 on 1 January 2027, and the shared folder builds with 162 of 162 rules tests. No commit has been built from a fresh copy yet
 - [x] New playable build, packaged on 1 January 2027 at 22:31 from `4ed6363` and verified (272 staged files, 165 network samples). It has the town board, gear looks, valley, frame-limit row, commissions, populated Reach, level rule, combat pacing, debug menu, machine tuning, scanned ground and the planted Reach. Not in it: the shorter grass round the West Depot machines
 - [ ] Package again when the machine tuning and planting checks are finished, and try F9 in the packaged game
-- [ ] Let more than one Unreal run at a time, now that the page file allows it
+- [ ] **(now)** Let more than one Unreal run at a time, as the owner asked on 1 January 2027: two game checks at once in separate slots with their own ports and saves; builds, cooks, imports and packaging keep the machine to themselves; timed and 20-player runs ask for quiet; a run that finds no slot waits instead of failing. Designed now, switched on once tonight's two builders have finished
 
 ## Reference
 
