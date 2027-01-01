@@ -10,6 +10,10 @@ import * as THREE from 'three';
 
 export type V3 = [number, number, number];
 
+/** What a surface is made of; selects grain, bump and wear in the body shader. */
+export const KIND = { plain: 0, leather: 1, cloth: 2, metal: 3, hair: 4, skin: 5, bone: 6, cord: 7 } as const;
+export type Kind = (typeof KIND)[keyof typeof KIND];
+
 export interface Surface {
   readonly r: number;
   readonly g: number;
@@ -18,11 +22,12 @@ export interface Surface {
   readonly rough: number;
   /** HDR emissive multiplier of the base colour (values > 1 feed the bloom pass). */
   readonly glow: number;
+  readonly kind: Kind;
 }
 
-export function surface(hex: number, rough: number, metal = 0, glow = 0): Surface {
+export function surface(hex: number, kind: Kind, rough: number, metal = 0, glow = 0): Surface {
   const c = new THREE.Color(hex);
-  return { r: c.r, g: c.g, b: c.b, metal, rough, glow };
+  return { r: c.r, g: c.g, b: c.b, metal, rough, glow, kind };
 }
 
 export interface Part {
@@ -30,6 +35,10 @@ export interface Part {
   tri: number[];
   /** One surface per triangle. */
   mat: Surface[];
+  /** Two values per triangle corner, in metres along and across the part, so grain keeps its scale. */
+  uv: number[];
+  /** Not a closed solid: its winding is already right and must not be judged by volume. */
+  open?: boolean;
 }
 
 export type SkinWeights = ReadonlyArray<readonly [bone: number, weight: number]>;
@@ -76,6 +85,20 @@ export function superellipse(theta: number, rx: number, rz: number, n: number): 
   ];
 }
 
+/** Reverse every triangle, carrying its texture coordinates along. */
+function flip(part: Part): Part {
+  const { tri, uv } = part;
+  for (let i = 0; i < tri.length; i += 3) {
+    const t = tri[i + 1]!;
+    tri[i + 1] = tri[i + 2]!;
+    tri[i + 2] = t;
+    const o = i * 2, u = uv[o + 2]!, v = uv[o + 3]!;
+    uv[o + 2] = uv[o + 4]!; uv[o + 3] = uv[o + 5]!;
+    uv[o + 4] = u; uv[o + 5] = v;
+  }
+  return part;
+}
+
 function orientOutward(part: Part): Part {
   const { pos, tri } = part;
   let volume = 0;
@@ -88,18 +111,16 @@ function orientOutward(part: Part): Part {
     const cx = pos[c]!, cy = pos[c + 1]!, cz = pos[c + 2]!;
     volume += ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
   }
-  if (volume < 0) {
-    for (let i = 0; i < tri.length; i += 3) {
-      const t = tri[i + 1]!;
-      tri[i + 1] = tri[i + 2]!;
-      tri[i + 2] = t;
-    }
-  }
-  return part;
+  return volume < 0 ? flip(part) : part;
 }
 
 export type CellSurface = Surface | ((i: number, j: number) => Surface);
 const cell = (m: CellSurface, i: number, j: number): Surface => (typeof m === 'function' ? m(i, j) : m);
+
+const gap = (pos: readonly number[], a: number, b: number): number =>
+  Math.hypot(pos[a * 3]! - pos[b * 3]!, pos[a * 3 + 1]! - pos[b * 3 + 1]!, pos[a * 3 + 2]! - pos[b * 3 + 2]!);
+
+const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 
 /** Closed tube: `ring(v, theta)` for v in 0..1, capped at both ends. */
 export function tube(
@@ -108,10 +129,19 @@ export function tube(
   ring: (v: number, theta: number) => V3,
   mat: CellSurface,
 ): Part {
-  const part: Part = { pos: [], tri: [], mat: [] };
+  const part: Part = { pos: [], tri: [], mat: [], uv: [] };
   for (let j = 0; j <= rows; j++) {
     for (let i = 0; i < segments; i++) part.pos.push(...ring(j / rows, (i / segments) * Math.PI * 2));
   }
+  // Widest girth and mean length give one undistorted scale for the whole part.
+  let girth = 0, length = 0;
+  for (let j = 0; j <= rows; j++) {
+    let g = 0;
+    for (let i = 0; i < segments; i++) g += gap(part.pos, j * segments + i, j * segments + ((i + 1) % segments));
+    girth = Math.max(girth, g);
+    if (j > 0) for (let i = 0; i < segments; i += 2) length += gap(part.pos, j * segments + i, (j - 1) * segments + i) / Math.ceil(segments / 2);
+  }
+  const du = girth / segments, dv = length / rows;
   for (let j = 0; j < rows; j++) {
     for (let i = 0; i < segments; i++) {
       const i1 = (i + 1) % segments;
@@ -120,6 +150,8 @@ export function tube(
       const m = cell(mat, i, j);
       part.tri.push(a, c, b, b, c, d);
       part.mat.push(m, m);
+      const u0 = i * du, u1 = u0 + du, v0 = j * dv, v1 = v0 + dv;
+      part.uv.push(u0, v0, u0, v1, u1, v0, u1, v0, u0, v1, u1, v1);
     }
   }
   for (const j of [0, rows]) {
@@ -135,6 +167,9 @@ export function tube(
       if (j === 0) part.tri.push(centre, a, b);
       else part.tri.push(centre, b, a);
       part.mat.push(cell(mat, i, j === 0 ? 0 : rows - 1));
+      const r = du * segments * 0.16, t0 = (i / segments) * Math.PI * 2, t1 = ((i + 1) / segments) * Math.PI * 2;
+      const e0 = [Math.cos(t0) * r, Math.sin(t0) * r], e1 = [Math.cos(t1) * r, Math.sin(t1) * r];
+      part.uv.push(0, 0, ...(j === 0 ? [...e0, ...e1] : [...e1, ...e0]));
     }
   }
   return orientOutward(part);
@@ -198,6 +233,69 @@ export function sweep(
   );
 }
 
+/**
+ * Tube along a free path with a rotation-minimising frame: cords, rope coils and hair locks.
+ * `size(v)` returns the half-width along the frame's side and across it; `side` seeds that frame.
+ */
+export function strand(
+  path: ReadonlyArray<V3>,
+  segments: number,
+  rows: number,
+  size: number | ((v: number) => readonly [number, number]),
+  mat: CellSurface,
+  side?: V3,
+): Part {
+  const keys = path.map((p, i) => [i / (path.length - 1), ...p]);
+  const at: THREE.Vector3[] = [], S: THREE.Vector3[] = [], N: THREE.Vector3[] = [];
+  for (let j = 0; j <= rows; j++) at.push(new THREE.Vector3(...(spline(keys, j / rows) as V3)));
+  const T = new THREE.Vector3();
+  for (let j = 0; j <= rows; j++) {
+    T.subVectors(at[Math.min(rows, j + 1)]!, at[Math.max(0, j - 1)]!).normalize();
+    const s = j > 0 ? S[j - 1]!.clone()
+      : side ? new THREE.Vector3(...side) : Math.abs(T.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+    s.addScaledVector(T, -s.dot(T)).normalize();
+    S.push(s);
+    N.push(new THREE.Vector3().crossVectors(T, s));
+  }
+  return tube(segments, rows, (v, theta) => {
+    const j = Math.round(v * rows);
+    const [ra, rb] = typeof size === 'number' ? [size, size] : size(v);
+    const a = Math.cos(theta) * Math.max(ra, 0.0008), b = Math.sin(theta) * Math.max(rb, 0.0008);
+    const p = at[j]!, s = S[j]!, n = N[j]!;
+    return [p.x + s.x * a + n.x * b, p.y + s.y * a + n.y * b, p.z + s.z * a + n.z * b];
+  }, mat);
+}
+
+/** A run of raised stitches along `path(t)`; `out(p)` is the surface normal beneath them. */
+export function stitches(path: (t: number) => V3, out: (p: V3) => V3, count: number, mat: Surface, length = 0.007, width = 0.0016): Part {
+  const part: Part = { pos: [], tri: [], mat: [], uv: [] };
+  const T = new THREE.Vector3(), N = new THREE.Vector3(), W = new THREE.Vector3();
+  for (let k = 0; k < count; k++) {
+    const t = (k + 0.5) / count;
+    const p = path(t), a = path(Math.max(0, t - 0.01)), b = path(Math.min(1, t + 0.01));
+    T.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize();
+    N.set(...out(p)).normalize();
+    W.crossVectors(T, N).normalize();
+    const o = part.pos.length / 3;
+    const put = (l: number, w: number, h: number): void => {
+      part.pos.push(p[0] + T.x * l + W.x * w + N.x * h, p[1] + T.y * l + W.y * w + N.y * h, p[2] + T.z * l + W.z * w + N.z * h);
+    };
+    const l = length / 2;
+    put(-l, -width, 0); put(l, -width, 0); put(l, width, 0); put(-l, width, 0);
+    put(-l * 0.6, 0, width * 1.3); put(l * 0.6, 0, width * 1.3);
+    for (const f of [[0, 1, 5], [0, 5, 4], [2, 3, 4], [2, 4, 5], [1, 2, 5], [3, 0, 4]] as const) {
+      part.tri.push(o + f[0], o + f[1], o + f[2]);
+      part.mat.push(mat);
+      part.uv.push(0, 0, 0, 0, 0, 0);
+    }
+  }
+  // Open underneath, so outward is decided by the first ridge rather than by volume.
+  const q = (i: number): THREE.Vector3 => new THREE.Vector3(part.pos[i * 3], part.pos[i * 3 + 1], part.pos[i * 3 + 2]);
+  const face = q(1).sub(q(0)).cross(q(5).sub(q(0)));
+  part.open = true;
+  return face.dot(new THREE.Vector3(...out(path(0.5 / count)))) < 0 ? flip(part) : part;
+}
+
 export interface ShellOptions {
   thickness: number;
   face: CellSurface;
@@ -212,6 +310,8 @@ export interface ShellOptions {
   closedU?: boolean;
   /** Leave the v = 1 end free of edging. */
   openEnd?: boolean;
+  /** Omit the inner face of plates that lie against the body and can never be seen from behind. */
+  lean?: boolean;
   /** Thickness is always added away from this point. */
   centre?: V3;
 }
@@ -245,7 +345,7 @@ export function shell(
     const ii = closed ? (i + nu) % nu : clamp(i, 0, nu);
     return P[clamp(j, 0, nv) * cols + ii]!;
   };
-  const part: Part = { pos: [], tri: [], mat: [] };
+  const part: Part = { pos: [], tri: [], mat: [], uv: [] };
   const du = new THREE.Vector3(), dv = new THREE.Vector3(), nn = new THREE.Vector3();
   const normalAt = (i: number, j: number): void => {
     const a = at(i - 1, j), b = at(i + 1, j), c = at(i, j - 1), d = at(i, j + 1);
@@ -278,6 +378,11 @@ export function shell(
   }
   const base = part.pos.length / 3;
   for (const value of under) part.pos.push(value);
+  let lu = 0, lv = 0;
+  for (let j = 0; j <= nv; j++) for (let i = 0; i < nu; i++) lu += Math.hypot(...sub(at(i, j), at(i + 1, j))) / (nv + 1);
+  for (let j = 0; j < nv; j++) for (let i = 0; i < cols; i++) lv += Math.hypot(...sub(at(i, j), at(i, j + 1))) / cols;
+  const pu = (i: number): number => param(i, nu, eu, closed) * lu;
+  const pv = (j: number): number => param(j, nv, ev, false) * lv;
   const id = (i: number, j: number): number => j * cols + (closed ? i % nu : i);
   const back = o.back;
   for (let j = 0; j < nv; j++) {
@@ -290,11 +395,15 @@ export function shell(
       part.tri.push(base + a, base + c, base + b, base + b, base + c, base + d);
       const k = back ?? m;
       part.mat.push(k, k);
+      const u0 = pu(i), u1 = pu(i + 1), v0 = pv(j), v1 = pv(j + 1);
+      part.uv.push(u0, v0, u1, v0, u0, v1, u1, v0, u1, v1, u0, v1, u0, v0, u0, v1, u1, v0, u1, v0, u0, v1, u1, v1);
     }
   }
   const wall = (a: number, b: number, m: Surface): void => {
     part.tri.push(a, base + a, b, b, base + a, base + b);
     part.mat.push(m, m);
+    const l = gap(part.pos, a, b), t = o.thickness;
+    part.uv.push(0, 0, 0, t, l, 0, l, 0, 0, t, l, t);
   };
   for (let i = 0; i < nu; i++) {
     wall(id(i, 0), id(i + 1, 0), o.edge ?? cell(o.face, i, 0));
@@ -306,7 +415,16 @@ export function shell(
       wall(id(nu, j), id(nu, j + 1), o.edge ?? cell(o.face, nu - 1, j));
     }
   }
-  return orientOutward(part);
+  orientOutward(part);
+  if (o.lean) {
+    // Faces were emitted as [outer, outer, inner, inner] per cell.
+    const keep = (f: number): boolean => f >= nu * nv * 4 || f % 4 < 2;
+    part.tri = part.tri.filter((_, i) => keep(Math.floor(i / 3)));
+    part.uv = part.uv.filter((_, i) => keep(Math.floor(i / 6)));
+    part.mat = part.mat.filter((_, i) => keep(i));
+    part.open = true;
+  }
+  return part;
 }
 
 /** Extruded convex-ish profile with a bevelled front, facing +Z. Used for buckles, gems, studs. */
@@ -318,7 +436,7 @@ export function boss(
   face: Surface = rim,
 ): Part {
   const n = profile.length;
-  const part: Part = { pos: [], tri: [], mat: [] };
+  const part: Part = { pos: [], tri: [], mat: [], uv: [] };
   const layer = (scale: number, z: number): void => {
     for (const [x, y] of profile) part.pos.push(x * scale, y * scale, z);
   };
@@ -330,6 +448,7 @@ export function boss(
       const a = l * n + i, b = l * n + ((i + 1) % n);
       part.tri.push(a, b, a + n, b, b + n, a + n);
       part.mat.push(rim, rim);
+      part.uv.push(0, 0, depth, 0, 0, depth, depth, 0, depth, depth, 0, depth);
     }
   }
   for (const l of [0, 2]) {
@@ -340,6 +459,8 @@ export function boss(
       if (l === 0) part.tri.push(c, b, a);
       else part.tri.push(c, a, b);
       part.mat.push(l === 0 ? rim : face);
+      const p = profile[i]!, q = profile[(i + 1) % n]!;
+      part.uv.push(0, 0, ...(l === 0 ? [...q, ...p] : [...p, ...q]));
     }
   }
   return orientOutward(part);
@@ -374,7 +495,10 @@ export function place(part: Part, p: Placement): Part {
     v.set(part.pos[i]!, part.pos[i + 1]!, part.pos[i + 2]!).applyMatrix4(m);
     pos.push(v.x, v.y, v.z);
   }
-  return orientOutward({ pos, tri: part.tri.slice(), mat: part.mat });
+  const out: Part = { pos, tri: part.tri.slice(), mat: part.mat, uv: part.uv.slice(), open: part.open };
+  if (!part.open) return orientOutward(out);
+  if (m.determinant() < 0) flip(out);
+  return out;
 }
 
 export const mirror = (part: Part): Part => place(part, { scale: [-1, 1, 1] });
@@ -383,12 +507,20 @@ export const mirror = (part: Part): Part => place(part, { scale: [-1, 1, 1] });
 const pointKey = (x: number, y: number, z: number): number =>
   (Math.round(x * 2e4) + 65536) * 17179869184 + (Math.round(y * 2e4) + 65536) * 131072 + Math.round(z * 2e4) + 65536;
 
+const WHITE: V3 = [1, 1, 1];
+const length3 = (x: number, y: number, z: number): number => Math.sqrt(x * x + y * y + z * z);
+
+/** Emissive strength stored as 255 in the packed surface attribute. */
+export const GLOW_RANGE = 4;
+
 /** Accumulates parts and bakes them into a single skinned geometry with voxel ambient occlusion. */
 export class SkinnedMeshBuilder {
   private readonly position: number[] = [];
   private readonly normal: number[] = [];
   private readonly color: number[] = [];
   private readonly surf: number[] = [];
+  private readonly uv: number[] = [];
+  private readonly wear: number[] = [];
   private readonly skinIndex: number[] = [];
   private readonly skinWeight: number[] = [];
   private readonly shift: number[] = [];
@@ -399,8 +531,9 @@ export class SkinnedMeshBuilder {
   /**
    * @param crease faces meeting at less than this angle (degrees) are smooth shaded. Low values give
    *   crisp faceted armour, high values give soft cloth and skin.
+   * @param paint colour multiplier by position, for markings softer than the mesh is fine.
    */
-  add(part: Part, skin: number | SkinFn, crease = 40, jitter = 0): this {
+  add(part: Part, skin: number | SkinFn, crease = 40, jitter = 0, paint?: (x: number, y: number, z: number) => V3): this {
     const { pos, tri } = part;
     const count = tri.length / 3;
     const fn = new Float64Array(tri.length);
@@ -419,11 +552,30 @@ export class SkinnedMeshBuilder {
       const ux = pos[b]! - pos[a]!, uy = pos[b + 1]! - pos[a + 1]!, uz = pos[b + 2]! - pos[a + 2]!;
       const vx = pos[c]! - pos[a]!, vy = pos[c + 1]! - pos[a + 1]!, vz = pos[c + 2]! - pos[a + 2]!;
       const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
-      const l = Math.hypot(x, y, z);
+      const l = length3(x, y, z);
       area[f] = l;
       if (l < 1e-10) continue;
       fn[f * 3] = x / l; fn[f * 3 + 1] = y / l; fn[f * 3 + 2] = z / l;
       for (let k = 0; k < 3; k++) fan[vid[tri[f * 3 + k]!]!]!.push(f);
+    }
+    // Convexity per welded vertex: proud edges are where real kit is rubbed pale.
+    const proud = new Float64Array(weld.size);
+    for (let i = 0; i < vid.length; i++) {
+      const id = vid[i]!;
+      if (proud[id] !== 0) continue;
+      const faces = fan[id]!;
+      let nx = 0, ny = 0, nz = 0;
+      for (const f of faces) { nx += fn[f * 3]! * area[f]!; ny += fn[f * 3 + 1]! * area[f]!; nz += fn[f * 3 + 2]! * area[f]!; }
+      const l = length3(nx, ny, nz) || 1;
+      let dip = 0, total = 0;
+      for (const f of faces) {
+        let x = 0, y = 0, z = 0;
+        for (let k = 0; k < 3; k++) { const o = tri[f * 3 + k]! * 3; x += pos[o]! / 3; y += pos[o + 1]! / 3; z += pos[o + 2]! / 3; }
+        x -= pos[i * 3]!; y -= pos[i * 3 + 1]!; z -= pos[i * 3 + 2]!;
+        dip -= ((x * nx + y * ny + z * nz) / (l * (length3(x, y, z) || 1))) * area[f]!;
+        total += area[f]!;
+      }
+      proud[id] = smooth(0.14, 0.55, dip / (total || 1)) + 1e-9;
     }
     const limit = Math.cos((crease * Math.PI) / 180);
     for (let f = 0; f < count; f++) {
@@ -440,13 +592,16 @@ export class SkinnedMeshBuilder {
           if (gx * nx + gy * ny + gz * nz < limit) continue;
           x += gx * area[g]!; y += gy * area[g]!; z += gz * area[g]!;
         }
-        const l = Math.hypot(x, y, z) || 1;
+        const l = length3(x, y, z) || 1;
         const px = pos[v * 3]!, py = pos[v * 3 + 1]!, pz = pos[v * 3 + 2]!;
         this.position.push(px + this.occlusionShift, py, pz);
         this.shift.push(this.occlusionShift);
         this.normal.push(x / l, y / l, z / l);
-        this.color.push(m.r * shade, m.g * shade, m.b * shade);
-        this.surf.push(m.metal, m.rough, m.glow);
+        const tint = paint ? paint(px, py, pz) : WHITE;
+        this.color.push(Math.min(1, m.r * shade * tint[0]), Math.min(1, m.g * shade * tint[1]), Math.min(1, m.b * shade * tint[2]));
+        this.surf.push(m.metal, m.rough, m.glow, m.kind);
+        this.uv.push(part.uv[(f * 3 + k) * 2]!, part.uv[(f * 3 + k) * 2 + 1]!);
+        this.wear.push(proud[vid[v]!]!);
         const w = typeof skin === 'number' ? null : skin(px, py, pz);
         let sum = 0;
         if (w) for (let q = 0; q < Math.min(4, w.length); q++) sum += w[q]![1];
@@ -478,8 +633,8 @@ export class SkinnedMeshBuilder {
     };
     for (let i = 0; i < position.length; i += 9) {
       const longest = Math.max(
-        Math.hypot(position[i]! - position[i + 3]!, position[i + 1]! - position[i + 4]!, position[i + 2]! - position[i + 5]!),
-        Math.hypot(position[i]! - position[i + 6]!, position[i + 1]! - position[i + 7]!, position[i + 2]! - position[i + 8]!),
+        length3(position[i]! - position[i + 3]!, position[i + 1]! - position[i + 4]!, position[i + 2]! - position[i + 5]!),
+        length3(position[i]! - position[i + 6]!, position[i + 1]! - position[i + 7]!, position[i + 2]! - position[i + 8]!),
       );
       const steps = Math.max(1, Math.ceil(longest / (size * 0.8)));
       for (let a = 0; a <= steps; a++) {
@@ -502,7 +657,7 @@ export class SkinnedMeshBuilder {
     }
     const cache = new Map<number, number>();
     for (let i = 0; i < position.length; i += 3) {
-      if (surf[i + 2]! > 0) continue;
+      if (surf[(i / 3) * 4 + 2]! > 0) continue;
       const px = position[i]!, py = position[i + 1]!, pz = position[i + 2]!;
       const ax = normal[i]!, ay = normal[i + 1]!, az = normal[i + 2]!;
       const key = (((Math.round(px * 1000) + 2048) * 4096 + Math.round(py * 1000) + 1024) * 4096 + Math.round(pz * 1000) + 2048) * 9261
@@ -543,8 +698,10 @@ export class SkinnedMeshBuilder {
       for (let c = 0; c < 3; c++) {
         if (Math.abs(this.normal[a * 3 + c]! - this.normal[b * 3 + c]!) > 0.004) return false;
         if (Math.abs(this.color[a * 3 + c]! - this.color[b * 3 + c]!) > 0.002) return false;
-        if (this.surf[a * 3 + c] !== this.surf[b * 3 + c]) return false;
+        if (this.surf[a * 4 + c] !== this.surf[b * 4 + c]) return false;
       }
+      if (this.surf[a * 4 + 3] !== this.surf[b * 4 + 3]) return false;
+      if (Math.abs(this.uv[a * 2]! - this.uv[b * 2]!) + Math.abs(this.uv[a * 2 + 1]! - this.uv[b * 2 + 1]!) > 1e-4) return false;
       return this.skinIndex[a * 4] === this.skinIndex[b * 4]
         && Math.abs(this.skinWeight[a * 4]! - this.skinWeight[b * 4]!) < 0.003;
     };
@@ -561,20 +718,31 @@ export class SkinnedMeshBuilder {
       }
       index.push(id);
     }
-    const take = (src: number[], width: number): Float32Array => {
-      const out = new Float32Array(keep.length * width);
+    const take = <T extends Float32Array | Uint8Array | Uint16Array>(out: T, src: readonly number[], width: number, scale = 1, stride = width): T => {
       keep.forEach((v, i) => {
-        for (let c = 0; c < width; c++) out[i * width + c] = src[v * width + c]!;
+        for (let c = 0; c < width; c++) out[i * stride + c] = src[v * width + c]! * scale;
       });
       return out;
     };
+    const N = keep.length;
+    // Packed attributes: 60 bytes a vertex. Colour carries edge wear in its fourth channel.
+    const color = take(new Uint16Array(N * 4), this.color, 3, 65535, 4);
+    keep.forEach((v, i) => { color[i * 4 + 3] = this.wear[v]! * 65535; });
+    const surf = new Uint8Array(N * 4);
+    keep.forEach((v, i) => {
+      surf[i * 4] = Math.round(this.surf[v * 4]! * 255);
+      surf[i * 4 + 1] = Math.round(this.surf[v * 4 + 1]! * 255);
+      surf[i * 4 + 2] = Math.round((this.surf[v * 4 + 2]! / GLOW_RANGE) * 255);
+      surf[i * 4 + 3] = this.surf[v * 4 + 3]!;
+    });
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(take(this.position, 3), 3));
-    g.setAttribute('normal', new THREE.BufferAttribute(take(this.normal, 3), 3));
-    g.setAttribute('color', new THREE.BufferAttribute(take(this.color, 3), 3));
-    g.setAttribute('aSurf', new THREE.BufferAttribute(take(this.surf, 3), 3));
-    g.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint16Array(take(this.skinIndex, 4)), 4));
-    g.setAttribute('skinWeight', new THREE.BufferAttribute(take(this.skinWeight, 4), 4));
+    g.setAttribute('position', new THREE.BufferAttribute(take(new Float32Array(N * 3), this.position, 3), 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(take(new Float32Array(N * 3), this.normal, 3), 3));
+    g.setAttribute('color', new THREE.BufferAttribute(color, 4, true));
+    g.setAttribute('aSurf', new THREE.BufferAttribute(surf, 4));
+    g.setAttribute('aGrain', new THREE.BufferAttribute(take(new Float32Array(N * 2), this.uv, 2), 2));
+    g.setAttribute('skinIndex', new THREE.BufferAttribute(take(new Uint8Array(N * 4), this.skinIndex, 4), 4));
+    g.setAttribute('skinWeight', new THREE.BufferAttribute(take(new Float32Array(N * 4), this.skinWeight, 4), 4));
     g.setIndex(index);
     return g;
   }

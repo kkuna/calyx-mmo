@@ -1,28 +1,32 @@
 import * as THREE from 'three';
-import { GOLD, RUST, VERMILION } from './model';
 import { clamp, mix, smooth } from './geometry';
+import { BONE, OCHRE, OXBLOOD, OXBLOOD_DEEP } from './palette';
 
 /**
- * The cloak is painted procedurally into one small atlas: RGB = albedo, A = metal-thread mask.
- * Everything is evaluated as signed distances in *cloth metres*, so trims stay an even width along
- * the slashed hem and the emblem is never stretched by the drape.
+ * Every simulated garment is painted procedurally into one small atlas: RGB = albedo, A = worked
+ * thread. Patterns are evaluated as signed distances in *cloth metres*, so borders stay an even
+ * width along slashed hems and emblems are never stretched by the drape.
  */
 
-export const ATLAS = 768;
-/** Atlas regions in UV space (v down). */
-export const CLOAK_UV = { w: 0.86, h: 1 } as const;
-export const RIBBON_UV = { x: 0.88, w: 0.12, h: 0.75 } as const;
-export const LINING_UV: readonly [number, number] = [0.94, 0.83];
-export const PIPING_UV: readonly [number, number] = [0.94, 0.95];
+export const ATLAS = 576;
+/** Painted scale: about twice what the usual camera resolves. */
+export const ATLAS_METRES = 0.768;
 
-export interface CloakLayout {
-  /** Cloth-space bounds in metres. */
+export type ClothStyle = 'mantle' | 'longTail' | 'shortTail' | 'sash' | 'ribbon' | 'apron';
+
+/** One garment's place in the atlas and its flat pattern. */
+export interface ClothChart {
+  style: ClothStyle;
+  /** Atlas rectangle in pixels. */
+  rect: { readonly x: number; readonly y: number; readonly w: number; readonly h: number };
+  /** Cloth-space bounds in metres; y runs down from the pinned edge. */
   minX: number;
   width: number;
   height: number;
-  /** Closed outline; edges flagged false (the hidden neckline) carry no trim. */
+  /** Closed outline; edges flagged false (the hidden pinned edge) carry no border. */
   outline: ReadonlyArray<readonly [x: number, y: number, trimmed: boolean]>;
-  emblem: readonly [x: number, y: number];
+  /** Where the emblem sits, for garments that bear one. */
+  emblem: readonly [x: number, y: number, radius: number] | null;
 }
 
 const segment = (px: number, py: number, ax: number, ay: number, bx: number, by: number): number => {
@@ -98,106 +102,131 @@ function emblem(x0: number, y0: number): number {
   return d;
 }
 
-export function paintClothAtlas(layout: CloakLayout): Uint8Array<ArrayBuffer> {
-  const N = ATLAS;
-  const data = new Uint8Array(N * N * 4);
-  const c = (hex: number): [number, number, number] => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
-  const base = c(VERMILION), deep = c(RUST), gold = c(GOLD);
-  const pale = c(0xf4e8cb), dark = c(0x4e1712), lining = c(0x4a1a18);
-  const outline = layout.outline;
-  const cloakPx = Math.round(N * CLOAK_UV.w);
-  const px = layout.width / cloakPx;
-  const ribbonX = Math.round(N * RIBBON_UV.x);
-  const ink = new Float64Array(4);
-  const lay = (k: readonly [number, number, number], t: number, metal: number): void => {
-    if (t <= 0) return;
-    ink[0] = mix(ink[0]!, k[0], t); ink[1] = mix(ink[1]!, k[1], t); ink[2] = mix(ink[2]!, k[2], t); ink[3] = mix(ink[3]!, metal, t);
-  };
-  /** Shared weave + trim stack, `d` = metres in from the finished edge. */
-  const trim = (d: number, along: number, soft: number): void => {
-    lay(dark, 1 - smooth(0.021, 0.021 + soft * 1.6, d), 0);
-    lay(gold, (1 - smooth(0.0165, 0.0165 + soft, d)) * (0.86 + 0.14 * Math.sin(along * 900)), 1);
-    lay(gold, smooth(0.029 - soft, 0.029, d) * (1 - smooth(0.0325, 0.0325 + soft, d)), 1);
-  };
-  // Only trim within `REACH` of the edge is painted, so each row keeps a short list of candidates.
-  const REACH = 0.11;
-  const R = 0.122;
-  // Trimmed edges as flat [ax, ay, bx, by, minX, maxX] records; `near` holds the current row's.
+type Ink = readonly [number, number, number];
+const ink = (hex: number): Ink => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
+const OX = ink(OXBLOOD), DEEP = ink(OXBLOOD_DEEP), GOLD = ink(OCHRE), PALE = ink(BONE);
+const DARK = ink(0x35201b), EARTH = ink(0x6d5a43), SLATE = ink(0x4b4038), LINEN = ink(0xa3947a), SEA = ink(0x3c5f61);
+
+const GROUND: Record<ClothStyle, readonly [base: Ink, low: Ink, border: Ink]> = {
+  mantle: [OX, DEEP, GOLD],
+  longTail: [OX, DEEP, GOLD],
+  shortTail: [SLATE, DARK, GOLD],
+  sash: [GOLD, EARTH, DEEP],
+  ribbon: [LINEN, EARTH, SEA],
+  apron: [OX, DEEP, GOLD],
+};
+
+/** Soft-edged stripe: 1 inside `half` of `at`. */
+const stripe = (v: number, at: number, half: number, soft: number): number => 1 - smooth(half - soft, half + soft, Math.abs(v - at));
+const fract = (v: number): number => v - Math.floor(v);
+
+function paintChart(data: Uint8Array, chart: ClothChart): void {
+  const { rect, style, outline, height, width, minX } = chart;
+  const [base, low, border] = GROUND[style];
+  const px = width / rect.w, py = height / rect.h, soft = Math.max(px, py) * 0.9;
+  // Only borders within REACH of the edge are painted, so each row keeps a short candidate list.
+  const REACH = 0.075;
   const near = new Float64Array(outline.length * 6);
-  const broad = noiseColumns(cloakPx, (i) => (layout.minX + (i + 0.5) * px) * 9);
-  const fine = noiseColumns(cloakPx, (i) => (layout.minX + (i + 0.5) * px) * 24 + 5);
-  // One call per row lets the engine compile this properly instead of patching one long-running loop.
-  const paintRow = (j: number): void => {
-    const y = ((j + 0.5) / N) * layout.height;
-    let nearEnd = 0;
+  const broad = noiseColumns(rect.w, (i) => (minX + i * px) * 13);
+  const fine = noiseColumns(rect.w, (i) => (minX + i * px) * 46 + 5);
+  const c = new Float64Array(4);
+  const lay = (k: Ink, t: number, thread: number): void => {
+    if (t <= 0) return;
+    c[0] = mix(c[0]!, k[0], t); c[1] = mix(c[1]!, k[1], t); c[2] = mix(c[2]!, k[2], t); c[3] = mix(c[3]!, thread, t);
+  };
+  for (let j = 0; j < rect.h; j++) {
+    const y = (j + 0.5) * py;
+    let end = 0;
     outline.forEach((p, k) => {
       const q = outline[(k + 1) % outline.length]!;
       if (!p[2] || y <= Math.min(p[1], q[1]) - REACH || y >= Math.max(p[1], q[1]) + REACH) return;
-      near[nearEnd] = p[0]; near[nearEnd + 1] = p[1]; near[nearEnd + 2] = q[0]; near[nearEnd + 3] = q[1];
-      near[nearEnd + 4] = Math.min(p[0], q[0]) - REACH; near[nearEnd + 5] = Math.max(p[0], q[0]) + REACH;
-      nearEnd += 6;
+      near[end] = p[0]; near[end + 1] = p[1]; near[end + 2] = q[0]; near[end + 3] = q[1];
+      near[end + 4] = Math.min(p[0], q[0]) - REACH; near[end + 5] = Math.max(p[0], q[0]) + REACH;
+      end += 6;
     });
-    broad.row(y * 6);
-    fine.row(y * 17);
-    for (let i = 0; i < N; i++) {
-      const o = (j * N + i) * 4;
-      const weave = 1 + (hash(i, j) - 0.5) * 0.05 + ((i + (j & 1)) & 1 ? 0.012 : -0.012);
-      if (i < cloakPx) {
-        const x = layout.minX + (i + 0.5) * px;
-        let d = 9;
-        for (let n = 0; n < nearEnd; n += 6) {
-          if (x < near[n + 4]! || x > near[n + 5]!) continue;
-          d = Math.min(d, segment(x, y, near[n]!, near[n + 1]!, near[n + 2]!, near[n + 3]!));
-        }
-        const cloud = broad.at[i]! * 0.6 + fine.at[i]! * 0.4;
-        lay(base, 1, 0);
-        lay(deep, 0.55 * smooth(0.42, 1.05, y + (cloud - 0.5) * 0.25) + 0.12 * cloud, 0);
-        // Rust hem band with running relay-triangles.
-        if (d < REACH) {
-          const band = smooth(0.105, 0.1, d) * smooth(0.04, 0.043, d);
-          lay(deep, band * 0.75, 0);
-          const run = ((x * 0.8 + y * 0.6) / 0.034) % 1;
-          const tri = Math.abs((run < 0 ? run + 1 : run) - 0.5) * 2;
-          const h = (d - 0.05) / 0.038;
-          if (h > 0 && h < 1) lay(pale, smooth(0.02, 0.14, (1 - h) * 0.9 - tri) * 0.8, 0);
-          trim(d, x + y, px * 1.5);
-        }
-        // Emblem: pale mineral paint, slightly worn along the weave.
-        const ex = (x - layout.emblem[0]) / R, ey = (y - layout.emblem[1]) / R;
-        if (Math.abs(ex) < 1.15 && ey > -1.3 && ey < 1.45) {
-          const e = emblem(ex, ey) * R;
-          const worn = smooth(0.12, 0.3, noise(x * 210, y * 46) * 0.7 + noise(x * 60, y * 60) * 0.5);
-          lay(dark, smooth(0.0075, 0.001, e) * 0.55, 0);
-          lay(pale, smooth(px, -px, e) * mix(0.72, 1, worn), 0);
-        }
-      } else if (i >= ribbonX && j < N * RIBBON_UV.h) {
-        const u = (i - ribbonX + 0.5) / (N - ribbonX);
-        const v = (j + 0.5) / (N * RIBBON_UV.h);
-        lay(base, 1, 0);
-        lay(deep, 0.35 + 0.5 * v, 0);
-        const edge = Math.min(u, 1 - u) * 0.1;
-        lay(gold, 1 - smooth(0.008, 0.011, edge), 1);
-        for (const at of [0.76, 0.81, 0.93]) lay(gold, 1 - smooth(0.008, 0.013, Math.abs(v - at)), 1);
-        const lozenge = Math.abs(u - 0.5) / 0.22 + Math.abs(v - 0.87) / 0.035;
-        lay(pale, 1 - smooth(0.85, 1.0, lozenge), 0);
-      } else if (j < N * 0.9) {
-        lay(lining, 1, 0);
-      } else {
-        lay(gold, 1, 1);
+    broad.row(y * 9);
+    fine.row(y * 31);
+    for (let i = 0; i < rect.w; i++) {
+      const x = minX + (i + 0.5) * px;
+      let d = REACH;
+      for (let n = 0; n < end; n += 6) {
+        if (x < near[n + 4]! || x > near[n + 5]!) continue;
+        d = Math.min(d, segment(x, y, near[n]!, near[n + 1]!, near[n + 2]!, near[n + 3]!));
       }
-      data[o] = clamp(ink[0]! * weave, 0, 255);
-      data[o + 1] = clamp(ink[1]! * weave, 0, 255);
-      data[o + 2] = clamp(ink[2]! * weave, 0, 255);
-      data[o + 3] = clamp(ink[3]! * 255, 0, 255);
+      const cloud = broad.at[i]!, grit = fine.at[i]!;
+      // How well pigment has held here: hems and ridges have lost the most.
+      const kept = 1 - 0.55 * smooth(0.5, 0.82, grit * 0.6 + cloud * 0.4 + 0.12 * (1 - smooth(0, 0.03, d)));
+      c[0] = base[0]; c[1] = base[1]; c[2] = base[2]; c[3] = 0;
+      lay(low, 0.7 * smooth(0.3, 1.05, y / height + (cloud - 0.5) * 0.3) + 0.2 * cloud, 0);
+
+      // Borders are worked only near an edge; most of each garment is plain cloth.
+      if (style === 'mantle') {
+        if (d < REACH) {
+          // Hem band of running peaks, then the couched border.
+          lay(low, stripe(d, 0.045, 0.019, soft) * 0.8, 0);
+          const run = Math.abs(fract((x * 0.9 + y * 0.5) / 0.03) - 0.5) * 2;
+          const h = (d - 0.031) / 0.026;
+          if (h > 0 && h < 1) lay(PALE, smooth(0.02, 0.2, (1 - h) * 0.9 - run) * 0.72 * kept, 0);
+          lay(border, stripe(d, 0.0665, 0.0018, soft) * 0.85 * kept, 1);
+        }
+      } else if (style === 'longTail') {
+        const v = height - y;
+        for (const at of [0.155, 0.165, 0.315, 0.325]) lay(border, stripe(v, at, 0.0022, soft) * 0.85 * kept, 1);
+        const run = Math.abs(fract(x / 0.022 + 0.5) - 0.5) * 2;
+        const h = (v - 0.335) / 0.03;
+        if (h > 0 && h < 1) lay(PALE, smooth(0.02, 0.2, 1 - h - run) * 0.7 * kept, 0);
+      } else if (style === 'shortTail') {
+        // Stacked chevrons, widely spaced.
+        const v = fract((y - Math.abs(x - (minX + width / 2)) * 0.9) / 0.062);
+        lay(border, stripe(v, 0.5, 0.055, 0.03) * 0.78 * kept * smooth(0.03, 0.05, y), 1);
+        lay(PALE, stripe(v, 0.7, 0.026, 0.02) * 0.6 * kept * smooth(0.03, 0.05, y), 0);
+      } else if (style === 'sash') {
+        const v = height - y;
+        for (const at of [0.05, 0.062, 0.1, 0.24, 0.252]) lay(border, stripe(v, at, 0.0032, soft) * 0.9 * kept, 0);
+        const lozenge = Math.abs(x - (minX + width / 2)) / 0.011 + Math.abs(v - 0.08) / 0.0135;
+        lay(PALE, (1 - smooth(0.85, 1.05, lozenge)) * 0.85 * kept, 0);
+      } else if (style === 'ribbon') {
+        lay(border, stripe(fract(y / 0.075), 0.5, 0.11, 0.03) * 0.7 * kept, 0);
+      } else {
+        const v = fract((y + Math.abs(x - (minX + width / 2)) * 0.8) / 0.05);
+        lay(border, stripe(v, 0.5, 0.06, 0.035) * 0.7 * kept * smooth(height * 0.45, height * 0.55, y), 1);
+      }
+      // Bound edge: dark stitch channel, then worked thread, thinned by use.
+      const wide = style === 'ribbon' ? 0.0045 : style === 'sash' ? 0.006 : 0.0095;
+      if (d < 0.02) {
+        lay(DARK, (1 - smooth(wide + 0.002, wide + 0.002 + soft * 2, d)) * 0.7, 0);
+        lay(border, (1 - smooth(wide, wide + soft, d)) * kept * (0.82 + 0.18 * Math.sin((x + y) * 900)), 1);
+      }
+
+      if (chart.emblem) {
+        const r = chart.emblem[2], ex = (x - chart.emblem[0]) / r, ey = (y - chart.emblem[1]) / r;
+        if (Math.abs(ex) < 1.15 && ey > -1.3 && ey < 1.45) {
+          const e = emblem(ex, ey) * r;
+          const worn = smooth(0.16, 0.34, noise(x * 210, y * 46) * 0.7 + noise(x * 60, y * 60) * 0.5);
+          lay(DARK, smooth(0.005, 0.0005, e) * 0.4, 0);
+          lay(PALE, smooth(soft, -soft, e) * mix(0.25, 0.78, worn), 0);
+        }
+      }
+      // Sun fade and grime drifting across everything.
+      const tone = 0.86 + 0.26 * cloud + (grit - 0.5) * 0.14;
+      const o = ((rect.y + j) * ATLAS + rect.x + i) * 4;
+      data[o] = clamp(c[0]! * tone, 0, 255);
+      data[o + 1] = clamp(c[1]! * tone, 0, 255);
+      data[o + 2] = clamp(c[2]! * tone, 0, 255);
+      data[o + 3] = clamp(c[3]! * 255, 0, 255);
     }
-  };
-  for (let j = 0; j < N; j++) paintRow(j);
-  return data;
+  }
 }
 
-export function createClothTexture(layout: CloakLayout): THREE.DataTexture {
-  const texture = new THREE.DataTexture(paintClothAtlas(layout), ATLAS, ATLAS, THREE.RGBAFormat, THREE.UnsignedByteType);
+export function createClothTexture(charts: readonly ClothChart[]): THREE.DataTexture {
+  const data = new Uint8Array(ATLAS * ATLAS * 4);
+  for (let i = 0; i < data.length; i += 4) { data[i] = OX[0]; data[i + 1] = OX[1]; data[i + 2] = OX[2]; }
+  for (const chart of charts) paintChart(data, chart);
+  const texture = new THREE.DataTexture(data, ATLAS, ATLAS, THREE.RGBAFormat, THREE.UnsignedByteType);
+  texture.name = 'SeekerCloth';
   texture.colorSpace = THREE.SRGBColorSpace;
+  // Linings reuse their garment's chart one whole tile to the right.
+  texture.wrapS = THREE.RepeatWrapping;
   texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.generateMipmaps = true;

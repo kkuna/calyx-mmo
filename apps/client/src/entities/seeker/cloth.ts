@@ -1,64 +1,126 @@
 import * as THREE from 'three';
+import { deg, onTorso } from './body';
 import { clamp, mix, smooth, spline } from './geometry';
 import type { V3 } from './geometry';
 import { B, BOW_AT, BOW_TILT, bindPosition } from './skeleton';
-import { CLOAK_UV, LINING_UV, PIPING_UV, RIBBON_UV } from './clothTexture';
-import type { CloakLayout } from './clothTexture';
+import { ATLAS } from './clothTexture';
+import type { ClothChart, ClothStyle } from './clothTexture';
 
 /**
- * Secondary cloth: a deliberately tiny position-based lattice (not a full cloth sim) steered toward
- * an art-directed drape, then up-sampled with precomputed Catmull-Rom weights to a smooth, thick
- * garment. ~100 particles total; every per-frame path works on preallocated typed arrays.
+ * Secondary cloth: several small position-based lattices (not a full cloth sim) steered toward
+ * art-directed drapes, then up-sampled with precomputed Catmull-Rom weights to smooth, thick
+ * garments in one mesh. ~130 particles total; every per-frame path works on preallocated arrays.
  */
 
-/* ------------------------------------------------------------- the drape */
+/* ------------------------------------------------------------ the garments */
 
-const CLOAK_COLS = 7;
-const CLOAK_ROWS = 9;
+interface Garment {
+  style: ClothStyle;
+  rect: ClothChart['rect'];
+  /** Lattice and rendered resolution. */
+  cols: number; rows: number; nu: number; nv: number;
+  /** Rest shape over the lattice; u runs clockwise round the body seen from above, v runs down. */
+  rest(cu: number, cv: number): V3;
+  /** Full lattice length in metres, and how much of it survives the slashed hem at `u`. */
+  length(cu: number): number;
+  cut(u: number): number;
+  /** Share of the goal taken from the hips rather than the chest, by distance down the cloth. */
+  hips(cv: number): number;
+  /** Share taken from the left upper arm, so a drape over the shoulder travels with it. */
+  arm?(cu: number, cv: number): number;
+  /** Spring toward the drape at the pinned edge and at the hem. */
+  stiff: readonly [top: number, hem: number];
+  drag: number;
+  flutter: number;
+  /** How far the hem may stray from the drape in metres, and how much of that may be upward. */
+  stray: readonly [reach: number, lift: number];
+  /** Sculpted pleats: depth in metres and waves per metre. */
+  pleat: readonly [depth: number, waves: number];
+  thickness: number;
+  emblem?: readonly [u: number, y: number, radius: number];
+}
 
-/** Neckline across the shoulders, left (-X) to right: [cu, x, y, z]. */
-const PINS: ReadonlyArray<readonly number[]> = [
-  [0, -0.262, 1.385, -0.005], [0.17, -0.238, 1.405, 0.095], [0.38, -0.135, 1.43, 0.142],
-  [0.6, -0.01, 1.44, 0.15], [0.8, 0.098, 1.43, 0.144], [1, 0.178, 1.405, 0.12],
-];
-/** Hem line at full lattice length: [cu, x, z]. */
-const HEM: ReadonlyArray<readonly number[]> = [
-  [0, -0.4, 0.06], [0.17, -0.355, 0.2], [0.38, -0.215, 0.275], [0.6, -0.04, 0.285], [0.8, 0.12, 0.245], [1, 0.235, 0.17],
-];
-const latticeLength = (cu: number): number => mix(1.1, 0.6, cu);
-
-/** Slashed hem: long left tail, a notch, a second tail, then a short right side. [cu, length]. */
-const CUT: ReadonlyArray<readonly [number, number]> = [
-  [0, 0.74], [5 / 24, 0.955], [10 / 24, 0.655], [15 / 24, 0.735], [1, 0.4],
-];
-function cutLength(u: number): number {
-  for (let i = 1; i < CUT.length; i++) {
-    const a = CUT[i - 1]!, b = CUT[i]!;
+/** Piecewise-linear hem from [u, share of full length] corners. */
+const hem = (corners: ReadonlyArray<readonly [number, number]>) => (u: number): number => {
+  for (let i = 1; i < corners.length; i++) {
+    const a = corners[i - 1]!, b = corners[i]!;
     if (u <= b[0] + 1e-9) return mix(a[1], b[1], (u - a[0]) / (b[0] - a[0]));
   }
-  return CUT[CUT.length - 1]![1];
-}
+  return corners[corners.length - 1]![1];
+};
 
-function cloakRest(cu: number, cv: number): V3 {
-  const [x0, y0, z0] = spline(PINS, cu) as V3;
-  const [x1, z1] = spline(HEM, cu) as [number, number];
-  const out = 1 - Math.pow(Math.max(0, 1 - cv), 1.5);
-  return [mix(x0, x1, cv), y0 - latticeLength(cu) * cv * 0.985, mix(z0, z1, out * 0.75 + cv * 0.25)];
-}
-
-const RIBBONS = [
-  { at: [0.128, 0.985, 0.142] as V3, length: 0.62, w0: 0.03, w1: 0.052, out: 0.1, side: 0.09 },
-  { at: [0.178, 0.98, 0.095] as V3, length: 0.47, w0: 0.026, w1: 0.046, out: 0.07, side: 0.12 },
+/** Pinned line of the shoulder drape, front to back over the left shoulder: [cu, x, y, z]. */
+const PINS: ReadonlyArray<readonly number[]> = [
+  [0, -0.112, 1.452, -0.098], [0.25, -0.13, 1.472, -0.035], [0.5, -0.122, 1.474, 0.035], [0.75, -0.092, 1.468, 0.088], [1, -0.04, 1.456, 0.112],
 ];
-const RIBBON_ROWS = 7;
+/** Where it falls to. */
+const FALL: ReadonlyArray<readonly number[]> = [
+  [0, -0.222, 1.225, -0.14], [0.25, -0.292, 1.15, -0.05], [0.5, -0.292, 1.09, 0.075], [0.75, -0.218, 1.055, 0.165], [1, -0.105, 1.095, 0.172],
+];
+
+const mantle: Garment = {
+  style: 'mantle', rect: { x: 0, y: 0, w: 352, h: 322 },
+  cols: 6, rows: 6, nu: 30, nv: 18,
+  rest: (cu, cv) => {
+    const [x0, y0, z0] = spline(PINS, cu) as V3, [x1, y1, z1] = spline(FALL, cu) as V3;
+    // Out over the deltoid first, then down.
+    const out = Math.sin(Math.min(1, cv * 1.12) * Math.PI * 0.5), down = Math.pow(cv, 1.45);
+    // Cleared over the ball of the shoulder before it drops.
+    const arch = 0.027 * Math.sin(Math.PI * cu) * Math.exp(-(((cv - 0.26) / 0.2) ** 2)) * smooth(0, 0.1, cv);
+    return [mix(x0, x1, out), mix(y0, y1, down) + arch, mix(z0, z1, out)];
+  },
+  length: () => 0.43,
+  cut: hem([[0, 0.66], [0.13, 0.8], [0.17, 0.72], [0.34, 0.94], [0.38, 0.84], [0.5, 0.9], [0.63, 1], [0.68, 0.86], [0.84, 0.98], [0.9, 0.8], [1, 0.7]]),
+  hips: (cv) => 0.1 * cv,
+  arm: (cu, cv) => 0.66 * smooth(0.12, 0.5, cv) * smooth(1, 0.62, cu) * smooth(-0.3, 0.22, cu),
+  stiff: [140, 42], drag: 0.12, flutter: 0.5, stray: [0.15, 0.06], pleat: [0.0095, 15], thickness: 0.004,
+  emblem: [0.76, 0.235, 0.045],
+};
+
+/** A strip hung from the belt between two torso angles. */
+function tail(o: {
+  style: ClothStyle; rect: ClothChart['rect']; from: number; to: number; y: number; length: number; widen: number; out: number; drift: number;
+  cols: number; rows: number; nu: number; nv: number; corners: ReadonlyArray<readonly [number, number]>; emblem?: readonly [number, number, number]; pleat?: number;
+}): Garment {
+  const a = onTorso(deg(o.from), o.y, 0.046), b = onTorso(deg(o.to), o.y, 0.046);
+  const mid = onTorso(deg((o.from + o.to) / 2), o.y, 0.046);
+  const l = Math.hypot(mid[0], mid[2]), nx = mid[0] / l, nz = mid[2] / l;
+  return {
+    style: o.style, rect: o.rect, cols: o.cols, rows: o.rows, nu: o.nu, nv: o.nv,
+    rest: (cu, cv) => {
+      const s = cu - 0.5, belly = 1 - 4 * s * s;
+      const x = mix(a[0], b[0], cu) + (mid[0] - (a[0] + b[0]) / 2) * belly, z = mix(a[2], b[2], cu) + (mid[2] - (a[2] + b[2]) / 2) * belly;
+      const w = s * o.widen * cv, fall = Math.pow(cv, 0.8) * o.out;
+      return [x + nx * fall + nz * (w + o.drift * cv), o.y - o.length * cv * 0.985, z + nz * fall - nx * (w + o.drift * cv)];
+    },
+    length: () => o.length,
+    cut: hem(o.corners),
+    hips: () => 1,
+    stiff: [46, 10], drag: 0.24, flutter: 1, stray: [o.length * 0.72, o.length * 0.42], pleat: [o.pleat ?? 0.004, 20], thickness: 0.0034, emblem: o.emblem,
+  };
+}
+
+const GARMENTS: readonly Garment[] = [
+  mantle,
+  tail({ style: 'longTail', rect: { x: 357, y: 0, w: 112, h: 420 }, from: 134, to: 98, y: 0.952, length: 0.55, widen: 0.035, out: 0.075, drift: -0.05,
+    cols: 4, rows: 8, nu: 10, nv: 24, corners: [[0, 0.84], [0.2, 0.9], [0.3, 0.87], [0.6, 1], [0.7, 0.93], [1, 0.8]], emblem: [0.5, 0.465, 0.034] }),
+  tail({ style: 'shortTail', rect: { x: 474, y: 0, w: 102, h: 300 }, from: 82, to: 47, y: 0.952, length: 0.4, widen: 0.03, out: 0.06, drift: 0.035,
+    cols: 4, rows: 7, nu: 10, nv: 18, corners: [[0, 0.8], [0.4, 1], [0.5, 0.94], [0.8, 0.98], [1, 0.84]] }),
+  tail({ style: 'sash', rect: { x: 474, y: 304, w: 45, h: 270 }, from: 33, to: 21, y: 0.975, length: 0.46, widen: 0.02, out: 0.065, drift: 0.06,
+    cols: 2, rows: 7, nu: 4, nv: 18, corners: [[0, 1], [0.5, 0.93], [1, 1]], pleat: 0.002 }),
+  tail({ style: 'ribbon', rect: { x: 528, y: 304, w: 36, h: 255 }, from: 196, to: 186, y: 0.975, length: 0.4, widen: 0.014, out: 0.05, drift: -0.03,
+    cols: 2, rows: 6, nu: 4, nv: 16, corners: [[0, 0.94], [1, 1]], pleat: 0.0015 }),
+  tail({ style: 'apron', rect: { x: 255, y: 327, w: 90, h: 248 }, from: 288, to: 256, y: 0.975, length: 0.33, widen: 0.016, out: 0.035, drift: 0,
+    cols: 3, rows: 6, nu: 8, nv: 16, corners: [[0, 0.82], [0.3, 0.9], [0.38, 0.86], [0.62, 1], [1, 0.78]] }),
+];
 
 /* --------------------------------------------------------------- lattice */
 
-interface Collider { bone: number; y0: number; y1: number; rx: number; rz: number; ox: number; oz: number }
+interface Collider { bone: number; y0: number; y1: number; rx: number; rz: number; ox: number; oz: number; ball?: true }
 
-/** Elliptic cylinders in bone space; `y` relative to the joint. */
+/** Elliptic cylinders in bone space; `y` relative to the joint. A `ball` is a sphere of radius `rx`. */
 const COLLIDERS: ReadonlyArray<Collider> = [
-  { bone: B.chest, y0: -0.2, y1: 0.17, rx: 0.205, rz: 0.143, ox: 0, oz: 0 },
+  { bone: B.chest, y0: -0.2, y1: 0.17, rx: 0.2, rz: 0.15, ox: 0, oz: 0 },
   { bone: B.spine, y0: -0.08, y1: 0.18, rx: 0.17, rz: 0.13, ox: 0, oz: 0 },
   { bone: B.hips, y0: -0.17, y1: 0.09, rx: 0.215, rz: 0.178, ox: 0, oz: 0.012 },
   { bone: B.hips, y0: -0.35, y1: -0.15, rx: 0.24, rz: 0.2, ox: 0, oz: 0.012 }, // coat skirts
@@ -67,20 +129,14 @@ const COLLIDERS: ReadonlyArray<Collider> = [
   { bone: B.thighR, y0: -0.43, y1: 0.02, rx: 0.112, rz: 0.118, ox: 0, oz: 0 },
   { bone: B.shinL, y0: -0.42, y1: 0.02, rx: 0.088, rz: 0.092, ox: 0, oz: 0.008 },
   { bone: B.shinR, y0: -0.42, y1: 0.02, rx: 0.088, rz: 0.092, ox: 0, oz: 0.008 },
-  { bone: B.armL, y0: -0.29, y1: 0.03, rx: 0.075, rz: 0.08, ox: 0, oz: 0 },
+  { bone: B.armL, y0: -0.29, y1: -0.02, rx: 0.079, rz: 0.082, ox: 0, oz: 0 },
+  { bone: B.armL, y0: -0.05, y1: 0.1, rx: 0.074, rz: 0.076, ox: 0.004, oz: 0, ball: true },
   { bone: B.foreL, y0: -0.33, y1: 0.03, rx: 0.086, rz: 0.088, ox: 0, oz: 0 },
 ];
 
 const PACK = bindPosition(B.pack);
 const TILT_COS = Math.cos(BOW_TILT);
 const TILT_SIN = Math.sin(BOW_TILT);
-
-interface Patch {
-  cols: number;
-  rows: number;
-  first: number;
-  rest: (cu: number, cv: number) => V3;
-}
 
 export interface ClothFrame {
   /** Root placement used to express the result in the character's own space. */
@@ -95,7 +151,8 @@ export interface ClothFrame {
 
 export class SeekerCloth {
   readonly geometry = new THREE.BufferGeometry();
-  readonly layout: CloakLayout;
+  /** Flat patterns of every garment, for the painter. */
+  readonly charts: readonly ClothChart[];
 
   private readonly count: number;
   private readonly p: Float64Array;
@@ -103,8 +160,17 @@ export class SeekerCloth {
   private readonly goal: Float64Array;
   private readonly restHips: Float64Array;
   private readonly restChest: Float64Array;
-  private readonly hang: Float32Array;
+  private readonly restArm: Float64Array;
+  /** Per particle: distance down the cloth, across it, and its garment's tuning. */
+  private readonly cv: Float32Array;
   private readonly cu: Float32Array;
+  private readonly hipShare: Float32Array;
+  private readonly armShare: Float32Array;
+  private readonly pull: Float32Array;
+  private readonly drag: Float32Array;
+  private readonly flutter: Float32Array;
+  private readonly reach: Float32Array;
+  private readonly lift: Float32Array;
   private readonly pinned: Uint8Array;
   private readonly link: Uint16Array;
   private readonly linkRest: Float32Array;
@@ -131,45 +197,54 @@ export class SeekerCloth {
   private ready = false;
 
   constructor() {
-    const patches: Patch[] = [{ cols: CLOAK_COLS, rows: CLOAK_ROWS, first: 0, rest: cloakRest }];
-    let first = CLOAK_COLS * CLOAK_ROWS;
-    for (const r of RIBBONS) {
-      patches.push({
-        cols: 2, rows: RIBBON_ROWS, first,
-        rest: (cu, cv) => {
-          const w = mix(r.w0, r.w1, cv) * (cu * 2 - 1);
-          return [r.at[0] + r.side * cv + w * 0.8, r.at[1] - r.length * cv * 0.985, r.at[2] + r.out * cv - w * 0.55];
-        },
-      });
-      first += 2 * RIBBON_ROWS;
+    const first: number[] = [];
+    let n = 0;
+    for (const g of GARMENTS) {
+      first.push(n);
+      n += g.cols * g.rows;
     }
-    this.count = first;
-    const n = this.count;
+    this.count = n;
     this.p = new Float64Array(n * 3);
     this.q = new Float64Array(n * 3);
     this.goal = new Float64Array(n * 3);
     this.restHips = new Float64Array(n * 3);
     this.restChest = new Float64Array(n * 3);
-    this.hang = new Float32Array(n);
+    this.restArm = new Float64Array(n * 3);
+    this.cv = new Float32Array(n);
     this.cu = new Float32Array(n);
+    this.hipShare = new Float32Array(n);
+    this.armShare = new Float32Array(n);
+    this.pull = new Float32Array(n);
+    this.drag = new Float32Array(n);
+    this.flutter = new Float32Array(n);
+    this.reach = new Float32Array(n);
+    this.lift = new Float32Array(n);
     this.pinned = new Uint8Array(n);
 
-    const hips = bindPosition(B.hips), chest = bindPosition(B.chest);
+    const hips = bindPosition(B.hips), chest = bindPosition(B.chest), arm = bindPosition(B.armL);
     const links: number[] = [], rests: number[] = [], stiffs: number[] = [];
     const restAt: V3[] = [];
-    patches.forEach((patch, k) => {
-      for (let r = 0; r < patch.rows; r++) {
-        for (let c = 0; c < patch.cols; c++) {
-          const i = patch.first + r * patch.cols + c;
-          const cv = r / (patch.rows - 1);
-          const at = patch.rest(c / (patch.cols - 1), cv);
+    GARMENTS.forEach((g, k) => {
+      for (let r = 0; r < g.rows; r++) {
+        for (let c = 0; c < g.cols; c++) {
+          const i = first[k]! + r * g.cols + c;
+          const cu = c / (g.cols - 1), cv = r / (g.rows - 1);
+          const at = g.rest(cu, cv);
           restAt[i] = at;
           for (let a = 0; a < 3; a++) {
             this.restHips[i * 3 + a] = at[a]! - hips[a]!;
             this.restChest[i * 3 + a] = at[a]! - chest[a]!;
+            this.restArm[i * 3 + a] = at[a]! - arm[a]!;
           }
-          this.hang[i] = k === 0 ? cv : 1 + cv; // ribbons (1..2) are owned by the hips
-          this.cu[i] = c / (patch.cols - 1);
+          this.cv[i] = cv;
+          this.cu[i] = cu;
+          this.hipShare[i] = g.hips(cv);
+          this.armShare[i] = g.arm?.(cu, cv) ?? 0;
+          this.reach[i] = 0.012 + g.stray[0] * cv;
+          this.lift[i] = 0.01 + g.stray[1] * cv;
+          this.pull[i] = mix(g.stiff[0], g.stiff[1], smooth(0, 0.8, cv));
+          this.drag[i] = g.drag;
+          this.flutter[i] = g.flutter * cv;
           this.pinned[i] = r === 0 ? 1 : 0;
         }
       }
@@ -180,8 +255,8 @@ export class SeekerCloth {
       rests.push(Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]));
       stiffs.push(stiff);
     };
-    for (const { cols, rows, first: f } of patches) {
-      const id = (c: number, r: number): number => f + r * cols + c;
+    GARMENTS.forEach(({ cols, rows }, k) => {
+      const id = (c: number, r: number): number => first[k]! + r * cols + c;
       for (let r = 0; r < rows; r++) {
         for (let c = 0; c < cols; c++) {
           if (r + 1 < rows) tie(id(c, r), id(c, r + 1), 1);
@@ -194,7 +269,7 @@ export class SeekerCloth {
           if (c + 2 < cols && r > 0) tie(id(c, r), id(c + 2, r), 0.22);
         }
       }
-    }
+    });
     this.link = Uint16Array.from(links);
     this.linkRest = Float32Array.from(rests);
     this.linkStiff = Float32Array.from(stiffs);
@@ -218,46 +293,15 @@ export class SeekerCloth {
       };
       return { i: [Math.max(0, k - 1), k, k + 1, Math.min(n - 1, k + 2)], w: spill(w), d: spill(d).map((e) => e * (n - 1)) };
     };
-    const point = (patch: Patch, cu: number, cv: number): void => {
-      const a = cubic(cu, patch.cols), b = cubic(cv, patch.rows);
+    const point = (g: Garment, from: number, cu: number, cv: number): void => {
+      const a = cubic(cu, g.cols), b = cubic(cv, g.rows);
       for (let r = 0; r < 4; r++) {
         for (let c = 0; c < 4; c++) {
-          wi.push(patch.first + b.i[r]! * patch.cols + a.i[c]!);
+          wi.push(from + b.i[r]! * g.cols + a.i[c]!);
           wp.push(a.w[c]! * b.w[r]!); wu.push(a.d[c]! * b.w[r]!); wv.push(a.w[c]! * b.d[r]!);
         }
       }
     };
-
-    // Cloth-space metric of the cloak, shared with the painter.
-    const metric = (cu: number, cv: number): [number, number] => {
-      let x = 0;
-      const steps = 24;
-      let prev = cloakRest(0.5, cv);
-      for (let s = 1; s <= steps; s++) {
-        const p = cloakRest(mix(0.5, cu, s / steps), cv);
-        x += Math.hypot(p[0] - prev[0], p[2] - prev[2], (p[1] - prev[1]) * 0.3);
-        prev = p;
-      }
-      return [cu < 0.5 ? -x : x, cv * latticeLength(cu)];
-    };
-    const NU = 24, NV = 26;
-    const at: Array<[number, number]> = [];
-    for (let j = 0; j <= NV; j++) {
-      for (let i = 0; i <= NU; i++) {
-        const u = i / NU;
-        at.push(metric(u, ((j / NV) * cutLength(u)) / latticeLength(u)));
-      }
-    }
-    const xs = at.map((a) => a[0]), ys = at.map((a) => a[1]);
-    const minX = Math.min(...xs) - 0.004, width = Math.max(...xs) + 0.004 - minX, height = Math.max(...ys) + 0.004;
-    const outline: Array<[number, number, boolean]> = [];
-    const gridAt = (i: number, j: number): [number, number] => at[j * (NU + 1) + i]!;
-    for (let j = 0; j < NV; j++) outline.push([...gridAt(0, j), true]);
-    for (let i = 0; i < NU; i++) outline.push([...gridAt(i, NV), true]);
-    for (let j = NV; j > 0; j--) outline.push([...gridAt(NU, j), true]);
-    outline.push([...gridAt(NU, 0), false], [...gridAt(0, 0), false]);
-    const [emblemX, emblemY] = metric(0.375, 0.268);
-    this.layout = { minX, width, height, outline, emblem: [emblemX, emblemY] };
 
     const sheet = (nu: number, nv: number, base: number): void => {
       const id = (i: number, j: number): number => base + j * (nu + 1) + i;
@@ -275,41 +319,48 @@ export class SeekerCloth {
       for (let i = nu; i > 0; i--) rim.push([id(i, 0), id(i - 1, 0)]);
     };
 
-    for (let j = 0; j <= NV; j++) {
-      for (let i = 0; i <= NU; i++) {
-        const u = i / NU;
-        const [x, y] = gridAt(i, j);
-        const cv = y / latticeLength(u);
-        point(patches[0]!, u, cv);
-        // Sculpted pleats: broad flutes that open toward the hem but leave the emblem calm.
-        const near = Math.exp(-(((x - emblemX) / 0.17) ** 2 + ((y - emblemY) / 0.19) ** 2));
-        const amp = 0.021 * smooth(0.04, 0.75, y) * (1 - 0.85 * near);
-        const k = 47, phase = x * k + y * 2.2 + 0.5;
-        fold.push(amp * Math.sin(phase));
-        foldU.push(amp * k * Math.cos(phase));
-        foldV.push(amp * 2.2 * Math.cos(phase));
-        thick.push(0.0045);
-        uv.push(((x - minX) / width) * CLOAK_UV.w, (y / height) * CLOAK_UV.h);
-      }
-    }
-    sheet(NU, NV, 0);
-    for (let k = 1; k < patches.length; k++) {
+    this.charts = GARMENTS.map((g, k) => {
+      const { nu, nv, rect } = g;
+      // Flat pattern: arc length across from the middle column, metres down from the pinned edge.
+      const flat = (cu: number, cv: number): [number, number] => {
+        let x = 0, prev = g.rest(0.5, cv);
+        for (let s = 1; s <= 16; s++) {
+          const p = g.rest(mix(0.5, cu, s / 16), cv);
+          x += Math.hypot(p[0] - prev[0], p[2] - prev[2], (p[1] - prev[1]) * 0.3);
+          prev = p;
+        }
+        return [cu < 0.5 ? -x : x, cv * g.length(cu)];
+      };
+      const at: Array<[number, number]> = [];
+      for (let j = 0; j <= nv; j++) for (let i = 0; i <= nu; i++) at.push(flat(i / nu, (j / nv) * g.cut(i / nu)));
+      const grid = (i: number, j: number): [number, number] => at[j * (nu + 1) + i]!;
+      const xs = at.map((p) => p[0]), ys = at.map((p) => p[1]);
+      const minX = Math.min(...xs) - 0.003, width = Math.max(...xs) + 0.003 - minX, height = Math.max(...ys) + 0.003;
+      const outline: Array<[number, number, boolean]> = [];
+      for (let j = 0; j < nv; j++) outline.push([...grid(0, j), true]);
+      for (let i = 0; i < nu; i++) outline.push([...grid(i, nv), true]);
+      for (let j = nv; j > 0; j--) outline.push([...grid(nu, j), true]);
+      outline.push([...grid(nu, 0), false], [...grid(0, 0), false]);
+
       const base = thick.length;
-      const nu = 2, nv = 18;
       for (let j = 0; j <= nv; j++) {
         for (let i = 0; i <= nu; i++) {
-          const cv = j / nv;
-          // Swallow-tail end.
-          const v = i === 1 ? cv * 0.93 : cv;
-          point(patches[k]!, i / nu, v);
-          fold.push(i === 1 ? 0.008 * smooth(0, 0.3, cv) : 0);
-          foldU.push(0); foldV.push(0);
-          thick.push(0.003);
-          uv.push(RIBBON_UV.x + 0.004 + (i / nu) * (RIBBON_UV.w - 0.008), v * RIBBON_UV.h * 0.995);
+          const [x, y] = grid(i, j), cu = i / nu;
+          point(g, first[k]!, cu, y / g.length(cu));
+          // Pleats open toward the hem and lean slightly across the fall.
+          const waves = g.pleat[1] * Math.PI * 2, slant = waves * 0.16;
+          const amp = g.pleat[0] * smooth(0.02, 0.3, y), phase = x * waves + y * slant + k * 1.7;
+          fold.push(amp * Math.sin(phase));
+          foldU.push(amp * waves * Math.cos(phase));
+          foldV.push(amp * slant * Math.cos(phase));
+          thick.push(g.thickness);
+          uv.push((rect.x + ((x - minX) / width) * rect.w) / ATLAS, (rect.y + (y / height) * rect.h) / ATLAS);
         }
       }
       sheet(nu, nv, base);
-    }
+      const emblem = g.emblem ? [flat(g.emblem[0], g.emblem[1] / g.length(g.emblem[0]))[0], g.emblem[1], g.emblem[2]] as const : null;
+      return { style: g.style, rect, minX, width, height, outline, emblem };
+    });
 
     const S = thick.length;
     this.surfaceCount = S;
@@ -339,9 +390,9 @@ export class SeekerCloth {
     const total = this.rimBase + rimSource.length;
     const allUv = new Float32Array(total * 2);
     for (let i = 0; i < total; i++) {
-      const [x, y] = i < S ? [uv[i * 2]!, uv[i * 2 + 1]!] : i < this.rimBase ? LINING_UV : PIPING_UV;
-      allUv[i * 2] = x;
-      allUv[i * 2 + 1] = y;
+      const source = i < S ? i : i < this.rimBase ? i - S : rimSource[i - this.rimBase]!;
+      allUv[i * 2] = uv[source * 2]! + (i >= S && i < this.rimBase ? 1 : 0);
+      allUv[i * 2 + 1] = uv[source * 2 + 1]!;
     }
     this.position = new Float32Array(total * 3);
     this.normal = new Float32Array(total * 3);
@@ -376,13 +427,11 @@ export class SeekerCloth {
   }
 
   private writeGoals(bones: readonly THREE.Bone[]): void {
-    const c = bones[B.chest]!.matrixWorld.elements, h = bones[B.hips]!.matrixWorld.elements;
-    const { goal, restChest, restHips, hang } = this;
+    const c = bones[B.chest]!.matrixWorld.elements, h = bones[B.hips]!.matrixWorld.elements, l = bones[B.armL]!.matrixWorld.elements;
+    const { goal, restChest, restHips, restArm, hipShare, armShare } = this;
     for (let i = 0; i < this.count; i++) {
       const o = i * 3;
-      const v = hang[i]!;
-      // Shoulders lead the cloak; its lower half settles behind the hips.
-      const t = v > 1 ? 1 : smooth(0.05, 0.75, v) * 0.7;
+      const t = hipShare[i]!;
       const ax = restChest[o]!, ay = restChest[o + 1]!, az = restChest[o + 2]!;
       const bx = restHips[o]!, by = restHips[o + 1]!, bz = restHips[o + 2]!;
       for (let a = 0; a < 3; a++) {
@@ -390,11 +439,17 @@ export class SeekerCloth {
         const fromHips = h[a]! * bx + h[a + 4]! * by + h[a + 8]! * bz + h[a + 12]!;
         goal[o + a] = fromChest + (fromHips - fromChest) * t;
       }
+      const k = armShare[i]!;
+      if (k === 0) continue;
+      const dx = restArm[o]!, dy = restArm[o + 1]!, dz = restArm[o + 2]!;
+      for (let a = 0; a < 3; a++) {
+        goal[o + a] = goal[o + a]! + (l[a]! * dx + l[a + 4]! * dy + l[a + 8]! * dz + l[a + 12]! - goal[o + a]!) * k;
+      }
     }
   }
 
   private step(bones: readonly THREE.Bone[], f: ClothFrame, h: number, blend: number): void {
-    const { p, q, goal, hang, cu, pinned, link, linkRest, linkStiff } = this;
+    const { p, q, goal, cv, cu, pull, drag, flutter, pinned, link, linkRest, linkStiff } = this;
     const back = -Math.sin(f.yaw), backZ = -Math.cos(f.yaw);
     const windX = 0.9 + 0.5 * Math.sin(f.time * 0.7), windZ = 0.35 + 0.4 * Math.sin(f.time * 0.43 + 1);
     const ratio = h / this.lastH;
@@ -409,27 +464,27 @@ export class SeekerCloth {
         }
         continue;
       }
-      const ribbon = hang[i]! > 1;
-      const v = ribbon ? hang[i]! - 1 : hang[i]!;
+      const v = cv[i]!;
       let vx = ((p[o]! - q[o]!) / h) * ratio, vy = ((p[o + 1]! - q[o + 1]!) / h) * ratio, vz = ((p[o + 2]! - q[o + 2]!) / h) * ratio;
       const cap = Math.sqrt(vx * vx + vy * vy + vz * vz);
       if (cap > 16) { const k = 16 / cap; vx *= k; vy *= k; vz *= k; }
       const rx = vx - windX, ry = vy, rz = vz - windZ;
       const air = Math.sqrt(rx * rx + ry * ry + rz * rz);
-      const drag = (ribbon ? 0.3 : 0.2) * air + 0.9;
-      const k = (ribbon ? 9 : mix(120, 11, smooth(0, 0.8, v))) * (1 - 0.55 * f.roll);
+      const slow = drag[i]! * air + 0.9;
+      const k = pull[i]! * (1 - 0.55 * f.roll);
       // Travelling flutter, strongest at the free hem and with speed.
-      const flutter = (Math.sin(f.time * (6 + f.speed * 1.3) - v * 6.5 + cu[i]! * 4) * (0.35 + f.speed * 0.95)
-        + Math.sin(f.time * 3.1 + cu[i]! * 7 + v * 3) * 0.5) * v;
-      vx += (k * (goal[o]! - p[o]!) - drag * rx - back * flutter) * h;
-      vy += (k * (goal[o + 1]! - p[o + 1]!) - drag * ry - 9.81 * (0.45 + 0.55 * v)) * h;
-      vz += (k * (goal[o + 2]! - p[o + 2]!) - drag * rz - backZ * flutter) * h;
+      const wave = (Math.sin(f.time * (6 + f.speed * 1.3) - v * 6.5 + cu[i]! * 4) * (0.35 + f.speed * 0.95)
+        + Math.sin(f.time * 3.1 + cu[i]! * 7 + v * 3) * 0.5) * flutter[i]!;
+      vx += (k * (goal[o]! - p[o]!) - slow * rx - back * wave) * h;
+      vy += (k * (goal[o + 1]! - p[o + 1]!) - slow * ry - 9.81 * (0.45 + 0.55 * v)) * h;
+      vz += (k * (goal[o + 2]! - p[o + 2]!) - slow * rz - backZ * wave) * h;
       const damp = 1 - 1.6 * h;
       q[o] = p[o]!; q[o + 1] = p[o + 1]!; q[o + 2] = p[o + 2]!;
       p[o] = p[o]! + vx * damp * h;
       p[o + 1] = p[o + 1]! + vy * damp * h;
       p[o + 2] = p[o + 2]! + vz * damp * h;
     }
+    this.leash(f.roll);
     for (let it = 0; it < 4; it++) {
       for (let l = 0; l < linkRest.length; l++) {
         const i = link[l * 2]!, j = link[l * 2 + 1]!;
@@ -443,6 +498,23 @@ export class SeekerCloth {
         p[b] = p[b]! - dx * k * wb; p[b + 1] = p[b + 1]! - dy * k * wb; p[b + 2] = p[b + 2]! - dz * k * wb;
       }
       if (it & 1) this.collide(bones, f);
+    }
+  }
+
+  /** Worn cloth is heavy and tied down: wind and falls lift it, but never peel it off the body. */
+  private leash(roll: number): void {
+    const { p, goal, pinned, reach, lift } = this;
+    const loose = 1 + 0.5 * roll;
+    for (let i = 0; i < this.count; i++) {
+      if (pinned[i] === 1) continue;
+      const o = i * 3;
+      const dx = p[o]! - goal[o]!, dz = p[o + 2]! - goal[o + 2]!;
+      const dy = Math.min(p[o + 1]! - goal[o + 1]!, lift[i]! * loose);
+      const d = Math.sqrt(dx * dx + dy * dy + dz * dz), most = reach[i]! * loose;
+      const k = d > most ? most / d : 1;
+      p[o] = goal[o]! + dx * k;
+      p[o + 1] = goal[o + 1]! + dy * k;
+      p[o + 2] = goal[o + 2]! + dz * k;
     }
   }
 
@@ -463,13 +535,13 @@ export class SeekerCloth {
         if (ly < k.y0 || ly > k.y1) continue;
         const lx = m[0]! * x + m[1]! * y + m[2]! * z - k.ox;
         const lz = m[8]! * x + m[9]! * y + m[10]! * z - k.oz;
-        const e = Math.sqrt((lx * lx) / (k.rx * k.rx) + (lz * lz) / (k.rz * k.rz));
+        const e = Math.sqrt((lx * lx + (k.ball ? ly * ly : 0)) / (k.rx * k.rx) + (lz * lz) / (k.rz * k.rz));
         if (e >= 1 || e < 1e-4) continue;
         const g = 1 / e - 1;
-        const px = lx * g, pz = lz * g;
-        p[o] = p[o]! + m[0]! * px + m[8]! * pz;
-        p[o + 1] = p[o + 1]! + m[1]! * px + m[9]! * pz;
-        p[o + 2] = p[o + 2]! + m[2]! * px + m[10]! * pz;
+        const px = lx * g, py = k.ball ? ly * g : 0, pz = lz * g;
+        p[o] = p[o]! + m[0]! * px + m[4]! * py + m[8]! * pz;
+        p[o + 1] = p[o + 1]! + m[1]! * px + m[5]! * py + m[9]! * pz;
+        p[o + 2] = p[o + 2]! + m[2]! * px + m[6]! * py + m[10]! * pz;
       }
     }
     for (let i = 0; i < this.count; i++) {
@@ -484,11 +556,12 @@ export class SeekerCloth {
     }
   }
 
-  /** The quiver and bow are worn over the cloak: billowing cloth may never swallow them. */
+  /** Bow and quiver are worn over the drape: billowing cloth may never swallow them. */
   private tuckUnderPack(bones: readonly THREE.Bone[]): void {
-    const { p } = this;
+    const { p, pinned } = this;
     const m = bones[B.pack]!.matrixWorld.elements;
-    for (let i = CLOAK_COLS; i < CLOAK_COLS * CLOAK_ROWS; i++) {
+    for (let i = 0; i < this.count; i++) {
+      if (pinned[i] === 1) continue;
       const o = i * 3;
       const x = p[o]! - m[12]!, y = p[o + 1]! - m[13]!, z = p[o + 2]! - m[14]!;
       const bx = m[0]! * x + m[1]! * y + m[2]! * z + PACK[0] - BOW_AT[0];
@@ -498,7 +571,7 @@ export class SeekerCloth {
       const across = TILT_COS * bx + TILT_SIN * by;
       // Clearance is tight below the quiver, looser under the slim lower limb, open elsewhere.
       const free = Math.max(0, Math.abs(across - 0.085) - 0.12) + Math.max(0, -0.58 - along);
-      const limit = 0.158 + 0.075 * smooth(-0.26, -0.4, along) + free * 1.5;
+      const limit = 0.14 + 0.07 * smooth(-0.24, -0.36, along) + free * 1.5;
       if (bz <= limit) continue;
       const push = limit - bz;
       p[o] = p[o]! + m[8]! * push;

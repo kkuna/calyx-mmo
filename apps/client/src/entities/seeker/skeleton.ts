@@ -9,10 +9,18 @@ export const B = {
   thighL: 13, shinL: 14, footL: 15, toeL: 16,
   thighR: 17, shinR: 18, footR: 19, toeR: 20,
   pack: 21, bowUp: 22, bowLow: 23,
-  braid: 24, braidTip: 25, pouch: 26,
+  /** Tied hair: root at the knot, then down the tail. */
+  tuft: 24, tuftMid: 25, tuftTip: 26,
+  /** Kit hanging from the belt. */
+  pouch: 27, rope: 28, blade: 29,
+  /** Gaze, and the one hinge both upper lids share. */
+  eyeL: 30, eyeR: 31, lids: 32,
 } as const;
 
-export const BONE_COUNT = 27;
+export const BONE_COUNT = 33;
+
+/** Secondary parts that give way to the ground instead of holding the body off it in a roll. */
+export const SOFT_BONES: ReadonlySet<number> = new Set([B.tuft, B.tuftMid, B.tuftTip, B.rope, B.blade]);
 
 export const UPPER_ARM = 0.285;
 export const FOREARM = 0.255;
@@ -24,9 +32,13 @@ export const HIP_X = 0.096;
 export const HIP_JOINT_Y = ANKLE + SHIN + THIGH;
 export const SHOULDER: V3 = [0.2, 1.425, 0];
 
+/** Centre of the right eyeball. */
+export const EYE: V3 = [0.0302, 1.6785, -0.0632];
+export const EYE_RADIUS = 0.0122;
+
 /** Bow frame: origin on the string, +Y along the bow, +X toward the riser. */
-export const BOW_AT: V3 = [0.045, 1.29, 0.262];
-export const BOW_TILT = -0.5;
+export const BOW_AT: V3 = [0.04, 1.3, 0.24];
+export const BOW_TILT = -0.57;
 export const BOW_RISER = 0.17;
 export const BOW_HINGE = 0.115;
 
@@ -61,9 +73,15 @@ const BONES: ReadonlyArray<readonly [parent: number, at: V3]> = [
   [B.chest, [0.06, 1.36, 0.14]],
   [B.pack, bowPoint(BOW_RISER, BOW_HINGE)],
   [B.pack, bowPoint(BOW_RISER, -BOW_HINGE)],
-  [B.chest, [-0.078, 1.5, -0.105]],
-  [B.braid, [-0.1, 1.39, -0.15]],
+  [B.head, [0, 1.79, 0.094]],
+  [B.tuft, [-0.012, 1.71, 0.17]],
+  [B.tuftMid, [-0.028, 1.585, 0.186]],
   [B.hips, [0.17, 1.0, 0.03]],
+  [B.hips, [-0.155, 0.985, 0.085]],
+  [B.hips, [-0.2, 0.985, -0.02]],
+  [B.head, [-EYE[0], EYE[1], EYE[2]]],
+  [B.head, [EYE[0], EYE[1], EYE[2]]],
+  [B.head, [0, EYE[1], EYE[2]]],
 ];
 
 export const bindPosition = (bone: number): V3 => BONES[bone]![1];

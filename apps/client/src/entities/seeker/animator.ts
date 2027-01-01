@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Footfall, SeekerPose } from '../Seeker';
 import { clamp, mix, smooth } from './geometry';
-import { ANKLE, B, BONE_COUNT, HIP_JOINT_Y, HIP_X, HIP_Y, SHIN, THIGH } from './skeleton';
+import { ANKLE, B, BONE_COUNT, HIP_JOINT_Y, HIP_X, HIP_Y, SHIN, SOFT_BONES, THIGH } from './skeleton';
 
 /**
  * Procedural animator. Every state writes Euler channels (x = pitch, y = twist, z = roll) for all
@@ -68,6 +68,11 @@ set(TUCK, B.armL, 50, -44, -16); set(TUCK, B.foreL, 92); set(TUCK, B.handL, 18);
 set(TUCK, B.armR, 46, 48, 15); set(TUCK, B.foreR, 100); set(TUCK, B.handR, 18);
 // The recurve folds flat behind the shoulders.
 set(TUCK, B.bowUp, 0, 0, 116); set(TUCK, B.bowLow, 0, 0, -122); set(TUCK, B.pack, -10);
+// Hair and hanging kit gather in against the body.
+set(TUCK, B.tuft, 70); set(TUCK, B.tuftMid, -14); set(TUCK, B.tuftTip, -10); set(TUCK, B.blade, 66); set(TUCK, B.rope, 24); set(TUCK, B.lids, -38);
+
+/** Left hand resting on the blade's hilt while standing: [arm x, y, z, forearm x, y, hand x, z]. */
+const REST = [-26.9, -19.6, -21.4, 98.9, -14.1, -17.1, -10.8] as const;
 
 /** Dive reach at the very start of the dodge. */
 const DIVE = channels();
@@ -123,9 +128,16 @@ export class SeekerAnimator {
   private readonly crouch = new Float64Array(2);
   private readonly packX = new Float64Array(2);
   private readonly packZ = new Float64Array(2);
-  private readonly braidX = new Float64Array(2);
-  private readonly braidZ = new Float64Array(2);
+  private readonly hairX = new Float64Array(2);
+  private readonly hairZ = new Float64Array(2);
   private readonly pouchZ = new Float64Array(2);
+  private readonly ropeX = new Float64Array(2);
+  private readonly ropeZ = new Float64Array(2);
+  private readonly bladeX = new Float64Array(2);
+  private blink = 0;
+  private nextBlink = 2;
+  private gazeX = 0;
+  private gazeY = 0;
   private hipY = HIP_Y;
   private hipVelocity = 0;
 
@@ -169,20 +181,21 @@ export class SeekerAnimator {
     const side = this.dirX;
     const bobPhase = Math.cos(2 * (ph - duty * Math.PI));
     const breathe = Math.sin(t * 1.75);
-    const shiftW = Math.sin(t * 0.43) * (1 - move);
+    // At rest the weight stays over the right leg and only drifts.
+    const shiftW = (0.85 + 0.35 * Math.sin(t * 0.43)) * (1 - move);
     const drop = mix(0.016 + 0.004 * breathe, mix(0.03, mix(0.05, 0.078, run), jog), move);
     const bob = move * mix(0.012, mix(-0.026, -0.036, run), jog) * bobPhase;
     const compress = clamp(spring(this.crouch, 0, 210, 21, dt), -0.05, 0.34);
     const hipY = HIP_Y - drop + bob - compress - 0.04 * Math.abs(this.bank) * move;
     const lean = move * forward * mix(3, mix(8, 17, run), jog) + clamp(this.accel * 1.05, -13, 13);
-    const hipX = 0.018 * shiftW + move * 0.012 * -Math.cos(ph - duty * Math.PI);
+    const hipX = 0.024 * shiftW + move * 0.012 * -Math.cos(ph - duty * Math.PI);
     const hipPitch = -(lean * 0.42 + compress * 60);
-    const hipTwist = -swing * move * mix(6, 9, run) + 4 * (1 - move);
-    const hipRoll = (this.bank * 11 - side * move * 5) + move * 3.2 * Math.cos(ph - duty * Math.PI) + 1.6 * shiftW;
+    const hipTwist = -swing * move * mix(6, 9, run) - 5 * (1 - move);
+    const hipRoll = (this.bank * 11 - side * move * 5) + move * 3.2 * Math.cos(ph - duty * Math.PI) + 2.7 * shiftW;
 
     /* ---- upper body ---- */
     set(c, B.spine, -lean * 0.3 - compress * 38 + 0.7 * breathe * (1 - move), swing * move * 5, -hipRoll * 0.4 + this.bank * 3);
-    set(c, B.chest, -lean * 0.28 - compress * 30 + 1.3 * breathe * (1 - move), swing * move * mix(9, 15, run) - 3 * (1 - move), -hipRoll * 0.45 + this.bank * 5);
+    set(c, B.chest, -lean * 0.28 - compress * 30 + 1.3 * breathe * (1 - move), swing * move * mix(9, 15, run) + 4 * (1 - move), -hipRoll * 0.45 + this.bank * 5);
     // Head stays level and looks into turns; at rest it idly scans the treeline.
     const scan = (Math.sin(t * 0.31) + Math.sin(t * 0.83 + 1.3) * 0.5) * (1 - move);
     const headLevel = lean * 0.72 + compress * 95;
@@ -196,16 +209,16 @@ export class SeekerAnimator {
     const bend = mix(20, mix(66, 92, run), jog);
     const outward = mix(9, mix(13, 15, run), jog);
     const idleArm = 1 - move;
-    // Backswing is held short on both sides: the cloak hangs behind the left arm, the bow behind the right.
+    // Backswing is held short on both sides: rope and drape hang behind the left arm, the quiver behind the right.
     const armL = -swing * amp * (swing > 0 ? 0.5 : 0.92) + mix(0, 3, jog);
     const armR = swing * amp * (swing < 0 ? 0.66 : 0.95) + mix(0, 1, jog);
     set(c, B.clavL, 0, -swing * move * 5, -1.2 * breathe * idleArm - move * run * 3);
     set(c, B.clavR, 0, -swing * move * 5, 1.2 * breathe * idleArm + move * run * 3);
-    set(c, B.armL, mix(-3 + 1.5 * breathe, armL, move), mix(-14, -20 - 12 * run, move), mix(-12, -outward - 6 * Math.max(0, swing), move) - compress * 60);
-    set(c, B.armR, mix(1 - 1.2 * breathe, armR, move), mix(16, 20 + 12 * run, move), mix(13, outward + 7 * Math.max(0, -swing), move) + compress * 60);
-    set(c, B.foreL, mix(20 + 2 * breathe, bend - late * bend * 0.24, move) + compress * 90);
+    set(c, B.armL, mix(REST[0], armL, move), mix(REST[1], -20 - 12 * run, move), mix(REST[2], -outward - 6 * Math.max(0, swing), move) - compress * 60);
+    set(c, B.armR, mix(1 - 1.2 * breathe, armR, move), mix(19, 20 + 12 * run, move), mix(9, outward + 7 * Math.max(0, -swing), move) + compress * 60);
+    set(c, B.foreL, mix(REST[3], bend - late * bend * 0.24, move) + compress * 90 * move, mix(REST[4], 0, move));
     set(c, B.foreR, mix(24 - 2 * breathe, bend + late * bend * 0.24, move) + compress * 90);
-    set(c, B.handL, mix(6, 10, move), 0, mix(0, 4, move));
+    set(c, B.handL, mix(REST[5], 10, move), 0, mix(REST[6], 4, move));
     set(c, B.handR, mix(6, 10, move), 0, mix(0, -4, move));
 
     /* ---- legs ---- */
@@ -231,8 +244,8 @@ export class SeekerAnimator {
       }
     }
 
-    // The cloaked arm never swings far enough back to push through the drape.
-    c[B.armL * 3] = Math.max(c[B.armL * 3]!, -15 * D);
+    // The draped arm never swings far enough back to throw the cloth over the bow.
+    c[B.armL * 3] = Math.max(c[B.armL * 3]!, mix(REST[0], -15, move) * D);
 
     /* ---- springy kit ---- */
     const jolt = clamp((hipY - this.hipY) / Math.max(dt, 1e-3), -4, 4);
@@ -242,11 +255,25 @@ export class SeekerAnimator {
     const sway = swing * move;
     c[B.pack * 3] = spring(this.packX, -move * (1.5 + 2 * run) + kick * 0.16, 240, 15, dt) * D;
     c[B.pack * 3 + 2] = spring(this.packZ, sway * -2.4 + this.bank * -9, 200, 15, dt) * D;
-    c[B.braid * 3] = spring(this.braidX, -move * (6 + run * 5) + lean * 0.9 + kick * 0.4 + this.air * clamp(this.airSpeed * -4, -20, 34), 120, 8, dt) * D;
-    c[B.braid * 3 + 2] = spring(this.braidZ, sway * 9 - this.turn * 5, 95, 7, dt) * D;
-    c[B.braidTip * 3] = this.braidX[1]! * -0.02 * D + c[B.braid * 3]! * 0.5;
-    c[B.braidTip * 3 + 2] = c[B.braid * 3 + 2]! * 0.8 - this.braidZ[1]! * 0.03 * D;
+    // The tail hangs from a level head while the back leans away beneath it, so it trails with the lean;
+    // each joint down its length lags the one above, which is what makes it read as weight.
+    const lift = this.air * clamp(this.airSpeed * 4, -34, 20);
+    const hairX = Math.min(7, spring(this.hairX, -lean * 0.62 - move * (2 + run * 9) + kick * 0.5 + lift - compress * 60, 105, 8.5, dt));
+    const hairZ = clamp(spring(this.hairZ, sway * -7 - this.turn * 6 + scan * -2, 80, 6.5, dt), -46, 46);
+    c[B.tuft * 3] = hairX * 0.45 * D;
+    c[B.tuft * 3 + 2] = hairZ * 0.45 * D;
+    c[B.tuftMid * 3] = Math.min(4, hairX * 0.5 - this.hairX[1]! * 0.02) * D;
+    c[B.tuftMid * 3 + 2] = (hairZ * 0.5 - this.hairZ[1]! * 0.025) * D;
+    c[B.tuftTip * 3] = Math.min(5, hairX * 0.35 - this.hairX[1]! * 0.045 + 1.2 * Math.sin(t * 1.3)) * D;
+    c[B.tuftTip * 3 + 2] = (hairZ * 0.45 - this.hairZ[1]! * 0.05 + 1.5 * Math.sin(t * 0.9 + 1)) * D;
     c[B.pouch * 3 + 2] = Math.max(-0.03, (spring(this.pouchZ, 3 * move + kick * 0.5 - sway * 3, 180, 9, dt)) * D);
+    // Kit hangs plumb: it cancels most of the pelvis pitch, then swings on its own.
+    c[B.rope * 3] = clamp(spring(this.ropeX, -hipPitch * 0.55 - move * (3 + run * 8) + sway * 7 + kick * 0.5, 120, 7, dt), -38, 30) * D;
+    c[B.rope * 3 + 2] = Math.min(1, spring(this.ropeZ, -move * (1 + run * 4) - hipRoll * 0.6 + kick * 0.25, 130, 8, dt)) * D;
+    c[B.blade * 3] = clamp(spring(this.bladeX, -hipPitch * 0.3 - move * run * 8 - sway * 6 + kick * 0.35, 150, 9, dt), -30, 26) * D;
+    c[B.blade * 3 + 2] = -move * (1 + 3 * run) * D;
+
+    this.look(c, dt, look, run);
 
     /* ---- dodge roll layer ---- */
     const tuck = this.tuck;
@@ -273,6 +300,30 @@ export class SeekerAnimator {
     }
     root.updateMatrixWorld(true);
     if (this.rollAngle !== 0 || tuck > 0) this.resolveRoll(pose, hips, root, Math.max(tuck, dive * 0.4));
+  }
+
+  /** Eyes lead the head: small jumps between points of interest, held still between, with a blink on the big ones. */
+  private look(c: Channels, dt: number, turn: number, run: number): void {
+    const t = this.time, held = Math.floor(t * 0.72);
+    const pick = (salt: number): number => { const v = Math.sin(held * 12.9898 + salt) * 43758.5453; return (v - Math.floor(v)) * 2 - 1; };
+    const wander = 1 - 0.65 * this.move;
+    const x = clamp(pick(1.7) * 11 * wander + turn * 0.5, -17, 17), y = pick(4.3) * 4 * wander - 1.5;
+    if (Math.abs(x - this.gazeX) > 13 && this.nextBlink > 0.4) this.nextBlink = Math.min(this.nextBlink, 0.05);
+    this.gazeX += (x - this.gazeX) * damp(32, dt);
+    this.gazeY += (y - this.gazeY) * damp(32, dt);
+    this.nextBlink -= dt;
+    if (this.nextBlink <= 0) {
+      this.blink = 1;
+      this.nextBlink = 2.6 + 2.4 * Math.abs(pick(9.1));
+    }
+    this.blink = Math.max(0, this.blink - dt / 0.17);
+    // Shut fast, open slower. Effort and wind narrow the eyes; the lid follows the gaze down.
+    const shut = this.blink > 0 ? Math.sin(Math.PI * Math.pow(1 - this.blink, 0.62)) : 0;
+    c[B.lids * 3] = mix(this.gazeY * 0.7 - run * 7 - 2 * this.move, -37, shut) * D;
+    for (const eye of [B.eyeL, B.eyeR]) {
+      c[eye * 3] = this.gazeY * D;
+      c[eye * 3 + 1] = this.gazeX * D;
+    }
   }
 
   /** Read motion from the pose stream: local travel direction, turn rate, acceleration, slope. */
@@ -421,11 +472,11 @@ export class SeekerAnimator {
     const c = this.c, f = this.foot, move = this.move;
     this.footPath(p, duty, stride, run, jog);
     // Idle: relaxed contrapposto, one foot slightly ahead and turned out.
-    const width = mix(HIP_X + 0.03, mix(HIP_X, HIP_X * 0.55, run), move);
+    const width = mix(HIP_X + (side > 0 ? 0.008 : 0.034), mix(HIP_X, HIP_X * 0.55, run), move);
     const length = Math.sqrt(this.dirX * this.dirX + this.dirZ * this.dirZ) || 1;
     const dx = this.dirX / length, dz = this.dirZ / length;
     let x = side * width + dx * f[0]! * move;
-    let z = mix(side > 0 ? -0.055 : 0.05, dz * f[0]!, move);
+    let z = mix(side > 0 ? 0.035 : -0.08, dz * f[0]!, move);
     let height = f[1]! * move;
     let pitch = f[2]! * move * Math.abs(dz) * (dz > 0 ? -0.35 : 1);
     const toe = f[3]! * move * Math.max(0, -dz);
@@ -467,7 +518,7 @@ export class SeekerAnimator {
     c[shin * 3] = -bendAngle;
     const incline = Math.atan(clamp(-gz, -0.6, 0.6)) * (1 - smooth(0, 0.1, height)) * (1 - this.air);
     c[foot * 3] = pitch * D + incline - hipPitch * D - (alpha + inner) + bendAngle;
-    c[foot * 3 + 1] = -side * mix(13, 4, move) * D - hipTwist * D;
+    c[foot * 3 + 1] = -side * mix(side > 0 ? 10 : 19, 4, move) * D - hipTwist * D;
     c[foot * 3 + 2] = -roll * 0.8;
     c[toeBone * 3] = toe * D;
   }
@@ -524,6 +575,7 @@ export function collectSupports(geometry: THREE.BufferGeometry, bind: (bone: num
     }
     const b = bind(bone);
     const x = position.getX(i) - b[0]!, y = position.getY(i) - b[1]!, z = position.getZ(i) - b[2]!;
+    if (SOFT_BONES.has(bone)) continue;
     order.add(bone);
     for (let k = 0; k < DIRS; k++) {
       const s = x * dirs[k * 3]! + y * dirs[k * 3 + 1]! + z * dirs[k * 3 + 2]!;

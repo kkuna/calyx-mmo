@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { SeekerAnimator, collectSupports } from './seeker/animator';
 import { SeekerCloth } from './seeker/cloth';
 import type { ClothFrame } from './seeker/cloth';
-import { createClothTexture } from './seeker/clothTexture';
+import { ATLAS_METRES, createClothTexture } from './seeker/clothTexture';
+import { createDetailTexture } from './seeker/detailTexture';
 import { clamp, smooth } from './seeker/geometry';
 import { createBodyMaterial, createClothMaterial, createContactShadow, createUniforms } from './seeker/materials';
 import { buildSeekerBody } from './seeker/model';
@@ -39,12 +40,13 @@ export interface Seeker {
 
 const MAX_DT = 0.05;
 
-/** The playable Seeker: one skinned body, one cloth mesh and one contact shadow (3 draw calls). */
+/** The playable Seeker: one skinned body, one mesh for all loose cloth and one contact shadow (3 draw calls). */
 export function createSeeker(scene: THREE.Scene): Seeker {
   const root = new THREE.Group();
   root.name = 'Seeker';
 
-  const uniforms = createUniforms();
+  const detail = createDetailTexture();
+  const uniforms = createUniforms(detail);
   const { bones, skeleton } = createRig();
   const bodyGeometry = buildSeekerBody();
   const bodyMaterial = createBodyMaterial(uniforms);
@@ -57,8 +59,8 @@ export function createSeeker(scene: THREE.Scene): Seeker {
   body.bind(skeleton, new THREE.Matrix4());
 
   const cloth = new SeekerCloth();
-  const clothTexture = createClothTexture(cloth.layout);
-  const clothMaterial = createClothMaterial(uniforms, clothTexture);
+  const clothTexture = createClothTexture(cloth.charts);
+  const clothMaterial = createClothMaterial(uniforms, clothTexture, ATLAS_METRES);
   const cloak = new THREE.Mesh(cloth.geometry, clothMaterial);
   cloak.name = 'SeekerCloak';
   cloak.castShadow = true;
@@ -135,6 +137,7 @@ export function createSeeker(scene: THREE.Scene): Seeker {
       cloth.geometry.dispose();
       clothMaterial.dispose();
       clothTexture.dispose();
+      detail.dispose();
       contact.mesh.geometry.dispose();
       contact.mesh.material.dispose();
       skeleton.dispose();
