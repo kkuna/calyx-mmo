@@ -6,9 +6,9 @@
 
 ## Becoming a Seeker
 
-**First visit** — Sign in, choose a display name, and build one Seeker for the valley. The creator shows the character under neutral light, with rotation, zoom, and a helmet toggle. Pick a build, face, skin tone, hair style and color, markings, and a cloth dye. A quick preset gets friends into the same session quickly. Keep the player's choices if a name is taken.
+**First visit** — Pick a free slot, choose a name, and build one Seeker for the valley. The creator shows the character under neutral light, with rotation and zoom. Pick a build, face, skin tone, hair style and color, markings, and a cloth dye. Keep the player's choices if a name is taken. Slots are local to the PC today. Signing in with an account comes with hosted play.
 
-**Returning** — The character screen shows the current outfit, level and weapons. Select Enter to return to a safe checkpoint, or sign out to choose another slot. A location label is planned. A styling station in Sunreach lets players change appearance without resetting progression. All appearances share movement, hit volumes, equipment eligibility, and stats. Weapons define the player's role.
+**Returning** — The character screen shows the current outfit, level and weapons. Select Enter to return to a safe checkpoint, or sign out to choose another slot. The loom in Sunreach lets players change appearance without resetting progression. All appearances share movement, hit volumes, equipment eligibility, and stats. Weapons define the player's role.
 
 **Reading a fight** — The current target gets priority for name, level, HP and elemental state. Show nearby enemies' bars while engaged and give bosses a shared bar and cast timer. Distinguish normal hits, weakpoint hits, blocked damage, healing, and incoming damage through glyphs, direction, and motion as well as color. Players can reduce combat text and review recent events in the combat log.
 
@@ -18,13 +18,13 @@
 
 ## 1. Third-person controls and camera
 
-**Current Unreal hunt** · Move with WASD, look with the mouse, sprint with Shift, jump with E and dodge with Space. Attack with the left mouse button, use the weapon’s secondary action with the right and swap your carried pair with Q. F claims personal loot. Guests can also toggle their mantle with F. Saved Seekers equip it with C. Relay visits are tracked for this outing and reset on character change or restart. Esc closes the top panel or opens the game menu. Use F11 or Alt+Enter to switch fullscreen during play. From the character list, F10 opens settings. The table below describes the intended full controls. The [browser reference](../README.md#threejs-reference) also has a walk modifier, relays and a workshop fitting view.
+The table below holds the main controls. The [full list](../unreal/README.md#controls) also covers the panels, the map and the settings. Most keys can be changed in the game menu.
 
 ### Focused play and fullscreen (Part 7)
 
-Offer **Enter fullscreen** from the start screen and **Display** settings. The game world, HUD and dialogs fill the same display. Active play captures the mouse. Opening a menu leaves the world visible behind it and frees the pointer. Keep chat input separate from combat and movement keys.
+The game menu and **Display** settings offer fullscreen, and F11 or Alt+Enter switches it during play. Active play captures the mouse. Opening a menu leaves the world visible behind it and frees the pointer. Keep chat input separate from combat and movement keys.
 
-Give the player an **Exit fullscreen** action and keep Escape and the desktop window-switching shortcuts available. On focus loss, clear held actions, stop sending movement, release the mouse and suspend audio. Keep the online world running. When the player returns, show **Click to resume**. Let them choose when to capture the mouse again. If fullscreen is unavailable, keep windowed play and drag-to-look working.
+Keep Escape and the desktop window-switching shortcuts available. On focus loss the game clears held actions, stops sending movement, releases the mouse and suspends audio. The world keeps running. When the player returns, **Click to resume** lets them choose when to capture the mouse again.
 
 **Camera** · Use an over-the-shoulder view with relative mouse input. A spring arm pulls the camera in at walls and trees. Smooth the return to the original distance while keeping the reticle steady.
 
@@ -34,16 +34,17 @@ Give the player an **Exit fullscreen** action and keep Escape and the desktop wi
 | `Mouse Move` | Orbit camera & aim reticle (crosshair centered slightly right of character shoulder) |
 | `Left Click (LMB)` | Spear combo, bow draw and release, maul swing or staff bolt |
 | `Right Click (RMB)` | Spear guard, bow zoom, charged maul smash, charged Pulse lob or Mender healing beam |
-| `Space` | **Dodge Roll** (stamina cost, brief invulnerability frames / i-frames, directional burst) |
-| `Shift` | Sprint (drains stamina slowly out of combat / faster in combat) |
-| `1` `2` `3` `4` | Active Weapon Abilities (4 skills per equipped weapon!) |
-| `Q` | **Swap Active Weapon** (Primary ↔ Secondary — short 0.5s swap, smooth combat flow) |
+| `Space` | **Dodge** (25 of 100 stamina, a directional burst that avoids damage while it lasts) |
+| `Shift` | Sprint. Drains stamina |
+| `X` | Walk |
+| `1` `2` `3` `4` | The four skills of the weapon in hand |
+| `Q` | **Swap weapon** (primary ↔ secondary, 0.5 s) |
 | `5` | Use a Healing Salve from a saved inventory. Additional consumables are planned. |
 | `E` | Jump |
-| `F` | Interact with the focused NPC, resource, wreck, tower or vault. Guests can also use F to toggle a claimed mantle. Saved Seekers equip it from their inventory. |
+| `F` | Interact with the nearest person, board, resource, wreck, relay or passage. Guests can also use F to toggle a claimed mantle. Saved Seekers equip it from their inventory. |
 | `C` or `I` | Open the saved equipment sheet. Use `Tab` inside it to switch between Gear & Pack, Armory and Appearance. Edit your pair at the Sunreach loom outside combat. |
 | `B` | Open the Workshop. Choose a recipe with the arrow keys. Press `Enter` at Nell’s forge to make one. |
-| `Tab` or `Alt` | Free the cursor. Inventory (`I`), Character (`C`), Quests (`J`), Map (`M`) and Chat (`Enter`) also release the mouse. Resume from an explicit in-game action. |
+| `Tab` | Free the cursor. Inventory (`I`), Character (`C`), Journal (`J`), Map (`M`) and Chat (`Enter`) also release the mouse. |
 
 ---
 
@@ -51,30 +52,42 @@ Give the player an **Exit fullscreen** action and keep Escape and the desktop wi
 
 A Seeker starts with the Arc-Spear and Hunter Bow. A saved character can carry any two different weapons from the five below. In the Armory, choose slot `1` or `2`, browse with the arrow keys and press `Enter` to confirm. First issue needs one free place in the pack. Benched weapons keep their fitted coils. Use `Q` in combat to switch roles. Guests keep the original pair.
 
-Skills 1–3 start unlocked. At 120 XP in one weapon, its fourth skill opens at mastery 2. Ranks through 20 grant automatic stat improvements. Selectable talents and the full leveling curve are future work. Claim salvage with `F` to earn character XP and advance one mastery track. Switching weapons just before picking up the reward does not move that credit.
+Skills 1–3 start unlocked. At 120 XP in one weapon, its fourth skill opens at mastery 2. Ranks through 20 grant automatic stat improvements. Selectable talents are future work. Claim salvage with `F` to advance one mastery track. Switching weapons just before picking up the reward does not move that credit.
+
+### Weapon pace
+
+How fast each weapon attacks is set in [Combat pacing](12-combat-pacing.md), which has the timings, the damage shares and the reasons. The rules are being built. In short:
+
+- **Each weapon attacks at its own pace.** Holding the button repeats the attack. Clicking faster does nothing.
+- **Skills share a one-second cooldown,** on top of each skill's own. Swapping weapons starts it too. Basic attacks, dodge, block, salves and rescues are not on it.
+- **A bow has to be drawn.** A full draw takes 0.9 seconds. Letting go early gives a weak snap shot with no weak-point bonus that tears no parts.
+- **Attacking, drawing, casting and charging slow you; they never root you.** A dodge or a block always works.
+- **A heavy hit breaks a draw, a charge or a beam.**
 
 | Weapon Archetype | Role | LMB / RMB | 4 Active Abilities (`1`–`4`) |
 | :--- | :--- | :--- | :--- |
 | **Arc-Spear & Kinetic Shield** | **Tank / Vanguard** | 3-hit thrust combo / Hold Kinetic Block (reduces damage & builds charge) | `1` **Shock Lunge** (gap closer + high threat)<br>`2` **Pulse Taunt** (AoE aggro shout + brief shield)<br>`3` **Arc Slam** (cone stagger + weakpoint expose)<br>`4` **Aegis Dome** (absorbs heavy boss slam for nearby allies) |
 | **Shock-Maul** | **Melee Bruiser DPS** | Wide cleave swings / Charged Overhead Smash | `1` **Rending Cleave** (wide arc + armor shred)<br>`2` **Whirlwind Surge** (spinning AoE around self)<br>`3` **Breaker Leap** (leap slam, bonus part-tear damage)<br>`4` **Overdrive** (burst attack speed + shock damage) |
-| **Hunter / Sharpshot Bow** | **Ranged Precision DPS** | Quick draw arrow / Hold Zoom Aim (bonus weakpoint crit) | `1` **Fire Arrow** (ignites Blaze canisters / Burn DoT)<br>`2` **Frost Arrow** (builds Brittle status)<br>`3` **Tearblast Shot** (sonic blast that strips machine parts & armor!)<br>`4` **Volley Rain** (fires three arrows in a spread) |
+| **Hunter / Sharpshot Bow** | **Ranged Precision DPS** | Hold to draw, release to loose / Hold to zoom in on a weak point | `1` **Fire Arrow** (ignites a fuel cartridge, burns over time)<br>`2` **Frost Arrow** (builds Brittle status)<br>`3` **Tearblast Shot** (sonic blast that strips machine parts & armor!)<br>`4` **Volley Rain** (fires three arrows in a spread) |
 | **Pulse Staff** | **Control & AoE DPS** | Energy bolt / Charged Elemental Lob | `1` **Blaze Bomb** (fire ground pool)<br>`2` **Shock Tether** (interrupt a charge or briefly root a susceptible machine)<br>`3` **Cryo Nova** (frost burst around target)<br>`4` **Overload Beam** (channeled piercing energy beam) |
 | **Mender's Staff** | **Support & Healer** | Light pulse / Targeted Heal Beam | `1` **Verdant Circle** (deployable AoE healing zone on ground)<br>`2` **Purge Pulse** (cleanses Burn/Shock/Corrupt + instant burst heal)<br>`3` **Hunter's Mark** (+20% allied weakpoint damage for 8 seconds)<br>`4` **Revive Beacon** (long-range ally shield + rapid revive boost) |
+
+Machines of a higher level than yours take less from every one of these. See [the level gap](11-levels-and-experience.md#fighting-above-your-level).
 
 **Support in a shared fight.** Heal, shield and mark for other public players or members of your own invited party in the same zone. The Bull can resist Tether. Someone still needs to reach a fallen teammate and use `F`. Beacon can halve that channel from three seconds to 1.5 and grant 15 more HP if it lasts through the rescue.
 
 Damage earns a personal share. A healer can instead restore a cumulative 20 missing HP to allies who damaged the machine in the 15 seconds before each heal. A successful rescue of someone who damaged the Bull also earns a share. Self-healing, excess healing, shielding, marking and party membership alone grant none. Claim at the wreck before it resets.
 
 ### Armor Weights & Mod Coils
-- **Armor Slots (5 clean slots — zero bloat):** Head, Chest, Gloves, Legs, Cloak/Charm.
-  - **Heavy** (+Armor, +Threat, slower stamina regen) · **Medium** (balanced dodge & crit) · **Light** (+Elemental Power, +Healing, +Cooldown haste).
-- **Horizon-Style Mod Coils:** Weapons and Chest armor have **1–3 Coil Sockets** (Common → Rare → Epic). Socket crafted or dropped coils (*+15% Weakpoint Damage*, *+20% Frost Buildup*, *+12% Tear*, *+10% Healing*) to customize builds without bloated 60-node talent trees.
+- **Armor slots (five):** Head, Chest, Gloves, Legs, Cloak/Charm.
+  - **Heavy** (more armor and threat, slower stamina) · **Medium** (weak-point damage, faster stamina) · **Light** (frost build-up, healing, shorter skill cooldowns).
+- **Coils:** Weapons and the light coat have one socket. The heavy Foundry Cuirass has two. Four coils exist: Focus (+15% weak-point damage), Frost (+20% frost build-up), Tear (+12% part damage) and Mending (+10% healing). They take the place of a large talent tree.
 
 ### Equipment on the character
 
-**Workshop fitting in the Three.js reference.** The eastern workshop offers a woven reed crown and copper spool guards. Try either piece on the same moving character, turn to inspect it, then wear or cancel. Wearing a piece changes visible geometry for the run. It grants no stats, saved items or progression.
+**Saved Seekers.** The [character sheet](../unreal/README.md#create-a-seeker-and-keep-your-gear) supports headgear, a chest piece, gloves, legwear and a back piece. A player can combine a woven coat, Bull Gauntlets and a Hound Mantle. Previewing a piece leaves the outfit other players see unchanged. Confirming it updates that slot and its stats.
 
-**Saved Seekers in Unreal.** The [character sheet](../unreal/README.md#create-a-seeker-and-keep-your-gear) supports headgear, a chest piece, gloves, legwear and a back piece. A player can combine a woven coat, Bull Gauntlets and a Hound Mantle. Previewing a piece leaves the outfit other players see unchanged. Confirming it updates that slot and its stats.
+**Guests** can try a reed crown and copper spool guards at the loom. Those last for the running world and carry no stats.
 
 | Slot | What changes on the Seeker | When removed |
 | --- | --- | --- |
@@ -96,8 +109,8 @@ The character screen, inventory preview and live player use the same outfit. Rot
 1. **Glowing Weakpoints:**  
    Machines carry glowing visual components (eyes, canisters, cores, vents). Hitting a weakpoint collider deals **1.75×–2.0× Crit Damage** with distinct metallic *ping* audio and bright damage numbers.
 2. **Elemental Build-Up & Reactions (3 Core Elements — Clean & Readable):**
-   - **Fire (Orange):** Deals Burn DoT. Hitting a **Blaze Canister** with Fire ignites a 2-second fuse → **massive AoE explosion**!
-   - **Shock (Cyan):** Filling the Shock meter **stuns** the machine for 3–4 seconds (cancels casts, exposes cores). Hitting a **Shock Cell** triggers an instant shockwave stun!
+   - **Fire (Orange):** Burns over time. Hitting a Sower's exposed **fuel cartridge** with Fire lights a 2-second fuse, then a large explosion.
+   - **Shock (Cyan):** Filling the Shock meter **stuns** the machine for 3.5 seconds and cancels its attack. Hitting a Scrap-Hound's **shock cell** with Shock stuns it at once.
    - **Frost (Ice Blue):** Filling the Frost meter applies **Brittle** for 8 seconds → **+50% damage from all weapons** (huge team synergy in boss fights!).
 3. **Part Breaking (Tear):**  
    Tagged components on ordinary machines and bosses can detach. Remove the working part, expose its socket and disable the associated move for the rest of the encounter. A broken valve changes a Bellow-Bull's attack cone. A broken jaw spring shortens a Scrap-Hound's combo. Keep the visual cue, hit volume, animation and sound in sync. Award bonus salvage once per detached part.
@@ -107,16 +120,22 @@ The character screen, inventory preview and live player use the same outfit. Rot
    - **Red Line** → High-speed charge or piercing laser beam.
    - **Golden/Cyan Ring** → **Stack / Soak** (multiple friends stand inside to split damage or power a vault terminal!).
 5. **Latency Fairness:**  
-   Predict movement and give immediate swing and arrow feedback on the client. The server validates the hit. The development configuration requests up to 60 ticks per second. Tune validation using measured latency, including a candidate grace window of about 100 ms. Keep the aiming highlight consistent with the actual weakpoint.
+   Predict movement and give immediate swing and arrow feedback on the client. The server validates the hit and runs at up to 60 ticks per second. Tune validation using measured latency, including a candidate grace window of about 100 ms. Keep the aiming highlight consistent with the actual weakpoint.
 
 ---
 
 ## 4. Leveling Curve, Scaling & Pacing (Level 1–20)
 
-- **Compact Cap (Lv 1–20):** Each level feels genuinely exciting and takes ~20–90 minutes depending on tier, reaching max level in roughly **15–25 hours** of relaxed play — fast enough that casual friends catch up to hardcore friends for raid night!
-- **Dynamic Party Scaling:**
-  - Open-world normal mobs scale lightly when multiple players tag them (everyone who contributes gets **personal loot + full XP** — zero kill-stealing!).
-  - **Forge-Vault Dungeons** scale HP/damage cleanly for **3, 4, or 5 players**.
+The rules and every number are in [Levels and experience](11-levels-and-experience.md). They are being built. In short:
+
+- **Level 20 takes about 30 hours.** Early levels take 15 to 55 minutes each, the last ones two and a half to three hours.
+- **A machine above your level is a real barrier.** Your blows glance off it and it hits harder. Two levels above means bring friends or level up elsewhere first.
+- **Experience comes mostly from machines and jobs,** with a little from crafting, gathering and discoveries. Machines far below you pay almost nothing.
+- **A party shares experience.** Every member within 60 m of the kill is paid, and the share shrinks a little with size. The payment is measured from the highest level near the kill.
+- **Loot is personal.** Everyone who contributed rolls their own, so nobody can take a friend's drop.
+- **Party scaling:**
+  - Ordinary machines gain health for each extra player in the fight.
+  - **Forge-Vault dungeons** (planned) scale for **3, 4, or 5 players**.
   - **Group bosses** · The Alpha Bellow-Bull scales from **1 to 20 players**. Design the optional Aegis-Zero raid for **8–20**. A smaller group can still progress through valley hunts.
 
 ---
@@ -127,14 +146,14 @@ The character screen, inventory preview and live player use the same outfit. Rot
 
 **Keep the story easy to follow.** Each region needs one problem a group can see and tackle together. Let a hunt, a change in machine behavior or a newly working forge tell the story. Keep dialogue short and extra lore optional. Friends should never wait on another player's conversation choice or miss a signature fight because someone cleared it yesterday. [The Rescue Call](06-story-and-quests-draft.md) is a working example for discussion.
 
-The [Unreal job catalogue](../unreal/Calyx/Config/Jobs.json) starts with four jobs from Nell and a repeatable hunt at the Lodge. The server credits kills and part breaks to contributors and eligible party members within 30 metres. Each player checks the cart, tunes a Relay, claims their own Sower salvage and hands in their job. Repairing the ford Relay changes its appearance for the whole world. A friend who joins later can tune the restored station to unlock personal travel.
+The [job catalogue](../unreal/Calyx/Config/Jobs.json) has six jobs: four from Nell, and two at the Lodge, of which the Scrap-Hound hunt repeats. The server credits kills and part breaks to contributors and eligible party members within 30 metres. Each player checks the cart, tunes a Relay, claims their own Sower salvage and hands in their job. Repairing the ford Relay changes its appearance for the whole world. A friend who joins later can tune the restored station to unlock personal travel.
 
 **Wider campaign plan**
 
 1. **Main Story Arc (6 Acts, Lv 1–20):**  
    Guides players naturally from Sunreach → Emerald Reach → Redrock Ruins → Forge-Vault Alpha → Frostveil Ridge → Cradle Bunker 09 → Signal Crater, uncovering the mystery of Calyx and the Signal through NPC dialogue and discoverable Old-World holographic audio/text logs.
 2. **Hunter's Lodge Bounty Board (Repeatable):**  
-   Refreshes rotating solo & group contracts (*"Break 3 Blaze Canisters"*, *"Hunt the Alpha Stalker"*, *"Salvage 10 Optical Lenses"*) rewarding Shards, XP, and Town Upgrade Tokens.
+   Refreshes rotating solo and group contracts (*"Blow up 3 fuel cartridges"*, *"Hunt a Veil Lynx"*, *"Salvage 10 mirror lenses"*) that pay shards and XP.
 3. **Relay Towers (4 Valley Landmarks):**  
    Each zone has a towering Old-World Relay guarded by machines (plus light platforming/pathing up). Activating it **unfogs that zone's map**, opens a **Fast-Travel Beacon**, and unlocks local side quests.
 4. **Dynamic Valley Events (Every ~25 min):**  
@@ -144,9 +163,9 @@ The [Unreal job catalogue](../unreal/Calyx/Config/Jobs.json) starts with four jo
 
 ## 6. Professions, Loot & 20-Friend Economy
 
-### Sunreach in the Windows build
+### Gathering and recipes
 
-Each Seeker can gather from five stands of Sunleaf and five scrap piles. A stand yields up to two leaves and a pile yields one salvage. Each location becomes available to that Seeker again after 90 seconds. Signing out preserves the timer while the world runs. Restarting the world resets the timers. Supplies, crafted items and skill progress persist.
+Each Seeker can gather from nine stands of Sunleaf and nine scrap piles. A stand yields up to two leaves and a pile yields one salvage. Each location becomes available to that Seeker again after 90 seconds. Signing out preserves the timer while the world runs. Restarting the world resets the timers. Supplies, crafted items and skill progress persist.
 
 | Recipe at Nell’s forge | Cost | Skill gain |
 | --- | --- | --- |
@@ -156,9 +175,9 @@ Each Seeker can gather from five stands of Sunleaf and five scrap piles. A stand
 | Foundry Cuirass | Level 2, 4 salvage and 65 shards | 150 Forging XP |
 | Kettle of Salve (three salves) | 1 salvage and 4 Sunleaf, once [the lane is lit](#town-projects) | 100 Brewing XP |
 
-Foraging and Salvaging each award 50 XP per field pickup. Salvaging a machine other than the Bellow-Bull grants 25 Salvaging XP. The Workshop points out nearby supplies and shows the four skills. You can carry up to 30 Sunleaf and 10 salves. A coil already fitted into equipment still counts as owned.
+Skill XP is separate from character experience. Foraging and Salvaging each award 50 XP per field pickup. Salvaging a machine other than the Bellow-Bull grants 25 Salvaging XP. The Workshop points out nearby supplies and shows the four skills. You can carry up to 30 Sunleaf and 10 salves. A coil already fitted into equipment still counts as owned.
 
-### Gear drops and shards in the Windows build
+### Gear drops and shards
 
 Every machine rolls loot separately for each contributor. Rolled gear has a quality, an item level and up to three bonus stats.
 
@@ -229,7 +248,9 @@ The town board stands beside the lane in Sunreach. It shows one thing the settle
 
 **How the bill was set.** In the rules simulation a Bellow-Bull pays about 142 shards and 3.7 salvage per player, and the smaller machines 32 to 51 shards and 1.8 salvage. If one evening means ten Bulls and twenty smaller machines each, a player earns roughly 2,200 shards and 70 salvage. Giving a third of that, three friends finish in about two evenings, two in about three, and one alone in about six. The evening is an assumption; replace it with a `shard_report.py` table from real play before pricing the next project. Sixty Sunleaf is two full bags.
 
-The longer-term plan centers on cooperative specialization and direct trading among the 20 friends.
+### Still to build
+
+The longer-term plan centers on cooperative specialization and direct trading among the 20 friends. The four skills exist and level up. The wider materials, forged weapons, cooking, the shared vault and trading below are planned for Part 10.
 
 ### 4 Tight Professions (Lv 1–20)
 1. **Salvaging (Gathering):** Harvest machine wrecks, ore veins, and Old-World scrap piles for **Metal Shards, Alloys, Lenses, and Power Cores**.
@@ -251,4 +272,5 @@ The longer-term plan centers on cooperative specialization and direct trading am
 - **Death Penalty (Forgiving & Zero Rage-Quit):**
   - In Redrock Foundry, standing teammates have up to **20 seconds** to help a downed Seeker. Move within 2.4 m, keep a clear line of sight and press **F**. After three uninterrupted seconds, the Seeker stands up at 45 HP with three seconds of protection. Taking damage, dodging or pressing **F** cancels the rescue. Reviving someone who damaged the Bull earns personal salvage, even if the helper landed no hits.
   - A full wipe shortens the downed timer to four seconds. The Bull returns to full health with fresh valves, and Seekers return to the sheltered arrival point. Start a rescue within an active Mender’s Beacon to halve the time to 1.5 seconds. If the Beacon still covers the rescue when it finishes, the revived player returns with 15 extra HP.
-  - In the wider world, the plan is to respawn at the **nearest restored Relay Tower** (or Sunreach). There is no repair fee — you **never** lose equipped gear or inventory loot.
+  - In the rest of the valley a defeated Seeker wakes in Sunreach after a moment, with three seconds of protection. The plan is to wake at the **nearest restored Relay** once more of them stand.
+  - Dying costs nothing. There is no repair fee, and you never lose gear, loot or experience.
