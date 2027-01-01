@@ -12,6 +12,7 @@
 #include "CalyxProfilePanel.h"
 #include "CalyxJobPanel.h"
 #include "CalyxActionMap.h"
+#include "CalyxDebugRegistry.h"
 #include "CalyxDesktop.h"
 #include "CalyxDesktopCheck.h"
 #include "CalyxLoopPlayCheck.h"
@@ -32,6 +33,8 @@
 #include "ReachMachineCheck.h"
 #include "WestReach.h"
 #include "CalyxPartyCheck.h"
+#include "CalyxPopulation.h"
+#include "CalyxPopulationCheck.h"
 #include "CalyxProfileCheck.h"
 #include "CalyxArmoryCheck.h"
 #include "CalyxRoleCheck.h"
@@ -261,72 +264,6 @@ float HuntDuration()
 }
 }
 
-namespace
-{
-// Leave the training court, loom path and starting ring open. A tree or authored rock
-// can move as the landscape changes, so require a body-width free patch at ground level.
-// Each ring of eight tries stands 175 cm further out.
-bool FindOpenGround(const UWorld& World, const FVector2D& Site, float Radius, int32 Rings, FVector& OutAt)
-{
-	for (int32 I = 0; I <= Rings * 8; ++I)
-	{
-		const double Angle = (I - 1) * UE_PI * 0.25;
-		const double R = I == 0 ? 0.0 : 175.0 * (1 + (I - 1) / 8);
-		const FVector At = WestReach::Feet(Site + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * R);
-		if (World.OverlapBlockingTestByChannel(At + FVector(0, 0, Radius + 32.f), FQuat::Identity,
-			ECC_Pawn, FCollisionShape::MakeSphere(Radius))) continue;
-		OutAt = At;
-		return true;
-	}
-	return false;
-}
-
-void PlaceMachine(UWorld& World, ECalMachine Kind, FVector2D Site, float Yaw)
-{
-	const float Radius = Kind == ECalMachine::Fanear ? 108.f : 120.f;
-	FVector At;
-	if (FindOpenGround(World, Site, Radius, 3, At))
-	{
-		const FTransform Transform(FRotator(0, Yaw, 0), At);
-		if (AReachMachine* Animal = World.SpawnActorDeferred<AReachMachine>(AReachMachine::StaticClass(), Transform,
-			nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn))
-		{
-			Animal->Configure(Kind);
-			Animal->FinishSpawning(Transform);
-			UE_LOG(LogCalyx, Display, TEXT("Wildlife: %s at %s"), Animal->DisplayName(), *Animal->GetActorLocation().ToString());
-			return;
-		}
-	}
-	UE_LOG(LogCalyx, Error, TEXT("No open ground for machine %d near %s"), int32(Kind), *Site.ToString());
-}
-
-/**
- * The old road west has one Hound on it and a Sower on the slope above the lost cart.
- * The ridge and meadow paths both pass well outside what either can notice, so nobody has to fight to reach the depot.
- */
-void PlaceWestWildlife(UWorld& World)
-{
-	// Its leash is 1550 from here and the depot is 1970 away. One ring keeps the shift board out of its reach.
-	const FVector2D Scavenge(-8750, -50);
-	FVector At;
-	FActorSpawnParameters Params;
-	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-	const AScrapHound* Hound = FindOpenGround(World, Scavenge, 120.f, 1, At)
-		? World.SpawnActor<AScrapHound>(At, FRotator(0, 150, 0), Params) : nullptr;
-	if (Hound)
-	{
-		UE_LOG(LogCalyx, Display, TEXT("Wildlife: %s at %s"), Hound->DisplayName(), *Hound->GetActorLocation().ToString());
-	}
-	else
-	{
-		UE_LOG(LogCalyx, Error, TEXT("No open ground for the west road Scrap-Hound near %s"), *Scavenge.ToString());
-	}
-
-	// West of the oaks. It wanders up to 680, which stays clear of the cart, the meadow path and the gathering spots.
-	PlaceMachine(World, ECalMachine::Sower, FVector2D(-6100, 3400), -25.f);
-}
-}
-
 void ACalyxGameMode::StartPlay()
 {
 #if WITH_EDITOR
@@ -356,7 +293,8 @@ void ACalyxGameMode::StartPlay()
 	else if (CalyxRoleCheck::IsServerEnabled()) CalyxRoleCheck::SpawnTestBoss(GetWorld());
 	else if (!bAutomated && !CalyxArmoryCheck::IsServerEnabled())
 	{
-		SpawnMachine();
+		Population = MakeShared<FCalyxPopulation>();
+		Population->Spawn(*GetWorld());
 		const FVector Home = BellowBullRules::DefaultArenaCenter() + BellowBullRules::HomeOffset();
 		GetWorld()->SpawnActor<ABellowBull>(Home, FRotator(0.f, BellowBullRules::HomeYawDeg, 0.f));
 		// Across the path to the right of the starting party. The automaton faces the trailhead.
@@ -364,10 +302,12 @@ void ACalyxGameMode::StartPlay()
 		const FVector Base(Court.X, Court.Y, ReachTraversal::SurfaceZ(Court));
 		const FRotator Face = (FVector(-950, 0, Base.Z) - Base).Rotation();
 		GetWorld()->SpawnActor<ACalyxTrainingDummy>(Base, Face);
-		PlaceMachine(*GetWorld(), ECalMachine::Fanear, FVector2D(280, 2770), -80.f);
-		PlaceMachine(*GetWorld(), ECalMachine::Sower, FVector2D(-4150, -1150), 20.f);
-		PlaceMachine(*GetWorld(), ECalMachine::Sower, FVector2D(-2750, -820), -10.f);
-		PlaceWestWildlife(*GetWorld());
+	}
+	else if (bHuntTest && FParse::Param(FCommandLine::Get(), TEXT("CalyxPopulation")))
+	{
+		// The hunt check places its own Hound when everyone is ready.
+		Population = MakeShared<FCalyxPopulation>();
+		Population->Spawn(*GetWorld(), false);
 	}
 }
 
@@ -440,7 +380,10 @@ void ACalyxGameMode::Tick(float Dt)
 	CalyxProfileCheck::TickServer(GetWorld(), Dt);
 	CalyxArmoryCheck::TickServer(GetWorld(), Dt);
 	CalyxRoleCheck::TickServer(GetWorld(), Dt);
+	CalyxPopulationCheck::TickCost(GetWorld());
+	CalyxPopulationCheck::TickServer(GetWorld());
 #endif
+	if (Population) Population->Tick(*GetWorld());
 	if (!bAutomated) return;
 	ACalyxGameState* G = GetGameState<ACalyxGameState>();
 	if (!G) return;
@@ -611,6 +554,13 @@ void ACalyxController::PreProcessInput(const float Dt, const bool bPaused)
 		ReachMachineCheck::TickClient(*this, Dt);
 		return;
 	}
+#if WITH_EDITOR
+	if (CalyxPopulationCheck::ClientRole())
+	{
+		CalyxPopulationCheck::TickClient(*this);
+		return;
+	}
+#endif
 	if (!bHuntTest)
 	{
 		// Only the offscreen check exits after capture. Normal play has no timer.
@@ -801,7 +751,8 @@ void ACalyxController::PostProcessInput(const float Dt, const bool bPaused)
 	// A scripted client supplied its input in PreProcessInput. A physical mouse
 	// button release from an empty viewport would undo its bow zoom here.
 	if (CalyxHuntSaveCheck::IsClientEnabled() || CalyxProfileCheck::IsClientEnabled() || CalyxArmoryCheck::IsClientEnabled()
-		|| BullCheck::IsClientEnabled() || ReachMachineCheck::IsClientEnabled() || CalyxPartyCheck::IsClientEnabled()) return;
+		|| BullCheck::IsClientEnabled() || ReachMachineCheck::IsClientEnabled() || CalyxPartyCheck::IsClientEnabled()
+		|| CalyxPopulationCheck::ClientRole()) return;
 	if (C && StrideCheck)
 	{
 		StrideCheck->Step(*this, *C, Dt);
@@ -821,7 +772,8 @@ void ACalyxController::PostProcessInput(const float Dt, const bool bPaused)
 	const bool bProfiles = C && C->Profile && C->Profile->Enabled();
 	if (Jobs) Jobs->Sync(*this);
 	const bool bOtherPanel = IsSocialOpen() || IsProfileOpen() || IsJobsOpen() || (!bProfiles && C && C->Fitting->IsPreviewing());
-	if (Desktop && Desktop->HandleInput(*this, Dt, bOtherPanel)) return;
+	if (Desktop && Desktop->HandleInput(*this, Dt, bOtherPanel || CalyxDebug::IsMenuOpen(*this))) return;
+	if (CalyxDebug::HandleInput(*this, Dt, bOtherPanel)) return;
 	if (UCalyxGuestSession* Session = GetGameInstance<UCalyxGuestSession>())
 	{
 		if (Session->CanRetry() && WasInputKeyJustPressed(EKeys::F5)) { Session->Retry(); return; }

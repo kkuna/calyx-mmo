@@ -105,9 +105,12 @@ public:
 	int32 Ready = 0;
 	// One transient transaction store per server world, shared by all local guest pawns.
 	class FCalHuntLedger& Ledger();
+	/** The machines that live in the valley. Null while a check places its own. */
+	const class FCalyxPopulation* Wildlife() const { return Population.Get(); }
 private:
 	void SpawnMachine();
 	TSharedPtr<class FCalHuntLedger> HuntLedger;
+	TSharedPtr<class FCalyxPopulation> Population;
 	TMap<FGuid, FCalyxGuestHold> Holds;
 	int32 RequiredPlayers = 1;
 #if WITH_EDITOR

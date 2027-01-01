@@ -61,9 +61,10 @@ float ShockBuildupForSkill(ECalAction Skill, bool bEmpowered, const FCalStatusTu
 }
 }
 
-FCalElementResult FCalElements::Apply(ECalAction Skill, double Now, bool bShockCell, bool bFuel, bool bEmpowered, float FrostScale)
+FCalElementResult FCalElements::Apply(ECalAction Skill, double Now, bool bShockCell, bool bFuel, bool bEmpowered, float FrostScale, float BuildupScale)
 {
 	FCalElementResult Result;
+	if (BuildupScale <= 0.0f) return Result;
 	if (!FMath::IsFinite(Now))
 	{
 		UE_LOG(LogCalyx, Warning, TEXT("FCalElements::Apply: non-finite timestamp; ignoring hit"));
@@ -85,14 +86,14 @@ FCalElementResult FCalElements::Apply(ECalAction Skill, double Now, bool bShockC
 				? FMath::Clamp(FrostScale, 0.25f, 4.0f)
 				: 1.0f;
 			const float Base = (Skill == ECalAction::Nova) ? CalyxWeapons::Pulse().Nova.FrostBuildup : Rules.FrostPerArrow;
-			const float FrostAmount = Base * SafeFrost;
+			const float FrostAmount = Base * SafeFrost * BuildupScale;
 			Result.bAppliedBuildup = true;
 			Result.bFrostTriggered = AddMeter(Frost, FrostLastHitAt, FrostUntil, FrostAmount, Rules.FrostDurationSec, Now);
 		}
 		return Result;
 	}
 
-	const float ShockAmount = ShockBuildupForSkill(Skill, bEmpowered, Rules);
+	const float ShockAmount = ShockBuildupForSkill(Skill, bEmpowered, Rules) * BuildupScale;
 	if (ShockAmount > 0.0f)
 	{
 		if (!IsShocked(Now))
@@ -127,7 +128,7 @@ FCalElementResult FCalElements::Apply(ECalAction Skill, double Now, bool bShockC
 		}
 		if (!IsBurning(Now))
 		{
-			const float FireAmount = (Skill == ECalAction::Fire) ? Rules.FirePerArrow : CalyxWeapons::Pulse().Blaze.FireBuildupPerTick;
+			const float FireAmount = ((Skill == ECalAction::Fire) ? Rules.FirePerArrow : CalyxWeapons::Pulse().Blaze.FireBuildupPerTick) * BuildupScale;
 			Result.bAppliedBuildup = true;
 			Result.bFireTriggered = AddMeter(Fire, FireLastHitAt, FireUntil, FireAmount, Rules.FireDurationSec, Now);
 		}

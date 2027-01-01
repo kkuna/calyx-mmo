@@ -5,11 +5,13 @@
 #include "CalyxCombatStats.h"
 #include "CalyxFitting.h"
 #include "CalyxJobWorld.h"
+#include "CalyxMachineLevels.h"
 #include "CalyxRescue.h"
 #include "CalyxSocial.h"
 #include "CalyxWorld.h"
 #include "HuntPlayerComponent.h"
 #include "ScrapHound.h"
+#include "WestReach.h"
 #include "CollisionQueryParams.h"
 #include "Components/SceneComponent.h"
 #include "Engine/HitResult.h"
@@ -158,9 +160,18 @@ AReachMachine::AReachMachine()
 	InitializePoolsFromTable(1);
 }
 
-void AReachMachine::Configure(ECalMachine InKind)
+void AReachMachine::Configure(const FCalMachineSetup& Setup)
 {
-	MachineKind = SanitizeReachKind(InKind);
+	MachineKind = SanitizeReachKind(Setup.Kind);
+	MachineLevel = Setup.Level;
+	MachineTier = Setup.Tier;
+	TerritoryRadius = Setup.RadiusCm;
+	ReturnDelay = Setup.ReturnSec;
+	PatrolPoints = Setup.Patrol;
+	Group = Setup.Group;
+	bCalm = Setup.Temper == ECalTemper::Calm;
+	bPlaced = Setup.bPlaced;
+	ApplyBreed();
 	RepBrokenMask = 0;
 	Elements.Reset();
 	ExposedUntil = 0.0;
@@ -172,10 +183,78 @@ void AReachMachine::Configure(ECalMachine InKind)
 	InitializePoolsFromTable(1);
 }
 
+void AReachMachine::ApplyBreed()
+{
+	Tuning = CalyxMachines::Resolve(MachineKind, MachineLevel, MachineTier, TerritoryRadius, ReturnDelay);
+	SetActorScale3D(FVector(Tuning.Size));
+}
+
+bool AReachMachine::IsSettled() const
+{
+	return CurrentPhase == EReachMachinePhase::Dead
+		|| (CurrentPhase == EReachMachinePhase::Patrol && CurrentHp == CurrentMaxHp && RepBrokenMask == 0 && Participants.Num() == 0 && !bProvoked);
+}
+
+void AReachMachine::SetAsleep(bool bSleep)
+{
+	if (!HasAuthority() || bAsleep == bSleep) return;
+	bAsleep = bSleep;
+	CurrentVelocity = FVector::ZeroVector;
+	NavPath.Reset();
+	PerceptionCooldown = 0.f; // Looks round on its first tick awake, before it does anything else
+	SetActorTickEnabled(!bSleep);
+	SetNetUpdateFrequency(bSleep ? 1.f : 20.f);
+	SetMinNetUpdateFrequency(bSleep ? 1.f : 4.f);
+	if (!bSleep) ForceNetUpdate();
+}
+
+bool AReachMachine::TryReturn()
+{
+	// A fallen machine stays down while the rest of its group is still in the fight.
+	if (CurrentPhase != EReachMachinePhase::Dead || GetSyncedTimeSeconds() - PhaseStartServerTime < Tuning.ResetDelaySec
+		|| Participants.IsHeld(GetWorld()->GetTimeSeconds()) || (Group && Group->AnyFighting())) return false;
+	ServerResetEncounter();
+	return true;
+}
+
+void AReachMachine::TickAsleep()
+{
+	if (bAsleep) TryReturn();
+}
+
+void AReachMachine::AnswerAlarm()
+{
+	if (!Group || Group->Alarm.Serial == SeenAlarm) return;
+	SeenAlarm = Group->Alarm.Serial;
+	const bool bStampede = Group->Alarm.bStampede;
+	const bool bCanRun = bStampede && CurrentPhase == EReachMachinePhase::Retreat && !IsDegraded();
+	if (CurrentPhase != EReachMachinePhase::Patrol && CurrentPhase != EReachMachinePhase::Alert && !bCanRun) return;
+	ACalyxCharacter* Target = Group->Alarm.Target.Get();
+	LastDisturbanceLocation = Group->Alarm.Place;
+	if (MachineKind == ECalMachine::Sower && !bStampede)
+	{
+		ServerAlertFromHerd(LastDisturbanceLocation);
+		return;
+	}
+	if (!IsEligiblePlayer(Target, Tuning.LeashRadiusCm, true)) return;
+	// A little threat is what makes it stay with a player it has not felt yet. It earns nobody any loot.
+	ThreatTable.RecordHit(ResolveGuestId(Target), 0, 1.f, GetSyncedTimeSeconds());
+	CurrentTarget = Target;
+	CurrentTargetGuestId = ResolveGuestId(Target);
+	DisengageElapsed = 0.f;
+	bProvoked = true;
+	if (bStampede) EnterPhase(EReachMachinePhase::Chase, 0.f);
+	else if (CurrentPhase == EReachMachinePhase::Patrol) EnterPhase(EReachMachinePhase::Alert, MachineTune::FanearAlertDurationSec);
+	bStampeding = bStampede;
+	SyncThreatCue(Target);
+}
+
 void AReachMachine::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(AReachMachine, MachineKind);
+	DOREPLIFETIME(AReachMachine, MachineLevel);
+	DOREPLIFETIME(AReachMachine, MachineTier);
 	DOREPLIFETIME(AReachMachine, CurrentHp);
 	DOREPLIFETIME(AReachMachine, CurrentMaxHp);
 	DOREPLIFETIME(AReachMachine, PartHp0);
@@ -204,6 +283,7 @@ void AReachMachine::BeginPlay()
 	Super::BeginPlay();
 
 	MachineKind = SanitizeReachKind(MachineKind);
+	ApplyBreed();
 	HomeLocation = GetActorLocation();
 	HomeYaw = GetActorRotation().Yaw;
 	AttackLockedDir = GetActorForwardVector().GetSafeNormal2D();
@@ -214,6 +294,11 @@ void AReachMachine::BeginPlay()
 
 	if (HasAuthority())
 	{
+		if (bPlaced)
+		{
+			bAlwaysRelevant = false;
+			SetNetCullDistanceSquared(FMath::Square(CalyxPlacements::SeenWithinCm));
+		}
 		if (const UWorld* World = GetWorld())
 		{
 			FVector GroundedHome = HomeLocation;
@@ -350,7 +435,7 @@ const TCHAR* AReachMachine::PhaseName(EReachMachinePhase InPhase)
 
 const TCHAR* AReachMachine::CurrentAttackName() const
 {
-	const FCalMachine& Rules = CalyxMachines::Get(MachineKind);
+	const FCalMachine& Rules = Tuning;
 	if (CurrentPhase == EReachMachinePhase::Windup || CurrentPhase == EReachMachinePhase::PrimaryAttack)
 	{
 		return Rules.Primary.Name;
@@ -364,7 +449,7 @@ const TCHAR* AReachMachine::CurrentAttackName() const
 
 float AReachMachine::BodyRadiusCm() const
 {
-	return MachineKind == ECalMachine::Sower ? SowerBodyRadiusCm : FanearBodyRadiusCm;
+	return (MachineKind == ECalMachine::Sower ? SowerBodyRadiusCm : FanearBodyRadiusCm) * Tuning.Size;
 }
 
 int32 AReachMachine::PartHp(int32 InPartIndex) const
@@ -414,7 +499,7 @@ bool AReachMachine::IsPartExposed(int32 InPartIndex) const
 
 bool AReachMachine::IsDegraded() const
 {
-	const FCalMachine& Rules = CalyxMachines::Get(MachineKind);
+	const FCalMachine& Rules = Tuning;
 	return (RepBrokenMask & Rules.DegradedBrokenMask) != 0;
 }
 
@@ -822,9 +907,9 @@ void AReachMachine::SyncThreatCue(const ACalyxCharacter* ResolvedAggroTarget)
 
 void AReachMachine::InitializePoolsFromTable(int32 PlayerCount)
 {
-	const FCalMachine& Rules = CalyxMachines::Get(MachineKind);
+	const FCalMachine& Rules = Tuning;
 	ScaledPlayerCount = FMath::Clamp(PlayerCount, 1, Rules.Scaling.MaxPlayers);
-	CurrentMaxHp = CalyxMachines::ScaleMaxHp(MachineKind, ScaledPlayerCount);
+	CurrentMaxHp = CalyxMachines::ScaleMaxHp(Tuning, ScaledPlayerCount);
 	CurrentHp = CurrentMaxHp;
 
 	const FCalMachinePart* Part0 = CalyxMachines::FindPartByBit(MachineKind, 0u);
@@ -872,7 +957,7 @@ void AReachMachine::RefreshCachedPlayers(double /*Now*/)
 
 int32 AReachMachine::CountActiveEncounterPlayers() const
 {
-	const FCalMachine& Rules = CalyxMachines::Get(MachineKind);
+	const FCalMachine& Rules = Tuning;
 	const double CheckRadiusSq = FMath::Square(static_cast<double>(Rules.Scaling.CheckRadiusCm));
 	int32 Nearby = 0;
 
@@ -913,10 +998,10 @@ void AReachMachine::RefreshEncounterScaling(bool bAllowResetPools)
 		return;
 	}
 
-	const FCalMachine& Rules = CalyxMachines::Get(MachineKind);
+	const FCalMachine& Rules = Tuning;
 	const int32 ActiveCount = CountActiveEncounterPlayers();
 	const int32 TargetCount = bAllowResetPools ? ActiveCount : FMath::Max(ScaledPlayerCount, ActiveCount);
-	const int32 NewMaxHp = CalyxMachines::ScaleMaxHp(MachineKind, TargetCount);
+	const int32 NewMaxHp = CalyxMachines::ScaleMaxHp(Tuning, TargetCount);
 
 	const FCalMachinePart* Part0 = CalyxMachines::FindPartByBit(MachineKind, 0u);
 	const FCalMachinePart* Part1 = CalyxMachines::FindPartByBit(MachineKind, 1u);
@@ -1068,7 +1153,7 @@ int32 AReachMachine::ServerHit(
 	}
 
 	const double Now = GetSyncedTimeSeconds();
-	const FCalMachine& Rules = CalyxMachines::Get(MachineKind);
+	const FCalMachine& Rules = Tuning;
 	const ECalAction SafeAction = CalyxWeapons::IsValid(Action) ? Action : ECalAction::None;
 	const FCalMove& Move = CalyxWeapons::Get(SafeAction);
 	const ECalyxWeapon ActionWeapon = CalyxCombatStats::CreditWeapon(
@@ -1120,6 +1205,9 @@ int32 AReachMachine::ServerHit(
 
 	RefreshEncounterScaling(false);
 
+	// Their own level against this machine's, and nobody else's. Equal or above changes nothing.
+	const FCalLevelGap& Gap = CalyxMachines::GapFor(Level(), CalyxMachines::SeekerLevel(By));
+
 	// Weakpoint crit + capped Exposed/Brittle vulnerability multiplier + Hunter's Mark (+20% on marked weak hits).
 	const float EffectiveCrit = bValidWeakHit
 		? (Critical > 0.f ? Critical : ValidPart->CritMultiplier)
@@ -1137,7 +1225,7 @@ int32 AReachMachine::ServerHit(
 	const int32 PostVulnDamage = VulnMult > 1.0f
 		? FMath::Max(1, FMath::RoundToInt(static_cast<float>(DirectDamage) * VulnMult))
 		: DirectDamage;
-	const int32 FinalDamage = CalyxThreat::ApplyMarkedWeakDamage(PostVulnDamage, bValidWeakHit, MarkedFor(By));
+	const int32 FinalDamage = CalyxMachines::ScaleByGap(CalyxThreat::ApplyMarkedWeakDamage(PostVulnDamage, bValidWeakHit, MarkedFor(By)), Gap.PlayerDamage);
 	const int32 AppliedDamage = FMath::Min(CurrentHp, FinalDamage);
 	if (AppliedDamage <= 0)
 	{
@@ -1172,7 +1260,8 @@ int32 AReachMachine::ServerHit(
 
 	int32 TearTargetIndex = INDEX_NONE;
 	int32 PartDamage = 0;
-	if (SafeAction == ECalAction::Tear || SafeAction == ECalAction::Leap)
+	if (!Gap.bBreaksParts) {}
+	else if (SafeAction == ECalAction::Tear || SafeAction == ECalAction::Leap)
 	{
 		TearTargetIndex = ResolveTearPartIndex(By, PartIndex);
 		if (TearTargetIndex != INDEX_NONE)
@@ -1232,9 +1321,9 @@ int32 AReachMachine::ServerHit(
 
 	const FString ByTag = PlayerTag(By);
 	FCalyxTelemetry::Event(GetWorld(), TEXT("hit"), FString::Printf(
-		TEXT("\"target\":\"%s\",\"by\":\"%s\",\"action\":\"%s\",\"dmg\":%d,\"raw\":%d,\"part\":%d,\"weak\":%d,\"hp\":%d,\"maxHp\":%d,\"broken\":%u,\"epoch\":%u"),
+		TEXT("\"target\":\"%s\",\"by\":\"%s\",\"action\":\"%s\",\"dmg\":%d,\"raw\":%d,\"part\":%d,\"weak\":%d,\"hp\":%d,\"maxHp\":%d,\"broken\":%u,\"epoch\":%u,\"gap\":%d"),
 		KindTag(MachineKind), *ByTag, Move.Name, AppliedDamage, Damage, ResolvedPartIndex,
-		bValidWeakHit ? 1 : 0, CurrentHp, CurrentMaxHp, static_cast<uint32>(RepBrokenMask), EncounterEpoch));
+		bValidWeakHit ? 1 : 0, CurrentHp, CurrentMaxHp, static_cast<uint32>(RepBrokenMask), EncounterEpoch, Gap.Gap));
 
 	if (bJustBrokePart)
 	{
@@ -1249,6 +1338,21 @@ int32 AReachMachine::ServerHit(
 		// Both of a Fanear's breakable parts are fans.
 		if (MachineKind == ECalMachine::Fanear)
 			CalyxJobWorld::Credit(*this, Participants, ECalJobEvent::BreakPart, TEXT("fanear_fan"));
+	}
+
+	// One alarm for the group. The first blow on a herd's lead animal sends the rest through whoever struck it.
+	if (Group && IsValid(By) && !bAttackerAway)
+	{
+		const bool bLead = MachineKind == ECalMachine::Sower && Group->IndexOf(*this) == 0 && StampedeEpoch != EncounterEpoch;
+		if (bLead)
+		{
+			StampedeEpoch = EncounterEpoch;
+			bStampeding = CalyxMachines::IsAttackAvailable(Rules.Primary, RepBrokenMask);
+		}
+		if (bLead || CurrentPhase == EReachMachinePhase::Patrol || CurrentPhase == EReachMachinePhase::Alert)
+		{
+			SeenAlarm = Group->Raise(By, By->GetActorLocation(), bLead);
+		}
 	}
 
 	// Handle lethal hit cleanly before status/AI transitions.
@@ -1272,7 +1376,7 @@ int32 AReachMachine::ServerHit(
 	FCalElementResult ElemRes;
 	if (SafeAction != ECalAction::None)
 	{
-		ElemRes = Elements.Apply(SafeAction, Now, bShockCellHit, bExposedFuelHit, bEmpowered || bOverdriveMaul, AttackerStats.FrostScale);
+		ElemRes = Elements.Apply(SafeAction, Now, bShockCellHit, bExposedFuelHit, bEmpowered || bOverdriveMaul, AttackerStats.FrostScale, Gap.Status);
 		if (ElemRes.bFrostTriggered)
 		{
 			UE_LOG(LogCalyx, Display, TEXT("ReachMachine[%s] status=Brittle dur=%.1fs"), DisplayName(), CalyxMachines::Status().FrostDurationSec);
@@ -1429,7 +1533,7 @@ void AReachMachine::HandleFuelExplosion(double Now)
 	FuelBurstTime = Now;
 
 	const FCalStatusTuning& StatusRules = CalyxMachines::Status();
-	const int32 BlastDamage = StatusRules.FuelExplosionDamage;
+	const int32 BlastDamage = CalyxMachines::ScaleByGap(StatusRules.FuelExplosionDamage, Tuning.FuelDamage);
 	const float BlastRadius = StatusRules.FuelExplosionRadiusCm;
 	const FVector Origin = TargetCenter();
 
@@ -1508,7 +1612,7 @@ int32 AReachMachine::ApplyFuelBlastDamage(
 	}
 
 	const double Now = GetSyncedTimeSeconds();
-	const FCalMachine& Rules = CalyxMachines::Get(MachineKind);
+	const FCalMachine& Rules = Tuning;
 
 	if (!IgniterGuestId.IsEmpty())
 	{
@@ -1516,7 +1620,8 @@ int32 AReachMachine::ApplyFuelBlastDamage(
 	}
 	RefreshEncounterScaling(false);
 
-	const int32 Applied = FMath::Min(CurrentHp, BlastDamage);
+	const int32 Applied = FMath::Min(CurrentHp, CalyxMachines::ScaleByGap(BlastDamage,
+		CalyxMachines::GapFor(Level(), CalyxMachines::SeekerLevel(Igniter)).PlayerDamage));
 	if (Applied <= 0)
 	{
 		return 0;
@@ -1613,9 +1718,11 @@ bool AReachMachine::ServerTryClaimLoot(ACalyxCharacter* Player)
 		return false;
 	}
 	// A ruptured fuel cartridge is consumed. Only detached plows and fans count.
-	const uint8 SalvagedParts = RepBrokenMask & (MachineKind == ECalMachine::Fanear ? 3u : 1u);
+	// Some tiers always give up their named part, torn off or not.
+	const uint8 Broken = RepBrokenMask | (CalyxMachines::Tier(MachineTier).bDropsNamedPart ? 1u : 0u);
+	const uint8 SalvagedParts = Broken & (MachineKind == ECalMachine::Fanear ? 3u : 1u);
 	return Player->Hunt && Player->Hunt->ServerGrant(*this, Participants,
-		{KindTag(MachineKind), SalvagedParts, RepBrokenMask, EncounterEpoch});
+		{KindTag(MachineKind), SalvagedParts, Broken, EncounterEpoch, false, Level()});
 }
 
 void AReachMachine::ServerResetEncounter()
@@ -1649,6 +1756,7 @@ void AReachMachine::ServerResetEncounter()
 	CalyxThreat::ClearMarks(ActiveMarks, MarkCasters);
 
 	bProvoked = false;
+	bStampeding = false;
 	bDidPhaseHit = false;
 	bPendingPrimaryFollowup = false;
 	bHasPatrolGoal = false;
@@ -1681,6 +1789,7 @@ void AReachMachine::ServerResetEncounter()
 void AReachMachine::OnRep_Kind()
 {
 	MachineKind = SanitizeReachKind(MachineKind);
+	ApplyBreed();
 }
 
 void AReachMachine::OnRep_Hp(int32 /*OldHp*/)
@@ -1727,6 +1836,7 @@ void AReachMachine::EnterPhase(EReachMachinePhase NewPhase, float DurationSecond
 	}
 	else if (NewPhase == EReachMachinePhase::Patrol)
 	{
+		bStampeding = false;
 		RootedUntil = 0.0;
 		CurrentTargetGuestId.Reset();
 		ThreatCue.Reset();
@@ -1853,7 +1963,7 @@ bool AReachMachine::IsPlayerNoisyOrHostile(const ACalyxCharacter* Candidate, flo
 
 ACalyxCharacter* AReachMachine::FindProximityThreat(bool bRequireNoisy, float RadiusOverride) const
 {
-	const FCalMachine& Rules = CalyxMachines::Get(MachineKind);
+	const FCalMachine& Rules = Tuning;
 	const float DetectRadius = RadiusOverride > 0.f ? RadiusOverride : Rules.DetectRadiusCm;
 	const FVector MyLoc = GetActorLocation();
 
@@ -1884,7 +1994,7 @@ ACalyxCharacter* AReachMachine::FindProximityThreat(bool bRequireNoisy, float Ra
 
 ACalyxCharacter* AReachMachine::SelectCombatTarget() const
 {
-	const FCalMachine& Rules = CalyxMachines::Get(MachineKind);
+	const FCalMachine& Rules = Tuning;
 	const double Now = GetSyncedTimeSeconds();
 	const FVector MyLoc = GetActorLocation();
 
@@ -2039,7 +2149,7 @@ bool AReachMachine::StepLockedLine(const FVector& Dir2D, float SpeedCmPerSec, fl
 	const float StepDist = SpeedCmPerSec * SafeDt;
 	const FVector Candidate = OldLoc + Dir * StepDist;
 
-	const FCalMachine& Rules = CalyxMachines::Get(MachineKind);
+	const FCalMachine& Rules = Tuning;
 	if (FVector::Dist2D(Candidate, HomeLocation) > Rules.LeashRadiusCm)
 	{
 		CurrentVelocity = FVector::ZeroVector;
@@ -2083,7 +2193,12 @@ bool AReachMachine::PickNextPatrolGoal(FVector& OutGoal) const
 		return false;
 	}
 
-	const FCalMachine& Rules = CalyxMachines::Get(MachineKind);
+	if (!PatrolPoints.IsEmpty())
+	{
+		return ReachNavigation::ProjectToGround(*World, WestReach::Feet(PatrolPoints[WanderStep % PatrolPoints.Num()]), OutGoal, this, 180.f);
+	}
+
+	const FCalMachine& Rules = Tuning;
 	const float WanderRadius = FMath::Min(Rules.ArenaRadiusCm * 0.55f, MachineKind == ECalMachine::Sower ? 680.f : 720.f);
 
 	// For Sower herds, gently bias graze anchor toward nearby grazing herd mates while keeping spacing.
@@ -2166,9 +2281,13 @@ bool AReachMachine::PickRetreatGoal(const FVector& ThreatLoc, FVector& OutGoal) 
 		return false;
 	}
 
-	const FCalMachine& Rules = CalyxMachines::Get(MachineKind);
+	const FCalMachine& Rules = Tuning;
 	const FVector MyLoc = GetActorLocation();
 	FVector AwayDir = (MyLoc - ThreatLoc).GetSafeNormal2D();
+	if (Group && MachineKind == ECalMachine::Sower && !IsDegraded())
+	{
+		AwayDir = CalyxGroups::PartDirection(ThreatLoc, Group->Centre(MyLoc), MyLoc);
+	}
 	if (AwayDir.IsNearlyZero())
 	{
 		AwayDir = -GetActorForwardVector().GetSafeNormal2D();
@@ -2253,6 +2372,12 @@ void AReachMachine::NotifySowerHerdScatter(const FVector& DisturbanceLoc)
 	{
 		return;
 	}
+	if (Group)
+	{
+		// Everyone in the herd hears, however far apart they graze. A blow has raised its own alarm already.
+		if (CurrentPhase == EReachMachinePhase::Alert && !bProvoked) SeenAlarm = Group->Raise(CurrentTarget.Get(), DisturbanceLoc);
+		return;
+	}
 
 	const UWorld* MyWorld = GetWorld();
 	const FVector MyLoc = GetActorLocation();
@@ -2290,7 +2415,7 @@ void AReachMachine::ServerAlertFromHerd(const FVector& DisturbanceLoc)
 
 void AReachMachine::PerformPrimaryAttackHit()
 {
-	const FCalMachine& Rules = CalyxMachines::Get(MachineKind);
+	const FCalMachine& Rules = Tuning;
 	if (!CalyxMachines::IsAttackAvailable(Rules.Primary, RepBrokenMask))
 	{
 		return;
@@ -2302,7 +2427,7 @@ void AReachMachine::PerformPrimaryAttackHit()
 
 void AReachMachine::PerformSecondaryAttackHit()
 {
-	const FCalMachine& Rules = CalyxMachines::Get(MachineKind);
+	const FCalMachine& Rules = Tuning;
 	if (!CalyxMachines::IsAttackAvailable(Rules.Secondary, RepBrokenMask))
 	{
 		return;
@@ -2323,6 +2448,7 @@ void AReachMachine::DeliverConeDamage(
 		return;
 	}
 
+	const int32 Damage = bStampeding ? CalyxMachines::ScaleByGap(Attack.Damage, Tuning.StampedeDamage) : Attack.Damage;
 	const FVector MyLoc = GetActorLocation();
 	const FVector Origin = TargetCenter();
 	const FVector Forward = AttackDir2D.IsNearlyZero() ? GetActorForwardVector().GetSafeNormal2D() : AttackDir2D.GetSafeNormal2D();
@@ -2415,11 +2541,11 @@ void AReachMachine::DeliverConeDamage(
 
 		const bool bGuarding = Player->Combat && Player->Combat->IsGuarding();
 		// Routes through UHuntPlayerComponent -> UCalyxCombatComponent::Mitigate (handles Kinetic Shield, Taunt Shield, Aegis Dome).
-		HuntComp->ServerApplyDamage(Attack.Damage, Origin, this, AttackIndex);
+		HuntComp->ServerApplyDamage(Damage, Origin, this, AttackIndex);
 		if (bGuarding && IsEngaged() && !HuntComp->IsDefeated())
 		{
 			const FCalGearStats GuardStats = CalyxCombatStats::StatsFor(Player, ECalyxWeapon::Spear);
-			const float GuardThreat = CalyxThreat::ComputeGuardBlockThreat(Attack.Damage, GuardStats.ThreatScale);
+			const float GuardThreat = CalyxThreat::ComputeGuardBlockThreat(Damage, GuardStats.ThreatScale);
 			ThreatTable.RecordGuardBlock(ResolveGuestId(Player), GuardThreat, GetSyncedTimeSeconds());
 			SyncThreatCue();
 		}
@@ -2434,15 +2560,12 @@ void AReachMachine::ServerTickAI(float Dt)
 {
 	const double Now = GetSyncedTimeSeconds();
 	const float Elapsed = static_cast<float>(Now - PhaseStartServerTime);
-	const FCalMachine& Rules = CalyxMachines::Get(MachineKind);
+	const FCalMachine& Rules = Tuning;
 
 	if (CurrentPhase == EReachMachinePhase::Dead)
 	{
 		CurrentVelocity = FVector::ZeroVector;
-		if (Elapsed >= Rules.ResetDelaySec && !Participants.IsHeld(GetWorld()->GetTimeSeconds()))
-		{
-			ServerResetEncounter();
-		}
+		TryReturn();
 		return;
 	}
 
@@ -2497,6 +2620,8 @@ void AReachMachine::ServerTickAI(float Dt)
 		}
 	}
 
+	AnswerAlarm();
+
 	switch (CurrentPhase)
 	{
 	case EReachMachinePhase::Patrol:
@@ -2535,7 +2660,7 @@ void AReachMachine::ServerTickAI(float Dt)
 		}
 
 		// Detect noisy approach (preserves calm players walking to training/workshop/relay).
-		if (ACalyxCharacter* Noisy = FindProximityThreat(true))
+		if (ACalyxCharacter* Noisy = bCalm ? nullptr : FindProximityThreat(true))
 		{
 			CurrentTarget = Noisy;
 			CurrentTargetGuestId = ResolveGuestId(Noisy);
@@ -2641,6 +2766,7 @@ void AReachMachine::ServerTickAI(float Dt)
 				EnterPhase(EReachMachinePhase::Patrol, 0.f);
 				return;
 			}
+			if (Group && !bProvoked) SeenAlarm = Group->Raise(Target, LastDisturbanceLocation);
 			EnterPhase(EReachMachinePhase::Chase, 0.f);
 			SyncThreatCue(Target);
 			return;
@@ -2740,6 +2866,12 @@ void AReachMachine::ServerTickAI(float Dt)
 
 			if (bInRange && bInFacing && !bRootBlocksCharge && HasClearAttackLOS(Target))
 			{
+				if (Group && !Group->TryWindup(Now, Rules.GroupWindupGapSec))
+				{
+					CurrentVelocity = FVector::ZeroVector;
+					TurnToward(TargetLoc, Rules.ChaseTurnDegPerSec, Dt);
+					return;
+				}
 				if (bUsingPrimary)
 				{
 					EnterPhase(EReachMachinePhase::Windup, ActiveAtk->WindupSec);
@@ -2816,7 +2948,7 @@ void AReachMachine::ServerTickAI(float Dt)
 			}
 		}
 
-		if (Elapsed >= PhaseDuration)
+		if (Elapsed >= PhaseDuration && (!Group || Group->TryRelease(Now, Rules.GroupWindupGapSec)))
 		{
 			EnterPhase(EReachMachinePhase::PrimaryAttack, Rules.Primary.DurationSec);
 			// Fanear follows an intact Focused Pulse with a short lunge down the same locked line.
@@ -2909,7 +3041,7 @@ void AReachMachine::ServerTickAI(float Dt)
 		const float LungeFrac = PhaseDuration > KINDA_SMALL_NUMBER ? (Elapsed / PhaseDuration) : 1.f;
 		if (LungeFrac < 0.78f && Now >= RootedUntil)
 		{
-			StepLockedLine(AttackLockedDir, Rules.Secondary.LungeSpeedCmPerSec, Dt, MachineTune::FanearLungeStandoffCm);
+			StepLockedLine(AttackLockedDir, Rules.Secondary.LungeSpeedCmPerSec, Dt, MachineTune::FanearLungeStandoffCm * Rules.Size);
 		}
 		else
 		{
@@ -2940,8 +3072,10 @@ void AReachMachine::ServerTickAI(float Dt)
 
 		if (Elapsed >= PhaseDuration)
 		{
-			if (Rules.bFleeWhenDegraded && IsDegraded())
+			// One charge each, then a stampeding herd keeps running.
+			if (bStampeding || (Rules.bFleeWhenDegraded && IsDegraded()))
 			{
+				bStampeding = false;
 				EnterPhase(EReachMachinePhase::Retreat, 0.f);
 			}
 			else

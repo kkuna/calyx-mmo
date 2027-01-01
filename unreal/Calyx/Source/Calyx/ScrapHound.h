@@ -6,6 +6,7 @@
 #include "CalyxElements.h"
 #include "CalyxHuntCredit.h"
 #include "CalyxMachineData.h"
+#include "CalyxMachineGroup.h"
 #include "CalyxThreat.h"
 #include "CalyxWeaponData.h"
 #include "ReachNavigation.h"
@@ -43,12 +44,28 @@ enum class EScrapHoundPhase : uint8
  * reconnect-safe loot credit, and server-authoritative FReachPath / ReachNavigation terrain traversal.
  */
 UCLASS()
-class AScrapHound : public AActor
+class AScrapHound : public AActor, public ICalyxPlacedMachine
 {
 	GENERATED_BODY()
 
 public:
 	AScrapHound();
+
+	/** Call between SpawnActorDeferred and FinishSpawning. Without it this is an ordinary Hound of the species' own level. */
+	void Configure(const FCalMachineSetup& Setup);
+
+	/** The machine row at this one's level and tier. */
+	const FCalMachine& Rules() const { return Tuning; }
+	ECalTier Tier() const { return MachineTier; }
+
+	virtual bool IsDown() const override { return IsDead(); }
+	virtual bool IsFighting() const override { return IsEngaged(); }
+	virtual bool IsSettled() const override;
+	virtual bool IsAsleep() const override { return bAsleep; }
+	virtual void SetAsleep(bool bSleep) override;
+	virtual void TickAsleep() override;
+	/** Server only, for checks. */
+	bool IsCircling() const { return bCircling; }
 
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -133,8 +150,8 @@ public:
 	// ---- Core identity, health, part, status, and phase getters (consistent with ReachMachine) ----
 
 	ECalMachine Kind() const { return ECalMachine::Hound; }
-	const TCHAR* DisplayName() const { return CalyxMachines::Get(ECalMachine::Hound).Name; }
-	int32 Level() const { return CalyxMachines::Get(ECalMachine::Hound).Level; }
+	const TCHAR* DisplayName() const { return Tuning.Name; }
+	int32 Level() const { return Tuning.Level; }
 
 	int32 GetHp() const { return Hp; }
 	int32 GetMaxHp() const { return MaxHp; }
@@ -175,8 +192,8 @@ public:
 	/** Human-readable phase name matching telemetry output. */
 	static const TCHAR* PhaseName(EScrapHoundPhase InPhase);
 
-	float BodyRadiusCm() const { return HoundBodyRadiusCm; }
-	float LootClaimRadiusCm() const { return CalyxMachines::Get(ECalMachine::Hound).LootClaimRadiusCm; }
+	float BodyRadiusCm() const { return HoundBodyRadiusCm * Tuning.Size; }
+	float LootClaimRadiusCm() const { return Tuning.LootClaimRadiusCm; }
 	int32 ParticipantCount() const { return Participants.Num(); }
 	int32 ScaledPlayers() const { return ScaledPlayerCount; }
 
@@ -212,6 +229,9 @@ public:
 private:
 	// ---- Replication callbacks & RPCs ----
 	UFUNCTION()
+	void OnRep_Breed() { ApplyBreed(); }
+
+	UFUNCTION()
 	void OnRep_Hp(int32 OldHp);
 
 	UFUNCTION()
@@ -226,6 +246,11 @@ private:
 	// ---- Server AI & scaling ----
 	void ServerTickAI(float Dt);
 	void EnterPhase(EScrapHoundPhase NewPhase, float DurationSeconds, bool bFromReset = false);
+	void ApplyBreed();
+	bool TryReturn();
+	void AnswerAlarm();
+	/** True while it is still on its way round behind the target, with somewhere to go. */
+	bool StepCircle(const ACalyxCharacter& Target, float Dt);
 	void InitializePoolsFromTable(int32 PlayerCount);
 	void RefreshEncounterScaling(bool bAllowResetPools);
 	void RefreshCachedPlayers(double Now);
@@ -270,6 +295,14 @@ private:
 	TObjectPtr<UScrapHoundVisualComponent> Visual;
 
 	// ---- Replicated phase & encounter state (changes only on transitions; zero per-tick net traffic) ----
+	UPROPERTY(ReplicatedUsing = OnRep_Breed)
+	int32 MachineLevel = 0; // 0 until somebody configures it: the species' own
+
+	UPROPERTY(ReplicatedUsing = OnRep_Breed)
+	ECalTier MachineTier = ECalTier::Ordinary;
+
+	FCalMachine Tuning = CalyxMachines::Get(ECalMachine::Hound);
+
 	UPROPERTY(ReplicatedUsing = OnRep_Phase)
 	EScrapHoundPhase Phase = EScrapHoundPhase::Patrol;
 
@@ -302,6 +335,17 @@ private:
 	FVector HomeLocation = FVector(300.f, 0.f, 0.f);
 	float HomeYaw = 180.f;
 	bool bHomeGrounded = false;
+
+	TSharedPtr<FCalyxMachineGroup> Group;
+	TArray<FVector2D> PatrolPoints;
+	float TerritoryRadius = 0.f;
+	float ReturnDelay = 0.f;
+	uint32 SeenAlarm = 0;
+	float CircleElapsed = 0.f;
+	bool bCircling = false;
+	bool bCalm = false;
+	bool bPlaced = false;
+	bool bAsleep = false;
 
 	int32 PatrolIndex = 0;
 	bool bHasPatrolWaypoint = false;

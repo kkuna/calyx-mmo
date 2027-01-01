@@ -25,10 +25,31 @@ constexpr FCalStatusTuning GStatus{
 	.FuelExplosionRadiusCm = 550.0f,
 };
 
+constexpr FCalGrowth GGrowth{
+	.HealthPerLevel = 0.052f,
+	.DamagePerLevel = 0.042f,
+	.MaxLevel = 20,
+};
+
+// Row 0 is a machine of the player's own level or below. The last row is that gap and anything wider.
+constexpr FCalLevelGap GLevelGaps[] = {
+	FCalLevelGap{ .Gap = 0, .PlayerDamage = 1.0f, .MachineDamage = 1.0f, .Status = 1.0f, .bBreaksParts = true },
+	FCalLevelGap{ .Gap = 1, .PlayerDamage = 0.9f, .MachineDamage = 1.1f, .Status = 0.9f, .bBreaksParts = true },
+	FCalLevelGap{ .Gap = 2, .PlayerDamage = 0.55f, .MachineDamage = 1.45f, .Status = 0.55f, .bBreaksParts = true },
+	FCalLevelGap{ .Gap = 3, .PlayerDamage = 0.3f, .MachineDamage = 1.9f, .Status = 0.3f, .bBreaksParts = true },
+	FCalLevelGap{ .Gap = 4, .PlayerDamage = 0.1f, .MachineDamage = 2.5f, .Status = 0.0f, .bBreaksParts = false },
+};
+
+constexpr FCalTier GTiers[CalyxMachines::TierCount] = {
+	FCalTier{ .Tier = ECalTier::Ordinary, .Name = TEXT(""), .Health = 1.0f, .Damage = 1.0f, .Size = 1.0f, .Detect = 1.0f, .ReturnSec = 0.0f, .Xp = 1.0f, .bDropsNamedPart = false, .bNeverFlees = false },
+	FCalTier{ .Tier = ECalTier::Alpha, .Name = TEXT("Alpha"), .Health = 4.0f, .Damage = 1.0f, .Size = 1.3f, .Detect = 1.0f, .ReturnSec = 900.0f, .Xp = 3.0f, .bDropsNamedPart = true, .bNeverFlees = false },
+};
+
 constexpr FCalMachine GMachines[CalyxMachines::MachineCount] = {
 	// Hound
 	FCalMachine{
 		.Kind = ECalMachine::Hound, .Name = TEXT("Scrap-Hound"), .Level = 2, .SoloHp = 220,
+		.XpWeight = 1.0f, .GroupWindupGapSec = 0.7f, .GroupHolders = 2, .StampedeDamage = 1.0f,
 		.Scaling = FCalEncounterScaling{ .MaxPlayers = 20, .HpPerExtraPlayer = 120, .HpPerGroupPlayer = 30, .CheckRadiusCm = 2600.0f },
 		.ArenaRadiusCm = 1400.0f, .LeashRadiusCm = 1550.0f, .DetectRadiusCm = 640.0f, .MinStandoffCm = 140.0f, .LootClaimRadiusCm = 420.0f,
 		.PatrolSpeedCmPerSec = 165.0f, .ChaseSpeedCmPerSec = 435.0f, .RetreatSpeedCmPerSec = 0.0f, .PatrolTurnDegPerSec = 160.0f,
@@ -56,6 +77,7 @@ constexpr FCalMachine GMachines[CalyxMachines::MachineCount] = {
 	// Fanear
 	FCalMachine{
 		.Kind = ECalMachine::Fanear, .Name = TEXT("Fanear"), .Level = 3, .SoloHp = 200,
+		.XpWeight = 1.0f, .GroupWindupGapSec = 0.9f, .GroupHolders = 2, .StampedeDamage = 1.0f,
 		.Scaling = FCalEncounterScaling{ .MaxPlayers = 20, .HpPerExtraPlayer = 110, .HpPerGroupPlayer = 25, .CheckRadiusCm = 2600.0f },
 		.ArenaRadiusCm = 1500.0f, .LeashRadiusCm = 1650.0f, .DetectRadiusCm = 780.0f, .MinStandoffCm = 150.0f, .LootClaimRadiusCm = 420.0f,
 		.PatrolSpeedCmPerSec = 140.0f, .ChaseSpeedCmPerSec = 360.0f, .RetreatSpeedCmPerSec = 0.0f, .PatrolTurnDegPerSec = 145.0f,
@@ -83,6 +105,7 @@ constexpr FCalMachine GMachines[CalyxMachines::MachineCount] = {
 	// Sower
 	FCalMachine{
 		.Kind = ECalMachine::Sower, .Name = TEXT("Sower"), .Level = 1, .SoloHp = 180,
+		.XpWeight = 0.8f, .GroupWindupGapSec = 0.25f, .GroupHolders = 1, .StampedeDamage = 0.5f,
 		.Scaling = FCalEncounterScaling{ .MaxPlayers = 20, .HpPerExtraPlayer = 95, .HpPerGroupPlayer = 20, .CheckRadiusCm = 2600.0f },
 		.ArenaRadiusCm = 1500.0f, .LeashRadiusCm = 1650.0f, .DetectRadiusCm = 600.0f, .MinStandoffCm = 160.0f, .LootClaimRadiusCm = 420.0f,
 		.PatrolSpeedCmPerSec = 155.0f, .ChaseSpeedCmPerSec = 390.0f, .RetreatSpeedCmPerSec = 460.0f, .PatrolTurnDegPerSec = 150.0f,
@@ -113,6 +136,8 @@ static_assert(UE_ARRAY_COUNT(GMachines) == CalyxMachines::MachineCount);
 static_assert(GStatus.Threshold > 0.0f);
 static_assert(GStatus.FrostDurationSec > 0.0f && GStatus.FrostDamageMultiplier >= 1.0f);
 static_assert(GStatus.ShockStunSec > 0.0f && GStatus.FuelFuseSec > 0.0f);
+static_assert(GTiers[static_cast<uint8>(ECalTier::Ordinary)].Tier == ECalTier::Ordinary);
+static_assert(GTiers[static_cast<uint8>(ECalTier::Alpha)].Tier == ECalTier::Alpha);
 static_assert(GMachines[static_cast<uint8>(ECalMachine::Hound)].Kind == ECalMachine::Hound);
 static_assert(GMachines[static_cast<uint8>(ECalMachine::Fanear)].Kind == ECalMachine::Fanear);
 static_assert(GMachines[static_cast<uint8>(ECalMachine::Sower)].Kind == ECalMachine::Sower);
@@ -146,6 +171,27 @@ const FCalMachine& Get(ECalMachine Kind)
 const FCalStatusTuning& Status()
 {
 	return GStatus;
+}
+
+const FCalGrowth& Growth()
+{
+	return GGrowth;
+}
+
+TConstArrayView<FCalLevelGap> LevelGaps()
+{
+	return GLevelGaps;
+}
+
+const FCalTier& Tier(ECalTier InTier)
+{
+	const uint8 Index = static_cast<uint8>(InTier);
+	return GTiers[Index < static_cast<uint8>(TierCount) ? Index : 0];
+}
+
+uint32 SourceCrc()
+{
+	return 416631823u;
 }
 
 TConstArrayView<FCalMachinePart> Parts(ECalMachine Kind)

@@ -119,7 +119,14 @@ The character screen, inventory preview and live player use the same outfit. Rot
    - **Red Cone** → Frontal sweep / breath (side-step or tank-face away).
    - **Red Line** → High-speed charge or piercing laser beam.
    - **Golden/Cyan Ring** → **Stack / Soak** (multiple friends stand inside to split damage or power a vault terminal!).
-5. **Latency Fairness:**  
+5. **Machines live together:**
+   - **Packs, herds and pairs.** Two Scrap-Hounds hold your eye while the third runs round behind. A Sower herd parts around a noise, and stampedes through you if you hurt the lead animal. Two Fanears never pulse in the same instant. One alarm wakes the whole group.
+   - **Temper.** Many machines leave you alone until you hurt them. Packs and guards do not.
+   - **Levels and tiers.** Any machine can stand at any level. Its plate shows the level in a warning colour when it is above yours, and your reduced blows say "Glancing". An **Alpha** is larger, has four times the health and always drops its named part. Corrupted and Apex machines are planned.
+   - **Far from everyone they sleep** and cost the server almost nothing. They keep their return time.
+
+   Where each one lives, and how to add more, is in [the machines of the valley](../unreal/design/population.md).
+6. **Latency Fairness:**  
    Predict movement and give immediate swing and arrow feedback on the client. The server validates the hit and runs at up to 60 ticks per second. Tune validation using measured latency, including a candidate grace window of about 100 ms. Keep the aiming highlight consistent with the actual weakpoint.
 
 ---

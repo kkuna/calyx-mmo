@@ -6,6 +6,7 @@
 #include "CalyxElements.h"
 #include "CalyxHuntCredit.h"
 #include "CalyxMachineData.h"
+#include "CalyxMachineGroup.h"
 #include "CalyxThreat.h"
 #include "CalyxWeaponData.h"
 #include "ReachNavigation.h"
@@ -97,7 +98,7 @@ struct FReachMachineHitRep
  * - Bit 2 (0x04): Fanear Sensor Eye (unbreakable weakpoint)
  */
 UCLASS()
-class AReachMachine : public AActor
+class AReachMachine : public AActor, public ICalyxPlacedMachine
 {
 	GENERATED_BODY()
 
@@ -113,7 +114,21 @@ public:
 	virtual void PostNetReceiveVelocity(const FVector& NewVelocity) override;
 
 	/** Called at SpawnActorDeferred before BeginPlay to select Fanear or Sower species. */
-	void Configure(ECalMachine InKind);
+	void Configure(ECalMachine InKind) { FCalMachineSetup Setup; Setup.Kind = InKind; Configure(Setup); }
+	void Configure(const FCalMachineSetup& Setup);
+
+	/** The machine row at this one's level and tier. */
+	const FCalMachine& Rules() const { return Tuning; }
+	ECalTier Tier() const { return MachineTier; }
+
+	virtual bool IsDown() const override { return IsDead(); }
+	virtual bool IsFighting() const override { return IsEngaged(); }
+	virtual bool IsSettled() const override;
+	virtual bool IsAsleep() const override { return bAsleep; }
+	virtual void SetAsleep(bool bSleep) override;
+	virtual void TickAsleep() override;
+	/** Server only, for checks. */
+	bool IsStampeding() const { return bStampeding; }
 
 	/**
 	 * Authoritative damage and status entry point.
@@ -181,10 +196,10 @@ public:
 	bool IsDead() const { return CurrentPhase == EReachMachinePhase::Dead || CurrentHp <= 0; }
 	const FCalElements& Status() const { return Elements; }
 
-	const TCHAR* DisplayName() const { return CalyxMachines::Get(MachineKind).Name; }
-	int32 Level() const { return CalyxMachines::Get(MachineKind).Level; }
+	const TCHAR* DisplayName() const { return Tuning.Name; }
+	int32 Level() const { return Tuning.Level; }
 	float BodyRadiusCm() const;
-	float LootClaimRadiusCm() const { return CalyxMachines::Get(MachineKind).LootClaimRadiusCm; }
+	float LootClaimRadiusCm() const { return Tuning.LootClaimRadiusCm; }
 
 	int32 PartHp(int32 InPartIndex) const;
 	int32 PartMaxHp(int32 InPartIndex) const;
@@ -271,6 +286,9 @@ private:
 	void OnRep_Kind();
 
 	UFUNCTION()
+	void OnRep_Breed() { ApplyBreed(); }
+
+	UFUNCTION()
 	void OnRep_Hp(int32 OldHp);
 
 	UFUNCTION()
@@ -282,6 +300,9 @@ private:
 	// ---- Authority AI & state transitions ----
 	void ServerTickAI(float Dt);
 	void EnterPhase(EReachMachinePhase NewPhase, float DurationSeconds, bool bFromReset = false);
+	void ApplyBreed();
+	bool TryReturn();
+	void AnswerAlarm();
 	void InitializePoolsFromTable(int32 PlayerCount);
 	void RefreshEncounterScaling(bool bAllowResetPools);
 	void RefreshCachedPlayers(double Now);
@@ -344,6 +365,14 @@ private:
 	// ---- Compact replicated state (event-driven; zero per-tick net traffic) ----
 	UPROPERTY(ReplicatedUsing = OnRep_Kind)
 	ECalMachine MachineKind = ECalMachine::Fanear;
+
+	UPROPERTY(ReplicatedUsing = OnRep_Breed)
+	int32 MachineLevel = 0; // 0 until somebody configures it: the species' own
+
+	UPROPERTY(ReplicatedUsing = OnRep_Breed)
+	ECalTier MachineTier = ECalTier::Ordinary;
+
+	FCalMachine Tuning = CalyxMachines::Get(ECalMachine::Fanear);
 
 	UPROPERTY(ReplicatedUsing = OnRep_Hp)
 	int32 CurrentHp = 200;
@@ -417,6 +446,17 @@ private:
 	FVector LastDisturbanceLocation = FVector::ZeroVector;
 	float RetreatRepathCooldown = 0.f;
 	float RetreatElapsed = 0.f;
+
+	TSharedPtr<FCalyxMachineGroup> Group;
+	TArray<FVector2D> PatrolPoints;
+	float TerritoryRadius = 0.f;
+	float ReturnDelay = 0.f;
+	uint32 SeenAlarm = 0;
+	uint32 StampedeEpoch = 0; // The life in which this lead animal already set the herd off
+	bool bStampeding = false;
+	bool bCalm = false;
+	bool bPlaced = false;
+	bool bAsleep = false;
 
 	bool bProvoked = false;
 	bool bDidPhaseHit = false;

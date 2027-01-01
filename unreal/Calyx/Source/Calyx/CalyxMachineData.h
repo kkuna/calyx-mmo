@@ -16,6 +16,46 @@ enum class ECalMachine : uint8
 	Sower = 2,
 };
 
+/** A named set of changes on top of any machine row. Add the value here, a row in Machines.json and a line in machine_data.py. */
+UENUM()
+enum class ECalTier : uint8
+{
+	Ordinary = 0,
+	Alpha = 1,
+};
+
+/** How one level compares with the next. Follows what a Seeker gains, so a machine of your own level stays the same fight. */
+struct FCalGrowth
+{
+	float HealthPerLevel = 0.0f;
+	float DamagePerLevel = 0.0f;
+	int32 MaxLevel = 1;
+};
+
+/** What changes between one Seeker and a machine this many levels above them. */
+struct FCalLevelGap
+{
+	int32 Gap = 0;
+	float PlayerDamage = 1.0f;  // To the machine and its parts
+	float MachineDamage = 1.0f; // To that Seeker
+	float Status = 1.0f;        // Build-up of frost, shock and fire
+	bool bBreaksParts = true;
+};
+
+struct FCalTier
+{
+	ECalTier Tier = ECalTier::Ordinary;
+	const TCHAR* Name = TEXT("");
+	float Health = 1.0f;
+	float Damage = 1.0f;
+	float Size = 1.0f;
+	float Detect = 1.0f;
+	float ReturnSec = 0.0f; // 0 leaves the species' own time
+	float Xp = 1.0f;        // Kills' worth of experience
+	bool bDropsNamedPart = false;
+	bool bNeverFlees = false;
+};
+
 /** Common elemental buildup, reaction, and exposed-fuel fuse tuning shared by all machines. */
 struct FCalStatusTuning
 {
@@ -95,7 +135,7 @@ struct FCalMachineAttack
 	uint8 DisabledByBrokenMask = 0;
 };
 
-/** Immutable per-machine tuning record (no spawn positions). */
+/** Immutable per-machine tuning record (no spawn positions). CalyxMachines::Resolve gives the copy for one level and tier. */
 struct FCalMachine
 {
 	static constexpr int32 MaxParts = 3;
@@ -104,6 +144,12 @@ struct FCalMachine
 	const TCHAR* Name = TEXT("");
 	int32 Level = 1;
 	int32 SoloHp = 0;
+	float XpWeight = 1.0f; // Times 40 + 10 x level. CalyxExperience.h
+	float GroupWindupGapSec = 0.0f; // Least time between two wind-ups inside one group
+	int32 GroupHolders = 1;         // How many of a pack keep the eye while the rest circle
+	float StampedeDamage = 1.0f;    // On each charge while a whole herd runs
+	float Size = 1.0f;              // From the tier
+	float FuelDamage = 1.0f;        // Keeps a fuel cartridge worth the same share of a machine at any level
 	FCalEncounterScaling Scaling;
 
 	float ArenaRadiusCm = 0.0f;
@@ -142,6 +188,7 @@ struct FCalMachine
 namespace CalyxMachines
 {
 	inline constexpr int32 MachineCount = 3;
+	inline constexpr int32 TierCount = 2;
 
 	/** True if Kind is within [0, MachineCount). */
 	bool IsValid(ECalMachine Kind);
@@ -151,6 +198,13 @@ namespace CalyxMachines
 
 	/** Common elemental buildup, reaction, and fuel-fuse tuning. */
 	const FCalStatusTuning& Status();
+
+	const FCalGrowth& Growth();
+	TConstArrayView<FCalLevelGap> LevelGaps();
+	const FCalTier& Tier(ECalTier InTier);
+
+	/** Of the Machines.json this table was written from. A test compares it with the file. */
+	uint32 SourceCrc();
 
 	/** Returns the valid part slice for a machine. */
 	TConstArrayView<FCalMachinePart> Parts(ECalMachine Kind);

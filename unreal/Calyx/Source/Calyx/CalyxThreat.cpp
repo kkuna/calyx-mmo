@@ -313,7 +313,7 @@ namespace CalyxThreat
 				{
 					continue;
 				}
-				const float MaxDist = CalyxMachines::Get(Machine->Kind()).LeashRadiusCm + 900.f;
+				const float MaxDist = Machine->Rules().LeashRadiusCm + 900.f;
 				if (FVector::DistSquared2D(HealerLoc, Machine->GetActorLocation()) > FMath::Square(MaxDist))
 				{
 					continue;
@@ -331,7 +331,7 @@ namespace CalyxThreat
 				{
 					continue;
 				}
-				const float MaxDist = CalyxMachines::Get(ECalMachine::Hound).LeashRadiusCm + 900.f;
+				const float MaxDist = Hound->Rules().LeashRadiusCm + 900.f;
 				if (FVector::DistSquared2D(HealerLoc, Hound->GetActorLocation()) > FMath::Square(MaxDist))
 				{
 					continue;

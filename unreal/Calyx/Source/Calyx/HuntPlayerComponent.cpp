@@ -1,7 +1,9 @@
 #include "HuntPlayerComponent.h"
+#include "CalyxMachineLevels.h"
 #include "CalyxSupportComponent.h"
 #include "CalyxCharacter.h"
 #include "CalyxCombatComponent.h"
+#include "CalyxDebugRegistry.h"
 #include "CalyxFitting.h"
 #include "CalyxJournalTypes.h"
 #include "CalyxProfileComponent.h"
@@ -1247,12 +1249,15 @@ void UHuntPlayerComponent::ServerApplyDamage(int32 Damage, const FVector& Source
 {
 	ACalyxCharacter* OwnerChar = Cast<ACalyxCharacter>(GetOwner());
 	UWorld* World = GetWorld();
-	if (!OwnerChar || !OwnerChar->HasAuthority() || !World || Damage <= 0 || IsDefeated() || bInvulnerable || OwnerChar->IsEvadingDamage() || !OwnerChar->CanAct())
+	if (!OwnerChar || !OwnerChar->HasAuthority() || !World || Damage <= 0 || IsDefeated() || bInvulnerable || OwnerChar->IsEvadingDamage() || !OwnerChar->CanAct()
+		|| CalyxDebug::TakesNoDamage(OwnerChar))
 	{
 		return;
 	}
 
-	Damage = OwnerChar->Combat->Mitigate(Damage);
+	// A machine above this Seeker's own level hits harder. Nothing else that can hurt them has one.
+	Damage = CalyxMachines::ScaleByGap(Damage, CalyxMachines::GapBetween(InstigatorActor, OwnerChar).MachineDamage);
+	Damage = OwnerChar->Combat->Mitigate(Damage, InstigatorActor);
 	if (Damage > 0 && OwnerChar->Support) Damage = OwnerChar->Support->Absorb(Damage);
 	if (Damage <= 0) return;
 

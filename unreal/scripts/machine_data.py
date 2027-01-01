@@ -19,6 +19,7 @@ import json
 import math
 import sys
 import tempfile
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,10 @@ MACHINE_ORDER = (
     ("sower", "Sower"),
 )
 MAX_PARTS = 3
+TIER_ORDER = (
+    ("ordinary", "Ordinary"),
+    ("alpha", "Alpha"),
+)
 
 
 class ValidationError(ValueError):
@@ -246,7 +251,61 @@ def _parse_part(raw: Any, path: str, solo_hp: int) -> dict[str, Any]:
 
 
 def parse_and_validate(data: Any) -> dict[str, Any]:
-    root = _require_dict(data, "root", {"status", "machines"})
+    root = _require_dict(data, "root", {"status", "growth", "levelGap", "tiers", "machines"})
+
+    growth_raw = _require_dict(root["growth"], "growth", {"healthPerLevel", "damagePerLevel", "maxLevel"})
+    growth = {
+        "HealthPerLevel": _require_num(growth_raw, "healthPerLevel", "growth", min_val=0.0, max_val=0.5),
+        "DamagePerLevel": _require_num(growth_raw, "damagePerLevel", "growth", min_val=0.0, max_val=0.5),
+        "MaxLevel": _require_int(growth_raw, "maxLevel", "growth", min_val=1, max_val=60),
+    }
+
+    gaps_raw = root["levelGap"]
+    if not isinstance(gaps_raw, list) or len(gaps_raw) < 2:
+        raise ValidationError("levelGap: expected a list of at least 2 rows")
+    gaps: list[dict[str, Any]] = []
+    for idx, raw in enumerate(gaps_raw):
+        gpath = f"levelGap[{idx}]"
+        g = _require_dict(raw, gpath, {"gap", "playerDamage", "machineDamage", "status", "breaksParts"})
+        row = {
+            "Gap": _require_int(g, "gap", gpath, min_val=0, max_val=60),
+            "PlayerDamage": _require_num(g, "playerDamage", gpath, min_val=0.0, max_val=1.0, strict_min=True),
+            "MachineDamage": _require_num(g, "machineDamage", gpath, min_val=1.0, max_val=10.0),
+            "Status": _require_num(g, "status", gpath, min_val=0.0, max_val=1.0),
+            "bBreaksParts": _require_bool(g, "breaksParts", gpath),
+        }
+        if row["Gap"] != idx:
+            raise ValidationError(f"{gpath}.gap: rows must run 0, 1, 2, ... without a hole, got {row['Gap']}")
+        if idx == 0 and (row["PlayerDamage"], row["MachineDamage"], row["Status"], row["bBreaksParts"]) != (1.0, 1.0, 1.0, True):
+            raise ValidationError(f"{gpath}: a machine of the player's own level must change nothing")
+        if idx and (
+            row["PlayerDamage"] > gaps[-1]["PlayerDamage"]
+            or row["MachineDamage"] < gaps[-1]["MachineDamage"]
+            or row["Status"] > gaps[-1]["Status"]
+        ):
+            raise ValidationError(f"{gpath}: a wider gap must never be easier than the row before it")
+        gaps.append(row)
+
+    tiers_raw = _require_dict(root["tiers"], "tiers", {k for k, _ in TIER_ORDER})
+    tiers: list[dict[str, Any]] = []
+    for json_key, enum_name in TIER_ORDER:
+        tpath = f"tiers.{json_key}"
+        t = _require_dict(tiers_raw[json_key], tpath,
+                          {"name", "health", "damage", "size", "detect", "returnSec", "xp", "dropsNamedPart", "neverFlees"})
+        if not isinstance(t["name"], str):
+            raise ValidationError(f"{tpath}.name: expected text, empty for no prefix")
+        tiers.append({
+            "Tier": enum_name,
+            "Name": t["name"],
+            "Health": _require_num(t, "health", tpath, min_val=0.1, max_val=50.0),
+            "Damage": _require_num(t, "damage", tpath, min_val=0.1, max_val=10.0),
+            "Size": _require_num(t, "size", tpath, min_val=0.5, max_val=2.0),
+            "Detect": _require_num(t, "detect", tpath, min_val=0.1, max_val=5.0),
+            "ReturnSec": _require_num(t, "returnSec", tpath, min_val=0.0),
+            "Xp": _require_num(t, "xp", tpath, min_val=0.0, max_val=20.0),
+            "bDropsNamedPart": _require_bool(t, "dropsNamedPart", tpath),
+            "bNeverFlees": _require_bool(t, "neverFlees", tpath),
+        })
 
     status_raw = _require_dict(
         root["status"],
@@ -293,9 +352,10 @@ def parse_and_validate(data: Any) -> dict[str, Any]:
         m_raw = _require_dict(
             machines_raw[json_key],
             mpath,
-            {"name", "level", "soloHp", "scaling", "bounds", "locomotion", "timers", "behavior", "primary", "secondary", "parts"},
+            {"name", "level", "xpWeight", "group", "soloHp", "scaling", "bounds", "locomotion", "timers", "behavior", "primary", "secondary", "parts"},
         )
         solo_hp = _require_int(m_raw, "soloHp", mpath, min_val=1)
+        group_raw = _require_dict(m_raw["group"], f"{mpath}.group", {"windupGapSec", "holders", "stampedeDamage"})
         scaling_raw = _require_dict(
             m_raw["scaling"],
             f"{mpath}.scaling",
@@ -356,6 +416,10 @@ def parse_and_validate(data: Any) -> dict[str, Any]:
                 "Kind": enum_name,
                 "Name": _require_str(m_raw, "name", mpath),
                 "Level": _require_int(m_raw, "level", mpath, min_val=1, max_val=20),
+                "XpWeight": _require_num(m_raw, "xpWeight", mpath, min_val=0.0, max_val=100.0),
+                "GroupWindupGapSec": _require_num(group_raw, "windupGapSec", f"{mpath}.group", min_val=0.0, max_val=10.0),
+                "GroupHolders": _require_int(group_raw, "holders", f"{mpath}.group", min_val=1, max_val=8),
+                "StampedeDamage": _require_num(group_raw, "stampedeDamage", f"{mpath}.group", min_val=0.0, max_val=1.0),
                 "SoloHp": solo_hp,
                 "Scaling": {
                     "MaxPlayers": _require_int(scaling_raw, "maxPlayers", f"{mpath}.scaling", min_val=1, max_val=64),
@@ -391,7 +455,10 @@ def parse_and_validate(data: Any) -> dict[str, Any]:
             }
         )
 
-    return {"Status": status, "Machines": machines}
+        if machines[-1]["Level"] > growth["MaxLevel"]:
+            raise ValidationError(f"{mpath}.level: above growth.maxLevel ({growth['MaxLevel']})")
+
+    return {"Status": status, "Growth": growth, "Gaps": gaps, "Tiers": tiers, "Machines": machines}
 
 
 def _render_attack(a: dict[str, Any], indent: str) -> str:
@@ -447,6 +514,10 @@ def _render_machine(m: dict[str, Any]) -> str:
             "\tFCalMachine{",
             f"\t\t.Kind = ECalMachine::{m['Kind']}, .Name = {_cpp_text(m['Name'])}, .Level = {m['Level']}, .SoloHp = {m['SoloHp']},",
             (
+                f"\t\t.XpWeight = {_fmt_float(m['XpWeight'])}, .GroupWindupGapSec = {_fmt_float(m['GroupWindupGapSec'])}, "
+                f".GroupHolders = {m['GroupHolders']}, .StampedeDamage = {_fmt_float(m['StampedeDamage'])},"
+            ),
+            (
                 f"\t\t.Scaling = FCalEncounterScaling{{ .MaxPlayers = {sc['MaxPlayers']}, "
                 f".HpPerExtraPlayer = {sc['HpPerExtraPlayer']}, .HpPerGroupPlayer = {sc['HpPerGroupPlayer']}, "
                 f".CheckRadiusCm = {_fmt_float(sc['CheckRadiusCm'])} }},"
@@ -491,8 +562,31 @@ def _render_machine(m: dict[str, Any]) -> str:
     )
 
 
-def render_cpp(model: dict[str, Any]) -> str:
+def source_crc(text: str) -> int:
+    """The same number on every machine, whatever line endings git chose."""
+    return zlib.crc32(text.replace("\r\n", "\n").encode("utf-8"))
+
+
+def render_cpp(model: dict[str, Any], crc: int = 0) -> str:
     st = model["Status"]
+    gr = model["Growth"]
+    gaps_cpp = "\n".join(
+        f"\tFCalLevelGap{{ .Gap = {g['Gap']}, .PlayerDamage = {_fmt_float(g['PlayerDamage'])}, "
+        f".MachineDamage = {_fmt_float(g['MachineDamage'])}, .Status = {_fmt_float(g['Status'])}, "
+        f".bBreaksParts = {_cpp_bool(g['bBreaksParts'])} }},"
+        for g in model["Gaps"]
+    )
+    tiers_cpp = "\n".join(
+        f"\tFCalTier{{ .Tier = ECalTier::{t['Tier']}, .Name = {_cpp_text(t['Name'])}, .Health = {_fmt_float(t['Health'])}, "
+        f".Damage = {_fmt_float(t['Damage'])}, .Size = {_fmt_float(t['Size'])}, .Detect = {_fmt_float(t['Detect'])}, "
+        f".ReturnSec = {_fmt_float(t['ReturnSec'])}, .Xp = {_fmt_float(t['Xp'])}, .bDropsNamedPart = {_cpp_bool(t['bDropsNamedPart'])}, "
+        f".bNeverFlees = {_cpp_bool(t['bNeverFlees'])} }},"
+        for t in model["Tiers"]
+    )
+    tier_asserts = "\n".join(
+        f"static_assert(GTiers[static_cast<uint8>(ECalTier::{enum_name})].Tier == ECalTier::{enum_name});"
+        for _, enum_name in TIER_ORDER
+    )
     machines_cpp = "\n".join(_render_machine(m) for m in model["Machines"])
     kind_asserts = "\n".join(
         f"static_assert(GMachines[static_cast<uint8>(ECalMachine::{enum_name})].Kind == ECalMachine::{enum_name});"
@@ -531,6 +625,21 @@ constexpr FCalStatusTuning GStatus{{
 	.FuelExplosionRadiusCm = {_fmt_float(st["FuelExplosionRadiusCm"])},
 }};
 
+constexpr FCalGrowth GGrowth{{
+	.HealthPerLevel = {_fmt_float(gr["HealthPerLevel"])},
+	.DamagePerLevel = {_fmt_float(gr["DamagePerLevel"])},
+	.MaxLevel = {gr["MaxLevel"]},
+}};
+
+// Row 0 is a machine of the player's own level or below. The last row is that gap and anything wider.
+constexpr FCalLevelGap GLevelGaps[] = {{
+{gaps_cpp}
+}};
+
+constexpr FCalTier GTiers[CalyxMachines::TierCount] = {{
+{tiers_cpp}
+}};
+
 constexpr FCalMachine GMachines[CalyxMachines::MachineCount] = {{
 {machines_cpp}
 }};
@@ -539,6 +648,7 @@ static_assert(UE_ARRAY_COUNT(GMachines) == CalyxMachines::MachineCount);
 static_assert(GStatus.Threshold > 0.0f);
 static_assert(GStatus.FrostDurationSec > 0.0f && GStatus.FrostDamageMultiplier >= 1.0f);
 static_assert(GStatus.ShockStunSec > 0.0f && GStatus.FuelFuseSec > 0.0f);
+{tier_asserts}
 {kind_asserts}
 {part_asserts}
 }}
@@ -564,6 +674,27 @@ const FCalMachine& Get(ECalMachine Kind)
 const FCalStatusTuning& Status()
 {{
 	return GStatus;
+}}
+
+const FCalGrowth& Growth()
+{{
+	return GGrowth;
+}}
+
+TConstArrayView<FCalLevelGap> LevelGaps()
+{{
+	return GLevelGaps;
+}}
+
+const FCalTier& Tier(ECalTier InTier)
+{{
+	const uint8 Index = static_cast<uint8>(InTier);
+	return GTiers[Index < static_cast<uint8>(TierCount) ? Index : 0];
+}}
+
+uint32 SourceCrc()
+{{
+	return {crc}u;
 }}
 
 TConstArrayView<FCalMachinePart> Parts(ECalMachine Kind)
@@ -631,7 +762,7 @@ def load_json(path: Path) -> Any:
 def run_generate(input_path: Path, output_path: Path, check_only: bool) -> int:
     data = load_json(input_path)
     model = parse_and_validate(data)
-    expected = render_cpp(model)
+    expected = render_cpp(model, source_crc(input_path.read_bytes().decode("utf-8")))
 
     if check_only:
         if not output_path.exists():
@@ -701,6 +832,27 @@ def run_self_test(input_path: Path) -> int:
     sower_bits = {p["Bit"]: p for p in sower["Parts"]}
     assert sower_bits[0]["bBreakable"]
     assert sower_bits[1]["bFuel"] and sower_bits[1]["RequiresBrokenMask"] == 0x01
+
+    # Every part of the level rule that the owner fixed
+    gaps = [(g["PlayerDamage"], g["MachineDamage"], g["Status"], g["bBreaksParts"]) for g in model["Gaps"]]
+    assert gaps == [(1.0, 1.0, 1.0, True), (0.9, 1.1, 0.9, True), (0.55, 1.45, 0.55, True), (0.3, 1.9, 0.3, True), (0.1, 2.5, 0.0, False)]
+    alpha = model["Tiers"][1]
+    assert alpha["Health"] == 4.0 and alpha["ReturnSec"] == 900.0 and alpha["bDropsNamedPart"]
+
+    def refused(change) -> bool:
+        bad = copy.deepcopy(raw)
+        change(bad)
+        try:
+            parse_and_validate(bad)
+        except ValidationError:
+            return True
+        return False
+
+    assert refused(lambda d: d["levelGap"].pop(2))
+    assert refused(lambda d: d["levelGap"][0].update(playerDamage=0.9))
+    assert refused(lambda d: d["levelGap"][3].update(playerDamage=0.8))
+    assert refused(lambda d: d["tiers"].pop("alpha"))
+    assert refused(lambda d: d["growth"].update(healthPerLevel=-0.1))
 
     # Status tuning checks
     st = model["Status"]

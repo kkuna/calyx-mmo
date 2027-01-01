@@ -12,7 +12,7 @@ Open `.\Play-Standalone.cmd` for one Seeker or `.\Play-Together.cmd` for two. Pi
 4. Walk to the loom in Sunreach. While out of combat, open **C** or **I**, then press **Tab** for **Armory**. Pick slot **1** or **2**, browse with the up and down arrows and press **Enter** to equip. **R** cancels a preview. The armory supplies a bound copy the first time you pick a weapon. Leave one bag slot free when taking a new weapon. A displaced weapon keeps its coils in your pack. Selecting the other slot's weapon exchanges the two. Press **Q** in the world to draw the other weapon.
 5. **Tab** cycles between **Gear & Pack**, **Armory** and **Appearance**. Press **V** during creation to switch between the full outfit, torso and face. At the loom you can also restyle your Seeker. **H** in the sheet hides the headpiece while keeping its stats. Select **Sign out** or press **F8** twice to return to slot selection.
 
-These slots belong to the Windows user. Anyone playing on that PC can select a free slot. The regular save is `%LOCALAPPDATA%\Calyx\Local\Reach.sqlite`. Opening a save from an older version copies it first and then upgrades it. The copy sits beside the save and is named for the first step it needed, such as `Reach.sqlite.pre-v6.bak.sqlite`. Existing backup names get a numbered fallback. A failed backup stops the upgrade. Old builds cannot load the upgraded save. Returning to the backup loses later progress. Make fresh backups with the game and server closed. Keep the database private.
+These slots belong to the Windows user. Anyone playing on that PC can select a free slot. The regular save is `%LOCALAPPDATA%\Calyx\Local\Reach.sqlite`. Opening a save from an older version copies it first and then upgrades it. The copy sits beside the save and is named for the first step it needed, such as `Reach.sqlite.pre-v7.bak.sqlite`. Existing backup names get a numbered fallback. A failed backup stops the upgrade. Old builds cannot load the upgraded save. Returning to the backup loses later progress. Make fresh backups with the game and server closed. Keep the database private.
 
 ## A first trip through the Reach
 
@@ -20,13 +20,13 @@ A new saved Seeker arrives in [Sunreach](design/camp.md), just inside the west g
 
 - **Take The Empty Cart.** With a saved Seeker, follow the gold marker down the lane. Find Nell by the anvil at the forge. Press **F**, then **Enter** to accept. Approach the salvage cart with the amber lamp. Press **F** beside it, even while it rolls. If you miss it, the guard and cart return every two minutes or so.
 - **Fix the [ford relay](design/signal.md).** Press **F** by the small ring beside the ford. Everyone can see the repair. Each friend still tunes the station once to unlock it on their own map. Both errands work in either order.
-- **Return to Nell.** Open **M**, select Sunreach Camp and press **Enter** to travel. Stand on safe ground in the Reach, out of combat and clear of pursuit. At the forge, press **F** and choose **Hand in** for 60 XP and 20 shards. Open **J** to switch tracking or review a completed job.
+- **Return to Nell.** Open **M**, select Sunreach Camp and press **Enter** to travel. Stand on safe ground in the Reach, out of combat and clear of pursuit. At the forge, press **F** and choose **Hand in** for 300 experience and 20 shards. Open **J** to switch tracking or review a completed job.
 - **Make your first coil.** Search two scrap piles with **F**. One lies between the cookfire and the forge. The second is near the meadow beacon. Spend the two salvage and Nell’s 20 shards at her forge. Press **B**, choose **Tear Coil** and press **Enter**. Open **I**, choose your weapon and use **U** to fit the coil. It adds 12% tear against machine parts, useful for Nell’s next job.
 - **Brew a salve.** Look for a cluster of tall gold flowers near the broken camp gate. Pick it with **F**. Two Sunleaf make one Healing Salve at Nell’s forge. Use **5** when hurt. Each Seeker gets their own harvest, so friends can gather side by side.
 - **Trace the second signal.** Accept **Quiet the Fanear** and break a fan near the training court. Return to Nell for **One Cart, Two Signals**. In the west meadow, defeat a Sower you helped fight and press **F** at its wreck before it resets. Each Seeker needs a personal salvage claim for this job.
 - **Take the passage.** After handing in the Sower job, accept **An Answer in Redrock**. Use the passage at the big ring and defeat the Bellow-Bull. Nearby party members can share the kill. Claim your loot before leaving and take the return passage to report to Nell.
-- **Take a bounty.** Find the [Lodge board](design/road-cart.md) near the stash. Press **F** and accept the Scrap-Hound Bounty. Nearby party members can share hunt progress. Each Seeker takes and hands in their own job. Return for 30 XP and 10 shards each time.
-- **Find the [western routes](design/west-reach.md).** Press **F** at the Lodge board, choose **The Last Shift** and press **Enter**. Open **M** to see West Depot, Pine Lookout and the overturned cart. Check the cart and the depot board with **F** in either order. Follow the highway or cut through open ground. Take the ridge to avoid the Hound. Hand in at the Lodge for 70 XP and 20 shards.
+- **Take a bounty.** Find the [Lodge board](design/road-cart.md) near the stash. Press **F** and accept the Scrap-Hound Bounty. Nearby party members can share hunt progress. Each Seeker takes and hands in their own job. Return for 180 experience and 10 shards each time.
+- **Find the [western routes](design/west-reach.md).** Press **F** at the Lodge board, choose **The Last Shift** and press **Enter**. Open **M** to see West Depot, Pine Lookout and the overturned cart. Check the cart and the depot board with **F** in either order. Follow the highway or cut through open ground. Take the ridge to avoid the Hound. Hand in at the Lodge for 420 experience and 20 shards.
 - **Give to the town.** At the [town board](design/camp.md) by the lane, press **F** and choose how many shards, pieces of salvage or Sunleaf to give toward [the lanterns](../docs/02-gameplay-systems.md#town-projects). Everyone in the world shares one total.
 - **Walk the valley.** Every road on the [world plan](../docs/09-world-plan.md) can be walked. Past the Reach the ground is bare, and the map (**M**) covers the first region only.
 - **Explore the creek.** The three practice beacons light the big broken ring for the session. They are separate from the saved ford relay. Look for the Reedbinder near the reeds. It weaves a mat and looks up when a Seeker approaches.
@@ -75,11 +75,18 @@ A new saved Seeker arrives in [Sunreach](design/camp.md), just inside the west g
 | F5 | Retry a dropped connection when the prompt appears |
 | Esc | Close the top panel or open the game menu. The shared world keeps running. |
 | F10 | Open settings at character selection |
+| F9 | Open the [debug menu](#debug-menu) when you play on the PC that runs the world |
 | F11, Alt+Enter | Switch fullscreen during play. Confirm a display change within 15 seconds to keep it. |
 
 Saved Seekers unlock the fourth ability on each weapon at **mastery 2** (120 XP with that weapon). Temporary guests have the spear and bow with all four skills unlocked.
 
 Click the game after switching back to resume controls and audio. Use **Esc** to change keybindings, sensitivity, sound, HUD, camera shake and graphics. A display change that times out reverts to the previous mode.
+
+## Debug menu
+
+Press **F9** in a game started with one of the `Play` files to set your level, give yourself gear, travel, spawn a machine or change how fast a fight goes. What you give a saved Seeker stays, so use a slot you do not mind changing. Toggles and combat numbers are gone when the game closes. While one is on, **DEBUG** shows in the top right corner.
+
+The `Play` files pass `-CalyxDebug` to the server. It lets only players on that same PC use the menu. A server started without the flag has no debug menu, and F9 does nothing there. [The design note](design/debug-menu.md) lists the rules and shows how to add a row, which takes a few lines in `CalyxDebugRows.cpp`.
 
 ## First setup on a development PC
 
@@ -111,6 +118,7 @@ Run these from `game/unreal` in the Python environment used during setup. The la
 | `python.exe scripts/check_links.py` | Every relative link and image in the repository's Markdown files leads somewhere, headings included. Takes a few seconds and needs no engine. |
 | `python.exe scripts/check_perf.py` | Frame times from a fixed view on a private copy of the staged game, with sound off. See [how performance is measured](design/performance.md#measuring). |
 | `python.exe scripts/weapon_data.py --check` | Native combat numbers match [Weapons.json](Calyx/Config/Weapons.json) |
+| `python.exe scripts/weapon_report.py` | Print the damage a second of every weapon, with and without skills, from the same numbers. See [combat pacing](design/pacing.md#damage-a-second). |
 | `python.exe scripts/local_runtime.py verify_content.py` | The map, native actors, terrain and required art load |
 | `python.exe scripts/view_opening.py` | A single 1080p opening frame with clean shutdown |
 | `python.exe scripts/check_route.py --connected` | Walk through both loom choices and all three beacons. Add `--camp` to stop at the cart, forge and Lodge. |
@@ -129,6 +137,9 @@ Run these from `game/unreal` in the Python environment used during setup. The la
 | `python.exe scripts/check_town.py` | Two Seekers pay for the lanterns at the town board, the server restarts, and a third arrives to find the lane lit and the Kettle of Salve unlocked. Saves pictures of the board, its panel and the lane. |
 | `python.exe scripts/check_forge.py` | Two Seekers at Nell's forge: one claims a Bull's valves, orders a piece and retunes with real key presses, the other sends false and doubled requests. Both leave with a retune unchosen, the server restarts, and both return to the same choice. Reads the save back afterwards. |
 | `python.exe scripts/shard_report.py <save>` | Read a profile database and list shard and salvage income and spending by source and by character level. Changes nothing. |
+| `python.exe scripts/experience_report.py <save>` | Read a profile database and list [experience](design/experience.md) by source and by character level, with experience an hour and how long the level takes at that pace. Changes nothing. |
+| `python.exe scripts/check_experience.py` | Two Seekers of level 1 and 4: one kills a Scrap-Hound alone, then another in a party of two, and is then defeated. Compares the amounts paid, the line on the screen and the log in the save with the rules. Saves pictures. |
+| `python.exe scripts/check_debug_menu.py` | Open the debug menu with F9 on a local server and set a level, give an Epic weapon, turn on no damage, travel and spawn a machine with real key presses. Restart and visit every place, then check that a server without `-CalyxDebug` refuses everything. Saves pictures at two window sizes. |
 | `python.exe scripts/check_armory.py` | Start from a two-weapon test save, check the upgrade, try all ten pairs, then restore and check the equipped slot, mastery and coils. |
 | `python.exe scripts/check_wardrobe.py --kits` | Use the character sheet to preview, undo and commit weapon changes, then capture the three new kits in action. Add `--portraits` to inspect face lighting and camera framing during creation. Add `--paired-size` for the 960×540 two-window layout. |
 | `python.exe scripts/check_roles.py` | Stage five local saved characters at the Bull with 120 XP granted for testing. Check threat, attacks, healing and personal claims. Use `--players 4` for the group without Pulse or `--lag 50` to request 50 ms each way. |
@@ -140,13 +151,16 @@ Run these from `game/unreal` in the Python environment used during setup. The la
 | `python.exe scripts/check_stride.py` | Rapid lateral reversals, foot movement and frame times |
 | `python.exe scripts/check_return.py` | A guest reconnects mid-hunt, keeps their outfit and gets one reward |
 | `python.exe scripts/machine_data.py --check` | Machine and part definitions match the native tables |
+| `python.exe scripts/placement_data.py --check` | The table of where machines live matches [Placements.json](Calyx/Config/Placements.json). Run it without `--check` after an edit. See [the machines of the valley](design/population.md). |
+| `python.exe scripts/check_population.py` | Two Seekers of level 3 and 7 fight each species at two levels, wake a pack, start a stampede, read the warning at the pass, and check that machines sleep, return and wake. The second one joins late. Add `--render` for pictures. |
+| `python.exe scripts/check_population.py --cost` | What the server spends on a full valley with nobody in it |
 | `python.exe scripts/check_route.py --connected --foundry --headless` | Walk to Redrock and back, keeping the outfit and relay lights. Omit `--headless` for captures on a PC with enough memory. |
 | `python.exe scripts/check_bull.py` | Run the solo, group and wipe scenarios in sequence. Use `--scenario group` for just the late join, soak, rescue and personal claims. |
 | `python.exe scripts/check_bull.py --capture-solo` | Render a solo fight without a second engine process. Use the connected runs above to check replication. |
 | `python.exe scripts/check_navigation.py` | Machines can path along every road of the valley, and nothing leads through its walls. Prints server start-up time and memory. Add `--bake` after changing the valley's ground or moving anything solid outside the first region. |
 | `python.exe scripts/check_valley.py` | Walk every road of the valley with normal movement and print the walking times. Add `--shots` for pictures from 18 places. |
 | `python.exe scripts/check_machines.py --render` | Break a Fanear’s parts, join late and ignite a fleeing Sower. Check the shot direction at release against the server trace under simulated lag. |
-| `python.exe scripts/hunt.py test --players 20 --worlds-per-process 20 --render 0 --seconds 48 --lag 60 --loss 1` | Twenty local clients hunt the Scrap-Hound and claim together under simulated lag and loss |
+| `python.exe scripts/hunt.py test --players 20 --worlds-per-process 20 --render 0 --seconds 48 --lag 60 --loss 1` | Twenty local clients hunt the Scrap-Hound and claim together under simulated lag and loss. Add `--population` to fill the valley with its machines as well. |
 | `python.exe scripts/hunt.py test --target bull --players 20 --worlds-per-process 20 --render 0 --seconds 75 --lag 60 --loss 1` | Twenty clients fight the same scaled Bull. See [what this checks](#local-twenty-player-check). |
 | `python.exe scripts/hunt.py test --target bull --saved-hunt --players 20 --worlds-per-process 20 --render 0 --seconds 75 --lag 60 --loss 1` | Create 20 saved characters in an isolated test, start them together in the Foundry, collect individual loot and verify the database after shutdown. |
 | `python.exe scripts/hunt.py --help` | Development controls for local play and scripted hunts |

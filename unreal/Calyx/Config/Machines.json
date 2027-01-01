@@ -15,10 +15,48 @@
     "fuelExplosionDamage": 90,
     "fuelExplosionRadiusCm": 550.0
   },
+  "growth": {
+    "healthPerLevel": 0.052,
+    "damagePerLevel": 0.042,
+    "maxLevel": 20
+  },
+  "levelGap": [
+    { "gap": 0, "playerDamage": 1.0, "machineDamage": 1.0, "status": 1.0, "breaksParts": true },
+    { "gap": 1, "playerDamage": 0.9, "machineDamage": 1.1, "status": 0.9, "breaksParts": true },
+    { "gap": 2, "playerDamage": 0.55, "machineDamage": 1.45, "status": 0.55, "breaksParts": true },
+    { "gap": 3, "playerDamage": 0.3, "machineDamage": 1.9, "status": 0.3, "breaksParts": true },
+    { "gap": 4, "playerDamage": 0.1, "machineDamage": 2.5, "status": 0.0, "breaksParts": false }
+  ],
+  "tiers": {
+    "ordinary": {
+      "name": "",
+      "health": 1.0,
+      "damage": 1.0,
+      "size": 1.0,
+      "detect": 1.0,
+      "returnSec": 0.0,
+      "xp": 1.0,
+      "dropsNamedPart": false,
+      "neverFlees": false
+    },
+    "alpha": {
+      "name": "Alpha",
+      "health": 4.0,
+      "damage": 1.0,
+      "size": 1.3,
+      "detect": 1.0,
+      "returnSec": 900.0,
+      "xp": 3.0,
+      "dropsNamedPart": true,
+      "neverFlees": false
+    }
+  },
   "machines": {
     "hound": {
       "name": "Scrap-Hound",
       "level": 2,
+      "xpWeight": 1.0,
+      "group": { "windupGapSec": 0.7, "holders": 2, "stampedeDamage": 1.0 },
       "soloHp": 220,
       "scaling": {
         "maxPlayers": 20,
@@ -124,6 +162,8 @@
     "fanear": {
       "name": "Fanear",
       "level": 3,
+      "xpWeight": 1.0,
+      "group": { "windupGapSec": 0.9, "holders": 2, "stampedeDamage": 1.0 },
       "soloHp": 200,
       "scaling": {
         "maxPlayers": 20,
@@ -241,6 +281,8 @@
     "sower": {
       "name": "Sower",
       "level": 1,
+      "xpWeight": 0.8,
+      "group": { "windupGapSec": 0.25, "holders": 1, "stampedeDamage": 0.5 },
       "soloHp": 180,
       "scaling": {
         "maxPlayers": 20,

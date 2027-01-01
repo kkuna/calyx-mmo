@@ -162,6 +162,8 @@ private:
 	EStepSurface DetectStepSurface(const ACalyxCharacter* OwnerChar) const;
 	void PlayStepForSurface(UWorld* World, EStepSurface Surface, bool bLanding, float IntensityAlpha);
 	bool HasRecentLocalImpactOn(const ACalyxCharacter* OwnerChar, const AActor* Target, float Now) const;
+	/** Softer and lower for this Seeker's own glancing blows, 1 for every other hit. */
+	float GlancingScale(const ACalyxCharacter* OwnerChar, const AActor* Target, float Now) const;
 	float ComputeWorldOverlapScale(float Now) const;
 
 	USoundWave* LoadWave(const TCHAR* AssetName);
@@ -257,6 +259,11 @@ private:
 	float PrevAttackTime = -1.f;
 	bool bPrevBowDraw = false;
 	bool bFullDrawCued = false;
+	/** A blow or a skill arrow whose sound waits for the moment it lands or leaves. */
+	ECalAction WaitingCue = ECalAction::None;
+	float WaitingCueAt = 0.f;
+	float WaitingCueAlpha = 0.f;
+	bool bWaitingCueEmpowered = false;
 	float PeakDrawAlpha = 0.f;
 	bool bPrevSecondaryCharge = false;
 	float PeakSecondaryCharge = 0.f;

@@ -30,6 +30,8 @@ def arguments(argv=None):
                    help="Optional unique 4..40 ASCII alphanumeric ID for --saved-hunt (directory must not preexist)")
     p.add_argument("--plain-loot", action="store_true",
                    help="For --saved-hunt: no dice, so every total is known beforehand. The default rolls loot like the real game.")
+    p.add_argument("--population", action="store_true",
+                   help="With test --target hound: every machine of the valley lives there too, and the server logs its cost")
     p.add_argument("--players", type=int, choices=range(1, 21), default=1)
     p.add_argument("--worlds-per-process", type=int, choices=range(1, 21), default=1,
                    help="Maximum independent headless clients per process, for local test runs only")
@@ -196,6 +198,8 @@ def run(args):
         print("Isolated profile DB:", profile_db_path, flush=True)
     (out / "run.json").write_text(json.dumps(run_meta, indent=2))
     common = ["-notracethreading", f"-HuntPlayers={args.players}", f"-HuntSeconds={args.seconds}"]
+    if play:
+        common.append("-CalyxDebug")  # F9 for whoever plays on this PC. Measured runs and checks never have it.
     if play and not solo:
         common.append("-CalyxLocalGuests")
     if args.two_windows:
@@ -204,6 +208,8 @@ def run(args):
         common.append("-CalyxProfiles")
     if not play:
         common.append("-CalyxPilot" if movement else "-HuntTest")
+        if args.population:
+            common += ["-CalyxPopulation", "-CalyxServerCost"]
     if bull:
         common.append("-HuntBull")
     if saved_hunt:

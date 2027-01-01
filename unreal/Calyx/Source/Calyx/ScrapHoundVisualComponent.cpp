@@ -578,7 +578,7 @@ bool UScrapHoundVisualComponent::Build()
 void UScrapHoundVisualComponent::UpdatePose(float Dt, float SpeedCmPerSec, float Windup01, float Swipe01, float Stun01, float Death01, bool bBroken)
 {
 	if (!Build()) return;
-	Rig->Update(FTransform(GetComponentQuat(), GetComponentLocation()), Dt, SpeedCmPerSec, Windup01, Swipe01, Stun01, Death01, bBroken);
+	Rig->Update(GetComponentTransform(), Dt, SpeedCmPerSec, Windup01, Swipe01, Stun01, Death01, bBroken);
 	Apply();
 	if (Cell)
 	{

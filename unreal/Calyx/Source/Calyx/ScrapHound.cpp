@@ -5,11 +5,13 @@
 #include "CalyxCombatStats.h"
 #include "CalyxFitting.h"
 #include "CalyxJobWorld.h"
+#include "CalyxMachineLevels.h"
 #include "CalyxRescue.h"
 #include "CalyxSocial.h"
 #include "CalyxWorld.h"
 #include "HuntPlayerComponent.h"
 #include "ScrapHoundVisualComponent.h"
+#include "WestReach.h"
 #include "CollisionQueryParams.h"
 #include "Components/BoxComponent.h"
 #include "Components/SceneComponent.h"
@@ -135,9 +137,104 @@ AScrapHound::AScrapHound()
 	UpdateCollisionForPhase();
 }
 
+void AScrapHound::Configure(const FCalMachineSetup& Setup)
+{
+	MachineLevel = Setup.Level;
+	MachineTier = Setup.Tier;
+	TerritoryRadius = Setup.RadiusCm;
+	ReturnDelay = Setup.ReturnSec;
+	PatrolPoints = Setup.Patrol;
+	Group = Setup.Group;
+	bCalm = Setup.Temper == ECalTemper::Calm;
+	bPlaced = Setup.bPlaced;
+	ApplyBreed();
+	InitializePoolsFromTable(1);
+}
+
+void AScrapHound::ApplyBreed()
+{
+	Tuning = CalyxMachines::Resolve(ECalMachine::Hound, MachineLevel, MachineTier, TerritoryRadius, ReturnDelay);
+	SetActorScale3D(FVector(Tuning.Size));
+}
+
+bool AScrapHound::IsSettled() const
+{
+	return Phase == EScrapHoundPhase::Dead
+		|| (Phase == EScrapHoundPhase::Patrol && Hp == MaxHp && JawHp == MaxJawHp && Participants.Num() == 0);
+}
+
+void AScrapHound::SetAsleep(bool bSleep)
+{
+	if (!HasAuthority() || bAsleep == bSleep) return;
+	bAsleep = bSleep;
+	CurrentVelocity = FVector::ZeroVector;
+	NavPath.Reset();
+	PerceptionCooldown = 0.f; // Looks round on its first tick awake, before it does anything else
+	SetActorTickEnabled(!bSleep);
+	SetNetUpdateFrequency(bSleep ? 1.f : 20.f);
+	SetMinNetUpdateFrequency(bSleep ? 1.f : 4.f);
+	if (!bSleep) ForceNetUpdate();
+}
+
+bool AScrapHound::TryReturn()
+{
+	// A fallen machine stays down while the rest of its pack is still in the fight.
+	if (Phase != EScrapHoundPhase::Dead || GetSyncedTimeSeconds() - PhaseStartServerTime < Tuning.ResetDelaySec
+		|| Participants.IsHeld(GetWorld()->GetTimeSeconds()) || (Group && Group->AnyFighting())) return false;
+	ServerResetEncounter();
+	return true;
+}
+
+void AScrapHound::TickAsleep()
+{
+	if (bAsleep) TryReturn();
+}
+
+void AScrapHound::AnswerAlarm()
+{
+	if (!Group || Group->Alarm.Serial == SeenAlarm) return;
+	SeenAlarm = Group->Alarm.Serial;
+	ACalyxCharacter* Target = Group->Alarm.Target.Get();
+	if (Phase != EScrapHoundPhase::Patrol || !IsValidTarget(Target, Tuning.LeashRadiusCm, true)) return;
+	CurrentTarget = Target;
+	CurrentTargetGuestId = ResolveGuestId(Target);
+	DisengageElapsed = 0.f;
+	EnterPhase(EScrapHoundPhase::Chase, 0.f);
+	SyncThreatCue(Target);
+}
+
+bool AScrapHound::StepCircle(const ACalyxCharacter& Target, float Dt)
+{
+	const bool bWas = bCircling;
+	bCircling = false;
+	if (!Group || CircleElapsed >= CalyxGroups::CircleMaxSec || Group->RoleOf(*this, Tuning.GroupHolders) != ECalGroupRole::Circle) return false;
+	FVector Goal;
+	const FVector At = Target.GetActorLocation();
+	if (CalyxGroups::CirclePoint(At, Group->Centre(At, Tuning.GroupHolders), GetActorLocation(), CalyxGroups::CircleRadiusCm, Goal))
+	{
+		CircleElapsed = CalyxGroups::CircleMaxSec; // Behind now. It strikes before it goes round again.
+		return false;
+	}
+	FVector Off = Goal - HomeLocation;
+	Off.Z = 0.f;
+	if (Off.Size() > Tuning.ArenaRadiusCm) return false;
+	CircleElapsed += Dt;
+	if (!StepPathToward(Goal, Tuning.ChaseSpeedCmPerSec, Dt, 40.f))
+	{
+		if (NavPath.IsBlocked()) return false;
+		TurnToward(At, Tuning.ChaseTurnDegPerSec, Dt);
+	}
+	else TurnTowardDir(NavPath.GetLastMoveDirection(), Tuning.ChaseTurnDegPerSec, Dt);
+	bCircling = true;
+	if (!bWas) UE_LOG(LogCalyx, Display, TEXT("Group[%s] member %d circles behind"), Group->Id, Group->IndexOf(*this));
+	return true;
+}
+
 void AScrapHound::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(AScrapHound, MachineLevel);
+	DOREPLIFETIME(AScrapHound, MachineTier);
 	DOREPLIFETIME(AScrapHound, Hp);
 	DOREPLIFETIME(AScrapHound, MaxHp);
 	DOREPLIFETIME(AScrapHound, JawHp);
@@ -158,6 +255,7 @@ void AScrapHound::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifet
 void AScrapHound::BeginPlay()
 {
 	Super::BeginPlay();
+	ApplyBreed();
 
 	HomeLocation = GetActorLocation();
 	HomeYaw = GetActorRotation().Yaw;
@@ -169,6 +267,11 @@ void AScrapHound::BeginPlay()
 
 	if (HasAuthority())
 	{
+		if (bPlaced)
+		{
+			bAlwaysRelevant = false;
+			SetNetCullDistanceSquared(FMath::Square(CalyxPlacements::SeenWithinCm));
+		}
 		TryGroundHome();
 		ReachNavigation::DisableNavigationOnActor(*this);
 		CalyxThreat::RegisterHound(*this);
@@ -536,7 +639,7 @@ float AScrapHound::Swipe01() const
 	{
 		return 0.f;
 	}
-	const FCalMachine& Rules = CalyxMachines::Get(ECalMachine::Hound);
+	const FCalMachine& Rules = Tuning;
 	const float Elapsed = static_cast<float>(GetSyncedTimeSeconds() - PhaseStartServerTime);
 	// The rig uses one continuous double-bite clip. Map each hit to the jaw's
 	// contact frame so the second server phase does not replay the first bite.
@@ -659,7 +762,7 @@ bool AScrapHound::IsPartExposed(int32 InPartIndex) const
 
 bool AScrapHound::IsDegraded() const
 {
-	const FCalMachine& Rules = CalyxMachines::Get(ECalMachine::Hound);
+	const FCalMachine& Rules = Tuning;
 	return (BrokenMask() & Rules.DegradedBrokenMask) != 0;
 }
 
@@ -742,9 +845,9 @@ void AScrapHound::UpdateCollisionForPhase()
 
 void AScrapHound::InitializePoolsFromTable(int32 PlayerCount)
 {
-	const FCalMachine& Rules = CalyxMachines::Get(ECalMachine::Hound);
+	const FCalMachine& Rules = Tuning;
 	ScaledPlayerCount = FMath::Clamp(PlayerCount, 1, Rules.Scaling.MaxPlayers);
-	MaxHp = CalyxMachines::ScaleMaxHp(ECalMachine::Hound, ScaledPlayerCount);
+	MaxHp = CalyxMachines::ScaleMaxHp(Tuning, ScaledPlayerCount);
 	Hp = MaxHp;
 
 	const FCalMachinePart* JawPart = CalyxMachines::FindPartByBit(ECalMachine::Hound, 0u);
@@ -789,7 +892,7 @@ void AScrapHound::RefreshCachedPlayers(double /*Now*/)
 
 int32 AScrapHound::CountActiveEncounterPlayers() const
 {
-	const FCalMachine& Rules = CalyxMachines::Get(ECalMachine::Hound);
+	const FCalMachine& Rules = Tuning;
 	const double MaxCheckSq = FMath::Square(static_cast<double>(Rules.Scaling.CheckRadiusCm));
 	int32 Nearby = 0;
 
@@ -823,7 +926,7 @@ void AScrapHound::RefreshEncounterScaling(bool bAllowResetPools)
 
 	const int32 ActiveCount = CountActiveEncounterPlayers();
 	const int32 TargetCount = bAllowResetPools ? ActiveCount : FMath::Max(ScaledPlayerCount, ActiveCount);
-	const int32 NewMaxHp = CalyxMachines::ScaleMaxHp(ECalMachine::Hound, TargetCount);
+	const int32 NewMaxHp = CalyxMachines::ScaleMaxHp(Tuning, TargetCount);
 	const FCalMachinePart* JawPart = CalyxMachines::FindPartByBit(ECalMachine::Hound, 0u);
 	const int32 NewMaxJawHp = (JawPart && JawPart->bBreakable) ? CalyxMachines::ScalePartHp(*JawPart, NewMaxHp) : 0;
 
@@ -909,7 +1012,7 @@ int32 AScrapHound::ServerHit(
 	}
 
 	const double Now = GetSyncedTimeSeconds();
-	const FCalMachine& Rules = CalyxMachines::Get(ECalMachine::Hound);
+	const FCalMachine& Rules = Tuning;
 	const ECalAction SafeAction = CalyxWeapons::IsValid(Action) ? Action : ECalAction::None;
 	const FCalMove& Move = CalyxWeapons::Get(SafeAction);
 	const ECalyxWeapon ActionWeapon = CalyxCombatStats::CreditWeapon(
@@ -930,6 +1033,13 @@ int32 AScrapHound::ServerHit(
 	}
 
 	RefreshEncounterScaling(false);
+
+	// Their own level against this machine's, and nobody else's. Equal or above changes nothing.
+	const FCalLevelGap& Gap = CalyxMachines::GapFor(Level(), CalyxMachines::SeekerLevel(By));
+	if (Group && Phase == EScrapHoundPhase::Patrol && IsValid(By) && !bAttackerAway)
+	{
+		SeenAlarm = Group->Raise(By, By->GetActorLocation());
+	}
 
 	const bool bJawWasIntact = (JawHp > 0);
 	const bool bJawWeak = bJaw && bJawWasIntact && SafeAction != ECalAction::Taunt;
@@ -954,7 +1064,7 @@ int32 AScrapHound::ServerHit(
 	const int32 PostVulnDamage = VulnMult > 1.0f
 		? FMath::Max(1, FMath::RoundToInt(static_cast<float>(DirectDamage) * VulnMult))
 		: DirectDamage;
-	const int32 FinalDamage = CalyxThreat::ApplyMarkedWeakDamage(PostVulnDamage, bWeakHit, MarkedFor(By));
+	const int32 FinalDamage = CalyxMachines::ScaleByGap(CalyxThreat::ApplyMarkedWeakDamage(PostVulnDamage, bWeakHit, MarkedFor(By)), Gap.PlayerDamage);
 	const int32 AppliedDamage = FMath::Min(Hp, FinalDamage);
 	if (AppliedDamage <= 0)
 	{
@@ -983,7 +1093,7 @@ int32 AScrapHound::ServerHit(
 
 	// Apply part damage to intact jaw spring (direct weakpoint hit, Tearblast sonic blast, or Breaker Leap).
 	bool bJustBrokeJaw = false;
-	if (bJawWasIntact)
+	if (bJawWasIntact && Gap.bBreaksParts)
 	{
 		int32 JawDamage = 0;
 		if (SafeAction == ECalAction::Tear)
@@ -1015,8 +1125,8 @@ int32 AScrapHound::ServerHit(
 
 	const FString ByTag = PlayerTag(By);
 	FCalyxTelemetry::Event(GetWorld(), TEXT("hit"), FString::Printf(
-		TEXT("\"target\":\"hound\",\"by\":\"%s\",\"dmg\":%d,\"raw\":%d,\"weak\":%d,\"hp\":%d,\"maxHp\":%d,\"jawHp\":%d,\"maxJawHp\":%d,\"broken\":%d,\"cell\":%d"),
-		*ByTag, AppliedDamage, Damage, bWeakHit ? 1 : 0, Hp, MaxHp, JawHp, MaxJawHp, IsJawBroken() ? 1 : 0, bCellWeak ? 1 : 0));
+		TEXT("\"target\":\"hound\",\"by\":\"%s\",\"dmg\":%d,\"raw\":%d,\"weak\":%d,\"hp\":%d,\"maxHp\":%d,\"jawHp\":%d,\"maxJawHp\":%d,\"broken\":%d,\"cell\":%d,\"gap\":%d"),
+		*ByTag, AppliedDamage, Damage, bWeakHit ? 1 : 0, Hp, MaxHp, JawHp, MaxJawHp, IsJawBroken() ? 1 : 0, bCellWeak ? 1 : 0, Gap.Gap));
 
 	if (bJustBrokeJaw)
 	{
@@ -1041,7 +1151,7 @@ int32 AScrapHound::ServerHit(
 	FCalElementResult ElemRes;
 	if (SafeAction != ECalAction::None)
 	{
-		ElemRes = Elements.Apply(SafeAction, Now, bCellWeak, /*bFuel=*/false, bEmpowered || bOverdriveMaul, AttackerStats.FrostScale);
+		ElemRes = Elements.Apply(SafeAction, Now, bCellWeak, /*bFuel=*/false, bEmpowered || bOverdriveMaul, AttackerStats.FrostScale, Gap.Status);
 		if (ElemRes.bFrostTriggered)
 		{
 			UE_LOG(LogCalyx, Display, TEXT("ScrapHound status=Brittle dur=%.1fs"), CalyxMachines::Status().FrostDurationSec);
@@ -1185,6 +1295,7 @@ void AScrapHound::EnterPhase(EScrapHoundPhase NewPhase, float DurationSeconds, b
 	PhaseStartServerTime = GetSyncedTimeSeconds();
 	PhaseDuration = FMath::Max(0.f, DurationSeconds);
 	bDidPhaseHit = false;
+	bCircling = false;
 	AttackHitPlayers.Reset();
 
 	if (NewPhase == EScrapHoundPhase::Dead)
@@ -1195,6 +1306,7 @@ void AScrapHound::EnterPhase(EScrapHoundPhase NewPhase, float DurationSeconds, b
 	}
 	else if (NewPhase == EScrapHoundPhase::Patrol)
 	{
+		CircleElapsed = 0.f;
 		RootedUntil = 0.0;
 		CurrentTargetGuestId.Reset();
 		ThreatCue.Reset();
@@ -1326,9 +1438,10 @@ bool AScrapHound::ServerTryClaimLoot(ACalyxCharacter* Player)
 	{
 		return false;
 	}
-	const uint8 Broken = IsJawBroken() ? 1 : 0;
+	// Some tiers always give up their named part, torn off or not.
+	const uint8 Broken = IsJawBroken() || CalyxMachines::Tier(MachineTier).bDropsNamedPart ? 1 : 0;
 	return Player->Hunt && Player->Hunt->ServerGrant(*this, Participants,
-		{TEXT("hound"), Broken, Broken, Epoch(), true});
+		{TEXT("hound"), Broken, Broken, Epoch(), true, Level()});
 }
 
 // ============================================================================
@@ -1379,7 +1492,7 @@ bool AScrapHound::HasClearAttackLOS(const ACalyxCharacter* Target) const
 
 ACalyxCharacter* AScrapHound::SelectTarget(bool bProximityOnly) const
 {
-	const FCalMachine& Rules = CalyxMachines::Get(ECalMachine::Hound);
+	const FCalMachine& Rules = Tuning;
 	const FVector MyLoc = GetActorLocation();
 	const double Now = GetSyncedTimeSeconds();
 
@@ -1529,7 +1642,7 @@ bool AScrapHound::StepLockedLine(const FVector& Dir2D, float SpeedCmPerSec, floa
 	const float StepDist = SpeedCmPerSec * SafeDt;
 	const FVector Candidate = OldLoc + Dir * StepDist;
 
-	const FCalMachine& Rules = CalyxMachines::Get(ECalMachine::Hound);
+	const FCalMachine& Rules = Tuning;
 	if (FVector::Dist2D(Candidate, HomeLocation) > Rules.ArenaRadiusCm)
 	{
 		CurrentVelocity = FVector::ZeroVector;
@@ -1573,8 +1686,10 @@ bool AScrapHound::ResolvePatrolWaypoint(FVector& OutWaypoint) const
 		return false;
 	}
 
-	const FCalMachine& Rules = CalyxMachines::Get(ECalMachine::Hound);
-	const FVector RawWaypoint = HomeLocation + ScrapHoundTune::PatrolOffsets[PatrolIndex % UE_ARRAY_COUNT(ScrapHoundTune::PatrolOffsets)];
+	const FCalMachine& Rules = Tuning;
+	const FVector RawWaypoint = PatrolPoints.IsEmpty()
+		? HomeLocation + ScrapHoundTune::PatrolOffsets[PatrolIndex % UE_ARRAY_COUNT(ScrapHoundTune::PatrolOffsets)]
+		: WestReach::Feet(PatrolPoints[PatrolIndex % PatrolPoints.Num()]);
 	FVector Projected = FVector::ZeroVector;
 	if (!ReachNavigation::ProjectToGround(*World, RawWaypoint, Projected, this, 180.f))
 	{
@@ -1601,7 +1716,7 @@ void AScrapHound::PerformSwipeHit(int32 SwipeIndex)
 		return;
 	}
 
-	const FCalMachine& Rules = CalyxMachines::Get(ECalMachine::Hound);
+	const FCalMachine& Rules = Tuning;
 	const bool bBroken = IsJawBroken();
 	float Reach = Rules.Primary.ReachCm;
 	float HalfAngleDeg = Rules.Primary.HalfAngleDeg;
@@ -1629,7 +1744,7 @@ void AScrapHound::PerformSwipeHit(int32 SwipeIndex)
 	const float MinCos = FMath::Cos(FMath::DegreesToRadians(HalfAngleDeg));
 	const FVector MyLoc = GetActorLocation();
 	const FVector Forward = AttackLockedDir.IsNearlyZero() ? GetActorForwardVector().GetSafeNormal2D() : AttackLockedDir.GetSafeNormal2D();
-	const FVector AttackOrigin = MyLoc + Forward * 95.f;
+	const FVector AttackOrigin = MyLoc + Forward * 95.f * Rules.Size;
 
 	// Deterministic player ordering with zero heap allocations.
 	TArray<ACalyxCharacter*, TInlineAllocator<20>> Targets;
@@ -1691,7 +1806,7 @@ void AScrapHound::PerformSwipeHit(int32 SwipeIndex)
 		}
 
 		const float CosAngle = Dist > 1.f ? static_cast<float>(FVector::DotProduct(Forward, ToPlayer / Dist)) : 1.f;
-		const bool bCloseFront = (Dist < ScrapHoundTune::CloseFrontFallbackCm && CosAngle >= 0.f);
+		const bool bCloseFront = (Dist < ScrapHoundTune::CloseFrontFallbackCm * Rules.Size && CosAngle >= 0.f);
 		if (CosAngle < MinCos && !bCloseFront)
 		{
 			continue;
@@ -1733,15 +1848,12 @@ void AScrapHound::ServerTickAI(float Dt)
 {
 	const double Now = GetSyncedTimeSeconds();
 	const float Elapsed = static_cast<float>(Now - PhaseStartServerTime);
-	const FCalMachine& Rules = CalyxMachines::Get(ECalMachine::Hound);
+	const FCalMachine& Rules = Tuning;
 
 	if (Phase == EScrapHoundPhase::Dead)
 	{
 		CurrentVelocity = FVector::ZeroVector;
-		if (Elapsed >= Rules.ResetDelaySec && !Participants.IsHeld(GetWorld()->GetTimeSeconds()))
-		{
-			ServerResetEncounter();
-		}
+		TryReturn();
 		return;
 	}
 
@@ -1786,6 +1898,8 @@ void AScrapHound::ServerTickAI(float Dt)
 		}
 	}
 
+	AnswerAlarm();
+
 	switch (Phase)
 	{
 	case EScrapHoundPhase::Patrol:
@@ -1827,8 +1941,9 @@ void AScrapHound::ServerTickAI(float Dt)
 			}
 		}
 
-		if (ACalyxCharacter* Spotted = SelectTarget(true))
+		if (ACalyxCharacter* Spotted = bCalm ? nullptr : SelectTarget(true))
 		{
+			if (Group) SeenAlarm = Group->Raise(Spotted, Spotted->GetActorLocation());
 			CurrentTarget = Spotted;
 			CurrentTargetGuestId = ResolveGuestId(Spotted);
 			DisengageElapsed = 0.f;
@@ -1855,7 +1970,7 @@ void AScrapHound::ServerTickAI(float Dt)
 		{
 			if (!ResolvePatrolWaypoint(ActivePatrolWaypoint))
 			{
-				PatrolIndex = (PatrolIndex + 1) % UE_ARRAY_COUNT(ScrapHoundTune::PatrolOffsets);
+				++PatrolIndex;
 				PatrolPauseRemaining = 0.6f;
 				CurrentVelocity = FVector::ZeroVector;
 				return;
@@ -1866,7 +1981,7 @@ void AScrapHound::ServerTickAI(float Dt)
 
 		if (FVector::Dist2D(GetActorLocation(), ActivePatrolWaypoint) <= ScrapHoundTune::PatrolArrivalRadiusCm)
 		{
-			PatrolIndex = (PatrolIndex + 1) % UE_ARRAY_COUNT(ScrapHoundTune::PatrolOffsets);
+			++PatrolIndex;
 			bHasPatrolWaypoint = false;
 			PatrolBlockedElapsed = 0.f;
 			NavPath.Reset();
@@ -1886,7 +2001,7 @@ void AScrapHound::ServerTickAI(float Dt)
 			PatrolBlockedElapsed += Dt;
 			if (PatrolBlockedElapsed >= ScrapHoundTune::PatrolBlockedSkipSec)
 			{
-				PatrolIndex = (PatrolIndex + 1) % UE_ARRAY_COUNT(ScrapHoundTune::PatrolOffsets);
+				++PatrolIndex;
 				bHasPatrolWaypoint = false;
 				PatrolBlockedElapsed = 0.f;
 				NavPath.Reset();
@@ -1956,8 +2071,19 @@ void AScrapHound::ServerTickAI(float Dt)
 		const bool bVerticalOk = (DeltaZ <= ScrapHoundTune::MaxVerticalAttackDeltaUpCm && -DeltaZ <= ScrapHoundTune::MaxVerticalAttackDeltaDownCm);
 		const bool bHasLOS = HasClearAttackLOS(Target);
 
+		if (Now >= RootedUntil && StepCircle(*Target, Dt))
+		{
+			return;
+		}
+
 		if (Dist <= EngageRange && FacingDot >= EngageCos && bHasLOS && bVerticalOk && Now >= RootedUntil)
 		{
+			if (Group && !Group->TryWindup(Now, Rules.GroupWindupGapSec))
+			{
+				CurrentVelocity = FVector::ZeroVector;
+				TurnToward(TargetLoc, Rules.ChaseTurnDegPerSec, Dt);
+				return;
+			}
 			EnterPhase(EScrapHoundPhase::Windup, Rules.Primary.WindupSec);
 			return;
 		}
@@ -2018,8 +2144,9 @@ void AScrapHound::ServerTickAI(float Dt)
 			}
 		}
 
-		if (Elapsed >= PhaseDuration)
+		if (Elapsed >= PhaseDuration && (!Group || Group->TryRelease(Now, Rules.GroupWindupGapSec)))
 		{
+			CircleElapsed = 0.f;
 			EnterPhase(EScrapHoundPhase::Swipe1, Rules.Primary.DurationSec);
 		}
 		break;
@@ -2031,7 +2158,7 @@ void AScrapHound::ServerTickAI(float Dt)
 		if (Elapsed < ScrapHoundTune::Swipe1LungeEndSec && Now >= RootedUntil)
 		{
 			const float LungeSpeed = IsJawBroken() ? Rules.Primary.BrokenLungeSpeedCmPerSec : Rules.Primary.LungeSpeedCmPerSec;
-			StepLockedLine(AttackLockedDir, LungeSpeed, Dt, ScrapHoundTune::LungeStandoffCm);
+			StepLockedLine(AttackLockedDir, LungeSpeed, Dt, ScrapHoundTune::LungeStandoffCm * Rules.Size);
 		}
 		else
 		{
@@ -2083,7 +2210,7 @@ void AScrapHound::ServerTickAI(float Dt)
 
 		if (Elapsed >= ScrapHoundTune::Swipe2LungeStartSec && Elapsed < ScrapHoundTune::Swipe2LungeEndSec && Now >= RootedUntil)
 		{
-			StepLockedLine(AttackLockedDir, Rules.Secondary.LungeSpeedCmPerSec, Dt, ScrapHoundTune::LungeStandoffCm);
+			StepLockedLine(AttackLockedDir, Rules.Secondary.LungeSpeedCmPerSec, Dt, ScrapHoundTune::LungeStandoffCm * Rules.Size);
 		}
 		else
 		{

@@ -4,6 +4,8 @@
 #include "Calyx.h"
 #include "CalyxCombatComponent.h"
 #include "CalyxFooting.h"
+#include "CalyxMachineLevels.h"
+#include "CalyxPacing.h"
 #include "CalyxPreferences.h"
 #include "CalyxSupportComponent.h"
 #include "CalyxTrainingDummy.h"
@@ -707,6 +709,11 @@ bool UHuntSoundComponent::HasRecentLocalImpactOn(const ACalyxCharacter* OwnerCha
 	return false;
 }
 
+float UHuntSoundComponent::GlancingScale(const ACalyxCharacter* OwnerChar, const AActor* Target, float Now) const
+{
+	return CalyxMachines::GapBetween(Target, OwnerChar).PlayerDamage < 1.f && HasRecentLocalImpactOn(OwnerChar, Target, Now) ? 0.72f : 1.0f;
+}
+
 void UHuntSoundComponent::PlayDropCueAt(const FVector& WorldLocation)
 {
 	UWorld* World = GetWorld();
@@ -862,6 +869,7 @@ void UHuntSoundComponent::SeedInitialState(UWorld* World, ACalyxCharacter* Owner
 	PrevLocalAttackSerial = OwnerChar->LastAttack.Serial;
 	PrevAttackTime = OwnerChar->PoseInput.AttackTime;
 	bPendingPilotBowRelease = false;
+	WaitingCue = ECalAction::None;
 	ActiveChannelAction = ECalAction::None;
 	ActiveChannelStartTime = -10.f;
 	bChannelMidCuePlayed = false;
@@ -870,7 +878,7 @@ void UHuntSoundComponent::SeedInitialState(UWorld* World, ACalyxCharacter* Owner
 	{
 		bPrevBowDraw = OwnerChar->Combat->IsDrawing();
 		PeakDrawAlpha = bPrevBowDraw ? OwnerChar->Combat->Draw01() : 0.f;
-		bFullDrawCued = PeakDrawAlpha >= 0.98f;
+		bFullDrawCued = PeakDrawAlpha >= CalyxPacing::Get().FullDrawAt;
 		bPrevSecondaryCharge = OwnerChar->Combat->IsSecondaryCharging();
 		PeakSecondaryCharge = bPrevSecondaryCharge ? OwnerChar->Combat->SecondaryCharge01() : 0.f;
 		SecondaryChargeWeapon = OwnerChar->Weapon;
@@ -1540,13 +1548,13 @@ void UHuntSoundComponent::TickLocalWeapons(UWorld* World, ACalyxCharacter* Owner
 		}
 	}
 
-	// 2a. Real bow draw start and quiet single full-draw settle (never repeats while held).
+	// 2a. Real bow draw start and one full-draw catch (never repeats while held).
 	const bool bDrawing = Combat->IsDrawing();
 	const float CurDraw = bDrawing ? Combat->Draw01() : 0.f;
 	if (bDrawing && !bPrevBowDraw)
 	{
 		PeakDrawAlpha = CurDraw;
-		bFullDrawCued = (CurDraw >= 0.98f);
+		bFullDrawCued = (CurDraw >= CalyxPacing::Get().FullDrawAt);
 		if ((Now - LastBowDrawTime) >= 0.30f)
 		{
 			LastBowDrawTime = Now;
@@ -1556,10 +1564,13 @@ void UHuntSoundComponent::TickLocalWeapons(UWorld* World, ACalyxCharacter* Owner
 	else if (bDrawing && bPrevBowDraw)
 	{
 		PeakDrawAlpha = FMath::Max(PeakDrawAlpha, CurDraw);
-		if (!bFullDrawCued && CurDraw >= 0.98f)
+		if (!bFullDrawCued && CurDraw >= CalyxPacing::Get().FullDrawAt)
 		{
+			// From here the arrow strikes weak points and tears parts. A short bright catch over the creak, always the same pitch, so the ear learns it.
 			bFullDrawCued = true;
-			Play2DCue(World, BowDraw, 0.11f, Rng.FRandRange(1.18f, 1.23f), LocalCombatConcurrency);
+			StopBowDrawAudio(0.06f);
+			Play2DCue(World, WeaponSwap, 0.30f, 1.62f, LocalCombatConcurrency);
+			Play2DCue(World, BowDraw, 0.14f, 1.22f, LocalCombatConcurrency);
 		}
 	}
 
@@ -1621,7 +1632,8 @@ void UHuntSoundComponent::TickLocalWeapons(UWorld* World, ACalyxCharacter* Owner
 
 		if (CalyxWeapons::IsBow(Action))
 		{
-			StopBowDrawAudio(0.03f);
+			if (Combat->IsSkillDrawing()) StartBowDrawAudio(World);
+			else StopBowDrawAudio(0.03f);
 			PeakDrawAlpha = 0.f;
 			bFullDrawCued = false;
 		}
@@ -1653,10 +1665,38 @@ void UHuntSoundComponent::TickLocalWeapons(UWorld* World, ACalyxCharacter* Owner
 			bChannelMidCuePlayed = false;
 		}
 
-		if ((Now - LastLocalAttackCueTime) >= 0.16f)
+		// A weapon's own attacks and the skill arrows have a wind-up worth hearing nothing in: their sound belongs to the blow.
+		WaitingCue = ECalAction::None;
+		const float Lead = Action == ECalAction::PulseBolt || Action == ECalAction::MenderBolt || Action == ECalAction::PulseLob || CalyxWeapons::IsBow(Action) ? 0.01f : 0.09f;
+		const float Wait = CalyxCombatQuery::IsBasicAction(Action) || CalyxWeapons::IsBow(Action)
+			? CalyxWeapons::Get(Action).WindupSec * Combat->ActionDuration() / FMath::Max(CalyxWeapons::Get(Action).DurationSec, 0.01f) - Combat->ActionAge() - Lead : 0.f;
+		if (Wait > 0.02f)
+		{
+			WaitingCue = Action;
+			WaitingCueAt = Now + Wait;
+			WaitingCueAlpha = ReleaseAlpha;
+			bWaitingCueEmpowered = bEmpowered;
+		}
+		else if ((Now - LastLocalAttackCueTime) >= 0.16f)
 		{
 			LastLocalAttackCueTime = Now;
 			PlayLocalCombatAction(World, Action, ReleaseAlpha, bEmpowered, Now);
+		}
+	}
+	if (WaitingCue != ECalAction::None)
+	{
+		if (Combat->Action() != WaitingCue || OwnerChar->IsDodging() || bSwappedThisTick)
+		{
+			if (CalyxWeapons::IsBow(WaitingCue)) StopBowDrawAudio(0.05f);
+			WaitingCue = ECalAction::None;
+		}
+		else if (Now >= WaitingCueAt)
+		{
+			const ECalAction Cue = WaitingCue;
+			WaitingCue = ECalAction::None;
+			if (CalyxWeapons::IsBow(Cue)) StopBowDrawAudio(0.03f);
+			LastLocalAttackCueTime = Now;
+			PlayLocalCombatAction(World, Cue, WaitingCueAlpha, bWaitingCueEmpowered, Now);
 		}
 	}
 
@@ -2154,6 +2194,7 @@ void UHuntSoundComponent::TickScrapHounds(UWorld* World, const ACalyxCharacter* 
 		else if (DistSq <= MaxHoundAudibleDistSq && (Now - Existing->LastHitTime) >= 0.11f)
 		{
 			const float Overlap = ComputeWorldOverlapScale(Now);
+			const float Dull = GlancingScale(OwnerChar, Hound, Now);
 			// 3. Damage hierarchy: Jaw break > Jaw weakpoint hit > Body hit (one clear cue per impact).
 			if (Existing->JawHp > 0 && CurJawHp <= 0)
 			{
@@ -2168,7 +2209,7 @@ void UHuntSoundComponent::TickScrapHounds(UWorld* World, const ACalyxCharacter* 
 				Existing->LastHitTime = Now;
 				LastWorldCombatCueTime = Now;
 				LastWorldHitCueTime = Now;
-				PlaySpatialCue(World, HoundJawHit, Loc, 0.46f * Overlap, Rng.FRandRange(0.96f, 1.05f), CombatConcurrency);
+				PlaySpatialCue(World, HoundJawHit, Loc, 0.46f * Overlap * Dull, Rng.FRandRange(0.96f, 1.05f) * Dull, CombatConcurrency);
 				DuckAmbience(Now, 1.2f);
 			}
 			else if (CurHp < Existing->Hp && !bDead && (Now - LastWorldHitCueTime) >= 0.10f)
@@ -2182,7 +2223,7 @@ void UHuntSoundComponent::TickScrapHounds(UWorld* World, const ACalyxCharacter* 
 					const bool bBurnTick = OwnerChar && !OwnerChar->IsPracticePilot() && DeltaHp <= 14;
 					const float Vol = (bBurnTick ? 0.22f : 0.40f) * Overlap;
 					USoundWave* Wave = HoundHits[HoundHitBag.Next(HoundHits.Num(), Rng)];
-					PlaySpatialCue(World, Wave, Loc, Vol, Rng.FRandRange(0.94f, 1.06f), CombatConcurrency);
+					PlaySpatialCue(World, Wave, Loc, Vol * Dull, Rng.FRandRange(0.94f, 1.06f) * Dull, CombatConcurrency);
 					if (!bBurnTick)
 					{
 						DuckAmbience(Now, 1.0f);
@@ -2359,6 +2400,7 @@ void UHuntSoundComponent::TickReachMachines(UWorld* World, const ACalyxCharacter
 			{
 				const FVector HitLoc = Hit.HitLocation.IsNearlyZero() ? CenterLoc : FVector(Hit.HitLocation);
 				const float Overlap = ComputeWorldOverlapScale(Now);
+				const float Dull = GlancingScale(OwnerChar, Machine, Now);
 				const bool bChannelHit = IsChannelHitAction(Hit.Action);
 				const bool bBurnTick = ((Hit.Action == ECalAction::None && !Hit.IsWeak() && !Hit.WasFuelBlast() && Hit.Damage <= 15)
 					|| IsBlazePoolTickHit(Hit.Action, Hit.IsWeak(), Hit.Damage));
@@ -2373,7 +2415,7 @@ void UHuntSoundComponent::TickReachMachines(UWorld* World, const ACalyxCharacter
 						LastWorldHitCueTime = Now;
 						const float Vol = (bChannelHit ? 0.34f : 0.40f) * Overlap;
 						const float Pitch = bIsSower ? Rng.FRandRange(0.88f, 0.95f) : Rng.FRandRange(1.04f, 1.12f);
-						PlaySpatialCue(World, HoundJawHit, HitLoc, Vol, Pitch, CombatConcurrency);
+						PlaySpatialCue(World, HoundJawHit, HitLoc, Vol * Dull, Pitch * Dull, CombatConcurrency);
 						DuckAmbience(Now, 1.0f);
 					}
 				}
@@ -2402,7 +2444,7 @@ void UHuntSoundComponent::TickReachMachines(UWorld* World, const ACalyxCharacter
 						const float BaseVol = (bIsSower ? 0.36f : 0.34f) * (bChannelHit ? 0.82f : 1.0f);
 						const float Pitch = bIsSower ? Rng.FRandRange(0.82f, 0.90f) : Rng.FRandRange(1.00f, 1.08f);
 						USoundWave* Wave = HoundHits[HoundHitBag.Next(HoundHits.Num(), Rng)];
-						PlaySpatialCue(World, Wave, HitLoc, BaseVol * Overlap, Pitch, CombatConcurrency);
+						PlaySpatialCue(World, Wave, HitLoc, BaseVol * Overlap * Dull, Pitch * Dull, CombatConcurrency);
 						DuckAmbience(Now, 0.95f);
 					}
 				}

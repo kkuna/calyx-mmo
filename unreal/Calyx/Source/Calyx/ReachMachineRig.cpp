@@ -260,12 +260,13 @@ void UReachMachineRig::Present(ECalMachine Kind, float Dt, float Speed, float Al
 	if (bUp || Poser->bFresh)
 	{
 		const FTransform& Where = GetOwner()->GetActorTransform();
-		const FVector Root = Where.GetLocation(), Ahead = Where.GetUnitAxis(EAxis::X), Right = Where.GetUnitAxis(EAxis::Y);
+		const double Size = Where.GetScale3D().X; // a tier's size. The pose itself stays at 1.
+		const FVector Root = Where.GetLocation(), Ahead = Where.GetUnitAxis(EAxis::X) * Size, Right = Where.GetUnitAxis(EAxis::Y) * Size;
 		// The visuals' own rule: where the actor is well off the shared terrain, as on a bridge, the ground is level with it.
 		const double OnLand = 1 - Smooth(20, 45, FMath::Abs(ReachTraversal::SurfaceZ(FVector2D(Root)) - Root.Z));
 		const auto Ground = [&](double X, double Y)
 		{
-			return OnLand <= 0 ? 0.0 : OnLand * FMath::Clamp(ReachTraversal::SurfaceZ(FVector2D(Root + Ahead * X + Right * Y)) - Root.Z, -80.0, 80.0);
+			return OnLand <= 0 ? 0.0 : OnLand * FMath::Clamp(ReachTraversal::SurfaceZ(FVector2D(Root + Ahead * X + Right * Y)) - Root.Z, -80.0, 80.0) / Size;
 		};
 		const double Step = FMath::Clamp((double)Dt, 0.0, 0.2);
 		if (bFanear)
@@ -314,8 +315,8 @@ bool UReachMachineRig::SkipEmpty(const FHitResult& Hit, FCollisionQueryParams& P
 	const int32 Fan = HitPart(Hit);
 	if (Machine != ECalMachine::Fanear || (Fan != 0 && Fan != 1)) return false;
 	const FTransform& Where = GetOwner()->GetActorTransform();
-	const FVector A = Where.InverseTransformPositionNoScale(FVector(Hit.TraceStart)), B = Where.InverseTransformPositionNoScale(FVector(Hit.TraceEnd));
-	if (Poser->TouchesFan(Fan, { A.X, A.Y, A.Z }, { B.X, B.Y, B.Z }, Radius)) return false;
+	const FVector A = Where.InverseTransformPosition(FVector(Hit.TraceStart)), B = Where.InverseTransformPosition(FVector(Hit.TraceEnd));
+	if (Poser->TouchesFan(Fan, { A.X, A.Y, A.Z }, { B.X, B.Y, B.Z }, Radius / Where.GetScale3D().X)) return false;
 	for (int32 K = 0; K < Petals; ++K) Params.AddIgnoredComponent(Shapes[FirstPetal + Fan * Petals + K].Get());
 	return true;
 }
@@ -323,7 +324,7 @@ bool UReachMachineRig::SkipEmpty(const FHitResult& Hit, FCollisionQueryParams& P
 FVector UReachMachineRig::ToWorld(const FVector& Local) const
 {
 	const AActor* Owner = GetOwner();
-	return Owner ? Owner->GetActorTransform().TransformPositionNoScale(Local) : Local;
+	return Owner ? Owner->GetActorTransform().TransformPosition(Local) : Local;
 }
 
 FVector UReachMachineRig::TargetCenter() const { return ToWorld(Poser.IsValid() ? ReachHit::ToVector(Poser->Core) : FVector(0, 0, 90)); }

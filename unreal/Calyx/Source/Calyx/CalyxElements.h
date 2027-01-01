@@ -67,8 +67,9 @@ struct FCalElements
 	 * - Frost Arrow: accrues Frost (scaled by FrostScale, default 1.0f) -> 8s Brittle (+50% weapon damage).
 	 * - Shock Lunge & empowered Arc Slam (bEmpowered=true): accrues Shock -> 3.5s stun; bShockCell triggers instant stun.
 	 * - Fire Arrow: accrues Fire buildup (existing burn DoT code handles burn ticks; no double DoTs); bFuel lights 2s fuse once.
+	 * BuildupScale weakens every meter against a machine above the player's level. At 0 the hit leaves no status at all.
 	 */
-	FCalElementResult Apply(ECalAction Skill, double Now, bool bShockCell = false, bool bFuel = false, bool bEmpowered = false, float FrostScale = 1.0f);
+	FCalElementResult Apply(ECalAction Skill, double Now, bool bShockCell = false, bool bFuel = false, bool bEmpowered = false, float FrostScale = 1.0f, float BuildupScale = 1.0f);
 
 	/** Server-only one-shot fuel detonation check. Returns true once when Now >= FuelDetonateAt and marks consumed. */
 	bool TryConsumeFuelExplosion(double Now);
