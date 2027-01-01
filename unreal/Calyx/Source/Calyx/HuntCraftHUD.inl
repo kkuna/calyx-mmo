@@ -1,5 +1,5 @@
-// The Workshop tab, the prompt at plants and scrap piles, and the hint at Nell's forge.
-// Included inside namespace CalyxHuntHUD (HuntHUD.cpp) after HuntJobsHUD.inl. What B and F do lives in CalyxJobPanel.cpp.
+// The Workshop page, the prompt at plants and scrap piles, and the hint at Nell's forge.
+// Included inside namespace CalyxHuntHUD (HuntHUD.cpp) after HuntJobsHUD.inl, which brings in HuntFieldJournal.inl. What B and F do lives in CalyxJobPanel.cpp.
 
 	enum class ESupply : uint8 { Sunleaf, Salvage, Shards };
 
@@ -21,7 +21,7 @@
 			{
 				const FVector2D Leaf[4] = { C + FVector2D(0, 0.62 * R), C + FVector2D(0.72 * R * Side, 0.34 * R),
 					C + FVector2D(0.86 * R * Side, -0.22 * R), C + FVector2D(0.22 * R * Side, 0.06 * R) };
-				B.AddConvexPoly(Leaf, 4, WithAlpha(P.Teal, Alpha * 0.9f));
+				B.AddConvexPoly(Leaf, 4, WithAlpha(JournalInks().Sage, Alpha * 0.9f));
 			}
 			B.AddStroke(C + FVector2D(0, 0.95 * R), C + FVector2D(0, -0.2 * R), Line, Ink);
 			B.AddDiamond(C + FVector2D(0, -0.46 * R), R * 0.46f, WithAlpha(P.AmberBright, Alpha));
@@ -47,7 +47,7 @@
 	{
 		const FPalette& P = Colors();
 		if (Kind == ECalItem::HealingSalve)
-			DrawSalveVialGlyph(B, C, R, WithAlpha(P.Ivory, Alpha), WithAlpha(P.Teal, Alpha), WithAlpha(P.Amber, Alpha), true);
+			DrawSalveVialGlyph(B, C, R, WithAlpha(P.Ivory, Alpha), WithAlpha(JournalInks().Sage, Alpha), WithAlpha(P.Amber, Alpha), true);
 		else
 			DrawLootItemGlyph(B, Kind, C, R, WithAlpha(P.Ivory, Alpha), WithAlpha(RarityPrimaryColor(CalyxGear::Info(Kind).Rarity), Alpha));
 	}
@@ -129,17 +129,17 @@
 			CenterX, CenterY, S * 0.88f, Now, Ready > 0 ? Colors().TealBright : Colors().Amber);
 	}
 
-	// ------------------------------------------------------------------ the Workshop tab
+	// ------------------------------------------------------------------ the Workshop page
 
 	/** One short line under a recipe's name: what it can do for the player right now, or what it still needs. */
 	static FString RecipeStatus(const FCalProgress& Player, const FCalRecipe& Recipe, const FCalRecipeState& Is, FLinearColor& OutInk)
 	{
-		const FPalette& P = Colors();
-		OutInk = P.IvoryMuted;
+		const FJournalInk& J = JournalInks();
+		OutInk = J.Muted;
 		if (Is.IsDone()) return TEXT("Owned");
-		OutInk = P.TealBright;
+		OutInk = J.Sage;
 		if (Is.bCanMake) return TEXT("Ready to make");
-		OutInk = P.AmberBright;
+		OutInk = J.Gold;
 		const int32 Level = CalyxGear::Info(Recipe.Product).Level;
 		if (CalyxGear::Level(Player.XP) < Level) return FString::Printf(TEXT("Reach level %d"), Level);
 		if (Is.bStacks && Is.Owned >= CalyxGear::StackLimit(Recipe.Product)) return TEXT("You can't carry more");
@@ -151,50 +151,53 @@
 		return Missing.IsEmpty() ? Is.Why : Missing;
 	}
 
-	static void DrawRecipeRows(FTriBatch& B, const FTextDrawer& Text, FCalyxJobPanel& Panel, const FCalProgress& Player, float X, float Y, float W, float S)
+	static void DrawRecipeRows(FTriBatch& B, const FTextDrawer& Text, FCalyxJobPanel& Panel, const FCalProgress& Player, float X, float Y, float W, float RowH, float S)
 	{
-		const FPalette& P = Colors();
-		const float RowH = 50.f * S;
+		const FJournalInk& J = JournalInks();
+		const float Body = RowH - 4.f * S;
 		for (const int32 Id : Panel.Rows())
 		{
 			const FCalRecipe* Recipe = CalyxCraft::Find(Id);
 			const FCalRecipeState* Is = Panel.StateOf(Id);
 			if (!Recipe || !Is) continue;
-			const bool bChosen = Id == Panel.RecipeId(), bOver = Panel.IsHovered(ECalJobAct::Select, Id);
+			const bool bChosen = Id == Panel.RecipeId();
 			FLinearColor Ink;
 			const FString Status = RecipeStatus(Player, *Recipe, *Is, Ink);
-			B.AddChamferPanel(X, Y, W, RowH, 2.f * S, 6.f * S, 6.f * S, 2.f * S,
-				bChosen ? P.AmberTint : bOver ? P.TealTint : P.ScrimVeil, bChosen ? P.ScrimSoft : P.ScrimVeil,
-				bChosen ? WithAlpha(P.AmberBright, 0.7f) : P.Hairline, FMath::Max(1.f, S));
-			DrawProductGlyph(B, Recipe->Product, FVector2D(X + 25.f * S, Y + RowH * 0.5f), 13.f * S, Is->IsDone() ? 0.55f : 1.f);
-			if (Is->bCanMake) B.AddDiamond(FVector2D(X + W - 14.f * S, Y + RowH * 0.5f), 4.f * S, P.TealBright);
+			DrawJournalRow(B, X, Y, W, Body, S, bChosen, Panel.IsHovered(ECalJobAct::Select, Id));
+			DrawProductGlyph(B, Recipe->Product, FVector2D(X + 40.f * S, Y + Body * 0.5f), 14.f * S, Is->IsDone() ? 0.6f : 1.f);
+			const FVector2D Mark(X + W - 20.f * S, Y + Body * 0.5f);
+			if (Is->IsDone()) AddJournalCheck(B, Mark, 5.5f * S, WithAlpha(J.Sage, 0.7f));
+			else if (Is->bCanMake) B.AddDiamond(Mark, 4.5f * S, J.Sage);
 			B.Flush(Text.Canvas);
-			const float TextW = W - 76.f * S;
-			Text.Draw(FitTextToWidth(Text, CalyxGear::Info(Recipe->Product).Name, 11.6f * S, EWeight::Bold, 0.f, TextW), X + 50.f * S, Y + 17.f * S, 11.6f * S,
-				Is->IsDone() ? P.IvorySoft : P.Ivory, EWeight::Bold, 0.f, 0.5f);
-			Text.Draw(FitTextToWidth(Text, Status, 9.6f * S, EWeight::Regular, 0.f, TextW), X + 50.f * S, Y + 34.f * S, 9.6f * S, Ink, EWeight::Regular, 0.f, 0.5f);
-			Panel.AddHit(FBox2D(FVector2D(X, Y), FVector2D(X + W, Y + RowH)), ECalJobAct::Select, Id);
-			Y += RowH + 6.f * S;
+			const float TextX = X + 66.f * S, TextW = W - 102.f * S;
+			Text.Draw(FitTextToWidth(Text, CalyxGear::Info(Recipe->Product).Name, 15.f * S, EWeight::Title, 0.f, TextW), TextX, Y + Body * 0.34f, 15.f * S,
+				bChosen ? J.GoldLeaf : Is->IsDone() ? J.Soft : J.Ivory, EWeight::Title, 0.f, 0.5f);
+			Text.Draw(FitTextToWidth(Text, Status, 10.f * S, EWeight::Regular, 0.f, TextW), TextX, Y + Body * 0.74f, 10.f * S, Ink, EWeight::Regular, 0.f, 0.5f);
+			Panel.AddHit(FBox2D(FVector2D(X, Y), FVector2D(X + W, Y + Body)), ECalJobAct::Select, Id);
+			Y += RowH;
 		}
 	}
 
+	/** Takes 32 units for the heading and 35 for each skill. */
 	static void DrawCraftSkills(FTriBatch& B, const FTextDrawer& Text, const FCalProgress& Player, int32 Used, float X, float Y, float W, float S)
 	{
-		const FPalette& P = Colors();
-		Text.Draw(TEXT("Your skills"), X, Y, 11.f * S, P.Amber, EWeight::Bold);
-		Y += 26.f * S;
-		for (int32 Skill = 0; Skill < CraftSkillCount; ++Skill, Y += 41.f * S)
+		const FJournalInk& J = JournalInks();
+		DrawJournalHeading(B, Text, TEXT("Your skills"), X, Y, W, S);
+		Y += 32.f * S;
+		for (int32 Skill = 0; Skill < CraftSkillCount; ++Skill, Y += 35.f * S)
 		{
 			const int32 XP = CraftSkillXP(Player, Skill), Level = CalyxGear::Level(XP);
 			int32 Into = 0, Span = 0;
 			const float Filled = ComputeCurveProgress01(XP, Level, CalyxGear::MaxLevel, &CalyxGear::LevelXP, Into, Span);
 			const bool bUsed = Skill == Used;
-			B.AddRect(X, Y + 21.f * S, W, 4.f * S, P.Well);
-			B.AddRect(X, Y + 21.f * S, W * Filled, 4.f * S, bUsed ? P.AmberBright : P.Teal);
-			B.Flush(Text.Canvas);
-			const float NameW = float(Text.Draw(CraftSkillName(Skill), X, Y + 9.f * S, 10.8f * S, P.Ivory, EWeight::Bold, 0.f, 0.5f).X);
-			Text.Draw(FString::Printf(TEXT("Level %d"), Level), X + NameW + 9.f * S, Y + 9.f * S, 9.8f * S, bUsed ? P.AmberBright : P.TealBright, EWeight::Regular, 0.f, 0.5f);
-			Text.Draw(Span > 0 ? FString::Printf(TEXT("%d / %d XP"), Into, Span) : FString(TEXT("Mastered")), X + W, Y + 9.f * S, 9.4f * S, P.IvoryMuted, EWeight::Regular, 1.f, 0.5f);
+			const float BarY = Y + 23.f * S, BarH = FMath::Max(2.f, 2.5f * S);
+			const FLinearColor Ink = bUsed ? J.GoldLeaf : J.Gold;
+			B.AddRect(X, BarY, W, BarH, WithAlpha(J.Soft, 0.14f));
+			B.AddRectGradH(X, BarY, W * Filled, BarH, WithAlpha(Ink, 0.45f), WithAlpha(Ink, bUsed ? 1.f : 0.8f));
+			const float NameW = float(Text.Draw(CraftSkillName(Skill), X, Y + 11.f * S, 11.6f * S, bUsed ? J.GoldLeaf : J.Ivory, EWeight::Bold, 0.f, 0.5f).X);
+			Text.Draw(FString::Printf(TEXT("Level %d"), Level), X + NameW + 10.f * S, Y + 11.f * S, 10.2f * S, J.Soft, EWeight::Regular, 0.f, 0.5f);
+			Text.Draw(Span > 0 ? FString::Printf(TEXT("%d / %d XP"), Into, Span) : FString(TEXT("Mastered")), X + W, Y + 11.f * S, 9.8f * S,
+				Span > 0 ? J.Muted : J.Sage, EWeight::Regular, 1.f, 0.5f);
 		}
 	}
 
@@ -210,19 +213,20 @@
 	static void DrawWorkshop(FTriBatch& B, const FTextDrawer& Text, FCalyxJobPanel& Panel, const ACalyxController& PC, const ACalyxCharacter& Me,
 		const FHudState& State, const FString& Reply, float X, float Y, float W, float H, float S)
 	{
-		const FPalette& P = Colors();
+		const FJournalInk& J = JournalInks();
 		const FCalProgress& Player = Me.Profile->Progress();
 		const FCalRecipe* Recipe = CalyxCraft::Find(Panel.RecipeId());
 		const FCalRecipeState* Is = Panel.StateOf(Panel.RecipeId());
-		const float ListW = 270.f * S;
-		DrawRecipeRows(B, Text, Panel, Player, X, Y, ListW, S);
+		// The recipes close up a little if there would be no room for the skills below them.
+		const float ListW = 288.f * S, SkillsH = (32.f + 35.f * CraftSkillCount) * S, SkillsGap = 22.f * S;
+		const int32 Rows = FMath::Max(1, Panel.Rows().Num());
+		const float RowH = FMath::Clamp((H - SkillsH - SkillsGap) / Rows, 40.f * S, 54.f * S);
+		DrawRecipeRows(B, Text, Panel, Player, X, Y, ListW, RowH, S);
 		// Same order as CraftSkillName.
-		DrawCraftSkills(B, Text, Player, Recipe ? (CalyxCraft::IsBrew(*Recipe) ? 2 : 3) : INDEX_NONE, X, Y + 240.f * S, ListW, S);
-		B.AddRect(X + ListW + 14.f * S, Y, 1.f, H, P.Hairline);
-		B.Flush(Text.Canvas);
+		DrawCraftSkills(B, Text, Player, Recipe ? (CalyxCraft::IsBrew(*Recipe) ? 2 : 3) : INDEX_NONE, X, Y + RowH * Rows + SkillsGap, ListW, S);
 		if (!Recipe || !Is) return;
 
-		const float BX = X + ListW + 32.f * S, BW = X + W - BX, Right = BX + BW;
+		const float BX = X + ListW + 44.f * S, BW = X + W - BX, Right = BX + BW;
 		const FCalItemInfo& Info = CalyxGear::Info(Recipe->Product);
 		const TCHAR* Skill = CraftSkillName(CalyxCraft::IsBrew(*Recipe) ? 2 : 3);
 		const float MadeAge = float(Panel.MadeAge(PC, Recipe->Id));
@@ -230,47 +234,51 @@
 		const bool bHere = !Me.Hunt->IsInFoundry();
 		const FVector From = Me.GetActorLocation(), CamFwd = PC.GetControlRotation().Vector();
 
-		// What it is.
-		const float Box = 64.f * S, Glow = FMath::Clamp(1.f - MadeAge / 1.2f, 0.f, 1.f);
-		if (Glow > 0.f)
-		{
-			const float Out = (4.f + 10.f * (1.f - Glow)) * S;
-			B.AddChamferPanel(BX - Out, Y - Out, Box + Out * 2.f, Box + Out * 2.f, 8.f * S, 8.f * S, 8.f * S, 8.f * S,
-				WithAlpha(P.Teal, 0.3f * Glow), WithAlpha(P.Teal, 0.3f * Glow), WithAlpha(P.TealBright, Glow), FMath::Max(1.f, 1.6f * S));
-		}
-		B.AddChamferPanel(BX, Y, Box, Box, 6.f * S, 6.f * S, 6.f * S, 6.f * S, P.Well, P.ScrimDark,
-			WithAlpha(bMade ? P.TealBright : RarityPrimaryColor(Info.Rarity), 0.75f), FMath::Max(1.f, 1.3f * S));
-		DrawProductGlyph(B, Recipe->Product, FVector2D(BX + Box * 0.5f, Y + Box * 0.5f), 21.f * S);
+		// What it is, on a dark seal. A ring runs outwards when one has just been made.
+		const float Seal = 38.f * S, Glow = FMath::Clamp(1.f - MadeAge / 1.2f, 0.f, 1.f);
+		const FVector2D SealC(BX + 40.f * S, Y + 40.f * S);
+		const FLinearColor Rim = WithAlpha(bMade ? J.Sage : J.Gold, 0.85f);
+		AddJournalSmoke(B, SealC, Seal * 1.5f, Seal * 1.5f, 3.4f, WithAlpha(bMade ? J.Sage : J.Wash, bMade ? 0.20f + 0.30f * Glow : 0.42f));
+		if (Glow > 0.f) B.AddArc(SealC, Seal + (3.f + 14.f * (1.f - Glow)) * S, 0.f, 360.f, 40, FMath::Max(1.f, 2.f * S), WithAlpha(J.Sage, Glow));
+		AddDisc(B, SealC, Seal, 40, SRGB(54, 30, 19, 0.95f), SRGB(20, 12, 9, 0.95f));
+		for (int32 I = 0; I < 4; ++I) B.AddArc(SealC, Seal, I * 90.f + 8.f, I * 90.f + 82.f, 12, FMath::Max(1.f, 1.6f * S), Rim);
+		for (const FVector2D& Out : { FVector2D(1, 0), FVector2D(0, 1), FVector2D(-1, 0), FVector2D(0, -1) }) AddJournalLeaf(B, SealC + Out * Seal, Out, 5.f * S, Rim);
+		DrawProductGlyph(B, Recipe->Product, SealC, 21.f * S);
 		B.Flush(Text.Canvas);
-		const float TX = BX + Box + 16.f * S;
-		Text.Draw(Info.Name, TX, Y + 11.f * S, 17.f * S, P.Ivory, EWeight::Bold, 0.f, 0.5f, 0.2f * S);
+		const float TX = BX + 98.f * S;
+		float NameEdge = Right;
 		if (Is->Owned > 0)
-			Text.Draw(Is->bStacks ? FString::Printf(TEXT("You have %d of %d"), Is->Owned, CalyxGear::StackLimit(Recipe->Product)) : FString(TEXT("Owned")),
-				Right, Y + 11.f * S, 10.4f * S, P.TealBright, EWeight::Bold, 1.f, 0.5f);
-		Text.Draw(FitTextToWidth(Text, Recipe->Note, 11.8f * S, EWeight::Regular, 0.f, Right - TX), TX, Y + 34.f * S, 11.8f * S, P.IvorySoft, EWeight::Regular, 0.f, 0.5f);
-		Text.Draw(FString::Printf(TEXT("+%d %s XP"), Recipe->SkillXP, Skill), TX, Y + 54.f * S, 9.8f * S, P.Amber, EWeight::Bold, 0.f, 0.5f);
+			NameEdge -= 18.f * S + float(Text.Draw(Is->bStacks ? FString::Printf(TEXT("You have %d of %d"), Is->Owned, CalyxGear::StackLimit(Recipe->Product)) : FString(TEXT("Owned")),
+				Right, Y + 21.f * S, 11.6f * S, Is->bStacks ? J.Soft : J.Sage, EWeight::Bold, 1.f, 0.5f).X);
+		Text.Draw(FitTextToWidth(Text, Info.Name, 28.f * S, EWeight::Title, 0.f, NameEdge - TX), TX, Y + 18.f * S, 28.f * S, J.Ivory, EWeight::Title, 0.f, 0.5f);
+		Text.Draw(FitTextToWidth(Text, Recipe->Note, 12.6f * S, EWeight::Regular, 0.f, Right - TX), TX, Y + 49.f * S, 12.6f * S, J.Soft, EWeight::Regular, 0.f, 0.5f);
+		Text.Draw(FString::Printf(TEXT("+%d %s XP"), Recipe->SkillXP, Skill), TX, Y + 71.f * S, 10.8f * S, J.Gold, EWeight::Bold, 0.f, 0.5f);
 
 		// What it takes, and where to get whatever is missing.
-		float RowY = Y + 84.f * S;
-		Text.Draw(TEXT("You need"), BX, RowY, 11.f * S, P.Amber, EWeight::Bold);
-		RowY += 23.f * S;
+		const float NeedRowH = 51.f * S, NeedTop = Y + 128.f * S;
+		float RowY = NeedTop;
+		DrawJournalHeading(B, Text, TEXT("You need"), BX, Y + 96.f * S, BW, S);
 		auto Row = [&](const FString& Name, const FString& Where, const FString& Count, bool bMet, const ESupply* Glyph, const FVector* Place)
 		{
-			const float RowH = 50.f * S, MidY = RowY + RowH * 0.5f;
-			const FLinearColor Ink = bMet ? P.TealBright : P.AmberBright;
-			B.AddChamferPanel(BX, RowY, BW, RowH, 4.f * S, 4.f * S, 4.f * S, 4.f * S, P.Well, P.ScrimVeil, bMet ? P.Hairline : WithAlpha(P.Amber, 0.6f), FMath::Max(1.f, S));
-			B.AddRect(BX, RowY + 6.f * S, FMath::Max(1.5f, 2.4f * S), RowH - 12.f * S, Ink);
-			const FVector2D GlyphC(BX + 29.f * S, MidY);
-			if (Glyph) DrawSupplyGlyph(B, *Glyph, GlyphC, 13.f * S);
-			else B.AddDiamondOutline(GlyphC, 10.f * S, FMath::Max(1.f, 1.5f * S), P.AmberBright);
-			if (Place) B.AddBearingDart(FVector2D(Right - 100.f * S, MidY), HorizontalBearing2D(From, *Place, CamFwd), 6.f * S, P.AmberBright, P.Shadow);
-			B.Flush(Text.Canvas);
-			const float Edge = Right - (Place ? 164.f : 110.f) * S;
-			Text.Draw(Name, BX + 54.f * S, RowY + 17.f * S, 12.f * S, P.Ivory, EWeight::Bold, 0.f, 0.5f);
-			Text.Draw(FitTextToWidth(Text, Where, 9.8f * S, EWeight::Regular, 0.f, Edge - BX - 54.f * S), BX + 54.f * S, RowY + 34.f * S, 9.8f * S, P.IvoryMuted, EWeight::Regular, 0.f, 0.5f);
-			if (Place) Text.Draw(JobMetres(From, *Place), Right - 112.f * S, MidY, 10.4f * S, P.Ivory, EWeight::Bold, 1.f, 0.5f);
-			Text.Draw(Count, Right - 14.f * S, MidY, 14.f * S, Ink, EWeight::Bold, 1.f, 0.5f);
-			RowY += RowH + 6.f * S;
+			const float MidY = RowY + NeedRowH * 0.5f;
+			const FLinearColor Ink = bMet ? J.Sage : J.GoldLeaf;
+			const FVector2D Mark(BX + 8.f * S, MidY), GlyphC(BX + 42.f * S, MidY);
+			if (bMet) AddJournalCheck(B, Mark, 6.f * S, J.Sage);
+			else B.AddDiamondOutline(Mark, 5.f * S, FMath::Max(1.f, 1.5f * S), J.GoldLeaf);
+			if (Glyph) DrawSupplyGlyph(B, *Glyph, GlyphC, 14.f * S);
+			else AddJournalLeaf(B, GlyphC, FVector2D(0, -1), 12.f * S, J.GoldLeaf);
+			AddJournalRule(B, BX + 68.f * S, RowY + NeedRowH - 1.f, BW - 68.f * S, 1.f, J.Line);
+			float Edge = Right - 4.f * S - float(Text.Draw(Count, Right - 4.f * S, MidY, 15.f * S, Ink, EWeight::Bold, 1.f, 0.5f).X) - 22.f * S;
+			if (Place)
+			{
+				B.AddBearingDart(FVector2D(Edge - 6.f * S, MidY), HorizontalBearing2D(From, *Place, CamFwd), 6.5f * S, J.GoldLeaf, WithAlpha(J.Soot, 0.8f));
+				Edge -= 20.f * S;
+				Edge -= float(Text.Draw(JobMetres(From, *Place), Edge, MidY, 11.2f * S, J.Ivory, EWeight::Bold, 1.f, 0.5f).X) + 16.f * S;
+			}
+			const float TextX = BX + 68.f * S;
+			Text.Draw(Name, TextX, RowY + NeedRowH * 0.33f, 12.8f * S, J.Ivory, EWeight::Bold, 0.f, 0.5f);
+			Text.Draw(FitTextToWidth(Text, Where, 10.4f * S, EWeight::Regular, 0.f, Edge - TextX), TextX, RowY + NeedRowH * 0.70f, 10.4f * S, J.Muted, EWeight::Regular, 0.f, 0.5f);
+			RowY += NeedRowH;
 		};
 		for (const FSupplyNeed& Need : SupplyNeeds(Player, *Recipe))
 		{
@@ -284,17 +292,18 @@
 		if (Level < Info.Level)
 			Row(FString::Printf(TEXT("Character level %d"), Info.Level), TEXT("Bring down machines and finish jobs"), FString::Printf(TEXT("%d / %d"), Level, Info.Level), false, nullptr, nullptr);
 
-		// What happened, or what to do next, right above the button.
+		// What happened, or what to do next, right above the button. Both keep their place for one, two or three needs.
 		const bool bForge = Me.Profile->AtForge();
-		const float ButtonH = 34.f * S, ButtonY = Y + H - ButtonH, SayY = ButtonY - 20.f * S;
+		const float ButtonH = JobButtonH * S;
+		const float ButtonY = FMath::Min(Y + H - ButtonH, FMath::Max(RowY, NeedTop + NeedRowH * 3.f) + 48.f * S), SayY = ButtonY - 19.f * S;
 		FString Say;
-		FLinearColor SayInk = P.IvorySoft;
+		FLinearColor SayInk = J.Soft;
 		if (bMade)
 		{
 			Say = FString::Printf(TEXT("Made %s, +%d %s XP.  "), Info.Name, Recipe->SkillXP, Skill) + AfterCraft(*Recipe, State.Keys);
-			SayInk = P.TealBright;
+			SayInk = J.Sage;
 		}
-		else if (!Reply.IsEmpty()) { Say = Reply; SayInk = P.AmberBright; }
+		else if (!Reply.IsEmpty()) { Say = Reply; SayInk = J.GoldLeaf; }
 		else if (Is->IsDone()) Say = TEXT("You already have this. One is all you need.");
 		else if (Is->bCanMake) Say = bForge ? TEXT("You have everything. Nell's forge is ready.") : TEXT("You have everything. Take it to Nell's forge.");
 		else
@@ -304,24 +313,24 @@
 			const bool bFull = Is->bStacks && Is->Owned >= CalyxGear::StackLimit(Recipe->Product);
 			Say = bMissing && !bFull ? FString(TEXT("Get what is missing, then make it at Nell's forge.")) : Is->Why;
 		}
-		Text.Draw(FitTextToWidth(Text, Say, 10.8f * S, EWeight::Regular, 0.f, BW), BX, SayY, 10.8f * S, SayInk, EWeight::Regular, 0.f, 0.5f);
+		Text.Draw(FitTextToWidth(Text, Say, 11.4f * S, EWeight::Regular, 0.f, BW), BX, SayY, 11.4f * S, SayInk, EWeight::Regular, 0.f, 0.5f);
 
 		if (!Panel.Buttons().Num()) return;
-		const float ButtonW = 226.f * S, MidY = ButtonY + ButtonH * 0.5f;
+		const float ButtonW = FMath::Max(226.f * S, float(Text.Measure(Panel.Buttons()[0].Label, 12.f * S, EWeight::Bold).X) + 46.f * S), MidY = ButtonY + ButtonH * 0.5f;
 		DrawJobButton(B, Text, Panel, 0, BX, ButtonY, ButtonW, ButtonH, S);
-		float NoteX = BX + ButtonW + 14.f * S;
-		if (Panel.Buttons()[0].bEnabled) DrawKeycap(B, Text, State.Keys.Get(ECalBind::Interact), NoteX, MidY, S, P.AmberBright, P.Ivory);
+		float NoteX = BX + ButtonW + 16.f * S;
+		if (Panel.Buttons()[0].bEnabled) DrawKeycap(B, Text, State.Keys.Get(ECalBind::Interact), NoteX, MidY, S, J.Gold, J.Ivory);
 		else if (!bForge && !Is->IsDone())
 		{
 			FString Way = TEXT("Nell's forge is back in the Reach");
 			if (bHere)
 			{
 				const FVector Forge = CalyxJobWorld::At(ECalJobSite::Mechanic, Me.GetWorld());
-				B.AddBearingDart(FVector2D(NoteX + 6.f * S, MidY), HorizontalBearing2D(From, Forge, CamFwd), 6.f * S, P.AmberBright, P.Shadow);
+				B.AddBearingDart(FVector2D(NoteX + 6.f * S, MidY), HorizontalBearing2D(From, Forge, CamFwd), 6.5f * S, J.GoldLeaf, WithAlpha(J.Soot, 0.8f));
 				B.Flush(Text.Canvas);
-				NoteX += 20.f * S;
+				NoteX += 21.f * S;
 				Way = TEXT("Nell's forge  \u00B7  ") + JobMetres(From, Forge);
 			}
-			Text.Draw(Way, NoteX, MidY, 10.8f * S, P.Ivory, EWeight::Bold, 0.f, 0.5f);
+			Text.Draw(Way, NoteX, MidY, 11.4f * S, J.Ivory, EWeight::Bold, 0.f, 0.5f);
 		}
 	}

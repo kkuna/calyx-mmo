@@ -8,7 +8,7 @@ UENUM()
 enum class ECalJobState : uint8 { Available = 0, Active, Ready, Completed };
 
 UENUM()
-enum class ECalJobSite : uint8 { None = 0, Mechanic, Lodge, Cart, Relay, Camp };
+enum class ECalJobSite : uint8 { None = 0, Mechanic, Lodge, Cart, Relay, Camp, LostCart, WestDepot };
 
 UENUM()
 enum class ECalJobVerb : uint8 { Accept = 0, TurnIn, Pin, Unpin, Abandon, Use, Travel };

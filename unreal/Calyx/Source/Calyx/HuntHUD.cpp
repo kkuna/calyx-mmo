@@ -30,6 +30,7 @@
 #include "SunreachCamp.h"
 #include "SunreachGather.h"
 #include "WeaverWorkshop.h"
+#include "WestReach.h"
 #include "CanvasItem.h"
 #include "CollisionQueryParams.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -45,6 +46,7 @@
 #include "EngineUtils.h"
 #include "Fonts/FontMeasure.h"
 #include "Fonts/SlateFontInfo.h"
+#include "CalyxTypeface.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
 #include "GlobalRenderResources.h"
@@ -72,12 +74,12 @@ namespace CalyxHuntHUD
 		FLinearColor Ivory       = SRGB(245, 240, 229, 1.00f);
 		FLinearColor IvorySoft   = SRGB(228, 221, 207, 0.94f);
 		FLinearColor IvoryMuted  = SRGB(198, 191, 177, 0.80f);
-		// Deep slate-pine scrims & shadows
-		FLinearColor ScrimDark   = SRGB(9, 17, 18, 0.82f);
-		FLinearColor ScrimSoft   = SRGB(10, 19, 20, 0.62f);
-		FLinearColor ScrimVeil   = SRGB(10, 19, 20, 0.42f);
-		FLinearColor Well        = SRGB(7, 14, 15, 0.88f);
-		FLinearColor Shadow      = SRGB(4, 8, 9, 0.82f);
+		// Warm bark and charcoal behind fine type
+		FLinearColor ScrimDark   = SRGB(26, 18, 18, 0.82f);
+		FLinearColor ScrimSoft   = SRGB(35, 24, 21, 0.62f);
+		FLinearColor ScrimVeil   = SRGB(32, 22, 18, 0.42f);
+		FLinearColor Well        = SRGB(19, 14, 13, 0.88f);
+		FLinearColor Shadow      = SRGB(13, 8, 6, 0.86f);
 		FLinearColor Hairline    = SRGB(236, 228, 212, 0.24f);
 		FLinearColor HairlineHi  = SRGB(236, 228, 212, 0.46f);
 		// Verdigris teal (vitality, evade, equipped gear, ally tag, awakened ring)
@@ -801,13 +803,14 @@ namespace CalyxHuntHUD
 		}
 	};
 
-	// ------------------------------------------------------------------ crisp typography (FreeType runtime Roboto + fallback)
+	// ------------------------------------------------------------------ Field journal and HUD typography
 
 	enum class EWeight : uint8
 	{
 		Light,
 		Regular,
-		Bold
+		Bold,
+		Title
 	};
 
 	struct FTextDrawer
@@ -833,14 +836,9 @@ namespace CalyxHuntHUD
 				&& FEngineFontServices::Get().GetFontMeasure().IsValid();
 		}
 
-		static FName FaceName(EWeight Weight)
+		static FSlateFontInfo Typeface(float Size, EWeight Weight)
 		{
-			switch (Weight)
-			{
-			case EWeight::Light: return FName(TEXT("Light"));
-			case EWeight::Bold:  return FName(TEXT("Bold"));
-			default:             return FName(TEXT("Regular"));
-			}
+			return Weight == EWeight::Title ? CalyxTypeface::Title(Size) : CalyxTypeface::Body(Size, Weight == EWeight::Bold);
 		}
 
 		FVector2D Measure(FStringView Text, float PtSize, EWeight Weight = EWeight::Regular, float Tracking = 0.f) const
@@ -852,7 +850,7 @@ namespace CalyxHuntHUD
 			const float ClampedPt = FMath::Clamp(PtSize, 6.5f, 72.f);
 			if (bUseSlateRuntime)
 			{
-				const FSlateFontInfo Info(Font, ClampedPt, FaceName(Weight));
+				const FSlateFontInfo Info = Typeface(ClampedPt, Weight);
 				const FVector2f Raw = FEngineFontServices::Get().GetFontMeasure()->Measure(Text, Info, 1.f);
 				const float ExtraW = Tracking * static_cast<float>(FMath::Max(0, Text.Len() - 1));
 				return FVector2D(Raw.X + ExtraW, Raw.Y);
@@ -882,8 +880,11 @@ namespace CalyxHuntHUD
 			{
 				if (bUseSlateRuntime)
 				{
-					const FSlateFontInfo Info(Font, ClampedPt, FaceName(Weight));
+					const FSlateFontInfo Info = Typeface(ClampedPt, Weight);
 					FCanvasTextStringViewItem Item(FVector2D(PX, PY), Text, Info, Col);
+					// Canvas validates its UFont and resolves the blend mode from it.
+					// The supplied Slate font info still owns all measurement and glyphs.
+					Item.Font = Font;
 					Item.HorizSpacingAdjust = Tracking;
 					Item.Scale = FVector2D(1.0, 1.0);
 					Item.bDontCorrectStereoscopic = true;
@@ -902,7 +903,7 @@ namespace CalyxHuntHUD
 
 			if (ShadowStrength > 0.01f)
 			{
-				const FLinearColor Sh = SRGB(4, 9, 10, FMath::Clamp(Color.A * ShadowStrength, 0.f, 0.92f));
+				const FLinearColor Sh = SRGB(14, 8, 6, FMath::Clamp(Color.A * ShadowStrength, 0.f, 0.95f));
 				Emit(DrawX + ShadowOff, DrawY + ShadowOff, Sh);
 			}
 			Emit(DrawX, DrawY, Color);
@@ -1271,6 +1272,22 @@ namespace CalyxHuntHUD
 		B.AddConvexPoly(LeftWing, 3, WithAlpha(Rim, 0.85f));
 		B.AddConvexPoly(RightWing, 3, WithAlpha(Rim, 0.85f));
 		B.AddDiamond(C + FVector2D(0.0, -R * 0.12f), R * 0.34f, Core);
+	}
+
+	/** A soft patch of shadow under floating ink, with no frame and no hard top or bottom. */
+	static void DrawFieldWash(FTriBatch& B, float X, float Y, float Width, float Height, float Spread, float Opacity)
+	{
+		const FLinearColor Dark = SRGB(19, 11, 8, Opacity), Clear = WithAlpha(Dark, 0.f);
+		const float L = X - Spread, R = X + Width + Spread;
+		const float T = Y - Spread * .38f, D = Y + Height + Spread * .38f;
+		const float Xs[] = { L, X, X + Width, R };
+		const float Ys[] = { T, Y + Height * .23f, Y + Height * .76f, D };
+		auto Tint = [&](int32 I, int32 J) { return I == 0 || I == 3 || J == 0 || J == 3 ? Clear : Dark; };
+		for (int32 J = 0; J < 3; ++J)
+			for (int32 I = 0; I < 3; ++I)
+				B.AddQuad(FVector2D(Xs[I], Ys[J]), FVector2D(Xs[I+1], Ys[J]),
+					FVector2D(Xs[I+1], Ys[J+1]), FVector2D(Xs[I], Ys[J+1]),
+					Tint(I,J), Tint(I+1,J), Tint(I+1,J+1), Tint(I,J+1));
 	}
 
 	static float MeasureKeycapWidth(const FTextDrawer& Text, FStringView KeyLabel, float S)
@@ -2013,7 +2030,7 @@ namespace CalyxHuntHUD
 	static void DrawTrailWaypoint(FTriBatch& B, const FTextDrawer& Text, const ACalyxHUD* Hud,
 		const FCalyxTrailView& Trail, const FVector& CamLoc, const FVector& CamFwd, const FVector& PlayerLoc,
 		float ViewW, float ViewH, float PadX, float PadY, float S, float Now, bool bProfileMode = false,
-		bool bAvoidTopRight = false, float AvoidTopRightMinX = 0.f, float AvoidTopRightMaxY = 0.f)
+		bool bOnCompass = false)
 	{
 		if (Trail.Awakened >= 3)
 		{
@@ -2057,7 +2074,9 @@ namespace CalyxHuntHUD
 			return;
 		}
 
-		// Offscreen bearing indicator clamped smoothly onto a clean inner viewport ellipse
+		if (bOnCompass) return;
+
+		// Keep a bearing at the screen edge when the compass is disabled.
 		const FVector2D Center(ViewW * 0.5, ViewH * 0.5);
 		FVector2D Dir = HorizontalBearing2D(PlayerLoc, Trail.Goal, CamFwd);
 		const FVector Delta = Trail.Goal - CamLoc;
@@ -2082,22 +2101,10 @@ namespace CalyxHuntHUD
 		const float EdgeT = FMath::Min(ScaleX, ScaleY);
 		FVector2D Anchor = Center + Dir * EdgeT;
 		// Keep clear of top-left exploration card & optional hunt prompt
-		const float TopLeftClearY = PadY + 114.f * S;
+		const float TopLeftClearY = PadY + (bProfileMode ? 190.f : 114.f) * S;
 		if (Anchor.X < ViewW * 0.36f && Anchor.Y < TopLeftClearY)
 		{
 			Anchor.Y = TopLeftClearY;
-		}
-		// Keep clear of top-right circular minimap when visible
-		if (bAvoidTopRight && Anchor.X > AvoidTopRightMinX - 24.f * S && Anchor.Y < AvoidTopRightMaxY + 14.f * S)
-		{
-			if (FMath::Abs(Dir.X) >= FMath::Abs(Dir.Y) * 0.5f)
-			{
-				Anchor.Y = AvoidTopRightMaxY + 14.f * S;
-			}
-			else
-			{
-				Anchor.X = AvoidTopRightMinX - 24.f * S;
-			}
 		}
 		// Keep clear of lower-left passive/open chat feed (Padding 28,124; width 392) + vitals + mantle chip
 		const float ChatClearRightX = PadX + 436.f * S;
@@ -2837,9 +2844,12 @@ namespace CalyxHuntHUD
 
 #include "HuntCombatHUD.inl"
 #include "HuntFoundryHUD.inl"
+	// Quest clues can also appear as two lines of field feedback.
+	static TArray<FString, TInlineAllocator<8>> WrapJobText(const FTextDrawer& Text, const FString& Input, float Pt, EWeight Weight, float MaxW);
 #include "HuntProfileHUD.inl"
 #include "HuntWayfinding.inl"
 #include "HuntJobsHUD.inl"
+#include "HuntBearing.inl"
 
 	static void DrawScrapHoundOverlay(FTriBatch& B, const FTextDrawer& Text, const ACalyxHUD* Hud,
 		UWorld* World, const APlayerController* PC, const ACalyxCharacter* Me,
@@ -3981,6 +3991,7 @@ void ACalyxHUD::DrawHUD()
 	FProfileHudState& ProfileState = AcquireProfileState(this, World, Now);
 	if (bProfileMode)
 	{
+		if (bProfileSetup) MapSurvey();
 		UpdateProfileHudState(ProfileState, Profile, Now, Dt, bProfileSetup || bProfileSheetOpen || bDesktopOpen);
 	}
 
@@ -4002,9 +4013,9 @@ void ACalyxHUD::DrawHUD()
 			Batch.SwapWith(State.ReusableTris);
 			const FTextDrawer Text(Canvas);
 			DrawJobPanel(Batch, Text, *Guest, *Me, State, W, H, UserScale, Now);
-			// The Workshop says what was made in the panel itself.
-			if (Guest->Jobs->Current() != ECalJobView::Workshop)
-				DrawProfileRewardToast(Batch, Text, ProfileState, W, H - 20.f * S, S, Now, false);
+			// The map, journal and workshop own the footer. Only show the actual job payout at a giver.
+			if (Guest->Jobs->Current() == ECalJobView::Giver && ProfileState.RewardXP > 0)
+				DrawProfileRewardToast(Batch, Text, ProfileState, W, H - 20.f * S, S, Now);
 			Batch.Flush(Canvas);
 			Batch.SwapWith(State.ReusableTris);
 		}
@@ -5146,11 +5157,13 @@ void ACalyxHUD::DrawHUD()
 
 	const ACalyxPlayerState* SelfPS = Me->GetPlayerState<ACalyxPlayerState>();
 	const bool bHasPendingInvite = (SelfPS != nullptr && SelfPS->HasPendingPartyInvite());
-	const bool bShowMinimap = Prefs.bCompass && !bSocialOpen;
+	// In the Foundry the boss occupies the top centre and the circular map shows the arena.
+	const bool bArenaMap = bInFoundry && PrimaryBull != nullptr;
+	const bool bShowRibbon = Prefs.bCompass && !bSocialOpen && !bArenaMap;
+	const bool bShowMinimap = Prefs.bCompass && !bSocialOpen && bArenaMap;
+	const float BearingY = bCursor ? 82.f * S : PadY;
 	const float MinimapTopY = bHasPendingInvite ? (PadY + 96.f * BaseS) : PadY;
-	const float MinimapOuterR = 59.f * S;
-	const float MinimapAvoidMinX = (W - PadX) - MinimapOuterR * 2.f - 14.f * S;
-	const float MinimapAvoidMaxY = MinimapTopY + MinimapOuterR * 2.f + 26.f * S;
+
 	const FStringView InteractKeyView = State.Keys.Get(ECalBind::Interact);
 	const FStringView CharKeyView = State.Keys.Get(ECalBind::Character);
 
@@ -5201,14 +5214,12 @@ void ACalyxHUD::DrawHUD()
 		{
 			FCalyxTrailView JobView;
 			JobView.Goal = JobLead.Place;
-			DrawTrailWaypoint(Batch, Text, this, JobView, CamLoc, CamFwd, PlayerLoc, W, H, PadX, PadY, S, Now, true,
-				bShowMinimap, MinimapAvoidMinX, MinimapAvoidMaxY);
+			DrawTrailWaypoint(Batch, Text, this, JobView, CamLoc, CamFwd, PlayerLoc, W, H, PadX, PadY, S, Now, true, bShowRibbon);
 		}
 	}
 	else if (bHasTrail && !bPlayerDead)
 	{
-		DrawTrailWaypoint(Batch, Text, this, TrailView, CamLoc, CamFwd, PlayerLoc, W, H, PadX, PadY, S, Now, bProfileMode,
-			bShowMinimap, MinimapAvoidMinX, MinimapAvoidMaxY);
+		DrawTrailWaypoint(Batch, Text, this, TrailView, CamLoc, CamFwd, PlayerLoc, W, H, PadX, PadY, S, Now, bProfileMode, bShowRibbon);
 	}
 
 	// 3. Prioritized enemy plates & weakpoints (Scrap-Hound + Fanear/Sower Reach Machines + Training Automaton, LOS-occluded)
@@ -5458,15 +5469,16 @@ void ACalyxHUD::DrawHUD()
 		}
 	}
 
-	float TopLeftNextY = PadY;
+	const float JobTopY = PadY + (bProfileMode ? (ProfileVitalsHeight + 6.f) * S : 0.f);
+	float TopLeftNextY = JobTopY;
 	if (bJobTracked)
 	{
-		TopLeftNextY = DrawJobTracker(Batch, Text, this, *Me, State, JobLead, CamLoc, CamFwd, PlayerLoc, PadX, PadY, W, H, S, Now, bInFoundry) + 8.f * S;
+		TopLeftNextY = DrawJobTracker(Batch, Text, this, *Me, State, JobLead, CamLoc, CamFwd, PlayerLoc, PadX, JobTopY, W, H, S, Now, bInFoundry) + 8.f * S;
 	}
 	if (!bInFoundry)
 	{
 		const float TrailBottomY = bJobTracked ? TopLeftNextY - 8.f * S : DrawExplorationHeader(Batch, Text, this, State,
-			CamLoc, CamFwd, PlayerLoc, PadX, PadY, W, H, S, Now,
+			CamLoc, CamFwd, PlayerLoc, PadX, JobTopY, W, H, S, Now,
 			bHasTrail, TrailView, bNearLoom, bInLoomRange, LoomTargetWorld, Posts.Num() > 0, bProfileMode);
 		TopLeftNextY = TrailBottomY + 8.f * S;
 
@@ -5482,9 +5494,9 @@ void ACalyxHUD::DrawHUD()
 	DrawDesktopPartyFrames(Batch, Text, World, Me, LiveChars,
 		PadX, TopLeftNextY, W, H, BaseS, S, Now, bInFoundry, bInFoundry && PrimaryBull != nullptr, bSocialOpen, PlayerMaxHp);
 
-	// Top-Right Quiet Circular Minimap (toggled by Prefs.bCompass; clears Players panel & incoming invite banner)
+	// Both navigation views read the same objective, team and world positions.
 	float MinimapBottomY = bHasPendingInvite ? (PadY + 96.f * BaseS) : PadY;
-	if (bShowMinimap)
+	if (bShowRibbon || bShowMinimap)
 	{
 		FMinimapContext MapCtx;
 		MapCtx.PlayerLoc = PlayerLoc;
@@ -5527,6 +5539,14 @@ void ACalyxHUD::DrawHUD()
 			{
 				MapCtx.bHasObjective = true;
 				MapCtx.ObjectiveLoc = JobLead.Place;
+				if (JobLead.Shelf == ECalJobShelf::Active)
+					for (int32 I = 0; I < JobLead.Job->Goals.Num(); ++I)
+					{
+						const FCalJobGoal& Goal = JobLead.Job->Goals[I];
+						if (I != JobLead.Goal && (Goal.Hint == ECalJobSite::LostCart || Goal.Hint == ECalJobSite::WestDepot)
+							&& CalyxJobUI::Count(Profile->Progress().Journal, *JobLead.Job, I) < Goal.Need)
+							MapCtx.OtherGoals.Add(CalyxJobUI::Above(Goal.Hint, World));
+					}
 			}
 			else if (!bJobTracked && bHasTrail && TrailView.Awakened < 3)
 			{
@@ -5558,16 +5578,24 @@ void ACalyxHUD::DrawHUD()
 			}
 		}
 
-		FHudScreenRect UnusedExcl;
-		MinimapBottomY = DrawCircularMinimap(Batch, Text, World, Me, LiveChars, MapCtx,
-			W - PadX, MinimapTopY, S, Now, UnusedExcl);
+		if (bShowRibbon)
+		{
+			DrawBearingRibbon(Batch, Text, Me, LiveChars, MapCtx, W, BearingY, S, Now,
+				bHasOffscreenWindup ? &OffscreenThreatLoc : nullptr, bOffscreenWindupGold);
+		}
+		else
+		{
+			FHudScreenRect UnusedExcl;
+			MinimapBottomY = DrawCircularMinimap(Batch, Text, World, Me, LiveChars, MapCtx,
+				W - PadX, MinimapTopY, S, Now, UnusedExcl);
+		}
 	}
 
 	float CombatDockTopY = BottomBaselineY - 56.f * S;
 	if (bProfileMode)
 	{
 		DrawProfilePlayerVitals(Batch, Text, State, ProfileState, Profile, Combat, ProfileStats,
-			PadX, BottomBaselineY, S, Now,
+			PadX, PadY, S, Now,
 			PlayerHp, PlayerMaxHp, bDodging, bInvulnerable,
 			Stamina01, bExhausted, State.StaminaAlpha, bGuarding, ShieldLeft, bInDome,
 			bPlayerDowned, bPlayerBeingRevived, bPlayerRescuing, PlayerRescueTimeLeft, Support);
@@ -5599,15 +5627,16 @@ void ACalyxHUD::DrawHUD()
 		const bool bNamesWhisperVisible = (Now - State.NamesToggleTime) >= 0.f && (Now - State.NamesToggleTime) <= 1.75f;
 		if (bProfileMode)
 		{
-			DrawProfileBottomControlsHint(Batch, Text, State.Keys, W, BottomBaselineY, S, State.FooterAlpha, InitialHelpAlpha, State.HelpOverlayAlpha > 0.35f);
+			DrawProfileBottomControlsHint(Batch, Text, State.Keys, W, BottomBaselineY, S, State.FooterAlpha, InitialHelpAlpha, State.HelpOverlayAlpha > 0.35f, &ProfileState);
 			DrawProfileFullControlsOverlay(Batch, Text, Me, Combat, Profile, ProfileStats, State.Keys, W, H, PadX, PadY, BottomBaselineY, S, State.HelpOverlayAlpha, bShowNames);
 			DrawNamesToggleWhisper(Batch, Text, W, BottomBaselineY, S, Now, State.NamesToggleTime, bShowNames);
 			if (State.HelpOverlayAlpha < 0.35f)
 			{
-				const bool bFeedbackVisible = DrawProfileFeedbackWhisper(Batch, Text, ProfileState, W, BottomBaselineY, S, Now, bNamesWhisperVisible);
-				DrawProfileRewardToast(Batch, Text, ProfileState, W, BottomBaselineY, S, Now, bNamesWhisperVisible || bFeedbackVisible);
+				const float FeedbackBottom = BottomBaselineY - (bNamesWhisperVisible ? 30.f * S : 0.f);
+				const float FeedbackH = DrawProfileFeedbackWhisper(Batch, Text, ProfileState, W, FeedbackBottom, S, Now);
+				DrawProfileRewardToast(Batch, Text, ProfileState, W, FeedbackBottom - FeedbackH, S, Now);
 				DrawProfileGearNotices(Batch, Text, ProfileState, State.Keys, W - PadX, RightNoticesBottomY, S, Now, MinimapBottomY + 10.f * S);
-				DrawProfileLevelUpBanner(Batch, Text, ProfileState, W, PadY, S, Now, bInFoundry && PrimaryBull != nullptr);
+				DrawProfileLevelUpBanner(Batch, Text, ProfileState, W, bShowRibbon ? BearingY + 40.f * S : PadY, S, Now, bArenaMap);
 			}
 		}
 		else

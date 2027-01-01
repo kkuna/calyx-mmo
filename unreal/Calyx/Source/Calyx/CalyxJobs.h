@@ -10,6 +10,7 @@ struct FCalJobGoal
 	int32 Need = 1;
 	FString Label;
 	ECalJobSite Hint = ECalJobSite::None; // Where to point the player. None when the target has no fixed site.
+	FString Found; // What the player learns on the spot. Empty for most goals.
 };
 
 struct FCalJobDef
@@ -55,9 +56,13 @@ namespace CalyxJobs
 	 * Checks and applies one request. False leaves Player untouched and gives a short line for the player in Error.
 	 * The caller checks distance and sight, and owns Travel. Turning in adds the XP and shards.
 	 * Use needs no job and ignores Id and SeenRun. Using a relay again succeeds and changes nothing.
+	 * Looking again at a clue that was already found fails, with the same clue in Error, so a second press does not hide it.
 	 */
 	bool Act(FCalProgress& Player, ECalJobVerb Verb, ECalJobSite Site, int32 Id, int32 SeenRun, FString& Error);
 
 	/** Credits a real server event to every active job that wants it. True only if something changed and needs saving. */
 	bool Advance(FCalProgress& Player, ECalJobEvent Event, FName Target, int32 Count = 1);
+
+	/** What was learned between two states of one journal: the Found line of a goal that was finished. Empty if there is none. */
+	FString Clue(const FCalJournal& Before, const FCalJournal& After);
 }

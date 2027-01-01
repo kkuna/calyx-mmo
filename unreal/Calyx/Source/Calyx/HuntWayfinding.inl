@@ -203,6 +203,121 @@
 		return nullptr;
 	}
 
+	// ------------------------------------------------------------------ The way west, shared by the minimap and the map
+
+	/** The old road from the hunting ground to West Depot, east to west. Its first stretch is the worn trail in EmeraldReach.cpp. */
+	static const TArray<FVector2D>& WestRoadLine()
+	{
+		static const TArray<FVector2D> Line = []
+		{
+			TArray<FVector2D> Out;
+			for (double X = 200.0; X > WestReach::Road[0].X + 120.0; X -= 240.0) Out.Add(FVector2D(X, 90.0 * FMath::Sin(X * 0.0031)));
+			for (const FVector2D& Bend : WestReach::Road) Out.Add(Bend);
+			return Out;
+		}();
+		return Line;
+	}
+
+	/** The footpaths as dashes, two points each: camp to the road, the ridge path and the meadow path. */
+	static const TArray<FVector2D>& WestPathDashes()
+	{
+		static const TArray<FVector2D> Dashes = []
+		{
+			constexpr double On = 130.0, Round = 235.0;
+			TArray<FVector2D> Out;
+			auto Walk = [&Out](TConstArrayView<FVector2D> Line)
+			{
+				double Done = 0.0; // along the whole line, so dashes keep their rhythm round corners
+				for (int32 K = 1; K < Line.Num(); ++K)
+				{
+					const FVector2D Step = Line[K] - Line[K - 1];
+					const double Long = Step.Size();
+					for (double At = 0.0; At < Long - 0.5;)
+					{
+						const double Phase = FMath::Fmod(Done + At, Round);
+						const double Next = FMath::Min(Long, At + FMath::Max(1.0, (Phase < On ? On : Round) - Phase));
+						if (Phase < On)
+						{
+							Out.Add(Line[K - 1] + Step * (At / Long));
+							Out.Add(Line[K - 1] + Step * (Next / Long));
+						}
+						At = Next;
+					}
+					Done += Long;
+				}
+			};
+			const FVector2D FromCamp[] = { FVector2D(215, -2240), FVector2D(330, -1880), FVector2D(330, -1540), FVector2D(270, -760), FVector2D(190, 40) }; // out through the broken gate
+			Walk(FromCamp);
+			// Both loops leave the trail while it is still in the old valley, across open meadow.
+			const FVector2D ToRidge[] = { FVector2D(-1820, 54), FVector2D(-2420, -860), WestReach::RidgePath[0] };
+			const FVector2D ToMeadow[] = { FVector2D(-2300, -68), FVector2D(-2690, 290), WestReach::MeadowPath[0] };
+			Walk(ToRidge);
+			Walk(ToMeadow);
+			Walk(WestReach::RidgePath);
+			Walk(WestReach::MeadowPath);
+			return Out;
+		}();
+		return Dashes;
+	}
+
+	enum class EWestPlace : uint8 { Lookout, Depot, Cart };
+	struct FWestPlace
+	{
+		EWestPlace Kind = EWestPlace::Lookout;
+		ECalJobSite Site = ECalJobSite::None;
+		FVector2D At = FVector2D::ZeroVector;
+		const TCHAR* Name = TEXT("");
+		float Near = 0.f; // standing this close counts as being there
+	};
+	static TConstArrayView<FWestPlace> WestPlaces()
+	{
+		static const FWestPlace Places[] = {
+			{ EWestPlace::Lookout, ECalJobSite::None, WestReach::Lookout, TEXT("Pine Lookout"), 900.f },
+			{ EWestPlace::Depot, ECalJobSite::WestDepot, WestReach::Depot, TEXT("West Depot"), 1300.f },
+			{ EWestPlace::Cart, ECalJobSite::LostCart, WestReach::LostCart, TEXT("Lost Cart"), 900.f },
+		};
+		return Places;
+	}
+
+	/** A pine, a gabled shed or a cart wheel with its broken shaft. */
+	static void DrawWestPlaceGlyph(FTriBatch& B, EWestPlace Kind, const FVector2D& C, float R, const FLinearColor& Ink, const FLinearColor& Accent)
+	{
+		const float Thick = FMath::Max(1.1f, R * 0.24f);
+		if (Kind == EWestPlace::Lookout)
+		{
+			B.AddStroke(C + FVector2D(0.0, R * 0.5), C + FVector2D(0.0, R), Thick, Accent);
+			B.AddTri(C + FVector2D(0.0, -R * 1.05), C + FVector2D(R * 0.58, -R * 0.12), C + FVector2D(-R * 0.58, -R * 0.12), Ink);
+			B.AddTri(C + FVector2D(0.0, -R * 0.45), C + FVector2D(R * 0.82, R * 0.6), C + FVector2D(-R * 0.82, R * 0.6), Ink);
+		}
+		else if (Kind == EWestPlace::Depot)
+		{
+			const FVector2D Shed[] = { FVector2D(-0.74, 0.8), FVector2D(-0.74, -0.14), FVector2D(0.0, -0.86), FVector2D(0.74, -0.14), FVector2D(0.74, 0.8) };
+			for (int32 K = 0; K < 5; ++K) B.AddStroke(C + Shed[K] * R, C + Shed[(K + 1) % 5] * R, Thick, Ink);
+			B.AddRect(float(C.X) - R * 0.24f, float(C.Y) + R * 0.12f, R * 0.48f, R * 0.68f, Accent);
+		}
+		else
+		{
+			const FVector2D Hub = C + FVector2D(-R * 0.16, R * 0.1);
+			B.AddArc(Hub, R * 0.7f, 0.f, 360.f, 16, Thick, Ink);
+			for (const FVector2D& Spoke : { FVector2D(0.34, 0.6), FVector2D(0.6, -0.34) }) B.AddStroke(Hub - Spoke * R, Hub + Spoke * R, Thick * 0.7f, Ink);
+			B.AddStroke(Hub + FVector2D(R * 0.5, -R * 0.5), C + FVector2D(R, -R * 0.92), Thick, Accent);
+		}
+	}
+
+	/** The part of a line that lies inside a disc. From and To are measured from its middle. */
+	static void AddStrokeInDisc(FTriBatch& B, const FVector2D& C, double R, const FVector2D& From, const FVector2D& To, float Thickness, const FLinearColor& Color)
+	{
+		const FVector2D Along = To - From;
+		const double Long = Along.SizeSquared();
+		if (Long < 1.e-6) return;
+		const double Closest = -FVector2D::DotProduct(From, Along) / Long;
+		const double Room = Closest * Closest - (From.SizeSquared() - R * R) / Long;
+		if (Room <= 0.0) return;
+		const double Wing = FMath::Sqrt(Room);
+		const double In = FMath::Max(0.0, Closest - Wing), Out = FMath::Min(1.0, Closest + Wing);
+		if (In < Out) B.AddStroke(C + From + Along * In, C + From + Along * Out, Thickness, Color);
+	}
+
 	// ------------------------------------------------------------------ Top-Right Quiet Circular Minimap
 
 	struct FMinimapContext
@@ -218,6 +333,7 @@
 		bool bObjectiveBoss = false;
 		bool bObjectiveSalvage = false;
 		FVector ObjectiveLoc = FVector::ZeroVector;
+		TArray<FVector, TInlineAllocator<2>> OtherGoals; // the rest of the tracked job, when its parts can be done in any order
 		FVector CampLoc = FVector::ZeroVector;
 		FVector RelayLoc = FVector::ZeroVector;
 		FVector ArenaCenter = FVector::ZeroVector;
@@ -303,41 +419,45 @@
 		B.AddStroke(C + FVector2D(-MapR * 0.86f, 0.0), C + FVector2D(MapR * 0.86f, 0.0), FMath::Max(0.8f, 0.85f * S), WithAlpha(P.Hairline, 0.24f));
 		B.AddStroke(C + FVector2D(0.0, -MapR * 0.86f), C + FVector2D(0.0, MapR * 0.86f), FMath::Max(0.8f, 0.85f * S), WithAlpha(P.Hairline, 0.24f));
 
-		// Subtle projected playable boundary ring (Foundry yard 29m or Reach rim 48.5m) clipped inside disc
+		// The edge of the ground people can walk: a circle round the Foundry yard, or the valley and the western hills in one long oval.
+		// Inside it, the road west and the footpaths either side of it.
 		{
-			const FVector RingCenter = Ctx.bInFoundry ? Ctx.ArenaCenter : FVector::ZeroVector;
-			const float RingWorldR = Ctx.bInFoundry ? BellowBullRules::ArenaRadiusCm : CalyxPassage::ReachRimCm;
-			const float ClipR = MapR - 1.5f * S;
-			const float ClipRSq = ClipR * ClipR;
-			const FLinearColor RimCol = Ctx.bInFoundry ? WithAlpha(P.Amber, 0.34f) : WithAlpha(P.Teal, 0.26f);
-			constexpr int32 BoundarySegs = 32;
-			FVector2D PrevLocal = FVector2D::ZeroVector;
-			bool bPrevInside = false;
-			for (int32 I = 0; I <= BoundarySegs; ++I)
+			const double Zoom = InnerR / WorldRangeCm, ClipR = MapR - 1.5f * S;
+			auto Local = [&](const FVector2D& XY)
 			{
-				const float Ang = (2.f * PI * static_cast<float>(I)) / static_cast<float>(BoundarySegs);
-				const FVector WorldPt(RingCenter.X + FMath::Cos(Ang) * RingWorldR, RingCenter.Y + FMath::Sin(Ang) * RingWorldR, 0.0);
-				const FVector2D Delta(WorldPt.X - Ctx.PlayerLoc.X, WorldPt.Y - Ctx.PlayerLoc.Y);
-				const FVector2D CurLocal(
-					FVector2D::DotProduct(Delta, Right2D) * (InnerR / WorldRangeCm),
-					-FVector2D::DotProduct(Delta, Fwd2D) * (InnerR / WorldRangeCm));
-				const bool bCurInside = CurLocal.SizeSquared() <= ClipRSq;
-				if (I > 0 && (bPrevInside || bCurInside))
+				const FVector2D Delta = XY - FVector2D(Ctx.PlayerLoc);
+				return FVector2D(FVector2D::DotProduct(Delta, Right2D) * Zoom, -FVector2D::DotProduct(Delta, Fwd2D) * Zoom);
+			};
+			constexpr int32 EdgeSegs = 36; // even, so both ends of the oval get half
+			auto EdgeAt = [&Ctx](int32 K)
+			{
+				// Each half turn is one end. The straight sides are the steps between them.
+				const bool bWest = K % (EdgeSegs + 2) > EdgeSegs / 2;
+				const float Turn = 2.f * PI * (K % (EdgeSegs + 2) - (bWest ? 1 : 0)) / EdgeSegs - PI * 0.5f;
+				const FVector2D Out(FMath::Cos(Turn), FMath::Sin(Turn));
+				return Ctx.bInFoundry ? FVector2D(Ctx.ArenaCenter) + Out * BellowBullRules::ArenaRadiusCm : FVector2D(bWest ? -WestReach::Extension : 0.f, 0.f) + Out * WestReach::Radius;
+			};
+			const FLinearColor EdgeCol = Ctx.bInFoundry ? WithAlpha(P.Amber, 0.34f) : WithAlpha(P.Teal, 0.26f);
+			FVector2D Last = Local(EdgeAt(0));
+			for (int32 K = 1; K <= EdgeSegs + 2; ++K)
+			{
+				const FVector2D Next = Local(EdgeAt(K));
+				AddStrokeInDisc(B, C, ClipR, Last, Next, FMath::Max(1.f, 1.05f * S), EdgeCol);
+				Last = Next;
+			}
+			if (!Ctx.bInFoundry)
+			{
+				const TArray<FVector2D>& Dashes = WestPathDashes();
+				for (int32 K = 0; K + 1 < Dashes.Num(); K += 2)
+					AddStrokeInDisc(B, C, ClipR, Local(Dashes[K]), Local(Dashes[K + 1]), FMath::Max(1.f, 1.1f * S), WithAlpha(P.IvoryMuted, 0.5f));
+				const TArray<FVector2D>& Road = WestRoadLine();
+				Last = Local(Road[0]);
+				for (int32 K = 1; K < Road.Num(); ++K)
 				{
-					FVector2D A = PrevLocal;
-					FVector2D D = CurLocal;
-					if (!bPrevInside && A.SizeSquared() > 1.0)
-					{
-						A *= (ClipR / static_cast<float>(A.Size()));
-					}
-					if (!bCurInside && D.SizeSquared() > 1.0)
-					{
-						D *= (ClipR / static_cast<float>(D.Size()));
-					}
-					B.AddStroke(C + A, C + D, FMath::Max(1.f, 1.05f * S), RimCol);
+					const FVector2D Next = Local(Road[K]);
+					AddStrokeInDisc(B, C, ClipR, Last, Next, FMath::Max(1.4f, 1.9f * S), WithAlpha(P.Amber, 0.5f));
+					Last = Next;
 				}
-				PrevLocal = CurLocal;
-				bPrevInside = bCurInside;
 			}
 		}
 
@@ -422,6 +542,29 @@
 			B.AddDiamond(RelayPos, 5.2f * S, WithAlpha(P.Shadow, RelayAlpha * 0.78f));
 			B.AddArc(RelayPos, 3.8f * S, 0.f, 360.f, 14, FMath::Max(1.1f, 1.25f * S), WithAlpha(RelayCol, RelayAlpha));
 			B.AddDiamond(RelayPos, 1.6f * S, WithAlpha(P.Ivory, RelayAlpha));
+
+			// Western places show once they are in range. Out on the western road, the nearest one also waits at the rim.
+			const FVector2D Here(Ctx.PlayerLoc);
+			const FWestPlace* Nearest = nullptr;
+			if (Here.X < -2600.0)
+				for (const FWestPlace& Place : WestPlaces())
+					if (!Nearest || FVector2D::DistSquared(Here, Place.At) < FVector2D::DistSquared(Here, Nearest->At)) Nearest = &Place;
+			for (const FWestPlace& Place : WestPlaces())
+			{
+				bool bPlaceClamped = false;
+				const FVector2D PlacePos = ProjectWorldToMap(FVector(Place.At, 0.0), bPlaceClamped);
+				if (bPlaceClamped && &Place != Nearest) continue;
+				const float PlaceAlpha = bPlaceClamped ? 0.7f : 0.95f;
+				AddDisc(B, PlacePos, 6.f * S, 12, WithAlpha(P.Shadow, PlaceAlpha * 0.85f), WithAlpha(P.Shadow, PlaceAlpha * 0.6f));
+				DrawWestPlaceGlyph(B, Place.Kind, PlacePos, 4.2f * S, WithAlpha(P.Ivory, PlaceAlpha), WithAlpha(P.AmberBright, PlaceAlpha));
+			}
+		}
+
+		for (const FVector& Goal : Ctx.OtherGoals)
+		{
+			bool bGoalClamped = false;
+			const FVector2D GoalPos = ProjectWorldToMap(Goal, bGoalClamped);
+			B.AddBackedDiamondOutline(GoalPos, 4.2f * S, FMath::Max(1.1f, 1.2f * S), WithAlpha(P.AmberBright, bGoalClamped ? 0.7f : 0.95f), P.Shadow);
 		}
 
 		// 4) Tracked Objective Marker (active sleeping beacon, Gold Stack Ring, Alpha Bellow-Bull, or salvage)
@@ -546,9 +689,15 @@
 		const float HeadingDeg = FRotator::ClampAxis(FMath::RadiansToDegrees(FMath::Atan2(static_cast<float>(Fwd2D.Y), static_cast<float>(Fwd2D.X))) + 90.f);
 		const int32 DirIdx = FMath::FloorToInt((HeadingDeg + 22.5f) / 45.f) & 7;
 
+		const TCHAR* Where = Ctx.bInFoundry ? TEXT("FOUNDRY") : Ctx.PlayerLoc.X < -3600.0 ? TEXT("WESTERN HILLS") : TEXT("THE REACH");
+		if (!Ctx.bInFoundry)
+		{
+			static const TCHAR* const Shouted[] = { TEXT("PINE LOOKOUT"), TEXT("WEST DEPOT"), TEXT("LOST CART") }; // by EWestPlace
+			for (const FWestPlace& Place : WestPlaces())
+				if (FVector2D::Distance(FVector2D(Ctx.PlayerLoc), Place.At) < Place.Near) Where = Shouted[int32(Place.Kind)];
+		}
 		TCHAR CaptionBuf[40];
-		FCString::Snprintf(CaptionBuf, UE_ARRAY_COUNT(CaptionBuf), TEXT("%s \u00B7 %s"),
-			Ctx.bInFoundry ? TEXT("FOUNDRY") : TEXT("THE REACH"), Heading8[DirIdx]);
+		FCString::Snprintf(CaptionBuf, UE_ARRAY_COUNT(CaptionBuf), TEXT("%s \u00B7 %s"), Where, Heading8[DirIdx]);
 
 		const float CaptionY = static_cast<float>(C.Y) + OuterR + 9.f * S;
 		const float CaptionPt = FMath::Max(7.0f, 7.8f * S);

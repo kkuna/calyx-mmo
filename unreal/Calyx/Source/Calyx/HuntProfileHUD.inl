@@ -1,7 +1,9 @@
 // Part 6 local-profile desktop HUD helpers included inside namespace CalyxHuntHUD (HuntHUD.cpp).
 // Reuses FPalette, Colors(), SRGB(), WithAlpha(), FTriBatch, FTextDrawer, EWeight, DrawKeycap,
 // MeasureKeycapWidth, ProjectSafe, IsTargetOccluded, ClipWorldSegmentToNearPlane, FitTextToWidth,
-// DrawSkillGlyph, DrawSpearGlyph, DrawBowGlyph, SkillAccentColor, SkillShortName, and SkillShortMeaning.
+// SkillAccentColor, SkillShortName, and SkillShortMeaning. The painted shapes come from HuntSeekerInk.inl.
+
+#include "HuntSeekerInk.inl"
 
 	// ------------------------------------------------------------------ Profile HUD state (multiplayer / PIE safe)
 
@@ -85,6 +87,10 @@
 
 		// New salvaged gear / coil / skill-unlock notices (right-side stack, capped cleanly)
 		TArray<FProfileGearNotice, TInlineAllocator<6>> Notices;
+
+		// Seconds of play with no menu open, for the one-time F1 hint
+		float PlayTime = 0.f;
+		bool bHelpSeen = false;
 
 		// Brief feedback whisper from UCalyxProfileComponent::Notice()
 		FString FeedbackText;
@@ -292,73 +298,20 @@
 
 	// ------------------------------------------------------------------ Hand-crafted glyphs (padlock, salve vial, gear crest)
 
-	/** Crisp padlock glyph for mastery-gated locked skills. */
+	/** Padlock for mastery-gated skills. */
 	static void DrawPadlockGlyph(FTriBatch& B, const FVector2D& C, float R,
 		const FLinearColor& ShackleCol, const FLinearColor& BodyCol, const FLinearColor& CoreCol)
 	{
-		const float Thick = FMath::Max(1.25f, R * 0.22f);
-		// U-shaped shackle arch
-		const FVector2D ArchC = C + FVector2D(0.0, -R * 0.26f);
-		const float ArchR = R * 0.44f;
-		B.AddArc(ArchC, ArchR, -180.f, 0.f, 10, Thick, ShackleCol);
-		B.AddStroke(ArchC + FVector2D(-ArchR, 0.0), C + FVector2D(-ArchR, R * 0.02f), Thick, ShackleCol);
-		B.AddStroke(ArchC + FVector2D( ArchR, 0.0), C + FVector2D( ArchR, R * 0.02f), Thick, ShackleCol);
-
-		// Chamfered lock body
-		const float BodyW = R * 1.24f;
-		const float BodyH = R * 0.92f;
-		const float Cut = R * 0.18f;
-		B.AddChamferPanel(static_cast<float>(C.X) - BodyW * 0.5f, static_cast<float>(C.Y) - R * 0.06f,
-			BodyW, BodyH, Cut, Cut, Cut, Cut,
-			BodyCol, WithAlpha(BodyCol, 0.85f), ShackleCol, FMath::Max(1.f, R * 0.12f));
-
-		// Tiny keyhole diamond
-		B.AddDiamond(C + FVector2D(0.0, R * 0.36f), R * 0.19f, CoreCol);
+		SeekerInk::FInkPen Pen(B, C, R);
+		SeekerInk::PaintPadlock(Pen, ShackleCol, BodyCol, CoreCol);
 	}
 
-	/** Restrained botanical apothecary salve vial glyph for consumable quick-slot [5]. */
+	/** Healing salve jar, also used by the Workshop. */
 	static void DrawSalveVialGlyph(FTriBatch& B, const FVector2D& C, float R,
 		const FLinearColor& GlassCol, const FLinearColor& LiquidCol, const FLinearColor& CorkCol, bool bHasStock)
 	{
-		const float Thick = FMath::Max(1.2f, R * 0.14f);
-		// Cork stopper & narrow neck
-		B.AddRect(static_cast<float>(C.X) - R * 0.22f, static_cast<float>(C.Y) - R * 0.92f, R * 0.44f, R * 0.24f, CorkCol);
-		B.AddStroke(C + FVector2D(-R * 0.34f, -R * 0.64f), C + FVector2D(R * 0.34f, -R * 0.64f), Thick, GlassCol);
-		B.AddStroke(C + FVector2D(-R * 0.20f, -R * 0.62f), C + FVector2D(-R * 0.20f, -R * 0.34f), Thick, GlassCol);
-		B.AddStroke(C + FVector2D( R * 0.20f, -R * 0.62f), C + FVector2D( R * 0.20f, -R * 0.34f), Thick, GlassCol);
-
-		// Octagonal glass flask silhouette
-		const FVector2D Body[6] = {
-			C + FVector2D(-R * 0.24f, -R * 0.34f),
-			C + FVector2D( R * 0.24f, -R * 0.34f),
-			C + FVector2D( R * 0.64f,  R * 0.14f),
-			C + FVector2D( R * 0.44f,  R * 0.80f),
-			C + FVector2D(-R * 0.44f,  R * 0.80f),
-			C + FVector2D(-R * 0.64f,  R * 0.14f)
-		};
-
-		if (bHasStock)
-		{
-			// Inner botanical draught fill in lower two-thirds
-			const FVector2D Fill[4] = {
-				C + FVector2D(-R * 0.50f,  R * 0.14f),
-				C + FVector2D( R * 0.50f,  R * 0.14f),
-				C + FVector2D( R * 0.37f,  R * 0.72f),
-				C + FVector2D(-R * 0.37f,  R * 0.72f)
-			};
-			B.AddConvexPoly(Fill, 4, WithAlpha(LiquidCol, 0.88f));
-			// Small restorative cross glint inside flask
-			const float Cr = R * 0.22f;
-			const FVector2D CrossC = C + FVector2D(0.0, R * 0.42f);
-			B.AddStroke(CrossC + FVector2D(-Cr, 0.0), CrossC + FVector2D(Cr, 0.0), FMath::Max(1.1f, R * 0.13f), GlassCol);
-			B.AddStroke(CrossC + FVector2D(0.0, -Cr), CrossC + FVector2D(0.0, Cr), FMath::Max(1.1f, R * 0.13f), GlassCol);
-		}
-		else
-		{
-			B.AddConvexPoly(Body, 6, WithAlpha(GlassCol, 0.12f));
-		}
-
-		B.AddPolyline(Body, 6, true, Thick, GlassCol);
+		SeekerInk::FInkPen Pen(B, C, R);
+		SeekerInk::PaintSalveJar(Pen, GlassCol, FMath::Lerp(LiquidCol, WithAlpha(SRGB(20, 92, 78), LiquidCol.A), 0.5f), CorkCol, bHasStock);
 	}
 
 	/** Compact armor/coil emblem for new salvaged gear notices. */
@@ -366,6 +319,11 @@
 		const FLinearColor& Ink, const FLinearColor& Accent)
 	{
 		const float Thick = FMath::Max(1.2f, R * 0.15f);
+		auto PaintWeaponMark = [&](ECalyxWeapon Weapon)
+		{
+			SeekerInk::FInkPen Pen(B, C, R * 1.16f, SeekerInk::WeaponLean);
+			SeekerInk::PaintWeapon(Pen, Weapon, Ink, Accent);
+		};
 		if (CalyxGear::IsCoil(Kind))
 		{
 			// Concentric Mod Coil ring + copper core
@@ -378,21 +336,21 @@
 		{
 			switch (Kind)
 			{
-			case ECalItem::HunterBow:   DrawWeaponGlyph(B, ECalyxWeapon::Bow, C, R, Ink, Accent); return;
-			case ECalItem::ShockMaul:   DrawWeaponGlyph(B, ECalyxWeapon::Maul, C, R, Ink, Accent); return;
-			case ECalItem::PulseStaff:  DrawWeaponGlyph(B, ECalyxWeapon::Pulse, C, R, Ink, Accent); return;
-			case ECalItem::MenderStaff: DrawWeaponGlyph(B, ECalyxWeapon::Mender, C, R, Ink, Accent); return;
-			default:                    DrawWeaponGlyph(B, ECalyxWeapon::Spear, C, R, Ink, Accent); return;
+			case ECalItem::HunterBow:   PaintWeaponMark(ECalyxWeapon::Bow); return;
+			case ECalItem::ShockMaul:   PaintWeaponMark(ECalyxWeapon::Maul); return;
+			case ECalItem::PulseStaff:  PaintWeaponMark(ECalyxWeapon::Pulse); return;
+			case ECalItem::MenderStaff: PaintWeaponMark(ECalyxWeapon::Mender); return;
+			default:                    PaintWeaponMark(ECalyxWeapon::Spear); return;
 			}
 		}
 		const FCalItemInfo& Info = CalyxGear::Info(Kind);
 		switch (Info.Slot)
 		{
 		case ECalSlot::Primary:
-			DrawWeaponGlyph(B, ECalyxWeapon::Spear, C, R, Ink, Accent);
+			PaintWeaponMark(ECalyxWeapon::Spear);
 			break;
 		case ECalSlot::Secondary:
-			DrawWeaponGlyph(B, ECalyxWeapon::Bow, C, R, Ink, Accent);
+			PaintWeaponMark(ECalyxWeapon::Bow);
 			break;
 		case ECalSlot::Back:
 			DrawMantleGlyph(B, C, R, Ink, Accent);
@@ -495,6 +453,11 @@
 				}
 			}
 			return;
+		}
+
+		if (!bSheetOpen)
+		{
+			PState.PlayTime += Dt;
 		}
 
 		// Smoothly interpolate displayed XP & mastery bars (snap cleanly across a level wrap)
@@ -718,26 +681,84 @@
 		PState.LastLeaf = CurLeaf;
 	}
 
-	// ------------------------------------------------------------------ Profile Vitals (Level Crest + Gear-Adapted HP & Stamina + XP Ribbon)
+	// ------------------------------------------------------------------ Profile Vitals (upper left: health, stamina, level and XP)
+
+	/** Height the vitals may use below their top line, in HUD units. Ailments sit in the last 17, so nothing below ever moves. */
+	static constexpr float ProfileVitalsHeight = 68.f;
+
+	/** Burn, shock and corruption on one line: a mark, the time left and a stroke that runs dry. */
+	static void DrawProfileAilments(FTriBatch& B, const FTextDrawer& Text, const UCalyxSupportComponent& Support,
+		float X, float CenterY, float S, float Now)
+	{
+		struct FAilment { bool bOn; const TCHAR* Name; float Left; float Full; FLinearColor Color; };
+		const FPalette& P = Colors();
+		const FAilment Ailments[3] = {
+			{ Support.Burning(),   TEXT("BURN"),    Support.BurnRemaining(),    CalyxSupportRules::BurnDurationSec,    P.EmberBright },
+			{ Support.Shocked(),   TEXT("SHOCK"),   Support.ShockRemaining(),   CalyxSupportRules::ShockDurationSec,   P.AmberBright },
+			{ Support.Corrupted(), TEXT("CORRUPT"), Support.CorruptRemaining(), CalyxSupportRules::CorruptDurationSec, SRGB(226, 156, 250, 1.f) }
+		};
+		const float Pt = FMath::Max(8.5f, 8.8f * S);
+		const float MarkR = 5.8f * S;
+		const float Beat = 0.86f + 0.14f * FMath::Sin(Now * 8.f);
+		for (int32 I = 0; I < 3; ++I)
+		{
+			const FAilment& A = Ailments[I];
+			if (!A.bOn)
+			{
+				continue;
+			}
+			TCHAR Label[24] = {};
+			FCString::Snprintf(Label, UE_ARRAY_COUNT(Label), TEXT("%s %.1fs"), A.Name, A.Left);
+			const float LabelW = static_cast<float>(Text.Measure(FStringView(Label), Pt, EWeight::Bold, 0.3f * S).X);
+			const float TextX = X + MarkR * 2.f + 4.f * S;
+			SeekerInk::Inked(B, FVector2D(X + MarkR, CenterY), MarkR, 0.f, S, Beat, [&](SeekerInk::FInkPen& Pen, bool bUnder)
+			{
+				const FLinearColor Ink = bUnder ? WithAlpha(SeekerInk::Inks().Umber, 0.5f) : WithAlpha(A.Color, Beat);
+				if (I == 0)
+				{
+					SeekerInk::PaintFlame(Pen, 0.f, 0.16f, 1.f, Ink);
+				}
+				else if (I == 1)
+				{
+					Pen.Shape({ { 0.26f, -1.00f }, { -0.54f, 0.16f }, { 0.12f, 0.10f } }, Ink);
+					Pen.Shape({ { -0.26f, 1.00f }, { 0.54f, -0.16f }, { -0.12f, -0.10f } }, Ink);
+				}
+				else
+				{
+					Pen.Arc(0.f, 0.f, 0.72f, -60.f, 200.f, 0.16f, Ink);
+					Pen.Stroke({ { -0.84f, 0.84f, 0.f }, { 0.f, 0.f, 0.16f }, { 0.84f, -0.84f, 0.f } }, Ink);
+				}
+			});
+			const float RunY = CenterY + 5.4f * S;
+			const float RunH = FMath::Max(2.f, 2.2f * S);
+			const float Left01 = FMath::Clamp(A.Left / FMath::Max(0.1f, A.Full), 0.f, 1.f);
+			SeekerInk::Track(B, TextX, RunY, LabelW, RunH, 31 + I, 0.f, 1.f,
+				WithAlpha(SeekerInk::Inks().Umber, 0.62f), WithAlpha(SeekerInk::Inks().Umber, 0.5f), 0.6f * S);
+			SeekerInk::Track(B, TextX, RunY, LabelW, RunH, 31 + I, 0.f, Left01, A.Color, A.Color);
+			B.Flush(Text.Canvas);
+			Text.Draw(FStringView(Label), TextX, CenterY - 1.5f * S, Pt, A.Color, EWeight::Bold, 0.f, 0.5f, 0.3f * S, 0.92f);
+			X = TextX + LabelW + 11.f * S;
+		}
+	}
 
 	/**
-	 * Bottom-left profile vitals module:
-	 * - Deliberate burnished-amber Level Crest integrated cleanly on the left flank.
-	 * - Vitality bar adapts to gear-scaled MaxHp & Armor mitigation (never clamps at 100).
-	 * - Stamina bar reflects gear RegenScale & dynamic dodge cost notch.
-	 * - Slender bottom XP progress hairline with live gain shimmer, kept well clear of lower-left chat.
+	 * Upper-left vitals, painted straight onto the view with no panel. TopY is the top line.
+	 * - Current and full health over one wide cinnabar stroke, quartered by thin scratches.
+	 * - Armor beside the numbers, and at the far end whatever is protecting, hurting or reviving the Seeker.
+	 * - A slim turquoise stamina stroke with the dodge cost scratched into it, then level and XP in gold.
+	 * Everything fits within ProfileVitalsHeight * S.
 	 */
 	static void DrawProfilePlayerVitals(FTriBatch& B, const FTextDrawer& Text, const FHudState& State,
 		const FProfileHudState& PState, const UCalyxProfileComponent* Profile,
 		const UCalyxCombatComponent* Combat,
 		const FCalGearStats& GearStats,
-		float PadX, float BottomAnchorY, float S, float Now,
+		float PadX, float TopY, float S, float Now,
 		int32 Hp, int32 MaxHp, bool bDodging, bool bInvulnerable,
 		float Stamina01, bool bExhausted, float StaminaAlpha, bool bGuarding, float ShieldLeft, bool bInDome,
 		bool bDowned = false, bool bBeingRevived = false, bool bRescuing = false, float RescueTimeLeft = 0.f,
 		const UCalyxSupportComponent* Support = nullptr)
 	{
-		const FPalette& P = Colors();
+		const SeekerInk::FInkPalette& Ink = SeekerInk::Inks();
 		const FCalProgress& Prog = Profile->Progress();
 		const int32 SafeMaxHp = FMath::Max(1, MaxHp);
 		const int32 Level = CalyxGear::Level(Prog.XP);
@@ -749,291 +770,215 @@
 		int32 XpInto = 0, XpSpan = 1;
 		ComputeCurveProgress01(Prog.XP, Level, CalyxGear::MaxLevel, &CalyxGear::LevelXP, XpInto, XpSpan);
 
-		const bool bShowStamina = (StaminaAlpha > 0.03f);
-		const bool bProtected = bInvulnerable || bInDome || (ShieldLeft > 0.05f) || (SupportShield > 0);
-
-		// Subtle gear-responsive bar width (grows modestly with high MaxHp or heavy armor while staying compact at 720p)
-		const float GearBonusW = FMath::Clamp(
-			static_cast<float>(FMath::Max(0, SafeMaxHp - UHuntPlayerComponent::MaxHp)) * 0.28f
-			+ static_cast<float>(FMath::Max(0, GearStats.Armor)) * 0.35f,
-			0.f, 26.f) * S;
-		const float CrestW = 36.f * S;
-		const float BarW = 192.f * S + GearBonusW;
-		const float BarH = 7.4f * S;
-		const float StamH = 3.6f * S;
-		const float XpH = 2.6f * S;
-		const float PanelW = CrestW + 10.f * S + BarW + 12.f * S;
-		const float PanelH = (bShowStamina ? 61.f : 53.f) * S;
-		const float X = PadX;
-		const float Y = BottomAnchorY - PanelH;
-
 		const float HpFrac = FMath::Clamp(State.PlayerShownHp / static_cast<float>(SafeMaxHp), 0.f, 1.f);
 		const float GhostFrac = FMath::Clamp(State.PlayerGhostHp / static_cast<float>(SafeMaxHp), HpFrac, 1.f);
 		const bool bLow = (Hp > 0 && Hp * 100 <= SafeMaxHp * 30);
 		const bool bDead = (Hp <= 0);
+		const bool bProtected = bInvulnerable || bInDome || (ShieldLeft > 0.05f) || (SupportShield > 0);
 		const float HurtFlash = FMath::Clamp(1.f - (Now - State.PlayerHurtTime) / 0.42f, 0.f, 1.f);
 		const float LowPulse = bLow ? (0.5f + 0.5f * FMath::Sin(Now * 5.2f)) : 0.f;
 		const float ExhaustPulse = bExhausted ? (0.55f + 0.45f * FMath::Sin(Now * 7.0f)) : 0.f;
 		const float XpShimmer = FMath::Clamp(1.f - (Now - PState.XpGainTime) / 1.4f, 0.f, 1.f);
 		const float LvlPulse = FMath::Clamp(1.f - (Now - PState.LevelUpTime) / 2.2f, 0.f, 1.f);
 
-		FLinearColor BorderCol = P.Hairline;
-		if (HurtFlash > 0.01f)
-		{
-			BorderCol = FMath::Lerp(BorderCol, P.EmberBright, HurtFlash * 0.85f);
-		}
-		else if (LvlPulse > 0.04f)
-		{
-			BorderCol = FMath::Lerp(BorderCol, P.AmberBright, LvlPulse * 0.85f);
-		}
-		else if (bProtected || bGuarding)
-		{
-			BorderCol = WithAlpha(P.TealBright, 0.78f);
-		}
-		else if (State.DodgeAlpha > 0.05f)
-		{
-			BorderCol = FMath::Lerp(BorderCol, P.TealBright, State.DodgeAlpha * 0.75f);
-		}
-		else if (bLow)
-		{
-			BorderCol = FMath::Lerp(P.Ember, P.EmberBright, LowPulse * 0.6f);
-		}
+		// Sturdier gear paints a slightly longer stroke
+		const float GearBonusW = FMath::Clamp(
+			static_cast<float>(FMath::Max(0, SafeMaxHp - UHuntPlayerComponent::MaxHp)) * 0.28f
+			+ static_cast<float>(FMath::Max(0, GearStats.Armor)) * 0.35f,
+			0.f, 26.f) * S;
+		const float X = PadX;
+		const float BarW = 262.f * S + GearBonusW;
+		const float NumberY = TopY + 9.f * S;
+		const float HealthY = TopY + 19.f * S;
+		const float HealthH = 14.5f * S;
+		// Level stands at the left of the two slim strokes: stamina above, XP below
+		const float LevelPt = FMath::Max(10.f, 12.4f * S);
+		const FString LevelText = FString::Printf(TEXT("LV %d"), Level);
+		const float SlimX = X + static_cast<float>(Text.Measure(LevelText, LevelPt, EWeight::Bold, 0.3f * S).X) + 9.f * S;
+		const float SlimW = X + BarW * 0.95f - SlimX;
+		const float LevelY = TopY + 41.5f * S;
+		const float StamY = TopY + 35.5f * S;
+		const float StamH = FMath::Max(3.f, 4.6f * S);
+		const float XpMidY = TopY + 45.5f * S;
+		const float XpH = FMath::Max(2.4f, 3.2f * S);
+		constexpr int32 HealthSeed = 3, StamSeed = 11, XpSeed = 19;
 
-		// Main slate-pine chamfered frame
-		B.AddChamferPanel(X, Y, PanelW, PanelH, 8.f * S, 3.f * S, 8.f * S, 3.f * S,
-			P.ScrimDark, WithAlpha(P.ScrimSoft, 0.86f), BorderCol, FMath::Max(1.f, 1.1f * S));
+		SeekerInk::Wash(B, X - 12.f * S, TopY - 3.f * S, BarW * 0.96f, 58.f * S, 0.24f, 0.10f, 0.46f);
 
-		// Left integrated Level Crest alcove
-		const float CrestX = X + 4.f * S;
-		const float CrestY = Y + 4.f * S;
-		const float CrestH = PanelH - 8.f * S;
-		const FLinearColor CrestBorder = FMath::Lerp(WithAlpha(P.Amber, 0.56f), P.AmberBright, FMath::Max(LvlPulse, XpShimmer * 0.55f));
-		B.AddChamferPanel(CrestX, CrestY, CrestW, CrestH, 5.f * S, 2.f * S, 2.f * S, 5.f * S,
-			WithAlpha(LvlPulse > 0.1f ? P.AmberTint : P.Well, 0.92f), WithAlpha(P.ScrimDark, 0.90f),
-			CrestBorder, FMath::Max(1.f, 1.0f * S));
-		B.AddRect(CrestX + 5.f * S, CrestY, CrestW - 10.f * S, FMath::Max(1.4f, 1.6f * S),
-			FMath::Lerp(P.Amber, P.AmberBright, FMath::Max(LvlPulse, 0.35f)));
-
-		const float BarX = CrestX + CrestW + 8.f * S;
-		const float BarY = Y + 22.5f * S;
-
-		// Top subtle vitality accent notch
-		B.AddRect(BarX, Y, 24.f * S, FMath::Max(1.5f, 1.7f * S),
-			bLow || bDead ? P.Ember : (bProtected || bGuarding || State.DodgeAlpha > 0.1f ? P.TealBright : P.Teal));
-
-		// HP well, ghost bar, and gradient fill
-		B.AddRect(BarX, BarY, BarW, BarH, P.Well);
+		// Health
+		SeekerInk::TrackBed(B, X, HealthY, BarW, HealthH, HealthSeed, S, 1.f);
 		if (GhostFrac > HpFrac + 0.002f)
 		{
-			B.AddRect(BarX + BarW * HpFrac, BarY, BarW * (GhostFrac - HpFrac), BarH, WithAlpha(P.AmberBright, 0.68f));
+			SeekerInk::Track(B, X, HealthY, BarW, HealthH, HealthSeed, HpFrac, GhostFrac, WithAlpha(Ink.GoldBright, 0.78f), WithAlpha(Ink.GoldBright, 0.78f));
 		}
 		if (HpFrac > 0.001f)
 		{
-			const FLinearColor FillL = bLow ? P.EmberDeep : P.TealDeep;
-			const FLinearColor FillR = bLow
-				? FMath::Lerp(P.Ember, P.EmberBright, LowPulse)
-				: FMath::Lerp(P.Teal, P.TealBright, GearStats.Armor > 0 ? 0.62f : 0.50f);
-			B.AddRectGradH(BarX, BarY, BarW * HpFrac, BarH, FillL, FillR);
-			B.AddRect(BarX + BarW * HpFrac - FMath::Max(1.4f, 1.6f * S), BarY, FMath::Max(1.4f, 1.6f * S), BarH,
-				WithAlpha(P.Ivory, 0.78f));
+			const float Glow = FMath::Max(HurtFlash * 0.55f, LowPulse * 0.42f);
+			const FLinearColor Deep = FMath::Lerp(Ink.CinnabarDeep, Ink.CinnabarLit, Glow);
+			const FLinearColor Warm = FMath::Lerp(Ink.Cinnabar, Ink.CinnabarLit, Glow);
+			SeekerInk::Track(B, X, HealthY, BarW, HealthH, HealthSeed, 0.f, HpFrac, Deep, Warm, 0.f, 1.1f, 0.24f);
+			// The wet edge of the stroke
+			if (HpFrac < 0.992f)
+			{
+				const float EdgeX = X + BarW * HpFrac;
+				SeekerInk::FInkPen Edge(B, FVector2D(EdgeX, HealthY + HealthH * 0.5f), HealthH);
+				Edge.Stroke({ { 0.05f, -0.44f, 0.f }, { 0.f, 0.f, 0.085f }, { -0.05f, 0.44f, 0.f } }, WithAlpha(Ink.Bone, 0.92f));
+			}
 		}
-
-		// Subtle gear-armor reinforcement hairline along top of HP track when armored
-		if (GearStats.Armor > 0 && !bDead)
+		for (int32 Q = 1; Q <= 3; ++Q)
 		{
-			const float MitFrac = FMath::Clamp((1.f - GearStats.DamageTaken) * 2.5f, 0.18f, 1.f);
-			B.AddRect(BarX, BarY - 1.5f * S, BarW * MitFrac, FMath::Max(1.f, 1.15f * S),
-				WithAlpha(P.AmberBright, 0.58f));
+			SeekerInk::FInkPen Scratch(B, FVector2D(X + BarW * (Q * 0.25f), HealthY + HealthH * 0.5f), HealthH);
+			Scratch.Stroke({ { 0.08f, -0.44f, 0.f }, { 0.f, 0.f, 0.055f }, { -0.08f, 0.40f, 0.f } }, WithAlpha(Ink.Umber, 0.50f));
 		}
 
-		// Timed absorb Shield overlay along upper half of HP track (Mender Revive Beacon shield)
+		// Absorbing shield laid over the health it will spare
 		if (SupportShield > 0 && !bDead)
 		{
 			const float ShieldFrac = FMath::Clamp(static_cast<float>(SupportShield) / static_cast<float>(SafeMaxHp), 0.08f, 1.f);
-			const float ShieldH = FMath::Max(2.2f, BarH * 0.44f);
-			B.AddRectGradH(BarX, BarY, BarW * ShieldFrac, ShieldH, WithAlpha(P.Teal, 0.88f), WithAlpha(P.TealBright, 0.96f));
-			B.AddRect(BarX + BarW * ShieldFrac - FMath::Max(1.2f, 1.4f * S), BarY, FMath::Max(1.2f, 1.4f * S), ShieldH, WithAlpha(P.Ivory, 0.90f));
+			SeekerInk::Track(B, X, HealthY + 0.4f * S, BarW, HealthH * 0.46f, HealthSeed + 2, 0.f, ShieldFrac, Ink.Verdigris, Ink.Turquoise);
 		}
-
-		for (int32 Q = 1; Q <= 3; ++Q)
+		if (!bDead && (bProtected || bGuarding || State.DodgeAlpha > 0.05f))
 		{
-			B.AddRect(BarX + BarW * (Q * 0.25f), BarY, FMath::Max(1.f, 1.0f * S), BarH, WithAlpha(P.Well, 0.55f));
+			const float Cover = (bProtected || bGuarding) ? 1.f : State.DodgeAlpha;
+			SeekerInk::Underline(B, X, HealthY + 0.6f * S, BarW * 0.94f, 1.3f * S, WithAlpha(Ink.Turquoise, 0.95f * Cover));
 		}
-		const FVector2D TrackBox[4] = {
-			FVector2D(BarX, BarY), FVector2D(BarX + BarW, BarY),
-			FVector2D(BarX + BarW, BarY + BarH), FVector2D(BarX, BarY + BarH)
-		};
-		B.AddPolyline(TrackBox, 4, true, FMath::Max(1.f, (bProtected ? 1.35f : 1.0f) * S),
-			bProtected ? WithAlpha(P.TealBright, 0.85f) : P.Hairline);
 
-		// Gear-adapted Stamina strip (fades softly when idle & full)
-		if (bShowStamina)
+		// Stamina rests as a faint line and comes forward when it is being spent
 		{
-			const float StamY = BarY + BarH + 5.0f * S;
-			const float ClampedStam = FMath::Clamp(Stamina01, 0.f, 1.f);
-			const bool bBriskRegen = (GearStats.RegenScale > 1.03f);
-			const bool bHeavyRegen = (GearStats.RegenScale < 0.97f);
-			B.AddRect(BarX, StamY, BarW, StamH, WithAlpha(P.Well, StaminaAlpha * 0.92f));
-			if (ClampedStam > 0.004f)
-			{
-				const FLinearColor SL = bExhausted ? P.EmberDeep
-					: (bHeavyRegen ? SRGB(142, 102, 58) : (bBriskRegen ? SRGB(124, 152, 114) : SRGB(148, 128, 78)));
-				const FLinearColor SR = bExhausted ? FMath::Lerp(P.Ember, P.EmberBright, ExhaustPulse)
-					: (bHeavyRegen ? P.Amber : (bBriskRegen ? SRGB(216, 238, 198) : SRGB(238, 224, 178)));
-				B.AddRectGradH(BarX, StamY, BarW * ClampedStam, StamH, WithAlpha(SL, StaminaAlpha), WithAlpha(SR, StaminaAlpha));
-			}
-			const float RollNotchFrac = ResolveProfileRollNotchFrac(Combat, GearStats);
-			B.AddRect(BarX + BarW * RollNotchFrac, StamY, FMath::Max(1.f, 1.2f * S), StamH, WithAlpha(P.Ivory, StaminaAlpha * 0.55f));
+			const float Seen = FMath::Lerp(0.46f, 1.f, FMath::Clamp(StaminaAlpha, 0.f, 1.f));
+			SeekerInk::TrackBed(B, SlimX, StamY, SlimW, StamH, StamSeed, S, Seen * 0.86f);
+			const FLinearColor Left = bExhausted ? Ink.CinnabarDeep : Ink.Verdigris;
+			const FLinearColor Right = bExhausted ? FMath::Lerp(Ink.Cinnabar, Ink.CinnabarLit, ExhaustPulse) : Ink.Turquoise;
+			SeekerInk::Track(B, SlimX, StamY, SlimW, StamH, StamSeed, 0.f, FMath::Clamp(Stamina01, 0.f, 1.f), WithAlpha(Left, Seen), WithAlpha(Right, Seen));
+			SeekerInk::FInkPen Notch(B, FVector2D(SlimX + SlimW * ResolveProfileRollNotchFrac(Combat, GearStats), StamY + StamH * 0.5f), StamH);
+			Notch.Stroke({ { 0.10f, -0.9f, 0.f }, { 0.f, 0.f, 0.17f }, { -0.10f, 0.9f, 0.f } }, WithAlpha(Ink.Umber, 0.85f * Seen));
 		}
 
-		// Deliberate XP hairline tucked cleanly along bottom of vitals housing
-		const float XpBarY = Y + PanelH - 7.5f * S;
+		// XP towards the next level, stopping short of its own figures
+		const float XpPt = FMath::Max(8.f, 8.8f * S);
+		const FString XpStr = bMaxLevel ? FString(TEXT("MAX LEVEL")) : FString::Printf(TEXT("XP %d/%d"), XpInto, XpSpan);
+		const float XpX = SlimX;
+		const float XpW = FMath::Max(50.f * S, X + BarW - XpX - static_cast<float>(Text.Measure(XpStr, XpPt, EWeight::Bold, 0.2f * S).X) - 8.f * S);
 		const float XpFill = FMath::Clamp(bMaxLevel ? 1.f : PState.ShownXpFrac, 0.f, 1.f);
-		B.AddRect(BarX, XpBarY, BarW, XpH, WithAlpha(P.Well, 0.90f));
-		if (XpFill > 0.003f)
-		{
-			const FLinearColor XpL = bMaxLevel ? P.Amber : FMath::Lerp(P.Copper, P.Amber, XpShimmer * 0.6f);
-			const FLinearColor XpR = bMaxLevel ? P.AmberBright : FMath::Lerp(P.Amber, P.AmberBright, 0.45f + 0.55f * XpShimmer);
-			B.AddRectGradH(BarX, XpBarY, BarW * XpFill, XpH, WithAlpha(XpL, 0.92f), WithAlpha(XpR, 0.96f));
-			if (XpShimmer > 0.05f && !bMaxLevel)
-			{
-				B.AddRect(BarX + BarW * XpFill - 2.f * S, XpBarY - 0.5f * S, 2.5f * S, XpH + 1.f * S,
-					WithAlpha(P.Ivory, XpShimmer * 0.85f));
-			}
-		}
+		SeekerInk::TrackBed(B, XpX, XpMidY - XpH * 0.5f, XpW, XpH, XpSeed, S, 0.82f);
+		SeekerInk::Track(B, XpX, XpMidY - XpH * 0.5f, XpW, XpH, XpSeed, 0.f, XpFill, Ink.Gold,
+			FMath::Lerp(Ink.Gold, Ink.GoldBright, FMath::Max(0.45f, FMath::Max(XpShimmer, LvlPulse))), 0.9f * S * FMath::Max(XpShimmer, LvlPulse));
 
+		// Armor beside the numbers
+		const float HpPt = FMath::Max(13.f, 17.f * S);
+		const float MaxPt = FMath::Max(9.5f, 11.4f * S);
+		const int32 ClampedHp = FMath::Clamp(Hp, 0, SafeMaxHp);
+		const FString HpText = FString::Printf(TEXT("%d"), ClampedHp);
+		const FString MaxText = FString::Printf(TEXT("/ %d"), SafeMaxHp);
+		float InfoX = X + static_cast<float>(Text.Measure(HpText, HpPt, EWeight::Bold, 0.2f * S).X) + 5.f * S;
+		const float MaxX = InfoX;
+		InfoX += static_cast<float>(Text.Measure(MaxText, MaxPt, EWeight::Bold, 0.2f * S).X) + 11.f * S;
+		const float ShieldTextX = InfoX;
+		const FString ShieldText = (SupportShield > 0 && !bDead) ? FString::Printf(TEXT("+%d"), SupportShield) : FString();
+		if (!ShieldText.IsEmpty())
+		{
+			InfoX += static_cast<float>(Text.Measure(ShieldText, MaxPt, EWeight::Bold, 0.2f * S).X) + 10.f * S;
+		}
+		const float ArmorR = 6.6f * S;
+		if (GearStats.Armor > 0)
+		{
+			SeekerInk::Inked(B, FVector2D(InfoX + ArmorR, NumberY + 0.5f * S), ArmorR, 0.f, S, 1.f, [&](SeekerInk::FInkPen& Pen, bool bUnder)
+			{
+				SeekerInk::PaintShield(Pen, bUnder ? WithAlpha(Ink.Umber, 0.5f) : Ink.Gold);
+			});
+		}
 		B.Flush(Text.Canvas);
 
-		// Level Crest typography
-		const float CrestMidX = CrestX + CrestW * 0.5f;
-		Text.Draw(TEXT("LV"), CrestMidX, CrestY + 11.5f * S, FMath::Max(7.2f, 7.6f * S),
-			WithAlpha(P.Amber, 0.94f), EWeight::Bold, 0.5f, 0.5f, 0.8f * S, 0.72f);
-		Text.Draw(FString::FromInt(Level), CrestMidX, CrestY + CrestH * 0.62f, FMath::Max(11.5f, 13.8f * S),
-			LvlPulse > 0.08f ? P.AmberBright : P.Ivory, EWeight::Bold, 0.5f, 0.5f, 0.2f * S, 0.82f);
+		const FLinearColor NumCol = bDead ? Ink.Cinnabar : (bLow ? FMath::Lerp(Ink.CinnabarLit, Ink.Bone, LowPulse * 0.5f) : Ink.Bone);
+		Text.Draw(HpText, X, NumberY, HpPt, NumCol, EWeight::Bold, 0.f, 0.5f, 0.2f * S, 0.92f);
+		Text.Draw(MaxText, MaxX, NumberY + 1.6f * S, MaxPt, WithAlpha(Ink.BoneSoft, 0.94f), EWeight::Bold, 0.f, 0.5f, 0.2f * S, 0.92f);
+		Text.Draw(ShieldText, ShieldTextX, NumberY + 1.6f * S, MaxPt, Ink.Turquoise, EWeight::Bold, 0.f, 0.5f, 0.2f * S, 0.92f);
+		if (GearStats.Armor > 0)
+		{
+			Text.Draw(FString::FromInt(GearStats.Armor), InfoX + ArmorR * 2.f + 4.f * S, NumberY + 1.6f * S, MaxPt, Ink.Gold, EWeight::Bold, 0.f, 0.5f, 0.2f * S, 0.92f);
+		}
 
-		// Top row: Vitality state + optional compact Armor badge + HP number
-		const float TopRowY = Y + 12.f * S;
 		FString StatusText;
-		FLinearColor StatusCol = P.IvorySoft;
+		FLinearColor StatusCol = Ink.Turquoise;
 		if (bBeingRevived)
 		{
 			StatusText = FString::Printf(TEXT("REVIVING %.1fs"), RescueTimeLeft);
-			StatusCol = P.TealBright;
 		}
 		else if (bDowned)
 		{
 			if (BeaconRem > 0.05f)
 			{
 				StatusText = FString::Printf(TEXT("BEACON %.1fs"), BeaconRem);
-				StatusCol = P.TealBright;
 			}
 			else
 			{
 				StatusText = FString::Printf(TEXT("DOWNED %.0fs"), FMath::CeilToFloat(RescueTimeLeft));
-				StatusCol = P.EmberBright;
+				StatusCol = Ink.CinnabarLit;
 			}
 		}
 		else if (bDead)
 		{
 			StatusText = TEXT("FALLEN");
-			StatusCol = P.EmberBright;
+			StatusCol = Ink.CinnabarLit;
 		}
 		else if (bRescuing)
 		{
 			StatusText = FString::Printf(TEXT("REVIVING %.1fs"), RescueTimeLeft);
-			StatusCol = P.TealBright;
 		}
 		else if (bInvulnerable)
 		{
 			StatusText = TEXT("SHIELDED");
-			StatusCol = P.TealBright;
 		}
 		else if (bDodging || State.DodgeAlpha > 0.25f)
 		{
 			StatusText = TEXT("EVADE");
-			StatusCol = P.TealBright;
 		}
 		else if (bGuarding)
 		{
 			StatusText = TEXT("GUARDING");
-			StatusCol = P.TealBright;
 		}
 		else if (bInDome)
 		{
 			StatusText = TEXT("AEGIS DOME");
-			StatusCol = P.TealBright;
 		}
 		else if (SupportShield > 0 && SupportShieldRem > 0.05f)
 		{
 			StatusText = FString::Printf(TEXT("SHIELD %.1fs"), SupportShieldRem);
-			StatusCol = P.TealBright;
 		}
 		else if (ShieldLeft > 0.05f)
 		{
 			StatusText = FString::Printf(TEXT("SHIELD %.1fs"), ShieldLeft);
-			StatusCol = P.TealBright;
 		}
 		else if (bExhausted)
 		{
 			StatusText = TEXT("EXHAUSTED");
-			StatusCol = FMath::Lerp(P.Ember, P.EmberBright, ExhaustPulse);
+			StatusCol = FMath::Lerp(Ink.Cinnabar, Ink.CinnabarLit, ExhaustPulse);
 		}
-		else
-		{
-			StatusText = TEXT("VITALITY");
-		}
-		const FVector2D StatusSz = Text.Draw(StatusText, BarX, TopRowY, FMath::Max(8.0f, 9.0f * S),
-			StatusCol, EWeight::Bold, 0.f, 0.5f, 0.85f * S, 0.78f);
+		Text.Draw(StatusText, X + BarW, NumberY + 1.6f * S, FMath::Max(8.5f, 9.8f * S), StatusCol, EWeight::Bold, 1.f, 0.5f, 0.7f * S, 0.92f);
 
-		// Quiet armor stat cue next to VITALITY when calm & wearing armor
-		if (GearStats.Armor > 0 && !bDead && !bDowned && !bBeingRevived && !bRescuing && !bExhausted && ShieldLeft <= 0.05f && SupportShield <= 0)
-		{
-			const FString ArmTag = FString::Printf(TEXT("\u00B7 %d ARM"), GearStats.Armor);
-			Text.Draw(ArmTag, BarX + static_cast<float>(StatusSz.X) + 5.f * S, TopRowY, FMath::Max(7.4f, 8.0f * S),
-				WithAlpha(P.Amber, 0.86f), EWeight::Bold, 0.f, 0.5f, 0.35f * S, 0.72f);
-		}
-
-		const int32 ClampedHp = FMath::Clamp(Hp, 0, SafeMaxHp);
-		const FString HpNum = (SafeMaxHp != UHuntPlayerComponent::MaxHp)
-			? FString::Printf(TEXT("%d/%d"), ClampedHp, SafeMaxHp)
-			: FString::Printf(TEXT("%d"), ClampedHp);
-		const FLinearColor NumCol = bDead ? P.Ember : (bLow ? P.EmberBright : P.Ivory);
-		const FVector2D HpSz = Text.Draw(HpNum, BarX + BarW, TopRowY - 0.5f * S, FMath::Max(10.5f, (SafeMaxHp != UHuntPlayerComponent::MaxHp ? 11.2f : 12.6f) * S),
-			NumCol, EWeight::Bold, 1.f, 0.5f, 0.35f * S, 0.80f);
-		if (SupportShield > 0 && !bDead)
-		{
-			Text.Draw(FString::Printf(TEXT("+%d"), SupportShield), BarX + BarW - static_cast<float>(HpSz.X) - 5.f * S, TopRowY - 0.5f * S,
-				FMath::Max(8.6f, 9.6f * S), P.TealBright, EWeight::Bold, 1.f, 0.5f, 0.25f * S, 0.80f);
-		}
-
-		// Quiet XP readout above XP hairline when XP recently ticked or exploring calmly
-		const float XpTextAlpha = FMath::Max(XpShimmer, (1.f - State.CombatDockAlpha) * 0.72f);
+		Text.Draw(LevelText, X, LevelY, LevelPt, FMath::Lerp(Ink.Gold, Ink.GoldBright, FMath::Max(0.35f, LvlPulse)), EWeight::Bold, 0.f, 0.5f, 0.3f * S, 0.92f);
+		const float XpTextAlpha = FMath::Max(XpShimmer, (1.f - State.CombatDockAlpha) * 0.90f);
 		if (XpTextAlpha > 0.12f)
 		{
-			const float XpLabelY = XpBarY - 5.5f * S;
-			const FString XpStr = bMaxLevel
-				? TEXT("MAX LEVEL")
-				: FString::Printf(TEXT("XP %d/%d"), XpInto, XpSpan);
-			Text.Draw(XpStr, BarX + BarW, XpLabelY, FMath::Max(7.0f, 7.5f * S),
-				WithAlpha(XpShimmer > 0.1f ? P.AmberBright : P.IvoryMuted, XpTextAlpha),
-				EWeight::Bold, 1.f, 0.5f, 0.3f * S, 0.72f);
+			Text.Draw(XpStr, X + BarW, XpMidY + 1.f * S, XpPt, WithAlpha(FMath::Lerp(Ink.BoneSoft, Ink.GoldBright, XpShimmer), XpTextAlpha),
+				EWeight::Bold, 1.f, 0.5f, 0.2f * S, 0.92f);
 		}
 
-		// Compact player ailment chips tucked directly above the vitals housing (only when afflicted)
 		if (Support && Support->HasAnyAilment() && !bDead)
 		{
-			DrawPlayerAilmentStrip(B, Text, Support, X, Y - 6.f * S, S, Now);
+			DrawProfileAilments(B, Text, *Support, X, TopY + 60.f * S, S, Now);
 		}
 	}
 
-	// ------------------------------------------------------------------ Profile Combat Dock (Mastery-Gated Skills + Salve Slot [5] + Mastery Crest)
+	// ------------------------------------------------------------------ Profile loadout (lower right: weapon in hand, skills, salve, stowed weapon)
 
 	/**
-	 * Bottom-right local-profile combat dock:
-	 * - 4 weapon skill tiles [1-4] with hand-crafted padlock & mastery gate art for locked skills.
-	 * - Dedicated Healing Salve quick-slot [5] with apothecary vial glyph & live stack count.
-	 * - Weapon crest ([Q] swap + combo pips) with active weapon Mastery badge & subtle progress hairline.
-	 * Returns top Y coordinate of the dock so right-side loot notices stack cleanly above it.
+	 * Lower-right loadout, painted as silhouettes with no tiles behind them.
+	 * - The weapon in hand is the largest mark. Its name, Mastery and the stroke towards the next rank sit under it.
+	 * - To its left: four skills, the salve jar with its count, and the stowed weapon over the swap key.
+	 * - Idle, the row draws in and drops the names. In a fight it grows, names every skill and shows the charge above.
+	 * - A skill on cooldown refills with ink from the bottom while its time counts down. A locked one shows its Mastery.
+	 * Returns the top of the space it may use, so right-side notices stack above it.
 	 */
 	static float DrawProfileCombatDock(FTriBatch& B, const FTextDrawer& Text,
 		const ACalyxCharacter* Me, const UCalyxCombatComponent* Combat,
@@ -1042,7 +987,7 @@
 		float RightAnchorX, float BottomAnchorY, float S, float Now, float ActiveAlpha,
 		const UCalyxSupportComponent* Support = nullptr)
 	{
-		const FPalette& P = Colors();
+		const SeekerInk::FInkPalette& Ink = SeekerInk::Inks();
 		const FCalProgress& Prog = Profile->Progress();
 		const ECalyxWeapon Weapon = ResolveHeldWeapon(Me, Combat);
 		const ECalyxWeapon Stowed = ResolveStowedWeapon(Me, Combat, Profile);
@@ -1053,12 +998,12 @@
 		const bool bMender = (Weapon == ECalyxWeapon::Mender);
 		const int32 WIdx = FMath::Clamp(static_cast<int32>(Weapon), 0, CalyxRoster::WeaponCount - 1);
 
-		const int32 WeaponXP = CalyxGear::WeaponXP(Prog, Weapon);
-		const int32 WeaponMastery = CalyxGear::Mastery(WeaponXP);
+		const int32 WeaponMastery = CalyxGear::Mastery(CalyxGear::WeaponXP(Prog, Weapon));
 		const bool bMaxMastery = (WeaponMastery >= CalyxGear::MaxLevel);
 		const float MasteryGainGlow = FMath::Clamp(1.f - (Now - PState.MasteryGainTime[WIdx]) / 1.4f, 0.f, 1.f);
 
 		const int32 SalveCount = CountProfileSalves(Prog);
+		const bool bHasSalve = (SalveCount > 0);
 		const bool bHurt = (PlayerHp > 0 && PlayerHp < PlayerMaxHp);
 		const bool bLowHp = (PlayerHp > 0 && PlayerHp * 100 <= FMath::Max(1, PlayerMaxHp) * 35);
 		const float SalvePulse = FMath::Clamp(1.f - (Now - PState.SalveUseTime) / 0.75f, 0.f, 1.f);
@@ -1087,486 +1032,388 @@
 		const float CircleLeft = bCircleActive ? Support->CircleRemaining() : 0.f;
 		const bool bBeamConnected = Support && Support->IsBeamConnected();
 
-		const float Vis = FMath::Lerp(0.76f, 1.00f, FMath::Max(ActiveAlpha, bLowHp ? 0.85f : 0.f));
-		const bool bShowResourceBar =
-			(bSpear && ((ActiveAlpha > 0.12f) || (ChargeVal > 0) || bGuarding || (DomeLeft > 0.05f) || (ShieldLeft > 0.05f)))
-			|| (bBow && ((ActiveAlpha > 0.12f) || (DrawFrac > 0.02f) || bZoomAim))
+		// ---- what the charge stroke says, if anything
+		const bool bResourceBusy =
+			(bSpear && ((ChargeVal > 0) || bGuarding || (DomeLeft > 0.05f) || (ShieldLeft > 0.05f)))
+			|| (bBow && ((DrawFrac > 0.02f) || bZoomAim))
 			|| (bMaul && (bSecCharging || bOverdrive || (bChanneling && ActiveAct == ECalAction::Whirlwind)))
 			|| (bPulse && (bSecCharging || (bChanneling && ActiveAct == ECalAction::Beam)))
 			|| (bMender && ((bChanneling && ActiveAct == ECalAction::HealBeam) || bCircleActive));
+		const float ResourceAlpha = bResourceBusy ? 1.f
+			: ((bSpear || bBow) ? FMath::Clamp((ActiveAlpha - 0.12f) / 0.30f, 0.f, 1.f) : 0.f);
 
-		const float TileSize = 44.f * S;
-		const float TileGap = 4.5f * S;
-		const float SkillsW = TileSize * 4.f + TileGap * 3.f;
-		const float SalveGap = 6.f * S;
-		const float SalveW = 40.f * S;
-		const float CrestW = 148.f * S;
-		const float DividerGap = 7.f * S;
-		const float Pad = 6.f * S;
-		const float ResourceH = bShowResourceBar ? (16.f * S) : 0.f;
-		const float ResourceGap = bShowResourceBar ? (5.f * S) : 0.f;
-
-		const float PanelW = Pad + SkillsW + SalveGap + SalveW + DividerGap + CrestW + Pad;
-		const float PanelH = Pad + ResourceH + ResourceGap + TileSize + Pad;
-		const float X = RightAnchorX - PanelW;
-		const float Y = BottomAnchorY - PanelH;
-
-		FLinearColor ActiveAccent = P.Amber;
+		FString ResLeftLabel;
+		FString ResRightLabel;
+		FLinearColor ResTextCol = Ink.BoneSoft;
+		FLinearColor FillL = Ink.Gold;
+		FLinearColor FillR = Ink.GoldBright;
+		float Fill = 0.f;
+		auto Cool = [&]()
+		{
+			ResTextCol = Ink.Turquoise;
+			FillL = Ink.Verdigris;
+			FillR = Ink.Turquoise;
+		};
 		if (bSpear)
 		{
-			ActiveAccent = bGuarding ? P.TealBright : (bEmpowered ? P.AmberBright : P.Amber);
+			Fill = ChargeFrac;
+			FillR = bEmpowered ? Ink.GoldBright : Ink.Gold;
+			ResLeftLabel = TEXT("CHARGE");
+			ResRightLabel = FString::Printf(TEXT("%d"), ChargeVal);
+			if (bEmpowered)
+			{
+				ResTextCol = Ink.GoldBright;
+			}
+			if (DomeLeft > 0.05f)
+			{
+				ResLeftLabel = TEXT("DOME");
+				ResRightLabel = FString::Printf(TEXT("%.1fs"), DomeLeft);
+				ResTextCol = Ink.Turquoise;
+			}
+			else if (bGuarding)
+			{
+				ResLeftLabel = TEXT("GUARD");
+				ResTextCol = Ink.Turquoise;
+			}
 		}
 		else if (bBow)
 		{
-			ActiveAccent = DrawFrac >= 0.96f ? P.TealBright : (bZoomAim ? P.AmberBright : P.Amber);
+			const bool bFull = DrawFrac >= 0.96f;
+			Fill = (DrawFrac > 0.02f) ? DrawFrac : (bZoomAim ? 1.f : 0.f);
+			ResLeftLabel = bFull ? TEXT("FULL DRAW") : (DrawFrac > 0.04f ? TEXT("DRAW") : (bZoomAim ? TEXT("ZOOM 2\u00D7") : TEXT("FOCUS")));
+			if (DrawFrac > 0.04f)
+			{
+				ResRightLabel = FString::Printf(TEXT("%d%%"), FMath::RoundToInt(DrawFrac * 100.f));
+			}
+			else if (bZoomAim)
+			{
+				ResRightLabel = TEXT("WEAK+");
+			}
+			if (bFull)
+			{
+				Cool();
+			}
+			else if (bZoomAim)
+			{
+				ResTextCol = Ink.GoldBright;
+			}
 		}
 		else if (bMaul)
 		{
-			ActiveAccent = bOverdrive ? P.TealBright : (bSecCharging && SecCharge01 >= 0.96f ? P.AmberBright : P.Amber);
+			if (bSecCharging)
+			{
+				const bool bFull = SecCharge01 >= 0.96f;
+				ResLeftLabel = bFull ? TEXT("FULL SMASH") : TEXT("SMASH");
+				ResRightLabel = FString::Printf(TEXT("%d%%"), FMath::RoundToInt(SecCharge01 * 100.f));
+				ResTextCol = Ink.GoldBright;
+				Fill = SecCharge01;
+				if (bFull)
+				{
+					Cool();
+				}
+			}
+			else if (bChanneling && ActiveAct == ECalAction::Whirlwind)
+			{
+				ResLeftLabel = TEXT("WHIRLWIND");
+				ResRightLabel = FString::Printf(TEXT("%.1fs"), ActRemSec);
+				ResTextCol = Ink.GoldBright;
+				Fill = FMath::Clamp(1.f - ActProgress01, 0.f, 1.f);
+			}
+			else if (bOverdrive)
+			{
+				ResLeftLabel = TEXT("OVERDRIVE");
+				ResRightLabel = FString::Printf(TEXT("%.1fs"), OverdriveLeft);
+				Fill = FMath::Clamp(OverdriveLeft / FMath::Max(0.1f, CalyxWeapons::Maul().Overdrive.DurationSec), 0.f, 1.f);
+				Cool();
+			}
 		}
 		else if (bPulse)
 		{
-			ActiveAccent = (bChanneling && ActiveAct == ECalAction::Beam) ? P.TealBright : (bSecCharging ? P.EmberBright : P.Frost);
+			if (bSecCharging)
+			{
+				const bool bFull = SecCharge01 >= 0.96f;
+				ResLeftLabel = bFull ? TEXT("FULL LOB") : TEXT("PULSE LOB");
+				ResRightLabel = FString::Printf(TEXT("%d%%"), FMath::RoundToInt(SecCharge01 * 100.f));
+				ResTextCol = bFull ? Ink.GoldBright : Ink.CinnabarLit;
+				Fill = SecCharge01;
+				FillL = Ink.Cinnabar;
+				FillR = bFull ? Ink.GoldBright : Ink.CinnabarLit;
+			}
+			else if (bChanneling && ActiveAct == ECalAction::Beam)
+			{
+				ResLeftLabel = TEXT("OVERLOAD");
+				ResRightLabel = FString::Printf(TEXT("%.1fs"), ActRemSec);
+				Fill = FMath::Clamp(1.f - ActProgress01, 0.f, 1.f);
+				Cool();
+			}
 		}
 		else if (bMender)
 		{
-			ActiveAccent = (bBeamConnected || bCircleActive || ActiveAct == ECalAction::HealBeam) ? P.TealBright : P.Teal;
+			if (bChanneling && ActiveAct == ECalAction::HealBeam)
+			{
+				ResLeftLabel = bBeamConnected ? TEXT("HEALING") : TEXT("HEAL BEAM");
+				ResRightLabel = FString::Printf(TEXT("%.1fs"), ActRemSec);
+				Fill = FMath::Clamp(1.f - ActProgress01, 0.f, 1.f);
+				Cool();
+			}
+			else if (bCircleActive)
+			{
+				ResLeftLabel = TEXT("CIRCLE");
+				ResRightLabel = FString::Printf(TEXT("%.1fs"), CircleLeft);
+				Fill = FMath::Clamp(CircleLeft / FMath::Max(0.1f, CalyxWeapons::Mender().Circle.DurationSec), 0.f, 1.f);
+				Cool();
+			}
 		}
 
-		// Unified bottom-right chamfered slate-pine housing
-		const bool bAccentBorder = bSwapping || bGuarding || bOverdrive || bSecCharging || bChanneling;
-		B.AddChamferPanel(X, Y, PanelW, PanelH, 6.f * S, 8.f * S, 3.f * S, 8.f * S,
-			WithAlpha(P.ScrimSoft, Vis * 0.90f), WithAlpha(P.ScrimDark, Vis * 0.94f),
-			WithAlpha(bSwapping ? P.AmberBright : (bAccentBorder ? ActiveAccent : P.Hairline), Vis * (bAccentBorder ? 0.78f : 0.85f)),
-			FMath::Max(1.f, 1.05f * S));
-		B.AddRect(X + PanelW - 34.f * S, Y, 24.f * S, FMath::Max(1.5f, 1.8f * S), WithAlpha(ActiveAccent, Vis));
-
-		const float SkillsX = X + Pad;
-		const float RowY = Y + Pad + ResourceH + ResourceGap;
-
-		// Top weapon-specific resource / charge / channel / buff strip
-		FString ResLeftLabel;
-		FString ResRightLabel;
-		FLinearColor ResTextCol = P.IvorySoft;
-		if (bShowResourceBar)
+		FLinearColor WeaponAccent = Ink.Gold;
+		if (bSpear)
 		{
-			const float ResY = Y + Pad;
-			const float ResW = PanelW - Pad * 2.f;
-			const float BarH = 4.6f * S;
-			const float BarY = ResY + (ResourceH - BarH) * 0.5f;
-
-			if (bSpear)
-			{
-				const float LabelSlotW = 54.f * S;
-				const float NumSlotW = 30.f * S;
-				const float BarX = SkillsX + LabelSlotW;
-				const float BarW = FMath::Max(48.f * S, ResW - LabelSlotW - NumSlotW);
-
-				B.AddRect(BarX, BarY, BarW, BarH, WithAlpha(P.Well, Vis));
-				if (ChargeFrac > 0.004f)
-				{
-					B.AddRectGradH(BarX, BarY, BarW * ChargeFrac, BarH,
-						WithAlpha(bEmpowered ? P.Copper : SRGB(124, 92, 52), Vis),
-						WithAlpha(bEmpowered ? P.AmberBright : P.Amber, Vis));
-				}
-				const float NotchX = BarX + BarW * (static_cast<float>(EmpowerCost) / static_cast<float>(CalyxWeapons::MaxCharge));
-				B.AddRect(NotchX, BarY - 1.2f * S, FMath::Max(1.2f, 1.4f * S), BarH + 2.4f * S,
-					WithAlpha(bEmpowered ? P.Ivory : P.AmberBright, Vis * 0.90f));
-			}
-			else if (bBow)
-			{
-				const float LabelSlotW = 58.f * S;
-				const float RightSlotW = 46.f * S;
-				const float BarX = SkillsX + LabelSlotW;
-				const float BarW = FMath::Max(48.f * S, ResW - LabelSlotW - RightSlotW);
-				const float Fill = (DrawFrac > 0.02f) ? DrawFrac : (bZoomAim ? 1.f : 0.f);
-
-				B.AddRect(BarX, BarY, BarW, BarH, WithAlpha(P.Well, Vis));
-				if (Fill > 0.004f)
-				{
-					const bool bFull = DrawFrac >= 0.96f;
-					B.AddRectGradH(BarX, BarY, BarW * Fill, BarH,
-						WithAlpha(bFull ? P.Teal : P.Copper, Vis),
-						WithAlpha(bFull ? P.TealBright : P.AmberBright, Vis));
-				}
-			}
-			else
-			{
-				float Fill = 0.f;
-				FLinearColor FillL = P.Copper;
-				FLinearColor FillR = P.AmberBright;
-
-				if (bMaul)
-				{
-					if (bSecCharging)
-					{
-						const bool bFull = SecCharge01 >= 0.96f;
-						ResLeftLabel = bFull ? TEXT("FULL SMASH") : TEXT("SMASH");
-						ResRightLabel = FString::Printf(TEXT("%d%%"), FMath::RoundToInt(SecCharge01 * 100.f));
-						ResTextCol = bFull ? P.TealBright : P.AmberBright;
-						Fill = SecCharge01;
-						FillL = bFull ? P.Teal : P.Copper;
-						FillR = bFull ? P.TealBright : P.AmberBright;
-					}
-					else if (bChanneling && ActiveAct == ECalAction::Whirlwind)
-					{
-						ResLeftLabel = TEXT("WHIRLWIND");
-						ResRightLabel = FString::Printf(TEXT("%.1fs"), ActRemSec);
-						ResTextCol = P.AmberBright;
-						Fill = FMath::Clamp(1.f - ActProgress01, 0.f, 1.f);
-						FillL = P.Copper;
-						FillR = P.AmberBright;
-					}
-					else if (bOverdrive)
-					{
-						const float MaxOd = FMath::Max(0.1f, CalyxWeapons::Maul().Overdrive.DurationSec);
-						ResLeftLabel = TEXT("OVERDRIVE");
-						ResRightLabel = FString::Printf(TEXT("%.1fs"), OverdriveLeft);
-						ResTextCol = P.TealBright;
-						Fill = FMath::Clamp(OverdriveLeft / MaxOd, 0.f, 1.f);
-						FillL = P.TealDeep;
-						FillR = P.TealBright;
-					}
-				}
-				else if (bPulse)
-				{
-					if (bSecCharging)
-					{
-						const bool bFull = SecCharge01 >= 0.96f;
-						ResLeftLabel = bFull ? TEXT("FULL LOB") : TEXT("PULSE LOB");
-						ResRightLabel = FString::Printf(TEXT("%d%%"), FMath::RoundToInt(SecCharge01 * 100.f));
-						ResTextCol = bFull ? P.AmberBright : P.EmberBright;
-						Fill = SecCharge01;
-						FillL = P.EmberDeep;
-						FillR = bFull ? P.AmberBright : P.EmberBright;
-					}
-					else if (bChanneling && ActiveAct == ECalAction::Beam)
-					{
-						ResLeftLabel = TEXT("OVERLOAD");
-						ResRightLabel = FString::Printf(TEXT("%.1fs"), ActRemSec);
-						ResTextCol = P.TealBright;
-						Fill = FMath::Clamp(1.f - ActProgress01, 0.f, 1.f);
-						FillL = P.TealDeep;
-						FillR = P.TealBright;
-					}
-				}
-				else if (bMender)
-				{
-					if (bChanneling && ActiveAct == ECalAction::HealBeam)
-					{
-						ResLeftLabel = bBeamConnected ? TEXT("HEALING") : TEXT("HEAL BEAM");
-						ResRightLabel = FString::Printf(TEXT("%.1fs"), ActRemSec);
-						ResTextCol = P.TealBright;
-						Fill = FMath::Clamp(1.f - ActProgress01, 0.f, 1.f);
-						FillL = P.TealDeep;
-						FillR = P.TealBright;
-					}
-					else if (bCircleActive)
-					{
-						const float MaxCir = FMath::Max(0.1f, CalyxWeapons::Mender().Circle.DurationSec);
-						ResLeftLabel = TEXT("CIRCLE");
-						ResRightLabel = FString::Printf(TEXT("%.1fs"), CircleLeft);
-						ResTextCol = P.TealBright;
-						Fill = FMath::Clamp(CircleLeft / MaxCir, 0.f, 1.f);
-						FillL = P.TealDeep;
-						FillR = P.TealBright;
-					}
-				}
-
-				const float LabelSlotW = 64.f * S;
-				const float RightSlotW = 38.f * S;
-				const float BarX = SkillsX + LabelSlotW;
-				const float BarW = FMath::Max(48.f * S, ResW - LabelSlotW - RightSlotW);
-				B.AddRect(BarX, BarY, BarW, BarH, WithAlpha(P.Well, Vis));
-				if (Fill > 0.004f)
-				{
-					B.AddRectGradH(BarX, BarY, BarW * Fill, BarH, WithAlpha(FillL, Vis), WithAlpha(FillR, Vis));
-				}
-			}
+			WeaponAccent = bGuarding ? Ink.Turquoise : (bEmpowered ? Ink.GoldBright : Ink.Gold);
+		}
+		else if (bBow)
+		{
+			WeaponAccent = DrawFrac >= 0.96f ? Ink.Turquoise : (bZoomAim ? Ink.GoldBright : Ink.Gold);
+		}
+		else if (bMaul)
+		{
+			WeaponAccent = bOverdrive ? Ink.Turquoise : (bSecCharging && SecCharge01 >= 0.96f ? Ink.GoldBright : Ink.Gold);
+		}
+		else if (bPulse)
+		{
+			WeaponAccent = (bChanneling && ActiveAct == ECalAction::Beam) ? Ink.Turquoise : (bSecCharging ? Ink.CinnabarLit : Colors().Frost);
+		}
+		else if (bMender)
+		{
+			WeaponAccent = (bBeamConnected || bCircleActive || ActiveAct == ECalAction::HealBeam) ? Ink.Turquoise : Ink.Verdigris;
 		}
 
-		// 4 Skill Tiles [1-4] with mastery lock art
-		struct FProfileSkillTile
+		// ---- layout, drawn in when idle and opened out in a fight
+		const float Open = FMath::SmoothStep(0.f, 1.f, FMath::Clamp(ActiveAlpha, 0.f, 1.f));
+		const float Vis = FMath::Lerp(0.84f, 1.f, FMath::Max(Open, bLowHp ? 1.f : 0.f));
+		const float GlyphR = FMath::Lerp(17.f, 22.f, Open) * S;
+		const float Pitch = FMath::Lerp(43.f, 55.f, Open) * S;
+		const float WeaponR = FMath::Lerp(56.f, 66.f, Open) * S;
+		const float TitlePt = FMath::Max(12.f, 15.6f * S);
+		const float MasteryPt = FMath::Max(8.5f, 9.8f * S);
+		const FString MasteryTag = FString::Printf(TEXT("M%d"), WeaponMastery);
+		// Room for the longer of the two weapon names, so the row stays still through a swap
+		const float TitleW = static_cast<float>(FMath::Max(Text.Measure(WeaponShortUpperName(Weapon), TitlePt, EWeight::Title, 0.8f * S).X,
+			Text.Measure(WeaponShortUpperName(Stowed), TitlePt, EWeight::Title, 0.8f * S).X))
+			+ static_cast<float>(Text.Measure(MasteryTag, MasteryPt, EWeight::Bold, 0.2f * S).X) + 8.f * S;
+		const float WeaponSpace = FMath::Max(FMath::Lerp(112.f, 130.f, Open) * S, TitleW);
+		const float KeyY = BottomAnchorY - 7.f * S;
+		const float NameY = BottomAnchorY - 20.5f * S;
+		const float GlyphY = BottomAnchorY - FMath::Lerp(17.f, 31.f, Open) * S - GlyphR;
+		const float StowX = RightAnchorX - WeaponSpace - Pitch * 0.5f;
+		const float SalveX = StowX - Pitch;
+		const float FirstSkillX = SalveX - 5.f * S - Pitch * static_cast<float>(CalyxWeapons::SkillSlotCount);
+		const FVector2D WeaponC(RightAnchorX - WeaponR * 0.80f, BottomAnchorY - 25.f * S - WeaponR * 0.72f);
+
+		// Shade for bright ground, with no edge to read as a panel
+		SeekerInk::Wash(B, FirstSkillX - Pitch, GlyphY - GlyphR * 1.9f, RightAnchorX - FirstSkillX + Pitch + 70.f * S,
+			BottomAnchorY + 50.f * S - GlyphY + GlyphR * 1.9f, 0.24f * Vis, 0.30f, 0.08f);
+
+		// ---- skills
+		struct FProfileSkillMark
 		{
 			ECalAction Action = ECalAction::None;
 			float X = 0.f;
 			float CdLeft = 0.f;
-			float CdFrac = 0.f;
 			bool bUnlocked = true;
 			int32 ReqMastery = 1;
 			bool bActive = false;
 			bool bEmpReady = false;
-			float UnlockGlow = 0.f;
 		};
-		FProfileSkillTile Tiles[CalyxWeapons::SkillSlotCount];
+		FProfileSkillMark Marks[CalyxWeapons::SkillSlotCount];
+		const float Beat = 0.72f + 0.28f * FMath::Sin(Now * 6.5f);
 
 		for (int32 Slot = 0; Slot < CalyxWeapons::SkillSlotCount; ++Slot)
 		{
-			FProfileSkillTile& T = Tiles[Slot];
+			FProfileSkillMark& T = Marks[Slot];
 			T.Action = CalyxWeapons::Skill(Weapon, Slot);
-			T.X = SkillsX + Slot * (TileSize + TileGap);
+			T.X = FirstSkillX + Slot * Pitch;
 			T.bUnlocked = Profile->AllowsSkill(Weapon, Slot);
 			T.ReqMastery = T.bUnlocked ? 1 : RequiredMasteryForSlot(Slot);
 			T.CdLeft = (T.bUnlocked && Combat) ? Combat->CooldownLeftForSlot(Slot) : 0.f;
-			T.CdFrac = (T.bUnlocked && Combat) ? Combat->CooldownFractionForSlot(Slot) : 0.f;
 			T.bActive = T.bUnlocked && (
 				(ActiveAct != ECalAction::None && ActiveAct == T.Action)
 				|| (T.Action == ECalAction::Overdrive && bOverdrive)
 				|| (T.Action == ECalAction::Circle && bCircleActive)
 				|| (T.Action == ECalAction::Dome && DomeLeft > 0.05f));
 			T.bEmpReady = T.bUnlocked && (T.Action == ECalAction::Slam && bEmpowered && T.CdLeft <= 0.05f);
-			T.UnlockGlow = FMath::Clamp(1.f - (Now - PState.SkillUnlockTime[WIdx][Slot]) / 2.2f, 0.f, 1.f);
-
-			const bool bOnCd = T.bUnlocked && (T.CdLeft > 0.05f);
+			const float CdFrac = (T.bUnlocked && Combat) ? FMath::Clamp(Combat->CooldownFractionForSlot(Slot), 0.f, 1.f) : 0.f;
+			const float UnlockGlow = T.bUnlocked ? FMath::Clamp(1.f - (Now - PState.SkillUnlockTime[WIdx][Slot]) / 2.2f, 0.f, 1.f) : 0.f;
+			const FVector2D C(T.X, GlyphY);
 			const FLinearColor Accent = SkillAccentColor(T.Action);
 
 			if (!T.bUnlocked)
 			{
-				// Locked mastery tile: recessed slate well, subtle diagonal ward lines, ghosted skill icon, padlock
-				B.AddChamferPanel(T.X, RowY, TileSize, TileSize, 4.f * S, 4.f * S, 4.f * S, 4.f * S,
-					WithAlpha(P.Well, 0.78f * Vis), WithAlpha(P.ScrimDark, 0.80f * Vis),
-					WithAlpha(P.Hairline, 0.48f * Vis), FMath::Max(1.f, 1.0f * S));
-
-				// Subtle diagonal ward lines inside the recessed tile
-				const FLinearColor HatchCol = WithAlpha(P.Hairline, 0.14f * Vis);
-				const float HPad = 5.f * S;
-				B.AddStroke(FVector2D(T.X + HPad, RowY + TileSize - HPad),
-					FVector2D(T.X + TileSize - HPad, RowY + HPad), FMath::Max(1.f, 1.0f * S), HatchCol);
-				B.AddStroke(FVector2D(T.X + HPad, RowY + TileSize * 0.56f),
-					FVector2D(T.X + TileSize * 0.56f, RowY + HPad), FMath::Max(1.f, 0.9f * S), HatchCol);
-
-				// Faint silhouette of the awaiting skill glyph
-				DrawSkillGlyph(B, T.Action, FVector2D(T.X + TileSize * 0.5f, RowY + TileSize * 0.46f),
-					TileSize * 0.25f, WithAlpha(P.IvoryMuted, 0.16f * Vis), WithAlpha(Accent, 0.16f * Vis));
-
-				// Crisp padlock emblem
-				DrawPadlockGlyph(B, FVector2D(T.X + TileSize * 0.5f, RowY + TileSize * 0.43f),
-					TileSize * 0.20f,
-					WithAlpha(P.IvorySoft, 0.78f * Vis),
-					WithAlpha(P.ScrimDark, 0.94f * Vis),
-					WithAlpha(P.Amber, 0.82f * Vis));
+				SeekerInk::Skill(B, T.Action, C, GlyphR, S, Ink.BoneSoft, Ink.BoneSoft, 0.26f * Vis);
+				SeekerInk::Inked(B, C + FVector2D(0.0, -GlyphR * 0.22f), GlyphR * 0.46f, 0.f, S, Vis, [&](SeekerInk::FInkPen& Pen, bool bUnder)
+				{
+					const FLinearColor Dark = WithAlpha(Ink.Umber, 0.5f * Vis);
+					SeekerInk::PaintPadlock(Pen, bUnder ? Dark : WithAlpha(Ink.Bone, Vis), bUnder ? Dark : WithAlpha(Ink.Bone, Vis), bUnder ? Dark : WithAlpha(Ink.Umber, Vis));
+				});
 				continue;
 			}
 
-			const FLinearColor FillL = T.bActive ? P.TealTint
-				: (T.UnlockGlow > 0.05f ? FMath::Lerp(P.Well, P.AmberTint, T.UnlockGlow)
-					: (T.bEmpReady ? P.AmberTint : WithAlpha(P.Well, bOnCd ? 0.78f : 0.88f)));
-			const FLinearColor FillR = WithAlpha(P.ScrimDark, bOnCd ? 0.78f : 0.90f);
-			const FLinearColor Border = T.UnlockGlow > 0.05f ? FMath::Lerp(Accent, P.AmberBright, T.UnlockGlow)
-				: (T.bActive ? P.TealBright
-					: (T.bEmpReady ? P.AmberBright : (bOnCd ? WithAlpha(P.Hairline, 0.55f) : WithAlpha(Accent, 0.52f))));
-
-			B.AddChamferPanel(T.X, RowY, TileSize, TileSize, 4.f * S, 4.f * S, 4.f * S, 4.f * S,
-				WithAlpha(FillL, Vis), WithAlpha(FillR, Vis), WithAlpha(Border, Vis),
-				FMath::Max(1.f, (T.bActive || T.bEmpReady || T.UnlockGlow > 0.05f ? 1.3f : 1.0f) * S));
-
-			const float IconAlpha = bOnCd ? (0.30f * Vis) : (0.96f * Vis);
-			DrawSkillGlyph(B, T.Action, FVector2D(T.X + TileSize * 0.5f, RowY + TileSize * 0.45f),
-				TileSize * 0.27f, WithAlpha(P.Ivory, IconAlpha), WithAlpha(Accent, IconAlpha));
-
-			if (T.bEmpReady || T.UnlockGlow > 0.08f)
+			if (T.CdLeft > 0.05f)
 			{
-				const float Pulse = 0.72f + 0.28f * FMath::Sin(Now * 6.5f);
-				B.AddDiamond(FVector2D(T.X + TileSize - 6.5f * S, RowY + 6.5f * S), 2.5f * S,
-					WithAlpha(P.AmberBright, Pulse * Vis));
+				SeekerInk::Skill(B, T.Action, C, GlyphR, S, Ink.BoneSoft, Accent, 0.34f * Vis);
+				SeekerInk::Skill(B, T.Action, C, GlyphR, S, Ink.BoneSoft, Accent, 0.66f * Vis,
+					static_cast<float>(C.Y) + GlyphR * (2.f * CdFrac - 1.f));
+				SeekerInk::Wash(B, T.X - GlyphR, GlyphY - GlyphR * 0.42f, GlyphR * 2.f, GlyphR * 1.44f, 0.46f * Vis, 0.36f, 0.36f);
 			}
-
-			if (bOnCd && T.CdFrac > 0.005f)
+			else
 			{
-				const float CurtainH = (TileSize - 2.f) * FMath::Clamp(T.CdFrac, 0.f, 1.f);
-				B.AddRect(T.X + 1.f, RowY + TileSize - 1.f - CurtainH, TileSize - 2.f, CurtainH, SRGB(5, 10, 11, 0.68f * Vis));
+				const float Warm = FMath::Max(UnlockGlow, T.bEmpReady ? Beat : 0.f);
+				SeekerInk::Skill(B, T.Action, C, GlyphR * (1.f + 0.10f * FMath::Max(UnlockGlow, T.bActive ? 1.f : 0.f)), S,
+					FMath::Lerp(Ink.Bone, Ink.GoldBright, Warm * 0.8f), Accent, Vis);
+			}
+			if (T.bActive || T.bEmpReady || UnlockGlow > 0.05f)
+			{
+				const FLinearColor Line = T.bActive ? Ink.Turquoise : WithAlpha(Ink.GoldBright, T.bEmpReady ? Beat : UnlockGlow);
+				SeekerInk::Underline(B, T.X - GlyphR * 1.1f, GlyphY + GlyphR + 3.4f * S, GlyphR * 2.2f, 1.6f * S, WithAlpha(Line, Vis));
 			}
 		}
 
-		// Consumable Quick-Slot [5]: Healing Salve with count
-		const float SalveX = SkillsX + SkillsW + SalveGap;
-		const bool bHasSalve = (SalveCount > 0);
-		const float LowSalvePulse = (bHasSalve && bLowHp) ? (0.62f + 0.38f * FMath::Sin(Now * 5.8f)) : 1.f;
-		const FLinearColor SalveFillL = SalvePulse > 0.05f
-			? FMath::Lerp(P.Well, P.TealTint, SalvePulse)
-			: (bHasSalve && bHurt ? WithAlpha(P.TealTint, 0.62f) : WithAlpha(P.Well, bHasSalve ? 0.86f : 0.72f));
-		const FLinearColor SalveBorder = SalvePulse > 0.05f ? P.TealBright
-			: (bHasSalve
-				? (bLowHp ? WithAlpha(P.TealBright, 0.90f * LowSalvePulse)
-					: (bHurt ? WithAlpha(P.TealBright, 0.72f) : WithAlpha(P.Teal, 0.50f)))
-				: WithAlpha(P.Hairline, 0.42f));
+		// ---- salve
+		{
+			const float Urgent = (bHasSalve && bLowHp) ? (0.62f + 0.38f * FMath::Sin(Now * 5.8f)) : 0.f;
+			const float JarAlpha = (bHasSalve ? (bHurt ? 1.f : 0.90f) : 0.42f) * Vis;
+			const FLinearColor Clay = FMath::Lerp(Ink.Bone, Ink.Turquoise, FMath::Max(SalvePulse, Urgent * 0.6f));
+			SeekerInk::Inked(B, FVector2D(SalveX, GlyphY), GlyphR * (1.f + 0.12f * FMath::Max(SalvePulse, Urgent * 0.5f)), 0.f, S, JarAlpha,
+				[&](SeekerInk::FInkPen& Pen, bool bUnder)
+			{
+				const FLinearColor Dark = WithAlpha(Ink.Umber, SeekerInk::ShadowInk * JarAlpha);
+				SeekerInk::PaintSalveJar(Pen, bUnder ? Dark : WithAlpha(Clay, JarAlpha), bUnder ? Dark : WithAlpha(SRGB(46, 128, 108), JarAlpha),
+					bUnder ? Dark : WithAlpha(Ink.Gold, JarAlpha), bHasSalve);
+			});
+			if (Urgent > 0.f || SalvePulse > 0.05f)
+			{
+				SeekerInk::Underline(B, SalveX - GlyphR * 1.1f, GlyphY + GlyphR + 3.4f * S, GlyphR * 2.2f, 1.6f * S,
+					WithAlpha(Ink.Turquoise, FMath::Max(Urgent, SalvePulse) * Vis));
+			}
+		}
 
-		B.AddChamferPanel(SalveX, RowY, SalveW, TileSize, 4.f * S, 4.f * S, 4.f * S, 4.f * S,
-			WithAlpha(SalveFillL, Vis), WithAlpha(P.ScrimDark, Vis * (bHasSalve ? 0.90f : 0.78f)),
-			WithAlpha(SalveBorder, Vis), FMath::Max(1.f, (bHasSalve && (bLowHp || SalvePulse > 0.05f) ? 1.3f : 1.0f) * S));
-
-		const float VialAlpha = (bHasSalve ? (bHurt ? 0.98f : 0.82f) : 0.32f) * Vis;
-		DrawSalveVialGlyph(B, FVector2D(SalveX + SalveW * 0.5f, RowY + TileSize * 0.48f), TileSize * 0.27f,
-			WithAlpha(P.Ivory, VialAlpha),
-			WithAlpha(bLowHp ? P.TealBright : P.Teal, VialAlpha),
-			WithAlpha(P.Amber, VialAlpha),
-			bHasSalve);
-
-		// Divider & Weapon + Mastery Crest ([Q] Swap)
-		const float DivX = SalveX + SalveW + DividerGap * 0.5f;
-		B.AddRect(DivX, RowY + 4.f * S, FMath::Max(1.f, 1.0f * S), TileSize - 8.f * S, WithAlpha(P.Hairline, Vis));
-
-		const float CrestBoxX = SalveX + SalveW + DividerGap;
-		const float IconBoxSize = TileSize;
-		const float IconBoxX = CrestBoxX + CrestW - IconBoxSize;
-		B.AddChamferPanel(IconBoxX, RowY, IconBoxSize, IconBoxSize, 3.f * S, 6.f * S, 3.f * S, 6.f * S,
-			WithAlpha(P.Well, Vis), WithAlpha(P.ScrimDark, Vis),
-			WithAlpha(MasteryGainGlow > 0.06f ? P.AmberBright : ActiveAccent, (0.50f + 0.35f * MasteryGainGlow) * Vis),
-			FMath::Max(1.f, 1.05f * S));
+		// ---- stowed weapon, and the one in hand. A swap fills the new weapon with ink.
+		SeekerInk::Weapon(B, Stowed, FVector2D(StowX, GlyphY), GlyphR * 1.08f, S, Ink.BoneSoft, Ink.Gold, (bSwapping ? 0.5f : 0.80f) * Vis);
 		if (bSwapping)
 		{
-			B.AddRect(IconBoxX, RowY + IconBoxSize * (1.f - SwapFrac), IconBoxSize, IconBoxSize * SwapFrac, WithAlpha(P.Amber, 0.22f * Vis));
+			SeekerInk::Weapon(B, Weapon, WeaponC, WeaponR, S, Ink.BoneSoft, WeaponAccent, 0.34f * Vis);
+			SeekerInk::Weapon(B, Weapon, WeaponC, WeaponR, S, Ink.Bone, WeaponAccent, 0.92f * Vis,
+				static_cast<float>(WeaponC.Y) + WeaponR * (0.84f - 1.68f * FMath::Clamp(SwapFrac, 0.f, 1.f)));
 		}
-
-		// Subtle Mastery progress hairline tucked along the bottom inside edge of the weapon icon tile
-		const float MBarX = IconBoxX + 4.f * S;
-		const float MBarW = IconBoxSize - 8.f * S;
-		const float MBarH = 2.4f * S;
-		const float MBarY = RowY + IconBoxSize - MBarH - 3.f * S;
-		const float MFrac = FMath::Clamp(bMaxMastery ? 1.f : PState.ShownMasteryFrac[WIdx], 0.f, 1.f);
-		B.AddRect(MBarX, MBarY, MBarW, MBarH, WithAlpha(P.Well, 0.92f * Vis));
-		if (MFrac > 0.005f)
+		else
 		{
-			B.AddRectGradH(MBarX, MBarY, MBarW * MFrac, MBarH,
-				WithAlpha(bMaxMastery ? P.Amber : P.TealDeep, Vis),
-				WithAlpha(bMaxMastery || MasteryGainGlow > 0.1f ? P.AmberBright : P.TealBright, Vis));
+			SeekerInk::Weapon(B, Weapon, WeaponC, WeaponR, S, Ink.Bone, WeaponAccent, Vis);
 		}
 
-		const FVector2D IconC(IconBoxX + IconBoxSize * 0.5f, RowY + IconBoxSize * 0.46f);
-		DrawWeaponGlyph(B, Weapon, IconC, IconBoxSize * 0.33f, WithAlpha(P.Ivory, Vis), WithAlpha(ActiveAccent, Vis));
-
-		const float LabelRightX = IconBoxX - 8.f * S;
 		if (bSpear && (ComboStep > 0 || ActiveAct == ECalAction::Thrust1 || ActiveAct == ECalAction::Thrust2 || ActiveAct == ECalAction::Thrust3))
 		{
 			const int32 LitStep = (ActiveAct == ECalAction::Thrust3) ? 3
 				: (ActiveAct == ECalAction::Thrust2) ? 2
 				: (ActiveAct == ECalAction::Thrust1) ? 1 : ComboStep;
-			for (int32 C = 0; C < 3; ++C)
+			for (int32 Step = 0; Step < 3; ++Step)
 			{
-				const FVector2D PipC(LabelRightX - (2 - C) * 7.5f * S - 2.f * S, RowY + 21.f * S);
-				if (C < LitStep)
+				SeekerInk::Inked(B, FVector2D(RightAnchorX - (2 - Step) * 9.f * S - 5.f * S, BottomAnchorY - 29.f * S), 4.4f * S, 20.f, S, Vis,
+					[&](SeekerInk::FInkPen& Pen, bool bUnder)
 				{
-					B.AddDiamond(PipC, 2.2f * S, WithAlpha(P.AmberBright, Vis));
-				}
-				else
-				{
-					B.AddDiamondOutline(PipC, 2.0f * S, FMath::Max(0.9f, 1.0f * S), WithAlpha(P.HairlineHi, Vis * 0.7f));
-				}
+					const FLinearColor Dab = Step < LitStep ? Ink.GoldBright : WithAlpha(Ink.BoneSoft, 0.55f);
+					Pen.Leaf(0.f, 1.1f, 0.f, -1.1f, 0.62f, bUnder ? WithAlpha(Ink.Umber, 0.5f * Vis) : WithAlpha(Dab, Vis), 0.5f);
+				});
+			}
+		}
+
+		// ---- mastery stroke under the weapon's name
+		const float MasteryW = 84.f * S;
+		const float MasteryH = FMath::Max(2.4f, 3.f * S);
+		const float MasteryX = RightAnchorX - MasteryW;
+		const float MasteryY = BottomAnchorY - 1.5f * S;
+		const float MasteryFrac = FMath::Clamp(bMaxMastery ? 1.f : PState.ShownMasteryFrac[WIdx], 0.f, 1.f);
+		SeekerInk::TrackBed(B, MasteryX, MasteryY, MasteryW, MasteryH, 23, S, 0.8f * Vis);
+		SeekerInk::Track(B, MasteryX, MasteryY, MasteryW, MasteryH, 23, 0.f, MasteryFrac, WithAlpha(Ink.Gold, Vis),
+			WithAlpha(bMaxMastery || MasteryGainGlow > 0.1f ? Ink.GoldBright : Ink.Gold, Vis), 0.9f * S * MasteryGainGlow);
+
+		// ---- charge stroke over the skills
+		const float ResX = FirstSkillX - GlyphR;
+		const float ResW = SalveX + GlyphR - ResX;
+		const float ResH = 5.6f * S;
+		const float ResY = GlyphY - GlyphR - 11.f * S;
+		const float ResA = ResourceAlpha * Vis;
+		if (ResA > 0.02f)
+		{
+			SeekerInk::TrackBed(B, ResX, ResY, ResW, ResH, 29, S, ResA);
+			SeekerInk::Track(B, ResX, ResY, ResW, ResH, 29, 0.f, Fill, WithAlpha(FillL, ResA), WithAlpha(FillR, ResA), 0.f, 1.1f, 0.14f);
+			if (bSpear)
+			{
+				const float NotchX = ResX + ResW * (static_cast<float>(EmpowerCost) / static_cast<float>(CalyxWeapons::MaxCharge));
+				SeekerInk::FInkPen Notch(B, FVector2D(NotchX, ResY + ResH * 0.5f), ResH);
+				Notch.Stroke({ { 0.10f, -1.0f, 0.f }, { 0.f, 0.f, 0.20f }, { -0.10f, 1.0f, 0.f } }, WithAlpha(bEmpowered ? Ink.Bone : Ink.GoldBright, ResA));
 			}
 		}
 
 		B.Flush(Text.Canvas);
 
-		// Resource bar typography
-		if (bShowResourceBar)
+		// ------------------------------------------------------------------ words
+		constexpr float TextShade = 0.92f;
+		if (ResA > 0.02f)
 		{
-			const float ResMidY = Y + Pad + ResourceH * 0.5f;
-			const float ResRightX = X + PanelW - Pad;
-			if (bSpear)
-			{
-				const TCHAR* ResLabel = (DomeLeft > 0.05f) ? TEXT("DOME")
-					: (bGuarding ? TEXT("GUARD") : TEXT("CHARGE"));
-				const FLinearColor ResCol = (DomeLeft > 0.05f || bGuarding) ? P.TealBright
-					: (bEmpowered ? P.AmberBright : P.IvorySoft);
-				Text.Draw(ResLabel, SkillsX, ResMidY, 8.4f * S, WithAlpha(ResCol, Vis), EWeight::Bold, 0.f, 0.5f, 0.85f * S, 0.72f);
-
-				const FString ValText = (DomeLeft > 0.05f)
-					? FString::Printf(TEXT("%.1fs"), DomeLeft)
-					: FString::Printf(TEXT("%d"), ChargeVal);
-				Text.Draw(ValText, ResRightX, ResMidY, 9.2f * S,
-					WithAlpha(DomeLeft > 0.05f ? P.TealBright : (bEmpowered ? P.AmberBright : P.IvorySoft), Vis),
-					EWeight::Bold, 1.f, 0.5f, 0.25f * S, 0.75f);
-			}
-			else if (bBow)
-			{
-				const TCHAR* BowState = (DrawFrac >= 0.96f) ? TEXT("FULL DRAW")
-					: (DrawFrac > 0.04f ? TEXT("DRAW") : (bZoomAim ? TEXT("ZOOM 2\u00D7") : TEXT("FOCUS")));
-				const FLinearColor BowCol = (DrawFrac >= 0.96f) ? P.TealBright : (bZoomAim ? P.AmberBright : P.IvorySoft);
-				Text.Draw(BowState, SkillsX, ResMidY, 8.4f * S, WithAlpha(BowCol, Vis), EWeight::Bold, 0.f, 0.5f, 0.70f * S, 0.72f);
-
-				if (DrawFrac > 0.04f)
-				{
-					Text.Draw(FString::Printf(TEXT("%d%%"), FMath::RoundToInt(DrawFrac * 100.f)), ResRightX, ResMidY,
-						8.8f * S, WithAlpha(BowCol, Vis), EWeight::Bold, 1.f, 0.5f, 0.2f * S, 0.72f);
-				}
-				else if (bZoomAim)
-				{
-					Text.Draw(TEXT("WEAK+"), ResRightX, ResMidY, 8.2f * S, WithAlpha(P.AmberBright, Vis), EWeight::Bold, 1.f, 0.5f, 0.5f * S, 0.72f);
-				}
-			}
-			else if (!ResLeftLabel.IsEmpty())
-			{
-				Text.Draw(ResLeftLabel, SkillsX, ResMidY, 8.4f * S, WithAlpha(ResTextCol, Vis), EWeight::Bold, 0.f, 0.5f, 0.70f * S, 0.72f);
-				if (!ResRightLabel.IsEmpty())
-				{
-					Text.Draw(ResRightLabel, ResRightX, ResMidY, 8.8f * S, WithAlpha(ResTextCol, Vis), EWeight::Bold, 1.f, 0.5f, 0.2f * S, 0.72f);
-				}
-			}
+			const float ResTextY = ResY - 6.5f * S;
+			const float ResPt = FMath::Max(8.5f, 9.6f * S);
+			Text.Draw(ResLeftLabel, ResX, ResTextY, ResPt, WithAlpha(ResTextCol, ResA), EWeight::Bold, 0.f, 0.5f, 0.8f * S, TextShade);
+			Text.Draw(ResRightLabel, ResX + ResW, ResTextY, ResPt, WithAlpha(ResTextCol, ResA), EWeight::Bold, 1.f, 0.5f, 0.2f * S, TextShade);
 		}
 
-		// Skill tile numbers, cooldown timers, names, and locked mastery tags
+		const float WordW = Pitch - 4.f * S;
+		const float KeyPt = FMath::Max(9.f, 10.6f * S);
+		const float NamePt = FMath::Max(8.5f, 9.4f * S);
+		const float NameAlpha = FMath::Clamp((Open - 0.35f) / 0.5f, 0.f, 1.f) * Vis;
+		auto Key = [&](FStringView Words, float X, const FLinearColor& Color)
+		{
+			Text.Draw(Words, X, KeyY, SeekerInk::FitPt(Text, Words, KeyPt, WordW), WithAlpha(Color, Vis), EWeight::Bold, 0.5f, 0.5f, 0.f, TextShade);
+		};
+		auto Name = [&](FStringView Words, float X, const FLinearColor& Color)
+		{
+			Text.Draw(Words, X, NameY, SeekerInk::FitPt(Text, Words, NamePt, WordW, EWeight::Regular), WithAlpha(Color, NameAlpha), EWeight::Regular, 0.5f, 0.5f, 0.f, TextShade);
+		};
+
 		for (int32 Slot = 0; Slot < CalyxWeapons::SkillSlotCount; ++Slot)
 		{
-			const FProfileSkillTile& T = Tiles[Slot];
-			const FStringView SlotKey = Keys.Skill(Slot);
-			const float KeyPt = (SlotKey.Len() > 2 ? 6.6f : 8.0f) * S;
+			const FProfileSkillMark& T = Marks[Slot];
+			const bool bOnCd = (T.CdLeft > 0.05f);
+			Key(Keys.Skill(Slot), T.X, (!T.bUnlocked || bOnCd) ? WithAlpha(Ink.BoneSoft, 0.66f) : Ink.Gold);
+			Name(SkillShortName(T.Action), T.X, T.bEmpReady ? Ink.GoldBright : (T.bUnlocked ? Ink.Bone : WithAlpha(Ink.BoneSoft, 0.66f)));
 			if (!T.bUnlocked)
 			{
-				Text.Draw(SlotKey, T.X + 4.5f * S, RowY + 4.f * S, FMath::Max(6.4f, (SlotKey.Len() > 2 ? 6.6f : 7.8f) * S),
-					WithAlpha(P.IvoryMuted, 0.52f * Vis), EWeight::Bold, 0.f, 0.f, 0.f, 0.70f);
-				Text.Draw(FString::Printf(TEXT("M%d"), T.ReqMastery), T.X + TileSize * 0.5f, RowY + TileSize - 6.5f * S,
-					FMath::Max(7.2f, 7.8f * S), WithAlpha(P.Amber, 0.88f * Vis), EWeight::Bold, 0.5f, 0.5f, 0.3f * S, 0.80f);
-				continue;
+				Text.Draw(FString::Printf(TEXT("M%d"), T.ReqMastery), T.X, GlyphY + GlyphR * 0.66f, FMath::Max(8.5f, 9.4f * S),
+					WithAlpha(Ink.GoldBright, Vis), EWeight::Bold, 0.5f, 0.5f, 0.2f * S, TextShade);
 			}
-
-			const bool bOnCd = (T.CdLeft > 0.05f);
-			Text.Draw(SlotKey, T.X + 4.5f * S, RowY + 4.f * S, FMath::Max(6.6f, KeyPt),
-				WithAlpha(bOnCd ? P.IvoryMuted : P.Ivory, Vis), EWeight::Bold, 0.f, 0.f, 0.f, 0.80f);
-
-			if (bOnCd)
+			else if (bOnCd)
 			{
 				const FString CdStr = (T.CdLeft >= 9.95f)
 					? FString::Printf(TEXT("%d"), FMath::CeilToInt(T.CdLeft))
 					: FString::Printf(TEXT("%.1f"), T.CdLeft);
-				Text.Draw(CdStr, T.X + TileSize * 0.5f, RowY + TileSize * 0.52f, 11.4f * S,
-					WithAlpha(P.Ivory, Vis), EWeight::Bold, 0.5f, 0.5f, 0.2f * S, 0.90f);
-			}
-			else if (ActiveAlpha > 0.20f)
-			{
-				Text.Draw(SkillShortName(T.Action), T.X + TileSize * 0.5f, RowY + TileSize - 6.5f * S, FMath::Max(7.2f, 7.8f * S),
-					WithAlpha(T.bEmpReady ? P.AmberBright : P.IvorySoft, Vis * ActiveAlpha), EWeight::Regular, 0.5f, 0.5f, 0.15f * S, 0.78f);
+				Text.Draw(CdStr, T.X, GlyphY + GlyphR * 0.30f, FMath::Max(10.f, FMath::Lerp(12.f, 14.f, Open) * S), WithAlpha(Ink.Bone, Vis), EWeight::Bold, 0.5f, 0.5f, 0.f, TextShade);
 			}
 		}
 
-		// Salve Slot keybind & live stack count
-		const FStringView SalveKey = Keys.Get(ECalBind::Salve);
-		Text.Draw(SalveKey, SalveX + 4.5f * S, RowY + 4.f * S, FMath::Max(6.6f, (SalveKey.Len() > 2 ? 6.6f : 8.0f) * S),
-			WithAlpha(bHasSalve ? P.Ivory : P.IvoryMuted, Vis), EWeight::Bold, 0.f, 0.f, 0.f, 0.80f);
-		Text.Draw(FString::Printf(TEXT("%d"), SalveCount), SalveX + SalveW - 4.5f * S, RowY + TileSize - 6.5f * S,
-			FMath::Max(8.4f, 9.6f * S),
-			WithAlpha(bHasSalve ? (bLowHp ? P.TealBright : P.Ivory) : P.IvoryMuted, Vis),
-			EWeight::Bold, 1.f, 0.5f, 0.15f * S, 0.88f);
+		Key(Keys.Get(ECalBind::Salve), SalveX, bHasSalve ? Ink.Gold : WithAlpha(Ink.BoneSoft, 0.66f));
+		Name(TEXT("Salve"), SalveX, bHasSalve ? Ink.Bone : WithAlpha(Ink.BoneSoft, 0.66f));
+		Text.Draw(FString::FromInt(SalveCount), SalveX + GlyphR * 1.02f, GlyphY + GlyphR * 0.62f, FMath::Max(10.f, 12.4f * S),
+			WithAlpha(bHasSalve ? (bLowHp ? Ink.Turquoise : Ink.Bone) : Ink.BoneSoft, Vis), EWeight::Bold, 0.5f, 0.5f, 0.f, TextShade);
 
-		// Weapon name + Mastery tag + Swap hint (dynamic via Worn())
-		const FString MasteryTag = FString::Printf(TEXT("M%d"), WeaponMastery);
-		const FVector2D WeaponSz = Text.Draw(WeaponShortUpperName(Weapon), LabelRightX, RowY + 11.5f * S,
-			11.4f * S, WithAlpha(P.Ivory, Vis), EWeight::Bold, 1.f, 0.5f, 0.95f * S, 0.82f);
-		Text.Draw(MasteryTag, LabelRightX - static_cast<float>(WeaponSz.X) - 5.f * S, RowY + 11.5f * S,
-			FMath::Max(7.4f, 8.0f * S),
-			WithAlpha(MasteryGainGlow > 0.08f || bMaxMastery ? P.AmberBright : P.TealBright, Vis),
-			EWeight::Bold, 1.f, 0.5f, 0.30f * S, 0.78f);
+		Key(Keys.Get(ECalBind::Swap), StowX, Ink.Gold);
+		Name(WeaponShortTitleName(Stowed), StowX, Ink.Bone);
 
-		const TCHAR* AltName = WeaponShortUpperName(Stowed);
-		const float AltPt = 8.8f * S;
-		const FVector2D AltSz = Text.Measure(AltName, AltPt, EWeight::Regular, 0.45f * S);
-		const float AltY = RowY + 32.5f * S;
-		Text.Draw(AltName, LabelRightX, AltY, AltPt, WithAlpha(P.IvorySoft, Vis), EWeight::Regular, 1.f, 0.5f, 0.45f * S, 0.78f);
-		const FStringView SwapKey = Keys.Get(ECalBind::Swap);
-		const float SwapKeyW = MeasureKeycapWidth(Text, SwapKey, S * 0.86f);
-		const float SwapKeyX = FMath::Max(DivX + 4.f * S, LabelRightX - static_cast<float>(AltSz.X) - SwapKeyW - 6.f * S);
-		DrawKeycap(B, Text, SwapKey, SwapKeyX, AltY, S * 0.86f,
-			P.HairlineHi, P.Ivory, Vis * 0.94f);
-		return Y;
+		const float TitleY = BottomAnchorY - 12.5f * S;
+		const FVector2D TitleSz = Text.Draw(WeaponShortUpperName(Weapon), RightAnchorX, TitleY, TitlePt,
+			WithAlpha(Ink.Bone, Vis), EWeight::Title, 1.f, 0.5f, 0.8f * S, TextShade);
+		Text.Draw(MasteryTag, RightAnchorX - static_cast<float>(TitleSz.X) - 6.f * S, TitleY + 1.f * S,
+			MasteryPt, WithAlpha(MasteryGainGlow > 0.08f || bMaxMastery ? Ink.GoldBright : Ink.Gold, Vis),
+			EWeight::Bold, 1.f, 0.5f, 0.2f * S, TextShade);
+
+		return BottomAnchorY - FMath::Lerp(112.f, 130.f, Open) * S;
 	}
 
 	// ------------------------------------------------------------------ Personal Subtle Rarity Beams for Eligible Wrecks
@@ -1697,10 +1544,8 @@
 			const float PillH = 18.f * S;
 			const float TagY = static_cast<float>(BaseScr.Y) - 18.f * S;
 
-			B.AddChamferPanel(static_cast<float>(BaseScr.X) - PillW * 0.5f, TagY - PillH * 0.5f, PillW, PillH,
-				4.f * S, 4.f * S, 4.f * S, 4.f * S,
-				WithAlpha(P.ScrimDark, 0.88f * DistFade), WithAlpha(P.ScrimSoft, 0.84f * DistFade),
-				WithAlpha(PrimaryCol, 0.68f * Alpha), FMath::Max(1.f, 1.0f * S));
+			SeekerInk::Wash(B, static_cast<float>(BaseScr.X) - PillW * 0.5f - 12.f * S, TagY - PillH * 0.5f - 6.f * S,
+				PillW + 24.f * S, PillH + 12.f * S, 0.62f * DistFade, 0.26f, 0.26f);
 			B.Flush(Text.Canvas);
 			Text.Draw(Tag, static_cast<float>(BaseScr.X), TagY, TagPt,
 				WithAlpha(PrimaryCol, 0.96f * DistFade), EWeight::Bold, 0.5f, 0.5f, 0.75f * S, 0.84f);
@@ -1772,15 +1617,10 @@
 
 		const float Shimmer = FMath::Clamp(1.f - Age / 0.85f, 0.f, 1.f);
 
-		// Tapered slate-pine crest panel with gilded rules
-		B.AddChamferPanel(X, Y, CardW, CardH, 8.f * S, 8.f * S, 8.f * S, 8.f * S,
-			WithAlpha(P.ScrimDark, Alpha * 0.92f), WithAlpha(P.ScrimSoft, Alpha * 0.88f),
-			WithAlpha(FMath::Lerp(P.Amber, P.AmberBright, Shimmer), Alpha * 0.88f), FMath::Max(1.1f, 1.2f * S));
-
-		// Top & bottom thin gilded accent rules
-		const float RuleW = CardW * (0.42f + 0.18f * SettleY);
-		B.AddRect(CenterX - RuleW * 0.5f, Y, RuleW, FMath::Max(1.5f, 1.8f * S), WithAlpha(P.AmberBright, Alpha));
-		B.AddRect(CenterX - RuleW * 0.36f, Y + CardH - 1.5f * S, RuleW * 0.72f, FMath::Max(1.f, 1.2f * S), WithAlpha(P.Amber, Alpha * 0.75f));
+		// A wash of shade and one gold stroke that is drawn out as the banner settles
+		SeekerInk::Wash(B, X - 30.f * S, Y - 10.f * S, CardW + 60.f * S, CardH + 20.f * S, 0.62f * Alpha, 0.34f, 0.34f);
+		const float RuleW = CardW * (0.42f + 0.34f * SettleY);
+		SeekerInk::Underline(B, CenterX - RuleW * 0.5f, Y + CardH - 1.f * S, RuleW, 1.8f * S, WithAlpha(P.AmberBright, Alpha));
 
 		// Flanking diamonds + subtle expanding diamond halo during opening beat
 		const float WingX = CardW * 0.5f + 9.f * S;
@@ -1795,9 +1635,9 @@
 		B.Flush(Text.Canvas);
 
 		const FString Title = FString::Printf(TEXT("LEVEL %d"), PState.LevelUpValue);
-		Text.Draw(Title, CenterX, Y + 16.5f * S, FMath::Max(11.5f, 13.6f * S),
-			WithAlpha(P.AmberBright, Alpha), EWeight::Bold, 0.5f, 0.5f, 1.8f * S, 0.88f);
-		Text.Draw(TEXT("SEEKER RANK INCREASED"), CenterX, Y + 32.5f * S, FMath::Max(7.4f, 8.2f * S),
+		Text.Draw(Title, CenterX, Y + 12.f * S, FMath::Max(14.f, 18.f * S),
+			WithAlpha(P.AmberBright, Alpha), EWeight::Title, 0.5f, 0.5f, 1.2f * S, 0.92f);
+		Text.Draw(TEXT("SEEKER RANK INCREASED"), CenterX, Y + 34.f * S, FMath::Max(7.4f, 8.2f * S),
 			WithAlpha(P.IvorySoft, Alpha * 0.94f), EWeight::Bold, 0.5f, 0.5f, 1.0f * S, 0.78f);
 	}
 
@@ -1807,7 +1647,7 @@
 	 */
 	static void DrawProfileRewardToast(FTriBatch& B, const FTextDrawer& Text,
 		const FProfileHudState& PState,
-		float ViewW, float BottomAnchorY, float S, float Now, bool bWhisperAbove)
+		float ViewW, float BottomAnchorY, float S, float Now)
 	{
 		if (PState.RewardToastTime < 0.f)
 		{
@@ -1872,49 +1712,47 @@
 			return;
 		}
 
-		const float Pt = FMath::Max(8.4f, 9.4f * S);
-		const float DotGap = 14.f * S;
-		float ContentW = 0.f;
-		TArray<float, TInlineAllocator<6>> SegWidths;
+		// Keep a large haul inside the free space between the character and the weapon strip.
+		const float Pt = FMath::Max(9.6f, 12.f * S);
+		const float DotGap = 16.f * S;
+		const float RowH = FMath::Max(24.f * S, 2.f * Pt);
+		const float MaxW = ViewW * 0.48f;
+		struct FRow { int32 First; float Width; };
+		TArray<FRow, TInlineAllocator<3>> Rows;
+		Rows.Add({0, 0.f});
+		TArray<float, TInlineAllocator<6>> Widths;
 		for (int32 I = 0; I < Segs.Num(); ++I)
 		{
-			const float SW = static_cast<float>(Text.Measure(Segs[I].Label, Pt, EWeight::Bold, 0.25f * S).X);
-			SegWidths.Add(SW);
-			ContentW += SW;
-			if (I + 1 < Segs.Num())
-			{
-				ContentW += DotGap;
-			}
+			const float Width = float(Text.Measure(Segs[I].Label, Pt, EWeight::Bold, 0.25f * S).X);
+			Widths.Add(Width);
+			if (Rows.Last().Width > 0.f && Rows.Last().Width + DotGap + Width > MaxW)
+				Rows.Add({I, 0.f});
+			Rows.Last().Width += Width + (I == Rows.Last().First ? 0.f : DotGap);
 		}
 
-		const float PillW = FMath::Min(ViewW * 0.62f, ContentW + 32.f * S);
-		const float PillH = 24.f * S;
-		const float X = (ViewW - PillW) * 0.5f;
-		const float StackOffset = bWhisperAbove ? 58.f * S : 30.f * S;
 		const float Rise = (1.f - FMath::Clamp(Age / 0.18f, 0.f, 1.f)) * 4.f * S;
-		const float Y = BottomAnchorY - StackOffset - PillH + Rise;
-		const float MidY = Y + PillH * 0.5f;
-
-		B.AddChamferPanel(X, Y, PillW, PillH, 5.f * S, 5.f * S, 5.f * S, 5.f * S,
-			WithAlpha(P.ScrimDark, Alpha * 0.90f), WithAlpha(P.ScrimSoft, Alpha * 0.86f),
-			WithAlpha(P.Amber, Alpha * 0.72f), FMath::Max(1.f, 1.05f * S));
-		B.AddDiamond(FVector2D(X + 10.5f * S, MidY), 2.6f * S, WithAlpha(P.AmberBright, Alpha));
-
-		float CurX = X + 19.f * S;
-		for (int32 I = 0; I + 1 < Segs.Num(); ++I)
+		for (int32 R = 0; R < Rows.Num(); ++R)
 		{
-			CurX += SegWidths[I];
-			B.AddDiamond(FVector2D(CurX + DotGap * 0.5f, MidY), 1.4f * S, WithAlpha(P.HairlineHi, Alpha * 0.75f));
-			CurX += DotGap;
-		}
-		B.Flush(Text.Canvas);
-
-		CurX = X + 19.f * S;
-		for (int32 I = 0; I < Segs.Num(); ++I)
-		{
-			Text.Draw(Segs[I].Label, CurX, MidY, Pt, WithAlpha(Segs[I].Col, Alpha),
-				EWeight::Bold, 0.f, 0.5f, 0.25f * S, 0.80f);
-			CurX += SegWidths[I] + DotGap;
+			const FRow& Row = Rows[R];
+			const int32 End = Rows.IsValidIndex(R + 1) ? Rows[R + 1].First : Segs.Num();
+			const float X = (ViewW - Row.Width) * 0.5f;
+			const float MidY = BottomAnchorY - 30.f * S - (Rows.Num() - R - 0.5f) * RowH + Rise;
+			SeekerInk::Wash(B, X - 40.f * S, MidY - RowH * 0.75f, Row.Width + 80.f * S, RowH * 1.5f,
+				0.70f * Alpha, 0.18f, 0.18f);
+			float CurX = X;
+			for (int32 I = Row.First; I + 1 < End; ++I)
+			{
+				CurX += Widths[I] + DotGap;
+				B.AddDiamond(FVector2D(CurX - DotGap * 0.5f, MidY), 1.8f * S, WithAlpha(P.HairlineHi, Alpha));
+			}
+			B.Flush(Text.Canvas);
+			CurX = X;
+			for (int32 I = Row.First; I < End; ++I)
+			{
+				Text.Draw(Segs[I].Label, CurX, MidY, Pt, WithAlpha(Segs[I].Col, Alpha),
+					EWeight::Bold, 0.f, 0.5f, 0.25f * S, 0.80f);
+				CurX += Widths[I] + DotGap;
+			}
 		}
 	}
 
@@ -2026,19 +1864,12 @@
 				}
 			}
 
-			B.AddChamferPanel(X, Y, CardW, CardH, 5.f * S, 8.f * S, 3.f * S, 8.f * S,
-				WithAlpha(P.ScrimDark, Alpha * 0.92f), WithAlpha(P.ScrimSoft, Alpha * 0.88f),
-				WithAlpha(Accent, Alpha * 0.78f), FMath::Max(1.f, 1.1f * S));
-			B.AddRect(X + CardW - 2.4f * S, Y + 5.f * S, 2.4f * S, CardH - 10.f * S, WithAlpha(Accent, Alpha));
+			SeekerInk::Wash(B, X - 26.f * S, Y - 7.f * S, CardW + 50.f * S, CardH + 14.f * S, 0.62f * Alpha, 0.20f, 0.14f);
+			SeekerInk::Underline(B, X + 8.f * S, Y + CardH - 0.5f * S, CardW * 0.72f, 1.5f * S, WithAlpha(Accent, Alpha));
 
-			// Left icon medallion
-			const float IconSize = 32.f * S;
+			const float IconSize = 36.f * S;
 			const float IconX = X + 8.f * S;
 			const float IconY = Y + (CardH - IconSize) * 0.5f;
-			B.AddChamferPanel(IconX, IconY, IconSize, IconSize, 3.f * S, 3.f * S, 3.f * S, 3.f * S,
-				WithAlpha(P.Well, Alpha * 0.92f), WithAlpha(P.ScrimDark, Alpha * 0.90f),
-				WithAlpha(Accent, Alpha * 0.65f), FMath::Max(1.f, 1.0f * S));
-
 			const FVector2D IconC(IconX + IconSize * 0.5f, IconY + IconSize * 0.5f);
 			if (N.CraftSkill != INDEX_NONE)
 			{
@@ -2049,16 +1880,16 @@
 			{
 				if (N.UnlockedAction != ECalAction::None)
 				{
-					DrawSkillGlyph(B, N.UnlockedAction, IconC, IconSize * 0.34f, WithAlpha(P.Ivory, Alpha), WithAlpha(Accent, Alpha));
+					SeekerInk::Skill(B, N.UnlockedAction, IconC, IconSize * 0.46f, S, P.Ivory, Accent, Alpha);
 				}
 				else
 				{
-					DrawWeaponGlyph(B, N.MasteryWeapon, IconC, IconSize * 0.34f, WithAlpha(P.Ivory, Alpha), WithAlpha(Accent, Alpha));
+					SeekerInk::Weapon(B, N.MasteryWeapon, IconC, IconSize * 0.54f, S, P.Ivory, Accent, Alpha);
 				}
 			}
 			else
 			{
-				DrawLootItemGlyph(B, N.Kind, IconC, IconSize * 0.34f, WithAlpha(P.Ivory, Alpha), WithAlpha(Accent, Alpha));
+				DrawLootItemGlyph(B, N.Kind, IconC, IconSize * 0.44f, WithAlpha(P.Ivory, Alpha), WithAlpha(Accent, Alpha));
 			}
 
 			B.Flush(Text.Canvas);
@@ -2078,188 +1909,76 @@
 	}
 
 	/** Brief whisper toast for UCalyxProfileComponent::Notice() (e.g. salve or bag limit feedback). */
-	static bool DrawProfileFeedbackWhisper(FTriBatch& B, const FTextDrawer& Text,
-		const FProfileHudState& PState,
-		float ViewW, float BottomAnchorY, float S, float Now, bool bNamesWhisperVisible)
+	// Return the height occupied so the reward strip can sit above both notices.
+	static float DrawProfileFeedbackWhisper(FTriBatch& B, const FTextDrawer& Text,
+		const FProfileHudState& PState, float ViewW, float BottomAnchorY, float S, float Now)
 	{
-		if (PState.FeedbackText.IsEmpty() || PState.FeedbackTime < 0.f)
-		{
-			return false;
-		}
 		const float Age = Now - PState.FeedbackTime;
-		constexpr float Life = 2.6f;
-		if (Age < 0.f || Age > Life)
-		{
-			return false;
-		}
-		const float Alpha = (Age < 0.14f)
-			? FMath::Clamp(Age / 0.14f, 0.f, 1.f)
-			: (1.f - FMath::SmoothStep(1.90f, Life, Age));
-		if (Alpha <= 0.02f)
-		{
-			return false;
-		}
-
-		const FPalette& P = Colors();
-		const float Pt = FMath::Max(8.4f, 9.2f * S);
-		const FString Clipped = FitTextToWidth(Text, PState.FeedbackText, Pt, EWeight::Regular, 0.2f * S, ViewW * 0.44f);
-		const FVector2D Sz = Text.Measure(Clipped, Pt, EWeight::Regular, 0.2f * S);
-		const float PillW = static_cast<float>(Sz.X) + 28.f * S;
-		const float PillH = 22.f * S;
-		const float X = (ViewW - PillW) * 0.5f;
-		const float Y = BottomAnchorY - (bNamesWhisperVisible ? 56.f : 30.f) * S - PillH;
-
-		B.AddChamferPanel(X, Y, PillW, PillH, 5.f * S, 5.f * S, 5.f * S, 5.f * S,
-			WithAlpha(P.ScrimDark, Alpha * 0.88f), WithAlpha(P.ScrimSoft, Alpha * 0.84f),
-			WithAlpha(P.Amber, Alpha * 0.65f), FMath::Max(1.f, 1.0f * S));
-		B.AddDiamond(FVector2D(X + 10.f * S, Y + PillH * 0.5f), 2.4f * S, WithAlpha(P.AmberBright, Alpha));
+		const float Life = PState.FeedbackText.Len() > 45 ? 4.2f : 2.6f;
+		if (PState.FeedbackText.IsEmpty() || PState.FeedbackTime < 0.f || Age < 0.f || Age > Life)
+			return 0.f;
+		const float Alpha = FMath::Min(Age / 0.14f, 1.f - FMath::SmoothStep(Life - 0.65f, Life, Age));
+		const float Pt = FMath::Max(10.f, 12.8f * S);
+		const float MaxW = ViewW * 0.48f;
+		const float RowH = FMath::Max(23.f * S, 1.9f * Pt);
+		const auto Lines = WrapJobText(Text, PState.FeedbackText, Pt, EWeight::Regular, MaxW);
+		float Width = 0.f;
+		for (const FString& Line : Lines)
+			Width = FMath::Max(Width, float(Text.Measure(Line, Pt, EWeight::Regular).X));
+		const float H = Lines.Num() * RowH;
+		const float X = (ViewW - Width) * 0.5f;
+		const float Y = BottomAnchorY - 30.f * S - H;
+		SeekerInk::Wash(B, X - 42.f * S, Y - 9.f * S, Width + 84.f * S, H + 18.f * S, 0.74f * Alpha, 0.16f, 0.18f);
+		B.AddDiamond(FVector2D(X - 10.f * S, Y + H * 0.5f), 2.8f * S, WithAlpha(Colors().AmberBright, Alpha));
 		B.Flush(Text.Canvas);
-
-		Text.Draw(Clipped, X + 18.f * S, Y + PillH * 0.5f, Pt, WithAlpha(P.IvorySoft, Alpha),
-			EWeight::Regular, 0.f, 0.5f, 0.2f * S, 0.75f);
-		return true;
+		for (int32 I = 0; I < Lines.Num(); ++I)
+		{
+			Text.Draw(Lines[I], ViewW * 0.5f, Y + RowH * (I + 0.5f), Pt, WithAlpha(Colors().Ivory, Alpha),
+				EWeight::Regular, 0.5f, 0.5f, 0.f, 0.85f);
+		}
+		return H + 8.f * S;
 	}
 
-	// ------------------------------------------------------------------ Profile Bottom Controls Chip & F1 Reference
+	// ------------------------------------------------------------------ First-minute F1 hint & F1 Reference
 
-	/** Restrained bottom-center profile controls chip teaching [C] Sheet, [I] Bag, and [F1] Controls. */
-	static void DrawProfileBottomControlsHint(FTriBatch& B, const FTextDrawer& Text, const FHudKeyLabels& Keys,
-		float ViewW, float BottomAnchorY, float S, float FooterAlpha, float InitialHelpAlpha, bool bShowFullHelp)
+	/**
+	 * One small line that says where the controls are, then gets out of the way for good. It leaves after
+	 * ProfileHintSec of play, or as soon as F1 is held. Hand it PState so that time in menus and character
+	 * creation does not use the hint up. Without it the caller's InitialHelpAlpha decides.
+	 */
+	static constexpr float ProfileHintSec = 9.f;
+
+	static void DrawProfileBottomControlsHint(FTriBatch& B, const FTextDrawer& Text, const FHudKeyLabels& /*Keys*/,
+		float ViewW, float BottomAnchorY, float S, float FooterAlpha, float InitialHelpAlpha, bool bShowFullHelp,
+		FProfileHudState* PState = nullptr)
 	{
-		if (bShowFullHelp || FooterAlpha <= 0.05f)
+		if (PState && bShowFullHelp)
+		{
+			PState->bHelpSeen = true;
+		}
+		float Alpha = InitialHelpAlpha;
+		if (PState)
+		{
+			Alpha = PState->bHelpSeen ? 0.f
+				: FMath::SmoothStep(0.f, 0.6f, PState->PlayTime) * (1.f - FMath::SmoothStep(ProfileHintSec - 1.5f, ProfileHintSec, PState->PlayTime));
+		}
+		Alpha *= FooterAlpha;
+		if (bShowFullHelp || Alpha <= 0.02f)
 		{
 			return;
 		}
 
-		const FPalette& P = Colors();
-		if (InitialHelpAlpha > 0.04f)
-		{
-			struct FBind { FStringView Key; const TCHAR* Act; };
-			const FBind QuickBinds[] = {
-				{ Keys.Move,                     TEXT("Move")     },
-				{ Keys.Get(ECalBind::Dodge),     TEXT("Dodge")    },
-				{ Keys.Get(ECalBind::Salve),     TEXT("Salve")    },
-				{ Keys.SheetBag,                 TEXT("Sheet/Bag") },
-				{ Keys.Get(ECalBind::Journal),   TEXT("Jobs")     },
-				{ Keys.Get(ECalBind::Map),       TEXT("Map")      },
-				{ Keys.Get(ECalBind::Workshop),  TEXT("Workshop") },
-				{ TEXT("F1"),                    TEXT("Controls") }
-			};
-
-			const float AvailableW = FMath::Max(220.f, ViewW - 830.f * S);
-			float FS = S;
-
-			auto MeasureRow = [&](float Scale, float* OutKeyW, float* OutActW, float& OutPairGap, float& OutItemGap) -> float
-			{
-				const float KPt = 9.0f * Scale;
-				const float APt = 8.8f * Scale;
-				OutPairGap = 4.0f * Scale;
-				OutItemGap = 11.5f * Scale;
-				float WSum = 0.f;
-				for (int32 I = 0; I < UE_ARRAY_COUNT(QuickBinds); ++I)
-				{
-					OutKeyW[I] = static_cast<float>(Text.Measure(QuickBinds[I].Key, KPt, EWeight::Bold, 0.3f * Scale).X);
-					OutActW[I] = static_cast<float>(Text.Measure(QuickBinds[I].Act, APt, EWeight::Regular, 0.1f * Scale).X);
-					WSum += OutKeyW[I] + OutPairGap + OutActW[I];
-					if (I + 1 < UE_ARRAY_COUNT(QuickBinds))
-					{
-						WSum += OutItemGap;
-					}
-				}
-				return WSum;
-			};
-
-			float KeyWidths[UE_ARRAY_COUNT(QuickBinds)];
-			float ActWidths[UE_ARRAY_COUNT(QuickBinds)];
-			float PairGap = 0.f, ItemGap = 0.f;
-			float TotalW = MeasureRow(FS, KeyWidths, ActWidths, PairGap, ItemGap);
-			const float PadHBase = 12.f * FS;
-			if (TotalW + PadHBase * 2.f > AvailableW)
-			{
-				FS = S * FMath::Clamp(AvailableW / (TotalW + PadHBase * 2.f), 0.78f, 1.f);
-				TotalW = MeasureRow(FS, KeyWidths, ActWidths, PairGap, ItemGap);
-			}
-
-			const float Alpha = FooterAlpha * InitialHelpAlpha;
-			const float KeyPt = 9.0f * FS;
-			const float ActPt = 8.8f * FS;
-			const float PadH = 12.f * FS;
-			const float PillW = TotalW + PadH * 2.f;
-			const float PillH = 24.f * FS;
-			const float PillX = (ViewW - PillW) * 0.5f;
-			const float PillY = BottomAnchorY - PillH;
-			const float CenterY = PillY + PillH * 0.5f;
-
-			B.AddChamferPanel(PillX, PillY, PillW, PillH, 5.f * FS, 5.f * FS, 5.f * FS, 5.f * FS,
-				WithAlpha(P.ScrimDark, Alpha * 0.88f), WithAlpha(P.ScrimSoft, Alpha * 0.88f),
-				WithAlpha(P.Hairline, Alpha * 0.85f), FMath::Max(1.f, 1.0f * FS));
-
-			float CurX = PillX + PadH;
-			for (int32 I = 0; I < UE_ARRAY_COUNT(QuickBinds) - 1; ++I)
-			{
-				CurX += KeyWidths[I] + PairGap + ActWidths[I];
-				B.AddDiamond(FVector2D(CurX + ItemGap * 0.5f, CenterY), 1.4f * FS, WithAlpha(P.Amber, Alpha * 0.60f));
-				CurX += ItemGap;
-			}
-			B.Flush(Text.Canvas);
-
-			CurX = PillX + PadH;
-			for (int32 I = 0; I < UE_ARRAY_COUNT(QuickBinds); ++I)
-			{
-				const bool bHighlight = (I == UE_ARRAY_COUNT(QuickBinds) - 1 || I == 3);
-				Text.Draw(QuickBinds[I].Key, CurX, CenterY, KeyPt,
-					WithAlpha(bHighlight ? P.AmberBright : P.Ivory, Alpha), EWeight::Bold, 0.f, 0.5f, 0.3f * FS, 0.78f);
-				CurX += KeyWidths[I] + PairGap;
-				Text.Draw(QuickBinds[I].Act, CurX, CenterY, ActPt,
-					WithAlpha(P.IvorySoft, Alpha * 0.94f), EWeight::Regular, 0.f, 0.5f, 0.1f * FS, 0.75f);
-				CurX += ActWidths[I] + ItemGap;
-			}
-			return;
-		}
-
-		// Compact resting strip: [C] Sheet  ·  [I] Bag  ·  [F1] Controls
-		const float RestAlpha = FooterAlpha * 0.72f;
-		const float Pt = FMath::Max(8.2f, 8.8f * S);
-		const float KS = S * 0.84f;
-		const FStringView CharKey = Keys.Get(ECalBind::Character);
-		const FStringView BagKey = Keys.Get(ECalBind::Inventory);
-		const float KeyCW = MeasureKeycapWidth(Text, CharKey, KS);
-		const float KeyIW = MeasureKeycapWidth(Text, BagKey, KS);
-		const float KeyF1W = MeasureKeycapWidth(Text, TEXT("F1"), KS);
-		const float SheetW = static_cast<float>(Text.Measure(TEXT("Sheet"), Pt, EWeight::Regular, 0.18f * S).X);
-		const float BagW = static_cast<float>(Text.Measure(TEXT("Bag"), Pt, EWeight::Regular, 0.18f * S).X);
-		const float CtrlW = static_cast<float>(Text.Measure(TEXT("Controls"), Pt, EWeight::Regular, 0.18f * S).X);
-
-		const float PairGap = 5.f * S;
-		const float GroupGap = 13.f * S;
-		const float PadH = 7.f * S;
-		const float PillW = PadH * 2.f + KeyCW + PairGap + SheetW + GroupGap + KeyIW + PairGap + BagW + GroupGap + KeyF1W + PairGap + CtrlW;
-		const float PillH = 22.f * S;
-		const float PillX = (ViewW - PillW) * 0.5f;
-		const float PillY = BottomAnchorY - PillH;
-		const float CenterY = PillY + PillH * 0.5f;
-
-		B.AddChamferPanel(PillX, PillY, PillW, PillH, 5.f * S, 5.f * S, 5.f * S, 5.f * S,
-			WithAlpha(P.ScrimDark, RestAlpha * 0.84f), WithAlpha(P.ScrimSoft, RestAlpha * 0.80f),
-			WithAlpha(P.Hairline, RestAlpha * 0.80f), FMath::Max(1.f, 0.95f * S));
-
-		const float Dot1X = PillX + PadH + KeyCW + PairGap + SheetW + GroupGap * 0.5f;
-		const float Dot2X = Dot1X + GroupGap * 0.5f + KeyIW + PairGap + BagW + GroupGap * 0.5f;
-		B.AddDiamond(FVector2D(Dot1X, CenterY), 1.3f * S, WithAlpha(P.HairlineHi, RestAlpha * 0.7f));
-		B.AddDiamond(FVector2D(Dot2X, CenterY), 1.3f * S, WithAlpha(P.HairlineHi, RestAlpha * 0.7f));
+		const SeekerInk::FInkPalette& Ink = SeekerInk::Inks();
+		const float Pt = FMath::Max(9.f, 10.6f * S);
+		const float Gap = 6.f * S;
+		const float KeyW = static_cast<float>(Text.Measure(TEXT("F1"), Pt, EWeight::Bold).X);
+		const float WordW = static_cast<float>(Text.Measure(TEXT("Controls"), Pt, EWeight::Regular).X);
+		const float X = (ViewW - KeyW - Gap - WordW) * 0.5f;
+		const float MidY = BottomAnchorY - 9.f * S;
+		SeekerInk::Wash(B, X - 26.f * S, MidY - 15.f * S, KeyW + Gap + WordW + 52.f * S, 30.f * S, 0.42f * Alpha, 0.34f, 0.34f);
 		B.Flush(Text.Canvas);
-
-		float CurX = PillX + PadH;
-		CurX += DrawKeycap(B, Text, CharKey, CurX, CenterY, KS, WithAlpha(P.HairlineHi, RestAlpha), P.Ivory, RestAlpha) + PairGap;
-		Text.Draw(TEXT("Sheet"), CurX, CenterY, Pt, WithAlpha(P.IvorySoft, RestAlpha), EWeight::Regular, 0.f, 0.5f, 0.18f * S, 0.70f);
-		CurX += SheetW + GroupGap;
-
-		CurX += DrawKeycap(B, Text, BagKey, CurX, CenterY, KS, WithAlpha(P.HairlineHi, RestAlpha), P.Ivory, RestAlpha) + PairGap;
-		Text.Draw(TEXT("Bag"), CurX, CenterY, Pt, WithAlpha(P.IvorySoft, RestAlpha), EWeight::Regular, 0.f, 0.5f, 0.18f * S, 0.70f);
-		CurX += BagW + GroupGap;
-
-		CurX += DrawKeycap(B, Text, TEXT("F1"), CurX, CenterY, KS, WithAlpha(P.HairlineHi, RestAlpha), P.Ivory, RestAlpha) + PairGap;
-		Text.Draw(TEXT("Controls"), CurX, CenterY, Pt, WithAlpha(P.IvorySoft, RestAlpha), EWeight::Regular, 0.f, 0.5f, 0.18f * S, 0.70f);
+		Text.Draw(TEXT("F1"), X, MidY, Pt, WithAlpha(Ink.GoldBright, Alpha), EWeight::Bold, 0.f, 0.5f, 0.f, 0.92f);
+		Text.Draw(TEXT("Controls"), X + KeyW + Gap, MidY, Pt, WithAlpha(Ink.Bone, Alpha), EWeight::Regular, 0.f, 0.5f, 0.f, 0.92f);
 	}
 
 	/** Profile-aware F1 Controls & Abilities overlay reflecting rebindable keys and mastery-locked skills. */
@@ -2334,11 +2053,8 @@
 		const float X = (ViewW - CardW) * 0.5f;
 		const float Y = FMath::Clamp(ViewH * 0.50f - CardH * 0.5f, PadY, FMath::Max(PadY, BottomAnchorY - CardH - 8.f * FS));
 
-		B.AddChamferPanel(X, Y, CardW, CardH, 6.f * FS, 10.f * FS, 10.f * FS, 6.f * FS,
-			WithAlpha(P.ScrimDark, Alpha * 0.96f), WithAlpha(P.ScrimDark, Alpha * 0.95f),
-			WithAlpha(P.HairlineHi, Alpha * 0.92f), FMath::Max(1.f, 1.15f * FS));
-		B.AddRect(X + 10.f * FS, Y, 36.f * FS, FMath::Max(1.5f, 2.0f * FS), WithAlpha(P.Amber, Alpha));
-		B.AddRect(X + Pad, Y + Pad + HeaderH, CardW - Pad * 2.f, FMath::Max(1.f, 1.0f * FS), WithAlpha(P.Hairline, Alpha));
+		SeekerInk::Sheet(B, X, Y, CardW, CardH, 0.90f * Alpha, 16.f * FS);
+		SeekerInk::Underline(B, X + Pad, Y + Pad + HeaderH, CardW * 0.62f, 1.5f * FS, WithAlpha(P.Amber, Alpha));
 
 		const float ColGap = 16.f * FS;
 		const float ColW = (CardW - Pad * 2.f - ColGap * 2.f) / 3.f;
@@ -2422,26 +2138,17 @@
 			C.bEmp = C.bUnlocked && (C.Action == ECalAction::Slam && bEmpowered && C.CdLeft <= 0.05f);
 
 			const FLinearColor Accent = SkillAccentColor(C.Action);
-			const FLinearColor Border = !C.bUnlocked ? WithAlpha(P.Hairline, 0.52f)
-				: (C.bEmp ? P.AmberBright : (C.CdLeft > 0.05f ? P.Hairline : WithAlpha(Accent, 0.55f)));
-			B.AddChamferPanel(C.CX, C.CY, CellW, CellH, 4.f * FS, 4.f * FS, 4.f * FS, 4.f * FS,
-				WithAlpha(C.bEmp ? P.AmberTint : P.Well, Alpha * (C.bUnlocked ? 0.84f : 0.68f)),
-				WithAlpha(P.ScrimDark, Alpha * (C.bUnlocked ? 0.84f : 0.72f)),
-				WithAlpha(Border, Alpha), FMath::Max(1.f, 1.0f * FS));
-
-			const FVector2D GlyphC(C.CX + 38.f * FS, C.CY + CellH * 0.5f);
+			const FVector2D GlyphC(C.CX + 39.f * FS, C.CY + CellH * 0.5f);
 			if (C.bUnlocked)
 			{
-				DrawSkillGlyph(B, C.Action, GlyphC, 11.f * FS,
-					WithAlpha(P.Ivory, Alpha * (C.CdLeft > 0.05f ? 0.45f : 0.96f)),
-					WithAlpha(Accent, Alpha * (C.CdLeft > 0.05f ? 0.45f : 0.96f)));
+				SeekerInk::Skill(B, C.Action, GlyphC, 13.f * FS, FS, C.bEmp ? P.AmberBright : P.Ivory, Accent, Alpha * (C.CdLeft > 0.05f ? 0.45f : 0.96f));
 			}
 			else
 			{
 				DrawPadlockGlyph(B, GlyphC, 9.5f * FS,
-					WithAlpha(P.IvoryMuted, Alpha * 0.82f),
-					WithAlpha(P.ScrimDark, Alpha * 0.92f),
-					WithAlpha(P.Amber, Alpha * 0.80f));
+					WithAlpha(P.IvoryMuted, Alpha),
+					WithAlpha(P.IvoryMuted, Alpha),
+					WithAlpha(P.ScrimDark, Alpha));
 			}
 		}
 

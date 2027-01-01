@@ -10,6 +10,7 @@
 #include "SignalPost.h"
 #include "SunreachCamp.h"
 #include "SunreachPeople.h"
+#include "WestReach.h"
 #include "CollisionQueryParams.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/HitResult.h"
@@ -20,12 +21,14 @@
 namespace CalyxJobPlaces // named, since a unity build shares short names between files
 {
 /** How far a place reaches over the ground, and how much further the server allows for what moved while the key press travelled. */
-struct FReach { ECalJobSite Site; double Near, Late; };
+struct FReach { ECalJobSite Site; double Near, Late; double Own = 0; }; // Own: anything solid this close to the middle is the place itself
 const FReach Reaches[] = {
 	{ ECalJobSite::Mechanic, 210, 45 }, // across the anvil and round both sides of it
 	{ ECalJobSite::Lodge, 155, 45 },    // from the reading spot, clear of the stash
 	{ ECalJobSite::Cart, 165, 90 },     // from the edge of the cart, so its length does not matter
 	{ ECalJobSite::Relay, 190, 45 },    // the landing and the nearest slabs, well short of the Foundry passage
+	{ ECalJobSite::LostCart, 230, 45, 170 }, // all the way round a cart lying on its side
+	{ ECalJobSite::WestDepot, 200, 45, 90 }, // in front of the shift board
 };
 /** What the cart covers, in its own frame: X forward from midway between the axles. RoadCart.cpp's deck and wheels. */
 constexpr double CartBack = -130, CartFront = 80, CartSide = 70;
@@ -84,7 +87,7 @@ double Gap(const ACalyxCharacter& Seeker, const ECalJobSite Site, const UWorld* 
 }
 
 /** Only the world's own solids get in the way. People and machines do not, and one clear line out of three is enough. */
-bool InSight(const ACalyxCharacter& Seeker, const UWorld& World, const FVector& Place)
+bool InSight(const ACalyxCharacter& Seeker, const UWorld& World, const FVector& Place, const double Own)
 {
 	const FVector From = Seeker.GetActorLocation() + FVector(0, 0, Eyes), To = Place + FVector(0, 0, Chest);
 	const FVector Along = (To - From).GetSafeNormal2D(), Side(-Along.Y * Shoulder, Along.X * Shoulder, 0);
@@ -94,6 +97,7 @@ bool InSight(const ACalyxCharacter& Seeker, const UWorld& World, const FVector& 
 	{
 		FHitResult Hit;
 		if (!World.LineTraceSingleByObjectType(Hit, From + Side * Lean, To, FCollisionObjectQueryParams(ECC_WorldStatic), Params)) return true;
+		if (Own > 0 && FVector::Dist2D(Hit.ImpactPoint, Place) <= Own) return true;
 	}
 	return false;
 }
@@ -108,6 +112,8 @@ FVector CalyxJobWorld::At(const ECalJobSite Site, const UWorld* World)
 	case ECalJobSite::Cart: return SampleRoadCart(CalyxJobPlaces::Clock(World)).Cart.GetLocation();
 	case ECalJobSite::Relay: return ReachSignalStand();
 	case ECalJobSite::Camp: return SunreachCampSpawn().GetLocation() - FVector(0, 0, 95); // a 92 cm half height and the 3 cm it arrives above the ground
+	case ECalJobSite::LostCart: return WestReach::Feet(WestReach::LostCart);
+	case ECalJobSite::WestDepot: return WestReach::Feet(WestReach::Depot);
 	default: return FVector::ZeroVector;
 	}
 }
@@ -123,7 +129,7 @@ ECalJobSite CalyxJobWorld::Nearby(const ACalyxCharacter& Seeker)
 	{
 		FVector Place;
 		const double Share = Gap(Seeker, R.Site, World, Place) / R.Near;
-		if (Share <= Least && InSight(Seeker, *World, Place)) { Best = R.Site; Least = Share; }
+		if (Share <= Least && InSight(Seeker, *World, Place, R.Own)) { Best = R.Site; Least = Share; }
 	}
 	return Best;
 }
@@ -135,7 +141,7 @@ bool CalyxJobWorld::CanUse(const ACalyxCharacter& Seeker, const ECalJobSite Site
 	const FReach* Reach = Find(Site);
 	if (!World || !Reach || !MayUse(Seeker)) return false;
 	FVector Place;
-	return Gap(Seeker, Site, World, Place) <= Reach->Near + Reach->Late && InSight(Seeker, *World, Place);
+	return Gap(Seeker, Site, World, Place) <= Reach->Near + Reach->Late && InSight(Seeker, *World, Place, Reach->Own);
 }
 
 void CalyxJobWorld::Credit(const AActor& Machine, const FCalyxHuntCredit& Helpers, const ECalJobEvent Event, const FName Target)

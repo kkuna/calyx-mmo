@@ -24,6 +24,7 @@ These slots belong to the Windows user. Anyone playing on that PC can select a f
 - **Trace the second signal.** Accept **Quiet the Fanear** and break a fan near the training court. Return to Nell for **One Cart, Two Signals**. In the west meadow, defeat a Sower you helped fight and press **F** at its wreck before it resets. Each Seeker needs a personal salvage claim for this job.
 - **Take the passage.** After handing in the Sower job, accept **An Answer in Redrock**. Use the passage at the big ring and defeat the Bellow-Bull. Nearby party members can share the kill. Claim your loot before leaving and take the return passage to report to Nell.
 - **Take a bounty.** Find the [Lodge board](design/road-cart.md) near the stash. Press **F** and accept the Scrap-Hound Bounty. Nearby party members can share hunt progress. Each Seeker takes and hands in their own job. Return for 30 XP and 10 shards each time.
+- **Find the [western routes](design/west-reach.md).** Press **F** at the Lodge board, choose **The Last Shift** and press **Enter**. Open **M** to see West Depot, Pine Lookout and the overturned cart. Check the cart and the depot board with **F** in either order. Follow the highway or cut through open ground. Take the ridge to avoid the Hound. Hand in at the Lodge for 70 XP and 20 shards.
 - **Explore the creek.** The three practice beacons light the big broken ring for the session. They are separate from the saved ford relay. Look for the Reedbinder near the reeds. It weaves a mat and looks up when a Seeker approaches.
 - **Visit the loom.** Turn left from the starting view, go through the broken arch and climb to the weaver’s terrace. Press **C**. A saved Seeker can edit their appearance here. A guest can use **1** and **2** to try the crown and guards. **Enter** wears the pieces. **Esc** cancels the preview.
 - **Try the new weapons.** At the loom, put the Shock-Maul in slot 1 and the Pulse Staff in slot 2. Use **2** with the maul to spin through a group, then press **Q**, aim at a machine and press **3** to hit the group around it with Cryo Nova. To play support, take the Mender’s Staff. Hold the right mouse button over an injured ally to heal. Press **3** on a machine to give allies 20% extra weakpoint damage for eight seconds. In an invited group, healing and Mark benefit party members in the same zone.
@@ -58,7 +59,8 @@ These slots belong to the Windows user. Anyone playing on that PC can select a f
 | 1 · 2 · 3 · 4 with Pulse | Blaze Bomb · Shock Tether · Cryo Nova · Overload Beam |
 | 1 · 2 · 3 · 4 with Mender | Verdant Circle · Purge Pulse · Hunter's Mark · Revive Beacon |
 | F | Revive, cancel a rescue, use a passage, salvage, gather, talk, check a job site or toggle a guest mantle |
-| J, M | Saved Seeker's journal and map. Use the arrow keys to choose, Enter to confirm and Esc to leave. |
+| J, M | Open the saved Seeker's journal or map. Use the arrow keys to choose, Enter to confirm and Esc to leave. |
+| Right-click on M, Delete | Place or move a personal waypoint on the map. Right-click the pin again or press Delete to clear it. |
 | B | Browse Workshop recipes and skill progress anywhere. At Nell’s forge, choose a recipe with ↑/↓ and press Enter to make it. |
 | C, I | Character and inventory for a saved Seeker. Guests can use C near the loom. |
 | 5 | Use a Healing Salve from a saved inventory |
@@ -110,6 +112,7 @@ Run these from `game/unreal` in the Python environment used during setup. The la
 | `python.exe scripts/check_hunt_save.py` | Create a Seeker, hunt a real Scrap-Hound, equip the mantle, restart the server and compare inventory, rewards and audit entries. |
 | `python.exe scripts/check_profiles.py --grouped` | Exercise slot locks, duplicate names, two characters, a test award, sockets, sign-out, restart and a late observer. Omit `--grouped` for separate client processes on a PC with more memory. |
 | `python.exe scripts/check_wardrobe.py` | Use a fresh local slot to drive creation and gear controls and capture five offscreen views. |
+| `python.exe scripts/check_wardrobe.py --west` | Cross the old boundary on foot, inspect both clues, travel home and check the Lodge reward on an isolated save. |
 | `python.exe scripts/check_wardrobe.py --road` | Use an isolated character at each job site. Check the first reward, journal, fast travel, second offer and Lodge board. |
 | `python.exe scripts/check_wardrobe.py --workshop` | Continue the same trip through gathering, brewing and forging. Check the first job pays for a Tear Coil. |
 | `python.exe scripts/check_desktop.py` | Test key remapping and simulated display rollback, focus loss and resume. Save screenshots of the menu and HUD. |

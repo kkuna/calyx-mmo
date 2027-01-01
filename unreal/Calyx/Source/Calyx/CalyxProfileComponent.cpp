@@ -2812,7 +2812,8 @@ void UCalyxProfileComponent::ServerJob_Implementation(ECalJobVerb Verb, ECalJobS
 	// Pin, unpin and abandon work from the journal anywhere. The rest happen face to face.
 	if (Verb == ECalJobVerb::Accept || Verb == ECalJobVerb::TurnIn || Verb == ECalJobVerb::Use)
 	{
-		if (Verb == ECalJobVerb::Use && Site != ECalJobSite::Cart && Site != ECalJobSite::Relay)
+		if (Verb == ECalJobVerb::Use && Site != ECalJobSite::Cart && Site != ECalJobSite::Relay
+			&& Site != ECalJobSite::LostCart && Site != ECalJobSite::WestDepot)
 		{
 			return;
 		}
@@ -2850,7 +2851,23 @@ void UCalyxProfileComponent::ServerJob_Implementation(ECalJobVerb Verb, ECalJobS
 
 	// One receipt per character, job and run. Even a turn-in whose reply was lost can only pay once.
 	const FString Receipt = Verb == ECalJobVerb::TurnIn ? FString::Printf(TEXT("job:%d:%d"), Id, SeenRun) : FString();
-	CommitCandidate(Candidate, Action, Receipt, {}, Credits);
+	const FString Clue = Verb == ECalJobVerb::Use ? CalyxJobs::Clue(State.Journal, Candidate.Journal) : FString();
+	if (Clue.IsEmpty())
+	{
+		CommitCandidate(Candidate, Action, Receipt, {}, Credits);
+		return;
+	}
+	// Show what was found only once it is on disk.
+	TWeakObjectPtr<UCalyxProfileComponent> WeakSelf(this);
+	CommitCandidate(Candidate, Action, Receipt,
+		[WeakSelf, Clue, RequestSlot = Slot, RequestSession = Session](bool bCommitted)
+		{
+			UCalyxProfileComponent* Self = WeakSelf.Get();
+			if (bCommitted && Self && Self->Slot == RequestSlot && Self->Session == RequestSession)
+			{
+				Self->Feedback = Clue;
+			}
+		}, Credits);
 }
 
 void UCalyxProfileComponent::ServerJobEvent(ECalJobEvent Event, FName Target, int32 Count)

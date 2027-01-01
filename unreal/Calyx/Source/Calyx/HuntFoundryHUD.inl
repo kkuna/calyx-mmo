@@ -1614,46 +1614,39 @@
 	{
 		const FPalette& P = Colors();
 		const bool bHasSub = !SubLabel.IsEmpty();
-		const float ActPt = FMath::Max(9.4f, 10.6f * S);
-		const float SubPt = FMath::Max(7.6f, 8.2f * S);
-		const FVector2D ActSz = Text.Measure(ActionLabel, ActPt, EWeight::Bold, 0.55f * S);
-		const FVector2D SubSz = bHasSub ? Text.Measure(SubLabel, SubPt, EWeight::Regular, 0.20f * S) : FVector2D::ZeroVector;
-		const float KeyW = MeasureKeycapWidth(Text, KeyLabel, S * 1.0f);
-		const float GlyphSlot = (bPortalGlyph || bReviveGlyph) ? (18.f * S) : 0.f;
-
-		const float TextBlockW = static_cast<float>(FMath::Max(ActSz.X, SubSz.X));
-		const float PillW = KeyW + GlyphSlot + TextBlockW + 36.f * S;
-		const float PillH = (bHasSub ? 42.f : 32.f) * S;
-		const float X = CenterX - PillW * 0.5f;
-		const float Y = CenterY - PillH * 0.5f;
-		const float Pulse = 0.78f + 0.22f * FMath::Sin(Now * 3.4f);
-
-		B.AddChamferPanel(X, Y, PillW, PillH, 6.f * S, 6.f * S, 6.f * S, 6.f * S,
-			SRGB(8, 15, 16, 0.90f), SRGB(8, 15, 16, 0.88f),
-			WithAlpha(Accent, 0.78f * Pulse), FMath::Max(1.1f, 1.25f * S));
-		B.AddDiamond(FVector2D(X - 5.5f * S, CenterY), 2.3f * S, WithAlpha(Accent, Pulse));
-		B.AddDiamond(FVector2D(X + PillW + 5.5f * S, CenterY), 2.3f * S, WithAlpha(Accent, Pulse));
-
-		if (bPortalGlyph)
+		const float ActPt = FMath::Max(9.6f, 13.4f * S);
+		const float SubPt = FMath::Max(8.f, 10.f * S);
+		const float KeyPt = FMath::Max(9.4f, 12.f * S);
+		const float ActW = float(Text.Measure(ActionLabel, ActPt, EWeight::Bold, .25f * S).X);
+		const float SubW = bHasSub ? float(Text.Measure(SubLabel, SubPt).X) : 0.f;
+		const float KeyW = FMath::Max(29.f * S, 14.f * S + float(Text.Measure(KeyLabel, KeyPt, EWeight::Bold).X));
+		const float Glyph = (bPortalGlyph || bReviveGlyph) ? 22.f * S : 0.f;
+		const float Width = KeyW + 13.f * S + Glyph + FMath::Max(ActW, SubW);
+		const float Height = (bHasSub ? 49.f : 35.f) * S;
+		const float X = CenterX - Width * .5f, TextX = X + KeyW + 13.f * S + Glyph;
+		const float Radius = 14.5f * S;
+		DrawFieldWash(B, X - 9.f * S, CenterY - Height * .5f, Width + 18.f * S, Height, 57.f * S, .79f);
+		const FVector2D Key(X + KeyW * .5f, CenterY);
+		const float Span = FMath::Max(0.f, KeyW * .5f - Radius);
+		const FVector2D A = Key - FVector2D(Span, 0.), D = Key + FVector2D(Span, 0.);
+		const FVector2D Up(0., Radius);
+		for (int32 I = 0; I < 12; ++I)
 		{
-			DrawPortalGateGlyph(B, FVector2D(X + 14.f * S + KeyW + 8.f * S, CenterY), 6.8f * S, P.IvorySoft, Accent);
+			const double Ang = UE_DOUBLE_PI * I / 12., NextAng = UE_DOUBLE_PI * (I+1) / 12.;
+			const FVector2D V(FMath::Sin(Ang) * Radius, FMath::Cos(Ang) * Radius);
+			const FVector2D U(FMath::Sin(NextAng) * Radius, FMath::Cos(NextAng) * Radius);
+			B.AddTri(A, A - V, A - U, P.Ivory);
+			B.AddTri(D, D + V, D + U, P.Ivory);
 		}
-		else if (bReviveGlyph)
-		{
-			DrawReviveCrossGlyph(B, FVector2D(X + 14.f * S + KeyW + 8.f * S, CenterY), 5.6f * S, Accent);
-		}
-
+		if (Span > 0.f) B.AddQuad(A - Up, D - Up, D + Up, A + Up, P.Ivory);
+		B.AddArc(D, Radius + 3.5f * S, -51.f, 51.f, 10, FMath::Max(1.f, S * 1.35f),
+			WithAlpha(Accent, .82f + .18f * FMath::Sin(Now * 3.f)));
+		const FVector2D Mark(TextX - 14.f * S, CenterY);
+		if (bPortalGlyph) DrawPortalGateGlyph(B, Mark, 7.f * S, P.IvorySoft, Accent);
+		else if (bReviveGlyph) DrawReviveCrossGlyph(B, Mark, 6.f * S, Accent);
 		B.Flush(Text.Canvas);
 
-		const float DrawnKeyW = DrawKeycap(B, Text, KeyLabel, X + 10.f * S, CenterY, S * 1.0f, Accent, P.Ivory);
-		const float TextX = X + 18.f * S + DrawnKeyW + GlyphSlot;
-		if (bHasSub)
-		{
-			Text.Draw(ActionLabel, TextX, Y + 14.5f * S, ActPt, P.Ivory, EWeight::Bold, 0.f, 0.5f, 0.55f * S, 0.85f);
-			Text.Draw(SubLabel, TextX, Y + 30.f * S, SubPt, WithAlpha(Accent, 0.94f), EWeight::Regular, 0.f, 0.5f, 0.20f * S, 0.78f);
-		}
-		else
-		{
-			Text.Draw(ActionLabel, TextX, CenterY, ActPt, P.Ivory, EWeight::Bold, 0.f, 0.5f, 0.55f * S, 0.85f);
-		}
+		Text.Draw(KeyLabel, float(Key.X), CenterY, KeyPt, SRGB(36, 22, 15, 1.f), EWeight::Bold, .5f, .5f, 0.f, 0.f);
+		Text.Draw(ActionLabel, TextX, CenterY - (bHasSub ? 8.5f * S : 0.f), ActPt, P.Ivory, EWeight::Bold, 0.f, .5f, .25f * S, .93f);
+		if (bHasSub) Text.Draw(SubLabel, TextX, CenterY + 11.f * S, SubPt, Accent, EWeight::Regular, 0.f, .5f, 0.f, .86f);
 	}

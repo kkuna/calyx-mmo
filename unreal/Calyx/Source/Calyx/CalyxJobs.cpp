@@ -37,6 +37,8 @@ namespace CalyxJobsPrivate
 		if (Text == TEXT("cart")) { Out = ECalJobSite::Cart; return true; }
 		if (Text == TEXT("relay")) { Out = ECalJobSite::Relay; return true; }
 		if (Text == TEXT("camp")) { Out = ECalJobSite::Camp; return true; }
+		if (Text == TEXT("lost_cart")) { Out = ECalJobSite::LostCart; return true; }
+		if (Text == TEXT("west_depot")) { Out = ECalJobSite::WestDepot; return true; }
 		return false;
 	}
 
@@ -51,7 +53,7 @@ namespace CalyxJobsPrivate
 		case ECalJobEvent::BreakPart:
 			return Target == TEXT("fanear_fan");
 		case ECalJobEvent::Interact:
-			return Target == TEXT("cart");
+			return Target == TEXT("cart") || Target == TEXT("lost_cart") || Target == TEXT("west_depot");
 		case ECalJobEvent::ReachZone:
 			return Target == TEXT("reach") || Target == TEXT("foundry");
 		case ECalJobEvent::ActivateRelay:
@@ -88,7 +90,8 @@ namespace CalyxJobsPrivate
 		FString Event, Target, Hint;
 		if (!ReadText(From, TEXT("event"), 32, Event, Error) || !ReadText(From, TEXT("target"), 32, Target, Error)
 			|| !ReadText(From, TEXT("hint"), 32, Hint, Error) || !ReadText(From, TEXT("label"), 64, Out.Label, Error)
-			|| !ReadWhole(From, TEXT("need"), 1, CalyxJobs::MaxCount, Out.Need, Error))
+			|| !ReadWhole(From, TEXT("need"), 1, CalyxJobs::MaxCount, Out.Need, Error)
+			|| (From.HasField(TEXT("found")) && !ReadText(From, TEXT("found"), 96, Out.Found, Error)))
 		{
 			return false;
 		}
@@ -313,8 +316,41 @@ namespace CalyxJobsPrivate
 		return bChanged;
 	}
 
+	/** The clue this Seeker already has from a place, while the job is still in the journal. */
+	FString KnownClue(const FCalJournal& Journal, FName Target)
+	{
+		for (const FCalJobRun& Entry : Journal.Jobs)
+		{
+			const FCalJobDef* Def = InProgress(Entry.State) ? CalyxJobs::Find(Entry.Id) : nullptr;
+			for (int32 Index = 0; Def && Index < Def->Goals.Num(); ++Index)
+			{
+				const FCalJobGoal& Goal = Def->Goals[Index];
+				if (Goal.Event == ECalJobEvent::Interact && Goal.Target == Target && !Goal.Found.IsEmpty()
+					&& Entry.Counts.IsValidIndex(Index) && Entry.Counts[Index] >= Goal.Need)
+				{
+					return Goal.Found;
+				}
+			}
+		}
+		return FString();
+	}
+
 	bool UseSite(FCalJournal& Journal, ECalJobSite Site, FString& Error)
 	{
+		if (Site == ECalJobSite::LostCart || Site == ECalJobSite::WestDepot)
+		{
+			const FName Target(Site == ECalJobSite::LostCart ? TEXT("lost_cart") : TEXT("west_depot"));
+			if (!Credit(Journal, ECalJobEvent::Interact, Target, 1))
+			{
+				Error = KnownClue(Journal, Target);
+				if (Error.IsEmpty())
+				{
+					Error = TEXT("There is nothing new here.");
+				}
+				return false;
+			}
+			return true;
+		}
 		if (Site == ECalJobSite::Cart)
 		{
 			if (!Credit(Journal, ECalJobEvent::Interact, FName(TEXT("cart")), 1))
@@ -570,5 +606,28 @@ namespace CalyxJobs
 	bool Advance(FCalProgress& Player, ECalJobEvent Event, FName Target, int32 Count)
 	{
 		return Count > 0 && !Target.IsNone() && CalyxJobsPrivate::Credit(Player.Journal, Event, Target, Count);
+	}
+
+	FString Clue(const FCalJournal& Before, const FCalJournal& After)
+	{
+		for (const FCalJobRun& Now : After.Jobs)
+		{
+			const FCalJobDef* Def = CalyxJobsPrivate::InProgress(Now.State) ? Find(Now.Id) : nullptr;
+			const FCalJobRun* Old = Def ? Run(Before, Now.Id) : nullptr;
+			if (!Old || Old->Run != Now.Run)
+			{
+				continue;
+			}
+			for (int32 Index = 0; Index < Def->Goals.Num(); ++Index)
+			{
+				const FCalJobGoal& Goal = Def->Goals[Index];
+				const int32 Had = Old->Counts.IsValidIndex(Index) ? Old->Counts[Index] : 0;
+				if (!Goal.Found.IsEmpty() && Had < Goal.Need && Now.Counts.IsValidIndex(Index) && Now.Counts[Index] >= Goal.Need)
+				{
+					return Goal.Found;
+				}
+			}
+		}
+		return FString();
 	}
 }

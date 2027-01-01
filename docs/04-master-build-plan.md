@@ -110,7 +110,7 @@ flowchart LR
 - **Playable Exit Gate** · Run a 4-client boss fight with Vanguard (Spear + Shield), Bruiser (using all 4 abilities including Whirlwind Surge), Bow, and Mender. Confirm the tank holds aggro and turns cone attacks away while the Mender deploys healing circles, cleanses Burn, and marks weakpoints. Include a fifth player with a Pulse Staff or a second encounter that exercises Blaze Bomb, Shock Tether, Cryo Nova and Overload Beam.
 
 ### Part 9 — Quest Engine (Solo & Party), Bounty Board & Relay Towers
-- **Status** · The [Sunreach jobs](../unreal/Calyx/Config/Jobs.json) connect Nell's cart to a Fanear, personal Sower salvage and a Bellow-Bull hunt in Redrock. The Lodge offers a repeatable Scrap-Hound bounty. Saved Seekers have a journal, a map and a [ford relay](../unreal/design/signal.md) with individual travel unlocks. The rest of the level 1–20 campaign, further routes and full party and restart verification remain open.
+- **Status** · The [Sunreach jobs](../unreal/Calyx/Config/Jobs.json) connect Nell's cart to a Fanear, personal Sower salvage and a Bellow-Bull hunt in Redrock. The Lodge offers a repeatable Scrap-Hound bounty and [The Last Shift](../unreal/design/west-reach.md), an investigation with two clues that can be found in either order. Saved Seekers have a journal, a map and a [ford relay](../unreal/design/signal.md) with individual travel unlocks. The rest of the level 1–20 campaign, further routes and full party and restart verification remain open.
 - **Goal** · Deliver simple, reliable solo and party-shared quest progression from Level 1 to 20 that respects late starters and server-wide world changes.
 - **Scope**
   - **Data-Driven Quest Engine** · Build a lightweight quest system (UE DataTables / JSON definitions) supporting `kill`, `break_part`, `collect`, `interact`, `reach_zone`, `activate_relay`, and `clear_vault` across Levels 1–20 with nearby **party-shared progress** and overhead `!` / `?` NPC markers. Keep the [story and quests draft](06-story-and-quests-draft.md) marked as a proposal until its details are approved.
@@ -119,7 +119,7 @@ flowchart LR
 - **Playable Exit Gate** · Accept a story quest and a bounty, reconnect halfway through, continue with a friend, activate a Relay Tower, and follow or assist a road cart patrol. Confirm nearby party credit, personal map/travel unlock for a late visitor at an already restored Relay, individual turn-ins, single reward grants per completion, and persistence across a server restart.
 
 ### Part 10 — Gathering, Crafting, Shared Guild Vault, ACID Trade & Town Upgrades
-- **Status** · The [Sunreach workshop](../unreal/README.md#a-first-trip-through-the-reach) has ten personal gathering spots, four recipes and four saved skills. A Seeker can make a salve or turn the first job’s reward and two pieces of salvage into a Tear Coil. Forged weapons, cooking, shared storage, trade and town upgrades remain open.
+- **Status** · The [Sunreach workshop](../unreal/README.md#a-first-trip-through-the-reach) has eighteen personal gathering spots, four recipes and four saved skills. A Seeker can make a salve or turn the first job’s reward and two pieces of salvage into a Tear Coil. Forged weapons, cooking, shared storage, trade and town upgrades remain open.
 - **Goal** · Deliver the cooperative gathering, crafting, trading, and server-wide town-upgrade systems at Sunreach Camp.
 - **Scope**
   - **Professions** · Add **Salvaging & Foraging** interactive world nodes (`F`) with respawn timers and profession XP (Levels 1–20), plus **Relic-Forging** (weapons, armor, Mod Coils) and **Brewing & Campfire Cooking** (healing draughts, elemental tonics, and deployable **Party Campfire Feasts**).
@@ -128,7 +128,7 @@ flowchart LR
 - **Playable Exit Gate** · Gather salvage and herbs (`F`), craft a weapon and consumable (`5`), trade an item between 2 clients (including a mid-trade disconnect test with zero duplication), deposit into the Guild Vault, and trigger the Tier 1 → Tier 2 upgrade cleanly via the development fixture.
 
 ### Part 11 — Sunreach, Zones 1 & 2, Editor World Tools & Dynamic Valley Events
-- **Status** · Planned.
+- **Status** · The [western Reach](../unreal/design/west-reach.md) connects the clearing to a wreck, a lookout and the old highway depot, with a patrolling Scrap-Hound and a grazing Sower. Remaining work includes the full outpost, Alpha encounter, Redrock surface, event schedule and shared playtest.
 - **Goal** · Build the full Sunreach Outpost and first two zones ready for Alpha Playtest #1 with friends.
 - **Scope**
   - **Unreal Editor World Authoring** · Establish data layers, spawner actors, and lightweight admin debug commands to author and version NPCs, machine spawners, gathering nodes, ruins, and landmarks cleanly.

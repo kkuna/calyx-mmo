@@ -18,6 +18,7 @@ Verifies real local UI keyboard controls + Slate text entry across:
 
 With --road, visit the smith, cart, relay and Lodge after creation instead of checking the wardrobe.
 With --workshop, continue the road trip through gathering, brewing and forging.
+With --west, follow The Last Shift from the Lodge and cross the meadow on foot.
 """
 import argparse
 import hashlib
@@ -99,6 +100,27 @@ def _validate_png(path, run_started, expected_size=DEFAULT_SIZE):
     return (width, height, stat.st_size, digest), None
 
 
+def _check_west_save(db_file):
+    """Verify the two field interactions and the single payout in the closed test save."""
+    from contextlib import closing
+    import json
+    import sqlite3
+
+    with closing(sqlite3.connect(db_file.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        jobs = db.execute("SELECT run, completions, counts_json FROM journal_jobs WHERE job_id=6").fetchall()
+        if len(jobs) != 1 or jobs[0][:2] != (1, 1) or json.loads(jobs[0][2]) != [1, 1]:
+            return "the saved journal is missing a clue or its completion"
+        payments = db.execute(
+            "SELECT a.grant_key, a.xp, a.shards FROM audit_log a JOIN grant_receipts g "
+            "ON a.character_id=g.character_id AND a.revision=g.revision AND a.grant_key=g.grant_key "
+            "AND a.action=g.action WHERE a.action='job_turnin'"
+        ).fetchall()
+        if payments != [("job:6:1", 70, 20)]:
+            return "expected a single Last Shift reward of 70 XP and 20 shards"
+    print("West save OK. Both clues and one Lodge payment verified.", flush=True)
+    return None
+
+
 def _check_workshop_save(db_file):
     """Read the isolated, closed save once, independently of the client's HUD."""
     from contextlib import closing
@@ -128,8 +150,10 @@ def _check_workshop_save(db_file):
     return None
 
 
-def run(test_id=None, timeout=150, kits=False, paired_size=False, portraits=False, road=False, workshop=False):
-    road = road or workshop
+def run(test_id=None, timeout=150, kits=False, paired_size=False, portraits=False, road=False, workshop=False, west=False):
+    if west and workshop:
+        raise ValueError("Use --west separately from --workshop.")
+    road = road or workshop or west
     if road and (kits or portraits):
         raise ValueError("Use --road separately from --kits and --portraits.")
     size = PAIRED_SIZE if paired_size else DEFAULT_SIZE
@@ -176,6 +200,15 @@ def run(test_id=None, timeout=150, kits=False, paired_size=False, portraits=Fals
             f"road_{name}.png" for name in "start offer journal lamp ford repair map reward followup lodge".split()
         )
         milestones = REQUIRED_MILESTONES[:6] + ("WARDROBECHECK MILESTONE road_complete", "WARDROBECHECK PASS ")
+        if west:
+            args.append("-CalyxWestVisit")
+            expected_shots = EXPECTED_SHOTS[:2] + tuple(
+                f"west_{name}.png" for name in "offer map meadow cart journal road depot board span ridge return reward lodge".split()
+            )
+            milestones = REQUIRED_MILESTONES[:6] + (
+                "WARDROBECHECK MILESTONE meadow_crossing", "WARDROBECHECK MILESTONE climbed_span",
+                "WARDROBECHECK MILESTONE west_complete", "WARDROBECHECK PASS ",
+            )
         if workshop:
             args.append("-CalyxWorkshopVisit")
             expected_shots += tuple(f"workshop_{name}.png" for name in ("leaf", "scrap", "menu", "made"))
@@ -214,8 +247,8 @@ def run(test_id=None, timeout=150, kits=False, paired_size=False, portraits=Fals
     if not db_file.is_file() or db_file.stat().st_size == 0:
         faults.append(f"isolated test DB missing or empty: {db_file}")
 
-    if workshop and not faults:
-        fault = _check_workshop_save(db_file)
+    if (workshop or west) and not faults:
+        fault = _check_west_save(db_file) if west else _check_workshop_save(db_file)
         if fault:
             faults.append(fault)
 
@@ -256,6 +289,7 @@ if __name__ == "__main__":
     parser.add_argument("--paired-size", action="store_true", help="Check the 960x540 window used by Play Together.")
     parser.add_argument("--portraits", action="store_true", help="Compare two looks, verify the portrait light leaves with the close view.")
     parser.add_argument("--road", action="store_true", help="Take The Empty Cart through to hand-in and check the Lodge board.")
+    parser.add_argument("--west", action="store_true", help="Follow The Last Shift west, cross the meadow on foot and return to the Lodge.")
     parser.add_argument("--workshop", action="store_true", help="Continue --road to gather supplies, brew a salve and forge a Tear Coil.")
     opts = parser.parse_args()
-    run(test_id=opts.test_id, timeout=opts.timeout, kits=opts.kits, paired_size=opts.paired_size, portraits=opts.portraits, road=opts.road, workshop=opts.workshop)
+    run(test_id=opts.test_id, timeout=opts.timeout, kits=opts.kits, paired_size=opts.paired_size, portraits=opts.portraits, road=opts.road, workshop=opts.workshop, west=opts.west)

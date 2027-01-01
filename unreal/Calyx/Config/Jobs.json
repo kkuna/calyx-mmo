@@ -76,6 +76,24 @@
         { "event": "reach_zone", "target": "foundry", "need": 1, "label": "Enter the Foundry through the broken ring", "hint": "none" },
         { "event": "kill", "target": "bull", "need": 1, "label": "Defeat the Bellow-Bull", "hint": "none" }
       ]
+    },
+    {
+      "id": 6,
+      "title": "The Last Shift",
+      "giver": "lodge",
+      "offer": "A Hound's prowling the freight road. Last spring a crew found another way home after their cart tipped in the west meadow. Match the mark on the harness to the shift board at West Depot.",
+      "return": "Pine Lookout. That puts a whole ridge between our walkers and the Hound. I'll have the route up on the board before the next shift. - Sella",
+      "repeatable": false,
+      "requires": 0,
+      "minLevel": 1,
+      "xp": 70,
+      "shards": 20,
+      "goals": [
+        { "event": "interact", "target": "lost_cart", "need": 1, "label": "Check the harness on the overturned cart", "hint": "lost_cart",
+          "found": "Someone cut the harness free. The buckle bears a pine with two notches beside it." },
+        { "event": "interact", "target": "west_depot", "need": 1, "label": "Read the shift board at West Depot", "hint": "west_depot",
+          "found": "Beneath a pine and two notches, a chalk note reads 'All hands home by Pine Lookout.'" }
+      ]
     }
   ]
 }

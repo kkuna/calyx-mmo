@@ -41,7 +41,7 @@ Keep source downloads, marketplace projects and account data out of Git. Record 
 
 ### Workshop prop check
 
-On 1 January 2027 we acquired [Adman’s collection](https://www.fab.com/listings/e1ca7a68-3914-4756-aa15-b7133167b45c) under the [Fab Standard License](https://www.fab.com/eula). Five props are in the local ArtInspect project under `/Game/AdmanTest`. Calyx still uses its existing assets.
+On 1 January 2027 we acquired [Adman’s collection](https://www.fab.com/listings/e1ca7a68-3914-4756-aa15-b7133167b45c) under the [Fab Standard License](https://www.fab.com/eula). The local ArtInspect project holds five test props under `/Game/AdmanTest`. The [west of the Reach](../unreal/design/west-reach.md) uses local imports of those five pieces. Their source files and editable Unreal packages stay out of Git.
 
 | Prop | Height | Triangles in Unreal | Best use |
 | --- | ---: | ---: | --- |
@@ -51,9 +51,9 @@ On 1 January 2027 we acquired [Adman’s collection](https://www.fab.com/listing
 | Bucket | 41 cm | 5,580 | Close workbench detail |
 | Round lantern | 43 cm | 8,816 | One near the player. Simplify it for repeated use. |
 
-The FBXs imported at their supplied scale with a pivot at the base. Each has one UV channel, one material and one convex collision hull. The five materials use 16 maps at 2048 × 2048. Only the lantern has a metallic map. On reimport, replace the previous collision to avoid stacked hulls. Unreal reopened all 26 assets and the saved material connections passed the offline check.
+The FBXs imported at their supplied scale with a pivot at the base. Each has one UV channel, one material and one convex collision hull. The five materials use 16 source maps at 2048 × 2048. Calyx limits them to 1024 × 1024 for gameplay. Only the lantern has a metallic map. On reimport, replace the previous collision to avoid stacked hulls. Unreal reopened all 26 assets and the saved material connections passed the offline check.
 
-The source FBXs lack smoothing groups. Check the imported normals and compiled materials under game lighting before choosing any for the live project. Turn off blocking collision on small decorations and check the path around larger stacks. The Blender scene is a studio reference. The editable scene and full source downloads stay in the ignored local review folder.
+The FBXs lack smoothing groups. In the Reach, enable instanced static mesh usage on each material before compiling and saving. The first depot pass showed grey props without that flag. The corrected game capture showed timber, hoops and sackcloth. The local meshes are decorative. [WestReachArt](../unreal/Calyx/Source/Calyx/WestReachArt.cpp) supplies the same play surfaces on the server and on clients without those assets. Keep the editable Blender scene and source downloads in the ignored review folder.
 
 ### Sound effects
 

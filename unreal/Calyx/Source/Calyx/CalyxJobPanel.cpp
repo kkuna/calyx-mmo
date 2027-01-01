@@ -18,6 +18,7 @@
 #include "ScrapHound.h"
 #include "SignalPost.h"
 #include "SunreachGather.h"
+#include "WestReach.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 
@@ -47,6 +48,8 @@ namespace CalyxJobUI
 		case ECalJobSite::Lodge: return true;
 		case ECalJobSite::Cart:  return Unfinished(Journal, Site, FName(TEXT("cart")));
 		case ECalJobSite::Relay: return !KnowsRelay(Journal) || Unfinished(Journal, Site, FName(TEXT("ford")));
+		case ECalJobSite::LostCart:  return Unfinished(Journal, Site, FName(TEXT("lost_cart")));
+		case ECalJobSite::WestDepot: return Unfinished(Journal, Site, FName(TEXT("west_depot")));
 		default: return false;
 		}
 	}
@@ -120,6 +123,8 @@ namespace CalyxJobUI
 		case ECalJobSite::Cart:     return TEXT("Salvage cart");
 		case ECalJobSite::Relay:    return TEXT("Ford relay");
 		case ECalJobSite::Camp:     return TEXT("Sunreach Camp");
+		case ECalJobSite::LostCart: return TEXT("Overturned cart");
+		case ECalJobSite::WestDepot: return TEXT("West Depot");
 		default:                    return TEXT("");
 		}
 	}
@@ -330,7 +335,8 @@ void FCalyxJobPanel::Open(ACalyxController& PC, ECalJobView Want, ECalJobSite At
 	Site = At;
 	bAsking = false;
 	Focus = 0;
-	Hits.Reset();
+	BeginHits();
+	RightPress.Reset();
 	HoverAct = PressAct = ECalJobAct::None;
 	OpenedAt = JobClock(PC);
 	if (bWasOpen) return;
@@ -359,6 +365,9 @@ void FCalyxJobPanel::Sync(ACalyxController& PC)
 {
 	WatchHeldKey(PC);
 	if (IsOpen() && !JobSeeker(PC)) Close(PC);
+	// Being down keeps the pin. Leaving the character does not.
+	const ACalyxCharacter* C = Cast<ACalyxCharacter>(PC.GetPawn());
+	if (!C || !C->Profile || !C->Profile->Playing()) OwnPin.Reset();
 }
 
 bool FCalyxJobPanel::TryOpen(ACalyxController& PC)
@@ -624,12 +633,30 @@ void FCalyxJobPanel::Do(ACalyxController& PC, ECalJobAct Act, int32 Id)
 	case ECalJobAct::Map:        Open(PC, ECalJobView::Map); return;
 	case ECalJobAct::Workshop:   Open(PC, ECalJobView::Workshop); return;
 	case ECalJobAct::Craft:      AskCraft(PC, Id); return;
+	case ECalJobAct::ClearWaypoint: OwnPin.Reset(); return;
 	case ECalJobAct::Close:      Close(PC); return;
 	default: return;
 	}
 }
 
 // ------------------------------------------------------------------ keys and mouse while open
+
+/** Sets the player's own pin, or takes it up. Like the left button, it must go down and come up in the same place. */
+void FCalyxJobPanel::RightClickMap(const ACalyxController& PC, const FVector2D& At, bool bOnMap)
+{
+	if (PC.WasInputKeyJustPressed(EKeys::RightMouseButton))
+	{
+		RightPress.Reset();
+		if (bOnMap) RightPress = At;
+	}
+	if (!PC.WasInputKeyJustReleased(EKeys::RightMouseButton)) return;
+	const bool bClick = bOnMap && RightPress.IsSet() && FVector2D::Distance(RightPress.GetValue(), At) < 8.0;
+	RightPress.Reset();
+	if (!bClick) return;
+	if (WaypointGrip.IsInside(At)) { OwnPin.Reset(); return; }
+	const FVector2D Land = MapOrigin + (At - MapCorner) * CmPerPixel;
+	if (WestReach::Contains(Land, 50.0)) OwnPin = Land; // as near the edge as a Seeker can stand
+}
 
 void FCalyxJobPanel::HandleInput(ACalyxController& PC)
 {
@@ -642,7 +669,8 @@ void FCalyxJobPanel::HandleInput(ACalyxController& PC)
 	// Mouse. A button acts when it is let go over the same button it was pressed on, so no click leaks into an attack.
 	float X = 0, Y = 0;
 	HoverAct = ECalJobAct::None;
-	if (PC.GetMousePosition(X, Y))
+	const bool bMouse = PC.GetMousePosition(X, Y);
+	if (bMouse)
 	{
 		const FVector2D At(X, Y);
 		for (int32 I = Hits.Num() - 1; I >= 0; --I)
@@ -664,6 +692,9 @@ void FCalyxJobPanel::HandleInput(ACalyxController& PC)
 		if (bSame && (!Button || Button->bEnabled)) { Do(PC, Act, PressId); return; }
 	}
 
+	// The only things to select on this page are places on the map itself, and a pin may stand on those.
+	RightClickMap(PC, FVector2D(X, Y), bMouse && View == ECalJobView::Map && CmPerPixel > 0.0 && (HoverAct == ECalJobAct::None || HoverAct == ECalJobAct::Select));
+
 	// Keys. Esc backs out of one thing at a time.
 	if (PC.WasInputKeyJustPressed(EKeys::Escape))
 	{
@@ -681,6 +712,7 @@ void FCalyxJobPanel::HandleInput(ACalyxController& PC)
 		Hold(PC, Bind);
 		return;
 	}
+	if (View == ECalJobView::Map && PC.WasInputKeyJustPressed(EKeys::Delete)) { Do(PC, ECalJobAct::ClearWaypoint, 0); return; }
 	if (PC.WasInputKeyJustPressed(EKeys::Tab))
 	{
 		if (View == ECalJobView::Giver) Close(PC);

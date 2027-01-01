@@ -81,8 +81,8 @@
 			const FVector Place = CalyxJobUI::Above(Site, Hud->GetWorld());
 			const float Away = float(FVector::Dist2D(PlayerLoc, Place));
 			FVector2D At;
-			if (Away > 9000.f || !IsWorldPointOnScreen(Hud, CamLoc, CamFwd, Place, W, H, 12.f * S, At)) continue;
 			const bool bNext = Lead.Site == Site && Lead.Shelf != ECalJobShelf::Active;
+			if ((Away > 9000.f && !bNext) || !IsWorldPointOnScreen(Hud, CamLoc, CamFwd, Place, W, H, 12.f * S, At)) continue;
 			const float Near01 = 1.f - FMath::SmoothStep(600.f, 4500.f, Away);
 			const float Beat = bNext ? 1.f + 0.06f * FMath::Sin(Now * 3.f) : 1.f;
 			const float R = FMath::Lerp(11.f, 17.f, Near01) * S * Beat;
@@ -115,6 +115,16 @@
 		{
 			Act = TEXT("Check the load");
 			Sub = TEXT("Salvage cart");
+		}
+		else if (Site == ECalJobSite::LostCart)
+		{
+			Act = TEXT("Check the harness");
+			Sub = TEXT("Last spring's freight cart");
+		}
+		else if (Site == ECalJobSite::WestDepot)
+		{
+			Act = TEXT("Read the shift board");
+			Sub = TEXT("West Depot");
 		}
 		else
 		{
@@ -167,232 +177,357 @@
 			Line.bPlace = true;
 		}
 
-		const TCHAR* Tag = Lead.Shelf == ECalJobShelf::Ready ? TEXT("JOB DONE") : Lead.Shelf == ECalJobShelf::Active ? TEXT("JOB") : TEXT("NEW JOB");
+		// Only the unfinished steps need to stay in the player's sight. J keeps the
+		// completed lines and the evidence the player has already uncovered.
+		Lines.RemoveAll([](const FLine& Line) { return Line.bDone; });
 		const FLinearColor Accent = Lead.Shelf == ECalJobShelf::Ready ? P.TealBright : P.AmberBright;
-		const float TitlePt = 12.6f * S, Pt = 10.6f * S, TagPt = 8.4f * S, RowH = 19.f * S, Left = 26.f * S;
-		const float MaxText = W * 0.34f;
-		const float TagW = float(Text.Measure(Tag, TagPt, EWeight::Bold, 0.8f * S).X);
-		float Wide = float(Text.Measure(Job.Title, TitlePt, EWeight::Bold, 0.3f * S).X) + TagW + 14.f * S;
+		const float Pt = FMath::Max(8.6f, 12.1f * S), TitlePt = FMath::Max(11.8f, 16.7f * S);
+		const float RowH = FMath::Max(16.f, 22.f * S);
+		const float Indent = 20.f * S, Top = PadY + 28.f * S;
+		const float Width = FMath::Min(W * .36f, 470.f * S);
+		const FString Head = FitTextToWidth(Text, Job.Title, TitlePt, EWeight::Title, .62f * S, Width);
+		float Written = float(Text.Measure(Head, TitlePt, EWeight::Title, .62f * S).X);
 		for (FLine& Line : Lines)
 		{
-			Line.Say = FitTextToWidth(Text, Line.Say, Pt, EWeight::Regular, 0.1f * S, MaxText);
-			if (Line.bPlace) Line.Far = JobMetres(PlayerLoc, Line.Place);
-			const float FarW = Line.bPlace ? float(Text.Measure(Line.Far, Pt, EWeight::Bold).X) + 30.f * S : 0.f;
-			Wide = FMath::Max(Wide, float(Text.Measure(Line.Say, Pt, EWeight::Regular, 0.1f * S).X) + FarW);
+			float Extra = 0.f;
+			if (Line.bPlace && FVector::Dist2D(PlayerLoc, Line.Place) > 250.)
+			{
+				Line.Far = JobMetres(PlayerLoc, Line.Place);
+				Extra = float(Text.Measure(Line.Far, Pt, EWeight::Bold).X) + 14.f * S;
+			}
+			Line.Say = FitTextToWidth(Text, Line.Say, Pt, EWeight::Regular, 0.f, Width - Extra - Indent);
+			Written = FMath::Max(Written, Indent + Extra + float(Text.Measure(Line.Say, Pt).X));
 		}
-		const float CardW = Left + Wide + 16.f * S, CardH = 32.f * S + RowH * Lines.Num() + 5.f * S;
-		B.AddChamferPanel(PadX, PadY, CardW, CardH, 3.f * S, 9.f * S, 9.f * S, 3.f * S,
-			WithAlpha(P.ScrimDark, 0.96f), WithAlpha(P.ScrimSoft, 0.96f), P.Hairline, FMath::Max(1.f, 1.05f * S));
-		B.AddRect(PadX, PadY + 5.f * S, 2.4f * S, CardH - 10.f * S, Accent);
+		const float Bottom = Top + RowH * Lines.Num();
+		DrawFieldWash(B, PadX - 10.f * S, PadY - 2.f * S, Written + 14.f * S, Bottom - PadY + 5.f * S, 52.f * S, .51f);
 		for (int32 I = 0; I < Lines.Num(); ++I)
 		{
-			const FVector2D Bullet(PadX + 14.f * S, PadY + 32.f * S + RowH * (I + 0.5f));
-			if (Lines[I].bDone)
+			const FLine& Row = Lines[I];
+			const FVector2D Spot(PadX + 7.f * S, Top + RowH * (I + .5f));
+			const float Radius = 5.f * S;
+			if (Row.bPlace)
 			{
-				B.AddStroke(Bullet + FVector2D(-4, 0) * S, Bullet + FVector2D(-1, 3.2) * S, 1.7f * S, P.TealBright);
-				B.AddStroke(Bullet + FVector2D(-1, 3.2) * S, Bullet + FVector2D(4.4, -3.6) * S, 1.7f * S, P.TealBright);
-			}
-			else B.AddDiamondOutline(Bullet, 3.8f * S, FMath::Max(1.f, 1.2f * S), Accent);
-			if (Lines[I].bPlace)
-			{
-				FVector2D Ignored;
-				const bool bSeen = IsWorldPointOnScreen(Hud, CamLoc, CamFwd, Lines[I].Place, W, H, 36.f * S, Ignored);
-				B.AddBearingDart(FVector2D(PadX + CardW - 16.f * S, Bullet.Y), HorizontalBearing2D(PlayerLoc, Lines[I].Place, CamFwd), 5.2f * S,
-					bSeen ? P.IvorySoft : P.AmberBright, P.Shadow);
-			}
-		}
-		B.Flush(Text.Canvas);
-		Text.Draw(Job.Title, PadX + Left, PadY + 17.f * S, TitlePt, P.Ivory, EWeight::Bold, 0.f, 0.5f, 0.3f * S, 0.82f);
-		Text.Draw(Tag, PadX + CardW - 12.f * S, PadY + 17.f * S, TagPt, Accent, EWeight::Bold, 1.f, 0.5f, 0.8f * S, 0.8f);
-		for (int32 I = 0; I < Lines.Num(); ++I)
-		{
-			const float Y = PadY + 32.f * S + RowH * (I + 0.5f);
-			Text.Draw(Lines[I].Say, PadX + Left, Y, Pt, Lines[I].bDone ? P.IvoryMuted : P.IvorySoft, EWeight::Regular, 0.f, 0.5f, 0.1f * S, 0.82f);
-			Text.Draw(Lines[I].Far, PadX + CardW - 27.f * S, Y, Pt, P.Ivory, EWeight::Bold, 1.f, 0.5f, 0.f, 0.82f);
-		}
-		return PadY + CardH;
-	}
-
-	// ------------------------------------------------------------------ panel pieces
-
-	static void DrawJobButton(FTriBatch& B, const FTextDrawer& Text, FCalyxJobPanel& Panel, int32 Index, float X, float Y, float W, float H, float S, const TCHAR* Note = nullptr)
-	{
-		const FPalette& P = Colors();
-		const FCalJobButton& Button = Panel.Buttons()[Index];
-		const bool bHot = Button.bEnabled && Panel.FocusedButton() == Index;
-		const bool bDanger = Button.Act == ECalJobAct::Abandon || Button.Act == ECalJobAct::AskAbandon;
-		const FLinearColor Edge = bDanger ? P.EmberBright : P.AmberBright;
-		const float Alpha = Button.bEnabled ? 1.f : 0.5f;
-		B.AddChamferPanel(X, Y, W, H, 5.f * S, 5.f * S, 5.f * S, 5.f * S,
-			bHot ? (bDanger ? SRGB(64, 28, 22, 0.96f) : SRGB(64, 46, 22, 0.96f)) : P.Well, bHot ? P.ScrimDark : P.Well,
-			WithAlpha(bHot ? Edge : P.HairlineHi, Alpha), FMath::Max(1.f, (bHot ? 1.6f : 1.f) * S));
-		B.Flush(Text.Canvas);
-		if (Note)
-		{
-			Text.Draw(Button.Label, X + 14.f * S, Y + H * 0.34f, 11.6f * S, WithAlpha(P.Ivory, Alpha), EWeight::Bold, 0.f, 0.5f);
-			Text.Draw(Note, X + 14.f * S, Y + H * 0.7f, 9.4f * S, WithAlpha(Button.bEnabled ? P.AmberBright : P.IvorySoft, FMath::Max(Alpha, 0.8f)), EWeight::Regular, 0.f, 0.5f);
-		}
-		else Text.Draw(Button.Label, X + W * 0.5f, Y + H * 0.5f, 11.2f * S, WithAlpha(bDanger ? P.EmberBright : P.Ivory, Alpha), EWeight::Bold, 0.5f, 0.5f);
-		Panel.AddHit(FBox2D(FVector2D(X, Y), FVector2D(X + W, Y + H)), Button.Act, Button.Id);
-	}
-
-	static void DrawJobButtonRow(FTriBatch& B, const FTextDrawer& Text, FCalyxJobPanel& Panel, float X, float Y, float S)
-	{
-		for (int32 I = 0; I < Panel.Buttons().Num(); ++I)
-		{
-			const float W = FMath::Max(92.f * S, float(Text.Measure(Panel.Buttons()[I].Label, 11.2f * S, EWeight::Bold).X) + 30.f * S);
-			DrawJobButton(B, Text, Panel, I, X, Y, W, 32.f * S, S);
-			X += W + 10.f * S;
-		}
-	}
-
-	/**
-	 * One job in full. Talking to a person puts their words first, and everything else starts with the title.
-	 * Returns its lower edge. Without bDraw it only measures, so the panel can fit itself around the job.
-	 */
-	static float DrawJobDetails(FTriBatch& B, const FTextDrawer& Text, const ACalyxCharacter& Me, const FCalJobDef& Job,
-		bool bGiver, bool bTitle, bool bAsking, float X, float Y, float W, float S, bool bDraw)
-	{
-		const FPalette& P = Colors();
-		const FCalProgress& Player = Me.Profile->Progress();
-		const ECalJobShelf Shelf = CalyxJobUI::Shelf(Player, Job);
-		const FCalJobRun* Run = CalyxJobs::Run(Player.Journal, Job.Id);
-		const bool bSpoken = bGiver && Job.Giver == ECalJobSite::Mechanic;
-
-		auto Heading = [&]()
-		{
-			if (bTitle)
-			{
-				const float Pt = (bGiver ? 15.f : 17.f) * S;
-				for (const FString& Line : WrapJobText(Text, Job.Title, Pt, EWeight::Bold, W))
+				FVector2D Pixel;
+				const bool bSeen = IsWorldPointOnScreen(Hud, CamLoc, CamFwd, Row.Place, W, H, 36.f * S, Pixel);
+				if (!bSeen)
 				{
-					if (bDraw) Text.Draw(Line, X, Y, Pt, P.Ivory, EWeight::Bold, 0.f, 0.f, 0.2f * S);
-					Y += (bGiver ? 25.f : 28.f) * S;
+					B.AddBearingDart(Spot, HorizontalBearing2D(PlayerLoc, Row.Place, CamFwd), Radius, Accent, P.Shadow);
+					continue;
 				}
 			}
-			// The offer already has the giver in its header, so only the journal names them here.
-			TArray<FString, TInlineAllocator<4>> Facts;
-			if (!bGiver) Facts.Add(JobGiverName(Job.Giver));
-			else if (bTitle && Shelf == ECalJobShelf::Active) Facts.Add(TEXT("In progress"));
-			if (Job.bRepeatable) Facts.Add(TEXT("Repeatable"));
-			if (Run && Run->Completions > 0) Facts.Add(FString::Printf(TEXT("Done %d\u00D7"), Run->Completions));
-			if (Facts.Num())
-			{
-				if (bDraw) Text.Draw(FString::Join(Facts, TEXT("  \u00B7  ")), X, Y, 9.8f * S, P.Amber, EWeight::Bold, 0.f, 0.f, 0.2f * S);
-				Y += 23.f * S;
-			}
-			else Y += 4.f * S;
-		};
-		auto Words = [&]()
-		{
-			const float Inset = bSpoken ? 12.f * S : 0.f, From = Y;
-			for (const FString& Line : WrapJobText(Text, Shelf == ECalJobShelf::Ready ? Job.ReturnLine : Job.Offer, 11.4f * S, EWeight::Regular, W - Inset))
-			{
-				if (bDraw) Text.Draw(Line, X + Inset, Y, 11.4f * S, bSpoken ? P.Ivory : P.IvorySoft);
-				Y += 19.f * S;
-			}
-			if (bDraw && bSpoken)
-			{
-				B.AddRect(X, From + 2.f * S, FMath::Max(1.f, 2.f * S), Y - From - 4.f * S, WithAlpha(P.Amber, 0.8f));
-				B.Flush(Text.Canvas);
-			}
-		};
-		if (bSpoken)
-		{
-			Words();
-			Y += 14.f * S;
-			Heading();
+			B.AddBackedDiamondOutline(Spot, Radius, FMath::Max(1.1f, 1.3f * S), Accent, P.Shadow);
+			B.AddDiamond(Spot, Radius * .32f, P.Ivory);
 		}
-		else
+		B.Flush(Text.Canvas);
+		Text.Draw(Head, PadX, PadY + 12.f * S, TitlePt, Accent, EWeight::Title, 0.f, .5f, .62f * S, .95f);
+		for (int32 I = 0; I < Lines.Num(); ++I)
 		{
-			Heading();
-			Words();
-			Y += 10.f * S;
+			const FLine& Row = Lines[I];
+			const float Y = Top + RowH * (I + .5f);
+			const FVector2D Size = Text.Draw(Row.Say, PadX + Indent, Y, Pt, P.Ivory, EWeight::Regular, 0.f, .5f, 0.f, .94f);
+			if (!Row.Far.IsEmpty())
+				Text.Draw(Row.Far, PadX + Indent + float(Size.X) + 13.f * S, Y, Pt, Accent, EWeight::Bold, 0.f, .5f, 0.f, .9f);
 		}
-
-		for (int32 I = 0; I < Job.Goals.Num(); ++I)
-		{
-			const int32 Have = Shelf == ECalJobShelf::Done ? Job.Goals[I].Need : Shelf == ECalJobShelf::Offered ? 0 : CalyxJobUI::Count(Player.Journal, Job, I);
-			const bool bDone = Have >= Job.Goals[I].Need;
-			if (bDraw)
-			{
-				const FVector2D Bullet(X + 6.f * S, Y + 9.f * S);
-				if (bDone) B.AddDiamond(Bullet, 4.4f * S, P.TealBright);
-				else B.AddDiamondOutline(Bullet, 4.4f * S, FMath::Max(1.f, 1.2f * S), P.AmberBright);
-				B.Flush(Text.Canvas);
-			}
-			const FString Say = Job.Goals[I].Need > 1 ? FString::Printf(TEXT("%s  %d/%d"), *Job.Goals[I].Label, Have, Job.Goals[I].Need) : Job.Goals[I].Label;
-			for (const FString& Line : WrapJobText(Text, Say, 11.4f * S, EWeight::Regular, W - 20.f * S))
-			{
-				if (bDraw) Text.Draw(Line, X + 19.f * S, Y + 9.f * S, 11.4f * S, bDone ? P.IvoryMuted : P.Ivory, EWeight::Regular, 0.f, 0.5f);
-				Y += 18.f * S;
-			}
-			Y += 4.f * S;
-		}
-		Y += 8.f * S;
-		const FString Reward = JobReward(Job);
-		if (!Reward.IsEmpty() && Shelf != ECalJobShelf::Done)
-		{
-			if (bDraw)
-			{
-				const float LabelW = float(Text.Draw(TEXT("Reward"), X, Y + 9.f * S, 10.4f * S, P.IvoryMuted, EWeight::Regular, 0.f, 0.5f).X);
-				Text.Draw(Reward, X + LabelW + 10.f * S, Y + 9.f * S, (bGiver ? 12.2f : 11.f) * S, P.AmberBright, EWeight::Bold, 0.f, 0.5f);
-			}
-			Y += 24.f * S;
-		}
-		if (bAsking)
-		{
-			if (bDraw) Text.Draw(TEXT("Abandon this job? You will lose its progress."), X, Y, 11.4f * S, P.EmberBright, EWeight::Bold);
-			Y += 22.f * S;
-		}
-		return Y;
-	}
-
-	static void DrawJobRows(FTriBatch& B, const FTextDrawer& Text, FCalyxJobPanel& Panel, const ACalyxCharacter& Me, float X, float Y, float W, float H, float S)
-	{
-		const FPalette& P = Colors();
-		const FCalProgress& Player = Me.Profile->Progress();
-		const TArray<int32>& Rows = Panel.Rows();
-		const float RowH = 42.f * S;
-		const int32 Fit = FMath::Max(1, FMath::FloorToInt(H / RowH));
-		const int32 First = FMath::Clamp(Rows.IndexOfByKey(Panel.ChosenId()) - Fit / 2, 0, FMath::Max(0, Rows.Num() - Fit));
-		for (int32 I = First; I < FMath::Min(Rows.Num(), First + Fit); ++I, Y += RowH)
-		{
-			const FCalJobDef* Job = CalyxJobs::Find(Rows[I]);
-			if (!Job) continue;
-			const ECalJobShelf Shelf = CalyxJobUI::Shelf(Player, *Job);
-			const bool bChosen = Job->Id == Panel.ChosenId();
-			const bool bOver = Panel.IsHovered(ECalJobAct::Select, Job->Id);
-			const bool bPinned = Player.Journal.Pinned == Job->Id;
-			const TCHAR* Word = Shelf == ECalJobShelf::Ready ? TEXT("Ready to hand in") : Shelf == ECalJobShelf::Active ? TEXT("In progress")
-				: Shelf == ECalJobShelf::Offered ? TEXT("Available") : TEXT("Done");
-			const FLinearColor Ink = Shelf == ECalJobShelf::Ready ? P.TealBright : Shelf == ECalJobShelf::Done ? P.IvoryMuted : P.AmberBright;
-			B.AddChamferPanel(X, Y, W, RowH - 5.f * S, 2.f * S, 6.f * S, 6.f * S, 2.f * S,
-				bChosen ? P.AmberTint : bOver ? P.TealTint : P.ScrimVeil, bChosen ? P.ScrimSoft : P.ScrimVeil,
-				bChosen ? WithAlpha(P.AmberBright, 0.7f) : P.Hairline, FMath::Max(1.f, S));
-			if (bPinned) B.AddDiamond(FVector2D(X + W - 13.f * S, Y + 12.f * S), 4.f * S, P.AmberBright);
-			B.Flush(Text.Canvas);
-			Text.Draw(FitTextToWidth(Text, Job->Title, 11.2f * S, EWeight::Bold, 0.f, W - 36.f * S), X + 11.f * S, Y + 12.f * S, 11.2f * S,
-				Shelf == ECalJobShelf::Done ? P.IvorySoft : P.Ivory, EWeight::Bold, 0.f, 0.5f);
-			Text.Draw(bPinned ? FString(Word) + TEXT("  \u00B7  Tracked") : FString(Word), X + 11.f * S, Y + 27.f * S, 9.4f * S, Ink, EWeight::Regular, 0.f, 0.5f);
-			Panel.AddHit(FBox2D(FVector2D(X, Y), FVector2D(X + W, Y + RowH - 5.f * S)), ECalJobAct::Select, Job->Id);
-		}
+		return Bottom + 4.f * S;
 	}
 
 	// ------------------------------------------------------------------ map
 
-	/** The valley's own ground and the cart's own road, sampled once. Neither ever changes. */
+	/** The survey itself: one painted sheet of the whole walkable Reach, and the lines drawn over it. Worked out once. None of it ever changes. */
 	struct FJobMapGround
 	{
-		static constexpr int32 N = 73;    // corners of the fog, 150 cm apart
-		static constexpr int32 Res = 512; // pixels of the painted ground
-		static constexpr float Half = 5400.f;
-		static constexpr float Edge = ReachTraversal::Rim + 90.f; // where the compass ring is drawn
-		TArray<FVector2D> Road;
-		TArray<float> Familiar;        // near the camp or the road, so known from the start
-		UTexture2D* Painted = nullptr; // rooted. There is one, and it lasts as long as the game
+		// >>> chart paint
+		// North is up, as on the compass: -Y is north and +X is east. World centimetres.
+		static constexpr float West = -14100.f, East = 5700.f, North = -5550.f, South = 5550.f;
+		static constexpr float Wide = East - West, Tall = South - North;
+		static constexpr int32 ResX = 1320, ResY = 740;   // pixels of the painted sheet, 15 cm each
+		static constexpr int32 FogX = 133, FogY = 75;     // corners of the fog, 150 cm apart
 
-		static FVector2D At(int32 I, int32 J) { return FVector2D((2.f * I / (N - 1) - 1.f) * Half, (2.f * J / (N - 1) - 1.f) * Half); }
+		/** The western woods and the stones in the grass, as EmeraldReach.cpp plants them (Groves and Outcrops). Only the picture depends on these. */
+		struct FGrove { float X, Y, HalfX, HalfY, Yaw, Pine; };
+		static constexpr FGrove Groves[] = {
+			{ -5650, 640, 760, 450, 12, 0.88f }, { -5750, -1560, 740, 470, -14, 0.20f }, { -7420, 860, 880, 470, 6, 0.92f }, { -7050, -1780, 660, 450, 20, 0.45f },
+			{ -8850, -1120, 680, 450, -24, 0.95f }, { -8420, 3330, 1080, 560, -6, 0.93f }, { -5450, 3120, 1020, 600, 8, 0.50f }, { -10550, 2480, 900, 680, 28, 0.82f },
+			{ -12150, 1260, 600, 950, 10, 0.95f }, { -12300, -1750, 600, 880, -16, 0.92f }, { -10750, -2950, 960, 560, 18, 0.42f }, { -6050, -3950, 1040, 470, 4, 0.95f },
+			{ -9000, -4020, 800, 420, -8, 0.92f }, { -7050, 4180, 620, 380, -4, 0.95f }, { -4150, 4150, 760, 400, 6, 0.65f }, { -4050, -4150, 720, 380, -4, 0.90f },
+			{ -7650, -4420, 460, 260, 0, 0.95f }, { -9950, 3980, 560, 360, 24, 0.90f },
+		};
+		struct FStone { float X, Y, Size; };
+		static constexpr FStone Stones[] = {
+			{ -4750, -640, 1.4f }, { -4380, 840, 1.3f }, { -6480, 420, 1.9f }, { -6420, -2050, 1.5f }, { -4300, -3150, 2.0f }, { -8180, -950, 1.6f }, { -8650, 830, 2.1f },
+			{ -9180, 2450, 1.7f }, { -6900, 3150, 2.2f }, { -9350, -3050, 1.9f }, { -11250, -1850, 1.6f }, { -11780, 2760, 1.8f }, { -4450, 2350, 1.7f },
+		};
+
+		static FVector2D FogAt(int32 I, int32 J) { return FVector2D(West + Wide * I / (FogX - 1), North + Tall * J / (FogY - 1)); }
+
+		/** Near the camp, the cart's road or the way west, and everything beyond the old valley, so known from the start. */
+		static float FamiliarAt(const FVector2D& Spot, const FVector2D& Camp, const TArray<FVector2D>& CartRoad, const TArray<FVector2D>& WestRoad)
+		{
+			double Near = FVector2D::Distance(Spot, Camp) - 1100.0;
+			for (const FVector2D& Bend : CartRoad) Near = FMath::Min(Near, FVector2D::Distance(Spot, Bend));
+			for (const FVector2D& Bend : WestRoad) Near = FMath::Min(Near, FVector2D::Distance(Spot, Bend) + 220.0);
+			Near += 420.0 * FMath::PerlinNoise2D(Spot / 760.0); // no ruled edges
+			const float Known = 1.f - FMath::SmoothStep(500.f, 1400.f, float(Near));
+			// Always clear past the old rim. Inside it the edge wanders, so that no circle shows.
+			const float Wander = 1300.f * FMath::Clamp(0.5f + 0.9f * FMath::PerlinNoise2D(Spot / 1350.0), 0.f, 1.f);
+			const float Past = FMath::SmoothStep(3500.f, 4750.f, float(Spot.Size()) + Wander) * FMath::SmoothStep(150.f, 1700.f, -float(Spot.X));
+			return FMath::Max(Known, Past);
+		}
+
+		/** Ink, watercolour and old paper over the ground people really walk on. Returns ResX by ResY pixels. Safe to call once, from the game thread. */
+		static TArray<FColor> Paint(const TArray<FVector2D>& CartRoad, const FVector2D& Camp)
+		{
+			constexpr int32 Row = ResX + 2, Rows = ResY + 2; // one more on every side, for the slopes
+			constexpr float Cell = Wide / ResX;
+			auto Place = [](int32 I, int32 J) { return FVector2D(West + (float(I) - 0.5f) * Cell, North + (float(J) - 0.5f) * Cell); };
+			auto Mix = [](const FLinearColor& A, const FLinearColor& B, float T) { return A + (B - A) * FMath::Clamp(T, 0.f, 1.f); };
+			auto Grain = [](const FVector2D& Spot, double Size) { return FMath::PerlinNoise2D(Spot / Size); };
+
+			TArray<float> Height;
+			Height.SetNumUninitialized(Row * Rows);
+			Height[0] = ReachTraversal::SurfaceZ(Place(0, 0)); // once here first, so its tables exist before other threads ask
+			ParallelFor(Rows, [&Height, &Place](int32 J)
+			{
+				float* const Line = &Height[J * Row];
+				for (int32 I = 0; I < Row; ++I) Line[I] = ReachTraversal::SurfaceZ(Place(I, J));
+				// West of -6000 the ground mesh has wider and wider cells. Run its flat facets together, or the light would pick out a grid.
+				for (int32 Pass = 0; Pass < 2; ++Pass)
+				{
+					float Was[32]; // the last few heights as they stood before this pass
+					for (int32 I = 0; I < Row; ++I)
+					{
+						const int32 Reach = FMath::Min(15, FMath::FloorToInt(0.5f * (75.f + 0.045f * (-6000.f - float(Place(I, J).X))) / Cell));
+						Was[I & 31] = Line[I];
+						if (Reach < 3 || I < Reach || I + Reach >= Row) continue;
+						float Sum = Line[I];
+						for (int32 Out = 1; Out <= Reach; ++Out) Sum += Was[(I - Out) & 31] + Line[I + Out];
+						Line[I] = Sum / (2 * Reach + 1);
+					}
+				}
+			});
+
+			const FLinearColor Paper = SRGB(183, 163, 124), PaperDim = SRGB(142, 120, 84), Ink = SRGB(44, 36, 28);
+			const FLinearColor Meadow = SRGB(128, 138, 80), Lush = SRGB(88, 114, 72), Gold = SRGB(172, 152, 86), Earth = SRGB(170, 110, 62);
+			const FLinearColor Rock = SRGB(134, 122, 100), RockLit = SRGB(206, 190, 154);
+			const FLinearColor Pine = SRGB(58, 90, 68), PineInk = SRGB(20, 42, 36), PineLit = SRGB(96, 132, 88), Broadleaf = SRGB(92, 104, 56);
+			const FLinearColor Shallow = SRGB(78, 178, 172), Deep = SRGB(18, 106, 120), Foam = SRGB(206, 226, 206);
+			const FVector3f Sun = FVector3f(-0.5f, -0.62f, 0.66f).GetSafeNormal();
+
+			/** How far open ground reaches around what people use. 0 on it, 1 well away. */
+			auto Away = [&Camp](const FVector2D& Spot)
+			{
+				float Gap = float(FVector2D::Distance(Spot, Camp)) - 560.f;
+				if (Spot.X < -2400.0)
+				{
+					Gap = FMath::Min(Gap, FMath::Min(float(WestReach::RoadDistance(Spot)) - 90.f, float(WestReach::BywayDistance(Spot)) - 30.f));
+					Gap = FMath::Min(Gap, FMath::Min3(float(FVector2D::Distance(Spot, WestReach::Depot)) - 620.f, float(FVector2D::Distance(Spot, WestReach::LostCart)) - 330.f, float(FVector2D::Distance(Spot, WestReach::Lookout)) - 260.f));
+				}
+				if (Spot.X > -3300.0) // the worn trail through the old valley, until it runs out in the hunting ground
+				{
+					const float Aside = FMath::Abs(float(Spot.Y) - 90.f * FMath::Sin(float(Spot.X) * 0.0031f)), Past = FMath::Max(0.f, float(Spot.X) - 100.f);
+					Gap = FMath::Min(Gap, FMath::Sqrt(Aside * Aside + Past * Past) - 90.f);
+				}
+				return FMath::SmoothStep(0.f, 240.f, Gap + 130.f * FMath::PerlinNoise2D(Spot / 330.0) + 60.f * FMath::PerlinNoise2D(Spot / 110.0));
+			};
+			/** How thickly trees stand, 0 to 1. PineShare is how many of them are pines. West of the old valley these are the real groves. */
+			auto Woods = [&Grain](const FVector2D& Spot, float Z, float& PineShare)
+			{
+				PineShare = 0.8f;
+				const float Rough = Grain(Spot, 420.0) + 0.5f * Grain(Spot, 150.0);
+				const float Old = FMath::SmoothStep(40.f, 420.f, Z) * (0.75f + 0.9f * Grain(Spot, 1500.0)) + 0.3f * Rough - 0.15f;
+				const float InWest = Spot.X < 0.0 ? FMath::SmoothStep(4300.f, 4900.f, float(Spot.Size())) : 0.f;
+				if (InWest <= 0.f) return FMath::Clamp(Old, 0.f, 1.f);
+				float Nearest = 9.f;
+				for (const FGrove& G : Groves)
+				{
+					const float X = float(Spot.X) - G.X, Y = float(Spot.Y) - G.Y;
+					if (X * X + Y * Y > FMath::Square(1.5f * FMath::Max(G.HalfX, G.HalfY))) continue;
+					const float Turn = FMath::DegreesToRadians(G.Yaw), C = FMath::Cos(Turn), S = FMath::Sin(Turn);
+					const float Edge = float(FVector2D((X * C + Y * S) / G.HalfX, (Y * C - X * S) / G.HalfY).Size());
+					if (Edge < Nearest) { Nearest = Edge; PineShare = G.Pine; }
+				}
+				const float Grove = 1.f - FMath::SmoothStep(0.82f, 1.16f, Nearest + 0.28f * Rough);
+				const float Behind = 0.75f * FMath::SmoothStep(-170.f, 120.f, float(WestReach::DistanceToSpine(Spot)) - WestReach::Radius + 150.f * Rough); // the wood that closes the edge
+				return FMath::Clamp(FMath::Lerp(Old, FMath::Max(Grove, Behind), InWest), 0.f, 1.f);
+			};
+			/** Where the brush ran dry, in cm from the middle line. Never inside the walkable ground. */
+			auto Shore = [&Grain](const FVector2D& Spot)
+			{
+				const float Fray = FMath::Clamp(0.5f + 0.75f * Grain(Spot, 640.0) + 0.35f * Grain(Spot, 170.0) + 0.3f * Grain(FVector2D(Spot.X * 0.16, Spot.Y), 62.0), 0.f, 1.f);
+				return WestReach::Radius + 70.f + 300.f * Fray;
+			};
+
+			TArray<FLinearColor> Wash;
+			Wash.SetNumUninitialized(ResX * ResY);
+			ParallelFor(ResY, [&](int32 J)
+			{
+				for (int32 I = 0; I < ResX; ++I)
+				{
+					const int32 K = (J + 1) * Row + I + 1;
+					const FVector2D Spot = Place(I + 1, J + 1);
+					const float Fibre = Grain(FVector2D(Spot.X * 0.3, Spot.Y), 34.0), Blot = Grain(Spot, 1900.0) + 0.5f * Grain(Spot, 610.0);
+
+					// ---- the sheet, torn roughly round the land and darker where hands have held it
+					const float Spine = float(WestReach::DistanceToSpine(Spot)), Dry = Shore(Spot);
+					const float Torn = Dry + 50.f + 150.f * FMath::Clamp(0.5f + 0.9f * Grain(Spot + FVector2D(900, 400), 430.0) + 0.5f * Grain(Spot, 95.0), 0.f, 1.f);
+					if (Spine > Torn + 12.f)
+					{
+						Wash[J * ResX + I] = FLinearColor(Paper.R, Paper.G, Paper.B, 0.f);
+						continue;
+					}
+					FLinearColor Out = Mix(Paper, PaperDim, 0.35f + 0.5f * Blot) * (1.f + 0.06f * Fibre);
+					Out = Mix(Out, SRGB(226, 210, 174), 0.75f * FMath::SmoothStep(Torn - 34.f, Torn - 8.f, Spine)); // the pale core of a torn edge
+
+					const float Brush = 1.f - FMath::SmoothStep(Dry - 55.f, Dry, Spine);
+					if (Brush > 0.f)
+					{
+						// ---- the ground
+						const float Z = Height[K];
+						const float RiseX = (Height[K + 1] - Height[K - 1]) / (2.f * Cell), RiseY = (Height[K + Row] - Height[K - Row]) / (2.f * Cell);
+						const float Steep = FMath::Sqrt(RiseX * RiseX + RiseY * RiseY);
+						const float PerPixel = FMath::Max(Steep * Cell, 0.02f); // how much the ground rises over one pixel, which keeps lines one width
+						// Light on three scales: the ground itself, the big forms it belongs to, and broken rock where it is steep.
+						const int32 L = FMath::Max(I + 1 - 11, 0), R = FMath::Min(I + 1 + 11, Row - 1), T = FMath::Max(J + 1 - 11, 0), D = FMath::Min(J + 1 + 11, Rows - 1);
+						const float ZL = Height[(J + 1) * Row + L], ZR = Height[(J + 1) * Row + R], ZT = Height[T * Row + I + 1], ZD = Height[D * Row + I + 1];
+						const float FormX = (ZR - ZL) / ((R - L) * Cell), FormY = (ZD - ZT) / ((D - T) * Cell);
+						const float Crag = FMath::SmoothStep(0.26f, 0.62f, FMath::Sqrt(FormX * FormX + FormY * FormY));
+						auto Broken = [&](double DX, double DY)
+						{
+							const FVector2D At = Spot + FVector2D(DX, DY);
+							return -FMath::Abs(Grain(At, 820.0)) * 330.f - FMath::Abs(Grain(At, 310.0)) * 85.f;
+						};
+						const FVector3f Up = FVector3f(-(RiseX * 1.4f + FormX * 1.9f), -(RiseY * 1.4f + FormY * 1.9f), 1.f).GetSafeNormal();
+						float Face = 0.f; // light on the broken rock alone
+						if (Crag > 0.01f)
+						{
+							const float Base = Broken(0, 0);
+							const FVector3f Chip = FVector3f(-(Broken(15, 0) - Base) / 15.f, -(Broken(0, 15) - Base) / 15.f, 1.f).GetSafeNormal();
+							Face = Crag * (FVector3f::DotProduct(Chip, Sun) / Sun.Z - 0.92f);
+						}
+						const float Hollow = FMath::Clamp((Z - 0.25f * (ZL + ZR + ZT + ZD)) / 26.f, -1.f, 1.f); // ridges catch light, hollows hold shade
+						const float Light = FMath::Clamp(FMath::Clamp(FVector3f::DotProduct(Up, Sun) / Sun.Z, 0.56f, 1.3f) + 0.13f * Hollow + 0.8f * Face, 0.34f, 1.5f);
+						const FVector2D Bent = Spot + FVector2D(Grain(Spot, 900.0), Grain(Spot + FVector2D(5000, 800), 900.0)) * 620.0; // so that no patch is a plain blob
+						const float Broad = Grain(Bent, 1500.0), Mid = Grain(Bent, 520.0), Fine = Grain(Spot, 105.0);
+						const float Open = Away(Spot);
+						const float Westward = FMath::SmoothStep(1500.f, 5200.f, -float(Spot.X));
+
+						FLinearColor Land = Mix(Meadow, Lush, 0.45f + 1.3f * Broad);
+						Land = Mix(Land, Gold, 0.9f * FMath::SmoothStep(-0.05f, 0.55f, Mid * 0.6f + Broad) + 0.2f * Westward);
+						Land = Mix(Land, Earth, 0.72f * Westward * FMath::SmoothStep(0.04f, 0.5f, Grain(Bent + FVector2D(700, 3100), 2100.0) + 0.35f * Mid)); // iron in the western soil
+						float Share;
+						const float Wood = Woods(Spot, Z, Share);
+						Land = Mix(Land, Mix(Broadleaf, Pine, Share), 0.8f * Wood * (0.3f + 0.7f * Open));
+						Land = Mix(Land, Mix(Rock, RockLit, 0.25f + 1.6f * Face), 0.9f * Crag * FMath::Clamp(0.72f + 0.9f * Mid, 0.25f, 1.f));
+						Land = Mix(Land, Earth, (0.5f + 0.4f * Mid) * (1.f - Open)); // trodden bare
+						Land = Land * (Light * (1.f + 0.16f * Mid + 0.12f * Fine));
+
+						if (Steep > 0.03f && Z > -60.f) // contours at 50, 150, 250..., so none falls on the level meadow at 0
+						{
+							const float Level = (Z - 50.f) / 100.f;
+							const int32 Nearest = FMath::RoundToInt(Level);
+							const bool bFifth = Nearest % 5 == 0;
+							const float Off = FMath::Abs(Level - float(Nearest)) * 100.f / PerPixel;
+							Land = Mix(Land, Ink, FMath::Clamp((bFifth ? 1.6f : 1.15f) - Off, 0.f, 1.f) * (bFifth ? 0.62f : 0.34f));
+						}
+						if (Z < -40.f && Spot.X > -1000.0) // the water lies at -95, as in EmeraldReach.cpp. There is none in the west
+						{
+							const float Inside = (-95.f - Z) / PerPixel;
+							FLinearColor Creek = Mix(Shallow, Deep, FMath::SmoothStep(8.f, 105.f, -95.f - Z)) * (1.f + 0.3f * Grain(FVector2D(Spot.X, Spot.Y * 0.3), 120.0));
+							for (const float Ripple : { -118.f, -150.f }) Creek = Mix(Creek, Foam, 0.3f * FMath::Clamp(1.1f - FMath::Abs(Z - Ripple) / PerPixel, 0.f, 1.f));
+							Land = Mix(Land, Creek, FMath::Clamp(Inside + 0.5f, 0.f, 1.f));
+							Land = Mix(Land, Ink, 0.55f * FMath::Clamp(1.4f - FMath::Abs(Inside), 0.f, 1.f));
+							Land = Mix(Land, Foam, 0.5f * FMath::Clamp(1.2f - FMath::Abs(Inside - 2.6f), 0.f, 1.f));
+						}
+						Land = Land * (1.f - 0.34f * FMath::SmoothStep(Dry - 210.f, Dry - 50.f, Spine)); // pigment gathers where a wash stops
+						Out = Mix(Out, Land, Brush * (0.95f + 0.05f * Fibre));
+					}
+					Out.A = 1.f - FMath::SmoothStep(Torn - 10.f, Torn + 10.f, Spine);
+					Wash[J * ResX + I] = Out;
+				}
+			});
+
+			// ---- small marks with a pen: pines on the wooded slopes and grass on the level meadow, north to south so nearer ones overlap
+			auto Dab = [&Wash, &Mix](double X, double Y, const FLinearColor& Colour, float Alpha)
+			{
+				const int32 Left = FMath::FloorToInt32(X), Top = FMath::FloorToInt32(Y);
+				for (int32 Part = 0; Part < 4; ++Part)
+				{
+					const int32 I = Left + (Part & 1), J = Top + (Part >> 1);
+					if (I < 0 || J < 0 || I >= ResX || J >= ResY) continue;
+					FLinearColor& Under = Wash[J * ResX + I];
+					const float Keep = Under.A;
+					Under = Mix(Under, Colour, Alpha * float((1.0 - FMath::Abs(X - I)) * (1.0 - FMath::Abs(Y - J))));
+					Under.A = Keep;
+				}
+			};
+			auto Fir = [&](const FVector2D& Root, float High, float Shade)
+			{
+				for (int32 Sweep = 0; Sweep < 5; ++Sweep) Dab(Root.X + Sweep * 0.9, Root.Y + Sweep * 0.45, Ink, 0.28f); // its shadow falls south-east
+				const float Step = 1.f / FMath::Max(1, FMath::CeilToInt(High));
+				for (float Down = 0.f; Down <= 1.f; Down += Step)
+				{
+					const float Tier = Down * 3.f - FMath::FloorToFloat(FMath::Min(Down * 3.f, 2.99f)); // three skirts, each wider than the last
+					const float Half = High * (0.05f + 0.20f * Down + 0.13f * Tier);
+					for (float Side = -Half; Side <= Half; Side += 0.8f)
+						Dab(Root.X + Side, Root.Y - High * (1.f - Down), Mix(PineInk, PineLit, (Side < -Half * 0.15f ? 0.75f : 0.12f) * Shade), 0.8f);
+				}
+			};
+			auto Blob = [&](const FVector2D& Middle, float Radius, const FLinearColor& Dark, const FLinearColor& Lit) // a round crown or a boulder
+			{
+				for (int32 Sweep = 0; Sweep < 4; ++Sweep) Dab(Middle.X + Radius * 0.6 + Sweep * 0.8, Middle.Y + Radius * 0.7 + Sweep * 0.3, Ink, 0.3f);
+				for (float DY = -Radius; DY <= Radius; DY += 0.8f)
+					for (float DX = -Radius; DX <= Radius; DX += 0.8f)
+						if (DX * DX + DY * DY <= Radius * Radius) Dab(Middle.X + DX, Middle.Y + DY * 0.86, Mix(Dark, Lit, 0.45f - 0.6f * (DX + DY) / Radius), 0.72f);
+			};
+			auto OnSheet = [](const FVector2D& Spot) { return FVector2D((Spot.X - West) / Cell - 0.5, (Spot.Y - North) / Cell - 0.5); };
+			const FLinearColor OakInk = SRGB(46, 58, 30), OakLit = SRGB(142, 150, 74), GoldInk = SRGB(112, 72, 26), GoldLit = SRGB(212, 164, 74), StoneInk = SRGB(84, 76, 64), StoneLit = SRGB(218, 204, 172);
+			for (const FStone& It : Stones)
+			{
+				const FVector2D Root = OnSheet(FVector2D(It.X, It.Y));
+				Blob(Root + FVector2D(4.2, 1.4) * It.Size, 1.5f * It.Size, StoneInk, StoneLit);
+				Blob(Root, 3.1f * It.Size, StoneInk, StoneLit);
+				Blob(Root + FVector2D(-2.8, 2.6) * It.Size, 1.3f * It.Size, StoneInk, StoneLit);
+			}
+			FRandomStream Random(4105);
+			constexpr float Gap = 190.f;
+			for (float PlotY = North; PlotY < South; PlotY += Gap)
+				for (float PlotX = West; PlotX < East; PlotX += Gap)
+				{
+					const float AcrossX = Random.FRand(), AcrossY = Random.FRand(), Chance = Random.FRand(), Size = Random.FRand(), Kind = Random.FRand(); // always five, so one tree never moves another
+					const FVector2D Spot(PlotX + Gap * AcrossX, PlotY + Gap * AcrossY), Root = OnSheet(Spot);
+					const int32 I = FMath::RoundToInt32(Root.X), J = FMath::RoundToInt32(Root.Y);
+					if (I < 1 || J < 1 || I >= ResX - 1 || J >= ResY - 1 || WestReach::DistanceToSpine(Spot) > Shore(Spot) - 90.f) continue;
+					const int32 K = (J + 1) * Row + I + 1;
+					const float Z = Height[K], Rise = FMath::Abs(Height[K + 1] - Z) + FMath::Abs(Height[K + Row] - Z);
+					if (Z < -20.f || Away(Spot) < 0.9f) continue;
+					if (CartRoad.ContainsByPredicate([&Spot](const FVector2D& Bend) { return FVector2D::DistSquared(Spot, Bend) < 190.0 * 190.0; })) continue;
+					float Share;
+					const float Wood = Woods(Spot, Z, Share);
+					if (Chance < 0.96f * Wood * Wood && Rise < Cell * 1.3f)
+					{
+						if (Kind < Share) Fir(Root, 9.f + 5.5f * Size, 0.6f + 0.4f * Size);
+						else if (Grain(Spot, 1100.0) > 0.12f) Blob(Root, 3.2f + 1.7f * Size, GoldInk, GoldLit);
+						else Blob(Root, 3.2f + 1.7f * Size, OakInk, OakLit);
+					}
+					else if (Chance > 0.9f && Wood < 0.2f && Rise < Cell * 0.4f)
+						for (const double Lean : { -2.6, 0.0, 2.6 })
+							for (int32 Up = 0; Up < 6; ++Up) Dab(Root.X + Lean * Up / 5.0, Root.Y - (Lean == 0.0 ? 4.8 : 3.2) * Up / 5.0, PineInk, 0.3f);
+				}
+
+			TArray<FColor> Pixels;
+			Pixels.SetNumUninitialized(ResX * ResY);
+			for (int32 K = 0; K < Pixels.Num(); ++K)
+			{
+				Pixels[K] = Wash[K].ToFColor(true);
+				Pixels[K].A = uint8(FMath::RoundToInt(255.f * FMath::Clamp(Wash[K].A, 0.f, 1.f)));
+			}
+			return Pixels;
+		}
+		// <<< chart paint
+
+		TArray<FVector2D> Road;        // the cart's round, a closed loop
+		TArray<float> Familiar;        // at the corners of the fog
+		UTexture2D* Painted = nullptr; // rooted. There is one, and it lasts as long as the game
 
 		FJobMapGround()
 		{
@@ -403,115 +538,12 @@
 				if (!Road.Num() || FVector2D::Distance(Road.Last(), Bend) > 30.0) Road.Add(Bend); // it stands still at both ends
 			}
 			const FVector2D Camp((SunreachForgePosition() + SunreachStashPosition()) * 0.5);
-			for (int32 J = 0; J < N; ++J)
-				for (int32 I = 0; I < N; ++I)
-				{
-					const FVector2D Corner = At(I, J);
-					double Near = FVector2D::Distance(Corner, Camp) - 1100.0;
-					for (const FVector2D& Bend : Road) Near = FMath::Min(Near, FVector2D::Distance(Corner, Bend));
-					Familiar.Add(1.f - FMath::SmoothStep(650.f, 1250.f, float(Near)));
-				}
-			Paint();
-		}
+			Familiar.Reserve(FogX * FogY);
+			for (int32 J = 0; J < FogY; ++J)
+				for (int32 I = 0; I < FogX; ++I) Familiar.Add(FamiliarAt(FogAt(I, J), Camp, Road, WestRoadLine()));
 
-		/** Paints the valley from the ground people walk on: light from the north-west, a contour every metre and the creek at its own water level. */
-		void Paint()
-		{
-			constexpr int32 Wide = Res + 2; // one more on every side, for the slopes
-			constexpr float Cell = 2.f * Half / Res;
-			auto Place = [](int32 Index) { return (float(Index) - 0.5f) * Cell - Half; };
-			TArray<float> Height;
-			Height.SetNumUninitialized(Wide * Wide);
-			Height[0] = ReachTraversal::SurfaceZ(FVector2D(Place(0), Place(0))); // once here first, so its tables exist before other threads ask
-			ParallelFor(Wide, [&Height, &Place](int32 J)
-			{
-				for (int32 I = 0; I < Wide; ++I) Height[J * Wide + I] = ReachTraversal::SurfaceZ(FVector2D(Place(I), Place(J)));
-			});
-
-			const FLinearColor Meadow = SRGB(84, 103, 76), Upland = SRGB(160, 139, 98), Rock = SRGB(120, 110, 90), Line = SRGB(28, 36, 30);
-			const FLinearColor Shallow = SRGB(58, 134, 138), Deep = SRGB(26, 82, 94), Foam = SRGB(184, 212, 196), Beyond = SRGB(11, 26, 28);
-			const FVector3f Sun = FVector3f(-0.5f, -0.62f, 0.66f).GetSafeNormal();
-			TArray<FLinearColor> Wash;
-			Wash.SetNumUninitialized(Res * Res);
-			ParallelFor(Res, [&](int32 J)
-			{
-				for (int32 I = 0; I < Res; ++I)
-				{
-					const int32 K = (J + 1) * Wide + I + 1;
-					const FVector2D Spot(Place(I + 1), Place(J + 1));
-					const float Z = Height[K];
-					const float RiseX = (Height[K + 1] - Height[K - 1]) / (2.f * Cell), RiseY = (Height[K + Wide] - Height[K - Wide]) / (2.f * Cell);
-					const float Steep = FMath::Sqrt(RiseX * RiseX + RiseY * RiseY);
-					const float PerPixel = FMath::Max(Steep * Cell, 0.02f); // how much the ground rises over one pixel, which keeps lines one width
-
-					const FVector3f Up = FVector3f(-RiseX * 1.9f, -RiseY * 1.9f, 1.f).GetSafeNormal();
-					const float Light = FMath::Clamp(FVector3f::DotProduct(Up, Sun) / Sun.Z, 0.38f, 1.5f);
-					const float Mottle = 1.f + 0.18f * FMath::PerlinNoise2D(Spot / 900.0) + 0.08f * FMath::PerlinNoise2D(Spot / 210.0);
-					FLinearColor Ink = FMath::Lerp(Meadow, Upland, FMath::SmoothStep(20.f, 620.f, Z));
-					Ink = FMath::Lerp(Ink, Rock, 0.7f * FMath::SmoothStep(0.35f, 0.8f, Steep)) * (Light * Mottle);
-
-					if (Steep > 0.03f && Z > -60.f) // contours at 50, 150, 250..., so none falls on the level meadow at 0
-					{
-						const float Level = (Z - 50.f) / 100.f;
-						const int32 Nearest = FMath::RoundToInt(Level);
-						const bool bFifth = Nearest % 5 == 0;
-						const float Off = FMath::Abs(Level - float(Nearest)) * 100.f / PerPixel;
-						Ink = FMath::Lerp(Ink, Line, FMath::Clamp((bFifth ? 1.5f : 1.1f) - Off, 0.f, 1.f) * (bFifth ? 0.5f : 0.3f));
-					}
-					if (Z < -40.f) // the water lies at -95, as in EmeraldReach.cpp
-					{
-						const float Inside = (-95.f - Z) / PerPixel;
-						FLinearColor Creek = FMath::Lerp(Shallow, Deep, FMath::SmoothStep(0.f, 80.f, -95.f - Z));
-						for (const float Ripple : { -122.f, -152.f }) Creek = FMath::Lerp(Creek, Foam, 0.22f * FMath::Clamp(1.1f - FMath::Abs(Z - Ripple) / PerPixel, 0.f, 1.f));
-						Ink = FMath::Lerp(Ink, Creek, FMath::Clamp(Inside + 0.5f, 0.f, 1.f));
-						Ink = FMath::Lerp(Ink, Foam, 0.6f * FMath::Clamp(1.5f - FMath::Abs(Inside), 0.f, 1.f));
-					}
-					Wash[J * Res + I] = FMath::Lerp(Ink, Beyond, 0.78f * FMath::SmoothStep(Edge - 15.f, Edge + 260.f, float(Spot.Size())));
-				}
-			});
-
-			// Sparse tufts where the ground is level, dry and off the road. They say meadow and nothing more.
-			const FLinearColor Blade = SRGB(170, 176, 122);
-			const FVector2D Blades[] = { FVector2D(-2.6, -3.0), FVector2D(0.0, -4.8), FVector2D(2.6, -3.0) };
-			TArray<FVector2D> Tufts;
-			FRandomStream Random(4105);
-			for (int32 Try = 0; Try < 900; ++Try)
-			{
-				const float SpotX = Random.FRandRange(-Half, Half), SpotY = Random.FRandRange(-Half, Half);
-				const FVector2D Spot(SpotX, SpotY);
-				if (Spot.Size() > ReachTraversal::Rim - 200.0) continue;
-				const FVector2D Root((Spot.X + Half) / Cell - 0.5, (Spot.Y + Half) / Cell - 0.5);
-				const int32 K = (FMath::RoundToInt32(Root.Y) + 1) * Wide + FMath::RoundToInt32(Root.X) + 1;
-				if (Height[K] < -20.f || Height[K] > 60.f || FMath::Abs(Height[K + 1] - Height[K]) + FMath::Abs(Height[K + Wide] - Height[K]) > Cell * 0.15f) continue;
-				auto Within = [&Spot](const TArray<FVector2D>& Others, double Gap)
-				{
-					return Others.ContainsByPredicate([&Spot, Gap](const FVector2D& Other) { return FVector2D::DistSquared(Spot, Other) < Gap * Gap; });
-				};
-				if (Within(Tufts, 330.0) || Within(Road, 190.0)) continue;
-				Tufts.Add(Spot);
-				for (const FVector2D& Tip : Blades)
-					for (int32 Dab = 0; Dab < 8; ++Dab)
-					{
-						const FVector2D Pen = Root + Tip * (Dab / 7.0);
-						const int32 Left = FMath::FloorToInt32(Pen.X), Top = FMath::FloorToInt32(Pen.Y);
-						for (int32 Part = 0; Part < 4; ++Part)
-						{
-							const int32 I = Left + (Part & 1), J = Top + (Part >> 1);
-							if (I < 0 || J < 0 || I >= Res || J >= Res) continue;
-							const double Share = (1.0 - FMath::Abs(Pen.X - I)) * (1.0 - FMath::Abs(Pen.Y - J));
-							Wash[J * Res + I] = FMath::Lerp(Wash[J * Res + I], Blade, 0.28f * float(Share));
-						}
-					}
-			}
-
-			TArray<FColor> Pixels;
-			Pixels.SetNumUninitialized(Res * Res);
-			for (int32 K = 0; K < Pixels.Num(); ++K)
-			{
-				Pixels[K] = Wash[K].ToFColor(true);
-				Pixels[K].A = 255;
-			}
-			Painted = UTexture2D::CreateTransient(Res, Res, PF_B8G8R8A8, NAME_None,
+			const TArray<FColor> Pixels = Paint(Road, Camp);
+			Painted = UTexture2D::CreateTransient(ResX, ResY, PF_B8G8R8A8, NAME_None,
 				TConstArrayView64<uint8>(reinterpret_cast<const uint8*>(Pixels.GetData()), int64(Pixels.Num()) * int64(sizeof(FColor))));
 			if (!Painted) return;
 			Painted->AddToRoot();
@@ -523,106 +555,168 @@
 		}
 	};
 
-	/** What lies over the painted ground and stays put: this Seeker's fog, the cart's road, the compass ring and the scale. Rebuilt only when one of these changes. */
+	// Prepare the immutable ground while the slot picker is coming up. Opening
+	// a map later should only cost the live markers and this Seeker's fog.
+	static const FJobMapGround& MapSurvey()
+	{
+		static const FJobMapGround Survey;
+		return Survey;
+	}
+
+	/** The dark the map lies on. */
+	static FLinearColor JobMapPage() { return SRGB(23, 17, 16); }
+
+	/** What lies over the painted ground and stays put: this Seeker's fog, the ruins, the roads, the compass and the scale. Rebuilt only when one of these changes. */
 	struct FJobMapCover
 	{
 		FVector2D Corner = FVector2D(-1, -1), Seeker = FVector2D::ZeroVector;
-		float Side = 0.f, Scale = 0.f;
+		float Width = 0.f, Scale = 0.f;
 		bool bKnowsRelay = false, bHere = false;
 		TOptional<FCanvasTriangleItem> Item;
 
-		void Draw(UCanvas* Canvas, const FJobMapGround& Ground, const FVector2D& InCorner, float InSide, float InScale, const FVector2D& InSeeker, const FVector2D& Relay, bool bInKnowsRelay, bool bInHere)
+		static FVector2D RoseAt() { return FVector2D(FJobMapGround::West + 1010.f, FJobMapGround::North + 1090.f); }
+		static constexpr float RoseR = 620.f;
+		static FVector2D ScaleAt() { return FVector2D(FJobMapGround::West + 330.f, FJobMapGround::South - 400.f); }
+
+		void Draw(UCanvas* Canvas, const FJobMapGround& Ground, const FVector2D& InCorner, float InWidth, float InScale, const FVector2D& InSeeker, const FVector2D& Relay, bool bInKnowsRelay, bool bInHere)
 		{
-			if (!Item.IsSet() || Corner != InCorner || Side != InSide || Scale != InScale || bKnowsRelay != bInKnowsRelay || bHere != bInHere
+			if (!Item.IsSet() || Corner != InCorner || Width != InWidth || Scale != InScale || bKnowsRelay != bInKnowsRelay || bHere != bInHere
 				|| (bInHere && FVector2D::DistSquared(Seeker, InSeeker) > 20.0 * 20.0))
 			{
-				Corner = InCorner; Side = InSide; Scale = InScale; Seeker = InSeeker; bKnowsRelay = bInKnowsRelay; bHere = bInHere;
-				Build(Ground, Relay);
+				Corner = InCorner; Width = InWidth; Scale = InScale; Seeker = InSeeker; bKnowsRelay = bInKnowsRelay; bHere = bInHere;
+				FTriBatch B(8192);
+				Build(B, Ground.Familiar, Ground.Road, Relay);
+				Item.Emplace(B.Tris, GWhiteTexture);
+				// Fog uses per-vertex alpha. Opaque triangles would cover the relief and leave a stepped edge.
+				Item->BlendMode = SE_BLEND_Translucent;
 			}
 			Canvas->DrawItem(Item.GetValue());
 		}
 
-		void Build(const FJobMapGround& Ground, const FVector2D& Relay)
+		// >>> chart cover
+		void Build(FTriBatch& B, const TArray<float>& Familiar, const TArray<FVector2D>& CartRoad, const FVector2D& Relay) const
 		{
-			constexpr int32 N = FJobMapGround::N;
-			const FPalette& P = Colors();
-			const FVector2D Mid = Corner + FVector2D(Side * 0.5, Side * 0.5);
-			const double Zoom = Side * 0.5 / FJobMapGround::Half;
-			FTriBatch B(4096);
+			constexpr int32 NX = FJobMapGround::FogX, NY = FJobMapGround::FogY;
+			const double Zoom = Width / FJobMapGround::Wide;
+			auto On = [&](const FVector2D& XY) { return Corner + (XY - FVector2D(FJobMapGround::West, FJobMapGround::North)) * Zoom; };
+			auto Pen = [this](float Units) { return FMath::Max(1.f, Units * Scale); };
+			const FLinearColor Ink = SRGB(40, 31, 24, 0.92f), Pale = SRGB(232, 212, 168, 0.96f), Amber = SRGB(176, 92, 34);
 
+			// ---- the aqueduct across the south-east, with the bays that fell. EmeraldReach.cpp builds it on the same line
+			auto OnSpan = [](double Along, double Back) { return FVector2D(5200.0 + 0.5 * Along + 0.8660254 * Back, -0.8660254 * Along + 0.5 * Back); };
+			const double Thick = 120.0;
+			for (int32 Bay = 0; Bay < 6; ++Bay)
+			{
+				const double Mid = -6113.0 + 1100.0 * Bay, From = Mid - 550.0, To = Bay == 5 ? Mid - 180.0 : Mid + 550.0;
+				if (OnSpan(From, 0).Y > FJobMapGround::South - 130.0) continue;
+				B.AddQuad(On(OnSpan(From, -Thick)), On(OnSpan(To, -Thick)), On(OnSpan(To, Thick)), On(OnSpan(From, Thick)), SRGB(206, 188, 150, 0.95f));
+				B.AddStroke(On(OnSpan(From, -Thick)), On(OnSpan(To, -Thick)), Pen(1.1f), Ink);
+				B.AddStroke(On(OnSpan(From, Thick)), On(OnSpan(To, Thick)), Pen(1.1f), Ink);
+				B.AddStroke(On(OnSpan(From, -Thick * 1.7)), On(OnSpan(From, Thick * 1.7)), Pen(2.2f), Ink); // a pier
+			}
+
+			// ---- what this Seeker has not seen sinks back into the dark of the page, so the veil itself has no edge
 			TArray<float> Hidden;
-			Hidden.SetNumUninitialized(N * N);
-			for (int32 J = 0; J < N; ++J)
-				for (int32 I = 0; I < N; ++I)
+			Hidden.SetNumUninitialized(NX * NY);
+			for (int32 J = 0; J < NY; ++J)
+				for (int32 I = 0; I < NX; ++I)
 				{
-					const FVector2D Spot = FJobMapGround::At(I, J);
-					float Known = Ground.Familiar[J * N + I];
+					const FVector2D Spot = FJobMapGround::FogAt(I, J);
+					float Known = Familiar[J * NX + I];
 					if (bKnowsRelay) Known = FMath::Max(Known, 1.f - FMath::SmoothStep(1500.f, 2300.f, float(FVector2D::Distance(Spot, Relay))));
 					if (bHere) Known = FMath::Max(Known, 1.f - FMath::SmoothStep(500.f, 950.f, float(FVector2D::Distance(Spot, Seeker))));
-					Hidden[J * N + I] = 1.f - Known;
+					Hidden[J * NX + I] = 1.f - Known;
 				}
-			auto Fog = [&Hidden](int32 K) { return SRGB(9, 23, 26, 0.78f * Hidden[K]); };
-			auto IsFull = [&Hidden](int32 K) { return FMath::Min(FMath::Min(Hidden[K], Hidden[K + 1]), FMath::Min(Hidden[K + N], Hidden[K + N + 1])) > 0.999f; };
-			for (int32 J = 0; J + 1 < N; ++J)
-				for (int32 I = 0; I + 1 < N;)
+			auto Fog = [&Hidden](int32 K) { return WithAlpha(JobMapPage(), 0.8f * Hidden[K]); };
+			auto IsFull = [&Hidden](int32 K) { return FMath::Min(FMath::Min(Hidden[K], Hidden[K + 1]), FMath::Min(Hidden[K + NX], Hidden[K + NX + 1])) > 0.999f; };
+			for (int32 J = 0; J + 1 < NY; ++J)
+				for (int32 I = 0; I + 1 < NX;)
 				{
 					// Unbroken fog goes down in one strip, and clear ground needs nothing.
 					int32 End = I + 1;
-					if (IsFull(J * N + I)) while (End + 1 < N && IsFull(J * N + End)) ++End;
-					const int32 From = J * N + I, To = J * N + End;
-					B.AddQuad(Mid + FJobMapGround::At(I, J) * Zoom, Mid + FJobMapGround::At(End, J) * Zoom, Mid + FJobMapGround::At(End, J + 1) * Zoom, Mid + FJobMapGround::At(I, J + 1) * Zoom,
-						Fog(From), Fog(To), Fog(To + N), Fog(From + N));
+					if (IsFull(J * NX + I)) while (End + 1 < NX && IsFull(J * NX + End)) ++End;
+					const int32 From = J * NX + I, To = J * NX + End;
+					B.AddQuad(On(FJobMapGround::FogAt(I, J)), On(FJobMapGround::FogAt(End, J)), On(FJobMapGround::FogAt(End, J + 1)), On(FJobMapGround::FogAt(I, J + 1)),
+						Fog(From), Fog(To), Fog(To + NX), Fog(From + NX));
 					I = End;
 				}
 
+			// ---- footpaths in dashes, the cart's round, then the old road west over both
+			const TArray<FVector2D>& Dashes = WestPathDashes();
 			for (const bool bTop : { false, true })
-				for (int32 K = 0; K < Ground.Road.Num(); ++K)
-					B.AddStroke(Mid + Ground.Road[K] * Zoom, Mid + Ground.Road[(K + 1) % Ground.Road.Num()] * Zoom,
-						(bTop ? 2.f : 4.4f) * Scale, bTop ? SRGB(224, 196, 142, 0.94f) : SRGB(24, 26, 18, 0.34f));
+				for (int32 K = 0; K + 1 < Dashes.Num(); K += 2)
+					B.AddStroke(On(Dashes[K]), On(Dashes[K + 1]), Pen(bTop ? 1.7f : 3.6f), bTop ? Pale : SRGB(40, 31, 24, 0.5f));
+			for (const bool bTop : { false, true })
+				for (int32 K = 0; K < CartRoad.Num(); ++K)
+					B.AddStroke(On(CartRoad[K]), On(CartRoad[(K + 1) % CartRoad.Num()]), Pen(bTop ? 1.6f : 3.4f), bTop ? SRGB(244, 208, 132) : SRGB(40, 31, 24, 0.7f));
+			const TArray<FVector2D>& Road = WestRoadLine();
+			for (const bool bTop : { false, true })
+				for (int32 K = 0; K < Road.Num(); ++K)
+				{
+					const float Broad = Pen(bTop ? 2.9f : 5.2f);
+					if (K) B.AddStroke(On(Road[K - 1]), On(Road[K]), Broad, bTop ? Pale : Ink);
+					const FVector2D Bend = On(Road[K]); // a round joint, so no corner opens up
+					for (int32 Turn = 0; Turn < 8; ++Turn)
+					{
+						const float From = Turn * PI * 0.25f, To = From + PI * 0.25f;
+						B.AddTri(Bend, Bend + FVector2D(FMath::Cos(From), FMath::Sin(From)) * (Broad * 0.5), Bend + FVector2D(FMath::Cos(To), FMath::Sin(To)) * (Broad * 0.5), bTop ? Pale : Ink);
+					}
+				}
 
-			// The ring stands at the edge of the walkable valley. North is the amber point.
-			const float Ring = float(FJobMapGround::Edge * Zoom);
-			B.AddArc(Mid, Ring, 0.f, 360.f, 96, FMath::Max(1.f, 1.2f * Scale), WithAlpha(P.Amber, 0.66f));
-			B.AddArc(Mid, Ring + 3.6f * Scale, 0.f, 360.f, 96, 1.f, WithAlpha(P.Hairline, 0.7f));
-			for (int32 K = 1; K < 24; ++K)
+			// ---- what is left of the highway over West Depot: one span on its piers, one fallen, and the gap between them
 			{
-				const float Turn = FMath::DegreesToRadians(K * 15.f);
-				const FVector2D Out(FMath::Sin(Turn), -FMath::Cos(Turn));
-				const float Long = K % 6 == 0 ? 5.f : K % 3 == 0 ? 3.6f : 2.2f;
-				B.AddStroke(Mid + Out * Ring, Mid + Out * (Ring + Long * Scale), FMath::Max(1.f, 1.1f * Scale), K % 6 == 0 ? P.IvoryMuted : P.HairlineHi);
+				// Its measures are the ones WestReachArt.cpp builds from: the yard's 14 degree turn, DeckX, DeckY, DeckWide, DeckLong, PierRows, StumpY and the ramp.
+				const double Yard = FMath::DegreesToRadians(14.0);
+				const FVector2D Out(FMath::Cos(Yard), FMath::Sin(Yard)), Along(-Out.Y, Out.X); // towards whoever arrives, and the way the deck runs
+				auto At = [&](double Ahead, double Side) { return On(WestReach::Depot + Out * Ahead + Along * Side); };
+				auto Deck = [&](double From, double To, const FLinearColor& Fill)
+				{
+					// The ends are snapped, not cut.
+					const double Bite = From < To ? 70.0 : -70.0;
+					const FVector2D Shape[] = { At(-740, From), At(-640, From + Bite), At(-510, From + Bite * 0.2), At(-380, From + Bite * 1.1), At(-260, From), At(-260, To), At(-370, To - Bite * 0.9), At(-500, To - Bite * 0.1), At(-630, To - Bite), At(-740, To) };
+					const FVector2D Middle = At(-500, (From + To) * 0.5);
+					for (int32 K = 0; K < 10; ++K) B.AddTri(Middle, Shape[K], Shape[(K + 1) % 10], Fill);
+					for (int32 K = 0; K < 10; ++K) B.AddStroke(Shape[K], Shape[(K + 1) % 10], Pen(1.2f), Ink);
+				};
+				Deck(130, 800, SRGB(214, 200, 168));
+				Deck(60, -710, SRGB(164, 146, 116));
+				for (const double Side : { -610.0, 300.0, 690.0 }) B.AddStroke(At(-750, Side), At(-250, Side), Pen(1.8f), Ink);
 			}
-			const FVector2D North = Mid + FVector2D(0.0, -Ring);
-			B.AddTri(North + FVector2D(0.0, -3.0 * Scale), North + FVector2D(4.4 * Scale, 5.0 * Scale), North + FVector2D(-4.4 * Scale, 5.0 * Scale), P.AmberBright);
 
-			// Ten metres, in the corner the ring leaves free.
-			const FVector2D Foot = Corner + FVector2D(12.0 * Scale, Side - 12.0 * Scale);
-			const double Long10 = 1000.0 * Zoom;
-			const float Thin = FMath::Max(1.f, 1.3f * Scale);
-			B.AddStroke(Foot, Foot + FVector2D(Long10, 0.0), Thin, P.IvorySoft);
-			for (int32 K = 0; K < 3; ++K)
-				B.AddStroke(Foot + FVector2D(Long10 * 0.5 * K, 0.0), Foot + FVector2D(Long10 * 0.5 * K, (K == 1 ? -2.6 : -4.4) * Scale), Thin, P.IvorySoft);
+			// ---- a compass rose in the corner the land leaves free. North is the long amber point
+			const FPalette& P = Colors();
+			const FVector2D Rose = On(RoseAt());
+			const double R = RoseR * Zoom;
+			B.AddArc(Rose, float(R * 0.66), 0.f, 360.f, 48, Pen(1.f), WithAlpha(P.IvoryMuted, 0.7f));
+			B.AddArc(Rose, float(R * 0.58), 0.f, 360.f, 48, 1.f, WithAlpha(P.IvoryMuted, 0.35f));
+			for (const bool bMain : { false, true })
+				for (int32 K = 0; K < 4; ++K)
+				{
+					const float Turn = (K * 90.f + (bMain ? 0.f : 45.f)) * PI / 180.f;
+					const FVector2D Out(FMath::Sin(Turn), -FMath::Cos(Turn)), Across(-Out.Y, Out.X);
+					const double Long = R * (bMain ? 1.0 : 0.56), Waist = R * (bMain ? 0.17 : 0.12);
+					const bool bNorth = bMain && K == 0;
+					B.AddTri(Rose, Rose + (Out - Across) * Waist, Rose + Out * Long, bNorth ? P.AmberBright : SRGB(214, 200, 168));
+					B.AddTri(Rose, Rose + (Out + Across) * Waist, Rose + Out * Long, bNorth ? P.Copper : SRGB(96, 92, 78));
+				}
 
-			// A quiet frame with brass corners.
-			for (int32 K = 0; K < 4; ++K)
-			{
-				const FVector2D Along(K == 0 ? 1 : K == 2 ? -1 : 0, K == 1 ? 1 : K == 3 ? -1 : 0), Down(-Along.Y, Along.X);
-				const FVector2D Tip = Mid - (Along + Down) * (Side * 0.5);
-				B.AddStroke(Tip, Tip + Along * Side, 1.f, P.Hairline);
-				B.AddStroke(Tip, Tip + Along * (13.0 * Scale), FMath::Max(1.f, 1.6f * Scale), P.Amber);
-				B.AddStroke(Tip, Tip + Down * (13.0 * Scale), FMath::Max(1.f, 1.6f * Scale), P.Amber);
-			}
-			Item.Emplace(B.Tris, GWhiteTexture);
-			// Fog uses per-vertex alpha. Opaque triangles would cover the relief and leave a stepped edge.
-			Item->BlendMode = SE_BLEND_Translucent;
+			// ---- twenty metres, in fives
+			const FVector2D Foot = On(ScaleAt());
+			const double Five = 500.0 * Zoom;
+			const float Bar = Pen(3.2f);
+			B.AddRect(float(Foot.X) - 1.f, float(Foot.Y) - 1.f, float(Five * 4) + 2.f, Bar + 2.f, P.IvorySoft);
+			for (int32 K = 0; K < 4; K += 2) B.AddRect(float(Foot.X + Five * (K + 1)), float(Foot.Y), float(Five), Bar, JobMapPage());
 		}
+		// <<< chart cover
 	};
 
-	enum class EJobMapIcon : uint8 { Camp, Relay, Gate, Giver, Cart, Target };
+	enum class EJobMapIcon : uint8 { Camp, Relay, Gate, Giver, West, Cart, Target };
 
 	struct FJobMapIcon
 	{
 		EJobMapIcon Kind = EJobMapIcon::Target;
 		ECalJobSite Site = ECalJobSite::None;
+		EWestPlace Place = EWestPlace::Lookout; // for West
 		FString Say;
 		FLinearColor Ink = FLinearColor::White;
 		FVector2D True = FVector2D::ZeroVector; // where it is
@@ -630,12 +724,34 @@
 		FVector2D Lean = FVector2D::ZeroVector; // the way it would rather move
 		float R = 0.f;
 		TCHAR Mark = 0;
-		bool bGoal = false, bMoves = false;
+		bool bGoal = false, bAlso = false, bMoves = false; // bAlso: the same job wants this place too
 	};
 
-	static void DrawJobMap(FTriBatch& B, const FTextDrawer& Text, FCalyxJobPanel& Panel, const ACalyxCharacter& Me, float X, float Y, float Side, float S, float Now)
+	/** The player's own pin: a drop standing on its point. Nothing else on the map or the compass has this shape. */
+	static void AddWaypointPin(FTriBatch& B, const FVector2D& Tip, float Height, const FLinearColor& Ink, const FLinearColor& Back)
 	{
-		static const FJobMapGround Ground;
+		const FVector2D Head = Tip - FVector2D(0.0, Height * 0.69);
+		auto Drop = [&](double Grow, const FLinearColor& Fill)
+		{
+			const double R = Height * 0.31 + Grow, Long = Height * 0.69 + Grow * 1.8;
+			const double Side = FMath::Acos(R / Long); // where the straight sides leave the round head, from straight down
+			FVector2D Shape[17];
+			Shape[0] = Head + FVector2D(0.0, Long);
+			for (int32 I = 0; I < 16; ++I)
+			{
+				const double Turn = UE_DOUBLE_PI * 0.5 + FMath::Lerp(Side, UE_DOUBLE_PI * 2.0 - Side, I / 15.0);
+				Shape[I + 1] = Head + FVector2D(FMath::Cos(Turn), FMath::Sin(Turn)) * R;
+			}
+			B.AddConvexPoly(Shape, 17, Fill);
+		};
+		Drop(FMath::Max(1.0, Height * 0.07), Back);
+		Drop(0.0, Ink);
+		AddDisc(B, Head, Height * 0.125f, 12, Back, Back);
+	}
+
+	static void DrawJobMap(FTriBatch& B, const FTextDrawer& Text, FCalyxJobPanel& Panel, const ACalyxCharacter& Me, float X, float Y, float Width, float S, float Now)
+	{
+		const FJobMapGround& Ground = MapSurvey();
 		static FJobMapCover Cover;
 		const FPalette& P = Colors();
 		const UWorld* World = Me.GetWorld();
@@ -643,28 +759,37 @@
 		const bool bKnowsRelay = CalyxJobUI::KnowsRelay(Player.Journal);
 		const bool bHere = !Me.Hunt->IsInFoundry();
 		const FVector2D MyXY(Me.GetActorLocation()), RelayXY(CalyxJobWorld::At(ECalJobSite::Relay, World));
-		// North is up, as on the compass: -Y is north and +X is east.
-		const FVector2D Mid(X + Side * 0.5f, Y + Side * 0.5f);
-		const double Zoom = Side * 0.5 / FJobMapGround::Half;
-		const double Ring = FJobMapGround::Edge * Zoom;
-		auto Spot = [&](const FVector2D& XY) { return Mid + XY * Zoom; };
+		const float High = Width * FJobMapGround::Tall / FJobMapGround::Wide;
+		const double Zoom = Width / FJobMapGround::Wide;
+		const FVector2D Corner(X, Y), Origin(FJobMapGround::West, FJobMapGround::North);
+		auto Spot = [&](const FVector2D& XY) { return Corner + (XY - Origin) * Zoom; };
+		Panel.ReportMap(Corner, Origin, 1.0 / Zoom);
+		/** Keeps something a given distance inside the sheet. */
+		auto Inside = [&](const FVector2D& At, double Inset) { return FVector2D(FMath::Clamp(At.X, X + Inset, X + Width - Inset), FMath::Clamp(At.Y, Y + Inset, Y + High - Inset)); };
 
-		B.AddRect(X, Y, Side, Side, P.Well);
 		B.Flush(Text.Canvas);
-		if (const FTexture* Paper = Ground.Painted ? Ground.Painted->GetResource() : nullptr)
+		if (const FTexture* Sheet = Ground.Painted ? Ground.Painted->GetResource() : nullptr)
 		{
-			FCanvasTileItem Tile(FVector2D(X, Y), Paper, FVector2D(Side, Side), FVector2D(0, 0), FVector2D(1, 1), FLinearColor::White);
+			FCanvasTileItem Tile(Corner, Sheet, FVector2D(Width, High), FVector2D(0, 0), FVector2D(1, 1), FLinearColor::White);
 			Tile.BlendMode = SE_BLEND_Translucent;
 			Text.Canvas->DrawItem(Tile);
 		}
-		Cover.Draw(Text.Canvas, Ground, FVector2D(X, Y), Side, S, MyXY, RelayXY, bKnowsRelay, bHere);
+		Cover.Draw(Text.Canvas, Ground, Corner, Width, S, MyXY, RelayXY, bKnowsRelay, bHere);
 
 		// ---- what to show, the most important first. The next step belongs to the place it happens at, so nothing is marked twice.
 		const FCalJobDef* Shown = CalyxJobs::Find(Panel.ChosenId());
 		const FCalJobLead Lead = Shown ? CalyxJobUI::LeadFor(Me, *Shown) : CalyxJobUI::Lead(Me);
 		const bool bLead = Lead.Job && Lead.bHasPlace && bHere;
+		TArray<FVector, TInlineAllocator<8>> Others; // the rest of the job, in whatever order the player likes
+		if (bLead && Lead.Shelf == ECalJobShelf::Active)
+			for (int32 I = 0; I < Lead.Job->Goals.Num(); ++I)
+			{
+				const FCalJobGoal& Goal = Lead.Job->Goals[I];
+				FVector Place;
+				if (I != Lead.Goal && CalyxJobUI::Count(Player.Journal, *Lead.Job, I) < Goal.Need && CalyxJobUI::PlaceOf(Me, Goal, Place)) Others.Add(Place);
+			}
 		bool bPlaced = false;
-		TArray<FJobMapIcon, TInlineAllocator<8>> Icons;
+		TArray<FJobMapIcon, TInlineAllocator<12>> Icons;
 		auto AddIcon = [&](EJobMapIcon Kind, ECalJobSite Site, const FString& Say, const FLinearColor& Ink, const FVector2D& XY, const FVector& LeadPlace, const FVector2D& Lean, float R)
 		{
 			FJobMapIcon& Icon = Icons.AddDefaulted_GetRef();
@@ -672,8 +797,9 @@
 			Icon.Site = Site;
 			Icon.bGoal = bLead && !bPlaced && FVector::DistSquared2D(Lead.Place, LeadPlace) < 25.0;
 			bPlaced |= Icon.bGoal;
+			Icon.bAlso = !Icon.bGoal && Others.ContainsByPredicate([&LeadPlace](const FVector& Other) { return FVector::DistSquared2D(Other, LeadPlace) < 25.0; });
 			Icon.Say = Say;
-			Icon.Ink = Icon.bGoal ? P.AmberBright : Ink;
+			Icon.Ink = Icon.bGoal || Icon.bAlso ? P.AmberBright : Ink;
 			Icon.True = Icon.At = Spot(XY);
 			Icon.Lean = Lean;
 			Icon.R = R * S;
@@ -692,6 +818,13 @@
 					CalyxJobUI::Above(Giver, World), Giver == ECalJobSite::Lodge ? FVector2D(-1, 0.3) : FVector2D(0.5, 1), 8.5f);
 				Icons[Index].Mark = Mark;
 			}
+		for (const FWestPlace& Place : WestPlaces())
+		{
+			// The lookout asks for nothing, so no job ever points at it.
+			const FVector Mark = Place.Site == ECalJobSite::None ? FVector(Place.At, 0.0) : CalyxJobUI::Above(Place.Site, World);
+			const int32 Index = AddIcon(EJobMapIcon::West, Place.Site, Place.Name, P.Ivory, Place.At, Mark, FVector2D(0, Place.At.Y < 0.0 ? -1 : 1), 10.f);
+			Icons[Index].Place = Place.Kind;
+		}
 		const FTransform Cart = SampleRoadCart(World->GetGameState() ? World->GetGameState()->GetServerWorldTimeSeconds() : 0.0).Cart;
 		const int32 CartIndex = AddIcon(EJobMapIcon::Cart, ECalJobSite::Cart, TEXT("Cart"), P.Amber, FVector2D(Cart.GetLocation()),
 			CalyxJobUI::Above(ECalJobSite::Cart, World), FVector2D::ZeroVector, 6.f);
@@ -700,23 +833,24 @@
 		{
 			const int32 Index = AddIcon(EJobMapIcon::Target, ECalJobSite::None, Lead.Job->Title, P.AmberBright, FVector2D(Lead.Place), Lead.Place, FVector2D::ZeroVector, 6.f);
 			Icons[Index].bMoves = true;
-			Icons[Index].At = Icons[Index].True = Mid + (Icons[Index].True - Mid).GetClampedToMaxSize(Ring - 12.0 * S);
+			Icons[Index].At = Icons[Index].True = Inside(Icons[Index].True, 14.0 * S);
 		}
 		Icons.StableSort([](const FJobMapIcon& Left, const FJobMapIcon& Right) { return Left.bGoal && !Right.bGoal; });
 
-		// ---- room for each. The player and moving things keep their exact place. The rest step clear of them, of each other and of the road.
+		// ---- room for each. The player and moving things keep their exact place. The rest step clear of them and of each other, and off the cart's road.
 		struct FRoom { FVector2D At; double R; };
-		TArray<FRoom, TInlineAllocator<8>> Rooms;
+		TArray<FRoom, TInlineAllocator<16>> Rooms;
 		if (bHere) Rooms.Add({ Spot(MyXY), 8.0 * S });
 		for (FJobMapIcon& Icon : Icons)
 		{
 			if (Icon.bMoves) continue;
-			const double Need = Icon.R + (Icon.bGoal ? 6.0 : 0.0) * S;
+			const double Need = Icon.R + (Icon.bGoal ? 6.0 : Icon.bAlso ? 3.0 : 0.0) * S;
 			auto IsFree = [&](const FVector2D& Try)
 			{
-				if (FVector2D::Distance(Try, Mid) > Ring - Icon.R - 2.0 * S) return false;
+				if (!Inside(Try, Need + 4.0 * S).Equals(Try, 0.01)) return false;
 				for (const FRoom& Room : Rooms) if (FVector2D::Distance(Try, Room.At) < Need + Room.R + 3.0 * S) return false;
-				for (int32 K = 0; K < Ground.Road.Num(); K += 3) if (FVector2D::Distance(Try, Spot(Ground.Road[K])) < Icon.R + 5.0 * S) return false;
+				if (Icon.Kind != EJobMapIcon::West)
+					for (int32 K = 0; K < Ground.Road.Num(); K += 3) if (FVector2D::Distance(Try, Spot(Ground.Road[K])) < Icon.R + 4.0 * S) return false;
 				return true;
 			};
 			const double Toward = FMath::Atan2(Icon.Lean.Y, Icon.Lean.X);
@@ -742,13 +876,24 @@
 				B.AddDiamond(Icon.True, 2.2f * S, P.Ivory);
 			}
 
+		// ---- the player's own pin, under the symbols so that it never covers a job
+		FBox2D PinBox(ForceInit);
+		if (Panel.Waypoint().IsSet())
+		{
+			const FVector2D Tip = Spot(Panel.Waypoint().GetValue());
+			const float PinH = 25.f * S;
+			PinBox = FBox2D(Tip - FVector2D(PinH * 0.40, PinH * 1.08), Tip + FVector2D(PinH * 0.40, PinH * 0.14));
+			AddWaypointPin(B, Tip, PinH, P.TealBright, P.Shadow);
+			Panel.ReportWaypoint(PinBox);
+		}
+
 		for (const FJobMapIcon& Icon : Icons)
 		{
 			const FVector2D& C = Icon.At;
-			if (Icon.Kind == EJobMapIcon::Camp || Icon.Kind == EJobMapIcon::Relay || Icon.Kind == EJobMapIcon::Gate)
+			if (Icon.Kind == EJobMapIcon::Camp || Icon.Kind == EJobMapIcon::Relay || Icon.Kind == EJobMapIcon::Gate || Icon.Kind == EJobMapIcon::West)
 			{
 				bool bFocus = false, bOver = false;
-				if (Icon.Kind != EJobMapIcon::Gate) // the two places to travel to can be chosen here too
+				if (Icon.Kind == EJobMapIcon::Camp || Icon.Kind == EJobMapIcon::Relay) // the two places to travel to can be chosen here too
 				{
 					const int32 Id = int32(Icon.Site);
 					const FVector2D Grip(13.f * S, 13.f * S);
@@ -764,6 +909,7 @@
 				B.AddArc(C, Icon.R, 0.f, 360.f, 32, (bFocus ? 2.f : 1.3f) * S, Rim);
 				if (Icon.Kind == EJobMapIcon::Camp) DrawCampMapGlyph(B, C, 5.6f * S, P.Ivory, P.AmberBright, FLinearColor::Transparent);
 				else if (Icon.Kind == EJobMapIcon::Gate) DrawPortalGateGlyph(B, C, 4.9f * S, P.IvorySoft, P.Amber);
+				else if (Icon.Kind == EJobMapIcon::West) DrawWestPlaceGlyph(B, Icon.Place, C, 5.8f * S, P.Ivory, P.Amber);
 				else if (bKnowsRelay) B.AddDiamond(C, 4.8f * S, P.TealBright);
 				else B.AddDiamondOutline(C, 4.8f * S, 1.3f * S, P.IvorySoft);
 			}
@@ -779,13 +925,14 @@
 				B.AddDiamond(C, 6.f * S, P.Shadow);
 				B.AddDiamond(C, 4.f * S, P.AmberBright);
 			}
+			if (Icon.bAlso) B.AddArc(C, Icon.R + 3.2f * S, 0.f, 360.f, 36, 1.6f * S, P.AmberBright);
 			if (Icon.bGoal) // a ring with four points, which nothing else on the map has
 			{
 				const float Around = Icon.R + (5.f + 0.8f * FMath::Sin(Now * 3.f)) * S;
 				B.AddArc(C, Around, 0.f, 360.f, 36, 4.f * S, WithAlpha(P.Shadow, 0.6f));
 				B.AddArc(C, Around, 0.f, 360.f, 36, 2.f * S, P.AmberBright);
 				for (const FVector2D& Out : { FVector2D(1, 0), FVector2D(0, 1), FVector2D(-1, 0), FVector2D(0, -1) })
-					B.AddStroke(C + Out * Around, C + Out * (Around + 4.f * S), 2.f * S, P.AmberBright);
+					B.AddBackedStroke(C + Out * Around, C + Out * (Around + 4.f * S), 2.f * S, P.AmberBright, P.Shadow);
 			}
 		}
 		B.Flush(Text.Canvas);
@@ -799,222 +946,84 @@
 			{
 				const ACalyxPlayerState* Friend = Cast<ACalyxPlayerState>(Each.Get());
 				const APawn* Body = Friend && Friend != Self && Self->IsInSameParty(Friend) ? Friend->GetPawn() : nullptr;
-				if (!Body || Body->GetActorLocation().Size2D() > FJobMapGround::Half) continue;
+				if (!Body || !WestReach::Contains(FVector2D(Body->GetActorLocation()), -300.0)) continue; // in the Foundry
 				const FVector2D FriendAt = Spot(FVector2D(Body->GetActorLocation()));
 				B.AddDiamond(FriendAt, 5.4f * S, P.Shadow);
 				B.AddDiamond(FriendAt, 3.8f * S, P.AllyCrest);
 			}
-		if (bHere) B.AddBearingDart(Spot(MyXY), FVector2D(Me.GetActorForwardVector()).GetSafeNormal(), 9.f * S, P.Ivory, P.Shadow);
+		if (bHere) B.AddBearingDart(Inside(Spot(MyXY), 8.0 * S), FVector2D(Me.GetActorForwardVector()).GetSafeNormal(), 9.f * S, P.Ivory, P.Shadow);
 
 		// ---- names, where they cover no symbol, no other name and not the compass. The next step is named first, then places, then the cart.
-		TArray<FBox2D, TInlineAllocator<24>> Taken;
+		TArray<FBox2D, TInlineAllocator<32>> Taken;
 		for (const FJobMapIcon& Icon : Icons)
 		{
-			const double Reach = Icon.R + (Icon.bGoal ? 9.0 * S : 1.0);
+			const double Reach = Icon.R + (Icon.bGoal ? 9.0 * S : Icon.bAlso ? 4.0 * S : 1.0);
 			const FVector2D Grip(Reach, Reach);
 			Taken.Add(FBox2D(Icon.At - Grip, Icon.At + Grip));
 		}
 		if (bHere) Taken.Add(FBox2D(Spot(MyXY) - FVector2D(8.0 * S, 8.0 * S), Spot(MyXY) + FVector2D(8.0 * S, 8.0 * S)));
-		Taken.Add(FBox2D(Mid + FVector2D(-9.0 * S, -Side * 0.5), Mid + FVector2D(9.0 * S, 6.0 * S - Ring)));
+		const FVector2D Rose = Spot(FJobMapCover::RoseAt());
+		const double RoseR = FJobMapCover::RoseR * Zoom;
+		Taken.Add(FBox2D(Rose - FVector2D(RoseR, RoseR + 14.0 * S), Rose + FVector2D(RoseR, RoseR)));
+
+		if (Panel.Waypoint().IsSet()) Taken.Add(PinBox);
 
 		struct FTag { const FJobMapIcon* Icon; FVector2D At; };
-		TArray<FTag, TInlineAllocator<8>> Tags;
+		TArray<FTag, TInlineAllocator<12>> Tags;
 		const float Pt = FMath::Max(9.2f * S, 8.f);
 		for (const FJobMapIcon& Icon : Icons)
 		{
 			const FVector2D Size = Text.Measure(Icon.Say, Pt, EWeight::Bold);
-			const double Gap = Icon.R + (Icon.bGoal ? 13.0 : Icon.Kind == EJobMapIcon::Cart ? 10.0 : 5.0) * S;
+			const double Gap = Icon.R + (Icon.bGoal ? 13.0 : Icon.Kind == EJobMapIcon::Cart ? 10.0 : Icon.bAlso ? 8.0 : 5.0) * S;
 			const FVector2D Tries[] = {
 				FVector2D(Gap, -Size.Y * 0.5), FVector2D(-Gap - Size.X, -Size.Y * 0.5), FVector2D(-Size.X * 0.5, -Gap - Size.Y), FVector2D(-Size.X * 0.5, Gap),
 				FVector2D(-Icon.R, -Gap - Size.Y), FVector2D(Icon.R - Size.X, -Gap - Size.Y), FVector2D(-Icon.R, Gap), FVector2D(Icon.R - Size.X, Gap),
 				FVector2D(-Size.X * 0.5, -Gap - Size.Y - 7.0 * S), FVector2D(-Size.X * 0.5, Gap + 7.0 * S) };
-			for (const FVector2D& Try : Tries)
+			// Above or below a western place, so that its name stays off the road and paths that run through it.
+			const int32 First = Icon.Kind == EJobMapIcon::West ? 2 : 0;
+			for (int32 Turn = 0; Turn < UE_ARRAY_COUNT(Tries); ++Turn)
 			{
-				const FVector2D From = Icon.At + Try;
+				const FVector2D From = Icon.At + Tries[(Turn + First) % UE_ARRAY_COUNT(Tries)];
 				const FBox2D Box(From - FVector2D(3.0 * S, 0.0), From + Size + FVector2D(3.0 * S, 0.0));
-				if (Box.Min.X < X + 3.f * S || Box.Min.Y < Y + 3.f * S || Box.Max.X > X + Side - 3.f * S || Box.Max.Y > Y + Side - 3.f * S) continue;
+				if (Box.Min.X < X + 6.f * S || Box.Min.Y < Y + 6.f * S || Box.Max.X > X + Width - 6.f * S || Box.Max.Y > Y + High - 6.f * S) continue;
 				if (Taken.ContainsByPredicate([&Box](const FBox2D& Other) { return Other.Intersect(Box); })) continue;
 				Taken.Add(Box);
 				Tags.Add({ &Icon, From });
-				B.AddRect(float(Box.Min.X), float(Box.Min.Y), float(Box.Max.X - Box.Min.X), float(Box.Max.Y - Box.Min.Y), SRGB(9, 17, 18, 0.6f));
+				B.AddRect(float(Box.Min.X), float(Box.Min.Y), float(Box.Max.X - Box.Min.X), float(Box.Max.Y - Box.Min.Y), SRGB(9, 17, 18, 0.72f));
+				break;
+			}
+		}
+		// How far the pin is, if the names left room. The corner of the page always says it.
+		FString PinSay;
+		FVector2D PinSayAt = FVector2D::ZeroVector;
+		if (bHere && Panel.Waypoint().IsSet())
+		{
+			const FString Far = JobMetres(Me.GetActorLocation(), FVector(Panel.Waypoint().GetValue(), 0.0));
+			const FVector2D Size = Text.Measure(Far, Pt, EWeight::Bold), Middle = PinBox.GetCenter(), Half = PinBox.GetExtent();
+			const double Gap = 5.0 * S;
+			for (const FVector2D& Try : { FVector2D(Half.X + Gap, -Size.Y * 0.8), FVector2D(-Half.X - Gap - Size.X, -Size.Y * 0.8), FVector2D(-Size.X * 0.5, Half.Y + 2.0 * S), FVector2D(-Size.X * 0.5, -Half.Y - 2.0 * S - Size.Y) })
+			{
+				const FVector2D From = Middle + Try;
+				const FBox2D Box(From - FVector2D(3.0 * S, 0.0), From + Size + FVector2D(3.0 * S, 0.0));
+				if (Box.Min.X < X || Box.Min.Y < Y || Box.Max.X > X + Width || Box.Max.Y > Y + High) continue;
+				if (Taken.ContainsByPredicate([&Box](const FBox2D& Other) { return Other.Intersect(Box); })) continue;
+				B.AddRect(float(Box.Min.X), float(Box.Min.Y), float(Box.Max.X - Box.Min.X), float(Box.Max.Y - Box.Min.Y), SRGB(9, 17, 18, 0.72f));
+				PinSay = Far;
+				PinSayAt = From;
 				break;
 			}
 		}
 		B.Flush(Text.Canvas);
+		if (!PinSay.IsEmpty()) Text.Draw(PinSay, float(PinSayAt.X), float(PinSayAt.Y), Pt, P.TealBright, EWeight::Bold, 0.f, 0.f, 0.f, 0.9f);
 		for (const FTag& Tag : Tags) Text.Draw(Tag.Icon->Say, float(Tag.At.X), float(Tag.At.Y), Pt, Tag.Icon->Ink, EWeight::Bold, 0.f, 0.f, 0.f, 0.9f);
 
-		const float Rose = float(Ring) + 11.f * S;
-		Text.Draw(TEXT("N"), float(Mid.X), float(Mid.Y) - Rose, 9.f * S, P.AmberBright, EWeight::Bold, 0.5f, 0.5f);
-		Text.Draw(TEXT("E"), float(Mid.X) + Rose, float(Mid.Y), 7.f * S, P.IvoryMuted, EWeight::Bold, 0.5f, 0.5f);
-		Text.Draw(TEXT("S"), float(Mid.X), float(Mid.Y) + Rose, 7.f * S, P.IvoryMuted, EWeight::Bold, 0.5f, 0.5f);
-		Text.Draw(TEXT("W"), float(Mid.X) - Rose, float(Mid.Y), 7.f * S, P.IvoryMuted, EWeight::Bold, 0.5f, 0.5f);
-		Text.Draw(TEXT("10 m"), X + 12.f * S, Y + Side - 18.f * S, 8.f * S, P.IvorySoft, EWeight::Regular, 0.f, 1.f);
+		// ---- lettering on the page, outside the land
+		Text.Draw(TEXT("N"), float(Rose.X), float(Rose.Y - RoseR) - 1.f * S, 9.f * S, P.AmberBright, EWeight::Bold, 0.5f, 1.f);
+		const FVector2D Foot = Spot(FJobMapCover::ScaleAt());
+		Text.Draw(TEXT("0"), float(Foot.X), float(Foot.Y) - 1.f * S, 8.f * S, P.IvorySoft, EWeight::Regular, 0.f, 1.f);
+		Text.Draw(TEXT("20 m"), float(Foot.X + 2000.0 * Zoom), float(Foot.Y) - 1.f * S, 8.f * S, P.IvorySoft, EWeight::Regular, 1.f, 1.f);
+		const FVector2D Title = Spot(FVector2D(FJobMapGround::East - 230.f, FJobMapGround::North + 190.f));
+		Text.Draw(TEXT("EMERALD REACH"), float(Title.X), float(Title.Y), 9.6f * S, P.IvorySoft, EWeight::Bold, 1.f, 0.f, 0.8f * S);
 	}
 
-	// ------------------------------------------------------------------ the panel
-
-	static void DrawWorkshop(FTriBatch& B, const FTextDrawer& Text, FCalyxJobPanel& Panel, const ACalyxController& PC, const ACalyxCharacter& Me,
-		const FHudState& State, const FString& Reply, float X, float Y, float W, float H, float S);
-
-	static void DrawJobPanel(FTriBatch& B, const FTextDrawer& Text, const ACalyxController& PC, const ACalyxCharacter& Me, const FHudState& State,
-		float ViewW, float ViewH, float UserScale, float Now)
-	{
-		FCalyxJobPanel& Panel = *PC.Jobs;
-		const FPalette& P = Colors();
-		const ECalJobView View = Panel.Current();
-		const bool bGiver = View == ECalJobView::Giver, bMap = View == ECalJobView::Map, bCraft = View == ECalJobView::Workshop;
-		const float S = FMath::Clamp(FMath::Min(ViewW / 1600.f, ViewH / 900.f) * 1.12f, 0.86f, 2.2f);
-		float Scale = FMath::Min(S * UserScale, FMath::Min(ViewW / 980.f, ViewH / 560.f));
-		Panel.Rebuild(Me);
-		Panel.BeginHits();
-		const FString Reply = Panel.Reply(PC);
-		const FCalJobDef* Job = CalyxJobs::Find(Panel.ChosenId());
-
-		// The map has a fixed size. The journal keeps the map's width and top edge, so the tabs stay put, and is only as tall as it needs to be.
-		// An offer is a narrow panel on the right, clear of the player and whoever they are talking to.
-		float W = 940.f * Scale, H = 520.f * Scale, RowsH = 0.f;
-		float X = (ViewW - W) * 0.5f, Y = (ViewH - H) * 0.5f;
-		TArray<FString, TInlineAllocator<8>> ReplyLines;
-		const bool bRows = bGiver && Panel.Rows().Num() > 1;
-		if (bGiver)
-		{
-			Scale = FMath::Min(Scale, ViewW * 0.4f / 400.f);
-			const float Room = ViewH - 32.f;
-			for (int32 Pass = 0; Pass < 4; ++Pass)
-			{
-				W = 400.f * Scale;
-				RowsH = bRows ? 42.f * Scale * FMath::Min(3, Panel.Rows().Num()) + 8.f * Scale : 0.f;
-				const float Inner = W - 44.f * Scale;
-				ReplyLines = WrapJobText(Text, Reply, 10.6f * Scale, EWeight::Regular, Inner);
-				const float JobH = Job ? DrawJobDetails(B, Text, Me, *Job, true, !bRows, false, 0.f, 0.f, Inner, Scale, false) : 24.f * Scale;
-				H = (60.f + 17.f * FMath::Max(1, ReplyLines.Num()) + 56.f) * Scale + RowsH + JobH;
-				if (H <= Room || Pass == 3) break;
-				Scale *= 0.99f * Room / H; // an unusually long job
-			}
-			// On a very wide screen it stays near the middle, where the conversation is.
-			X = (ViewW + FMath::Min(ViewW, ViewH * 16.f / 9.f)) * 0.5f - W - 24.f * Scale;
-			Y = FMath::Max(16.f, FMath::Min(ViewH * 0.22f, ViewH - 16.f - H));
-		}
-		else if (!bMap && !bCraft)
-		{
-			const float Inner = W - (44.f + 302.f) * Scale;
-			ReplyLines = WrapJobText(Text, Reply, 10.6f * Scale, EWeight::Regular, Inner);
-			// Room for the abandon question is always there, so asking it moves nothing.
-			const float JobH = Job ? DrawJobDetails(B, Text, Me, *Job, false, true, true, 0.f, 0.f, Inner, Scale, false) : 24.f * Scale;
-			H = FMath::Min(H, FMath::Max(5.f * 42.f * Scale, JobH) + (60.f + 17.f * FMath::Max(1, ReplyLines.Num()) + 56.f) * Scale);
-		}
-		const float Pad = 22.f * Scale;
-		if (bGiver)
-		{
-			const FLinearColor Shade = SRGB(4, 8, 9, 0.34f);
-			const float Fade = 150.f * Scale;
-			B.AddRect(0, 0, ViewW, ViewH, SRGB(4, 8, 9, 0.08f));
-			B.AddRectGradH(X - Fade, 0, Fade, ViewH, WithAlpha(Shade, 0.f), Shade);
-			B.AddRect(X, 0, ViewW - X, ViewH, Shade);
-		}
-		else B.AddRect(0, 0, ViewW, ViewH, SRGB(4, 8, 9, 0.38f));
-		B.AddChamferPanel(X, Y, W, H, 6.f * Scale, 14.f * Scale, 14.f * Scale, 6.f * Scale,
-			SRGB(9, 17, 18, 0.97f), SRGB(12, 23, 24, 0.95f), P.HairlineHi, FMath::Max(1.f, 1.2f * Scale));
-		B.AddRect(X + 12.f * Scale, Y, 44.f * Scale, FMath::Max(2.f, 2.4f * Scale), P.AmberBright);
-		B.AddRect(X + Pad, Y + 46.f * Scale, W - Pad * 2.f, 1.f, P.Hairline);
-		B.Flush(Text.Canvas);
-
-		// Header: the giver's name, or the tabs with their keys. Close is always top right.
-		const float HeadY = Y + 25.f * Scale;
-		if (bGiver)
-		{
-			const bool bNell = Panel.Giver() == ECalJobSite::Mechanic;
-			const float NameW = float(Text.Draw(bNell ? TEXT("Nell") : CalyxJobUI::SiteName(Panel.Giver()), X + Pad, HeadY, 14.f * Scale,
-				P.AmberBright, EWeight::Bold, 0.f, 0.5f, 0.4f * Scale).X);
-			if (bNell) Text.Draw(TEXT("Forge mechanic"), X + Pad + NameW + 9.f * Scale, HeadY + Scale, 10.4f * Scale, P.IvoryMuted, EWeight::Regular, 0.f, 0.5f);
-		}
-		else
-		{
-			float TabX = X + Pad;
-			auto Tab = [&](const TCHAR* Label, ECalBind Bind, ECalJobAct Act, bool bOn)
-			{
-				const float From = TabX;
-				TabX += DrawKeycap(B, Text, State.Keys.Get(Bind), TabX, HeadY, Scale, bOn ? P.AmberBright : P.HairlineHi, P.Ivory) + 8.f * Scale;
-				const bool bOver = Panel.IsHovered(Act, 0);
-				TabX += float(Text.Draw(Label, TabX, HeadY, 13.f * Scale, bOn ? P.Ivory : bOver ? P.AmberBright : P.IvoryMuted, EWeight::Bold, 0.f, 0.5f, 0.3f * Scale).X);
-				if (bOn) B.AddRect(From, Y + 44.f * Scale, TabX - From, 2.4f * Scale, P.AmberBright);
-				else Panel.AddHit(FBox2D(FVector2D(From, Y + 8.f * Scale), FVector2D(TabX, Y + 44.f * Scale)), Act, 0);
-				TabX += 26.f * Scale;
-			};
-			Tab(TEXT("Jobs"), ECalBind::Journal, ECalJobAct::Journal, !bMap && !bCraft);
-			Tab(TEXT("Map"), ECalBind::Map, ECalJobAct::Map, bMap);
-			Tab(TEXT("Workshop"), ECalBind::Workshop, ECalJobAct::Workshop, bCraft);
-			B.Flush(Text.Canvas);
-		}
-		const float CloseW = float(Text.Measure(TEXT("Close"), 10.4f * Scale).X);
-		const float EscW = MeasureKeycapWidth(Text, TEXT("Esc"), Scale);
-		const float CloseX = X + W - Pad - CloseW - EscW - 7.f * Scale;
-		DrawKeycap(B, Text, TEXT("Esc"), CloseX, HeadY, Scale, P.HairlineHi, P.Ivory);
-		Text.Draw(TEXT("Close"), X + W - Pad, HeadY, 10.4f * Scale, Panel.IsHovered(ECalJobAct::Close, 0) ? P.AmberBright : P.IvorySoft, EWeight::Regular, 1.f, 0.5f);
-		Panel.AddHit(FBox2D(FVector2D(CloseX, Y + 8.f * Scale), FVector2D(X + W - Pad, Y + 42.f * Scale)), ECalJobAct::Close, 0);
-
-		const float Top = Y + 60.f * Scale, Foot = Y + H - 50.f * Scale;
-		if (bCraft)
-		{
-			DrawWorkshop(B, Text, Panel, PC, Me, State, Reply, X + Pad, Top, W - Pad * 2.f, H - 78.f * Scale, Scale);
-			return;
-		}
-		if (bMap)
-		{
-			const float Side = H - 76.f * Scale, SideX = X + Pad + Side + 24.f * Scale, SideW = X + W - Pad - SideX;
-			DrawJobMap(B, Text, Panel, Me, X + Pad, Top, Side, Scale, Now);
-			const bool bHere = !Me.Hunt->IsInFoundry();
-			const bool bKnowsRelay = CalyxJobUI::KnowsRelay(Me.Profile->Progress().Journal);
-			Text.Draw(TEXT("Travel to"), SideX, Top, 11.f * Scale, P.Amber, EWeight::Bold);
-			float RowY = Top + 24.f * Scale;
-			for (int32 I = 0; I < Panel.Buttons().Num(); ++I, RowY += 58.f * Scale)
-			{
-				const FCalJobButton& Button = Panel.Buttons()[I];
-				const bool bLocked = Button.Id == int32(ECalJobSite::Relay) && !bKnowsRelay;
-				DrawJobButton(B, Text, Panel, I, SideX, RowY, SideW, 50.f * Scale, Scale,
-					bLocked ? TEXT("Visit the relay at the ford to unlock") : !bHere ? TEXT("Return to the Reach first") : Button.bEnabled ? TEXT("Travel now") : TEXT("You are here"));
-			}
-			for (const FString& Line : WrapJobText(Text, Reply.IsEmpty() ? FString(TEXT("You can travel when no machine is after you.")) : Reply, 10.4f * Scale, EWeight::Regular, SideW))
-			{
-				Text.Draw(Line, SideX, RowY + 4.f * Scale, 10.4f * Scale, Reply.IsEmpty() ? P.IvoryMuted : P.AmberBright);
-				RowY += 17.f * Scale;
-			}
-			const FCalJobLead Lead = Job ? CalyxJobUI::LeadFor(Me, *Job) : CalyxJobUI::Lead(Me);
-			if (Lead.Job)
-			{
-				RowY += 24.f * Scale;
-				Text.Draw(TEXT("Job"), SideX, RowY, 11.f * Scale, P.Amber, EWeight::Bold);
-				Text.Draw(FitTextToWidth(Text, Lead.Job->Title, 12.f * Scale, EWeight::Bold, 0.f, SideW), SideX, RowY + 20.f * Scale, 12.f * Scale, P.Ivory, EWeight::Bold);
-				FString Step = Lead.Job->Goals.IsValidIndex(Lead.Goal) ? Lead.Job->Goals[Lead.Goal].Label : FString(JobGiverLine(Lead.Job->Giver));
-				if (Lead.bHasPlace && bHere) Step += TEXT("  \u00B7  ") + JobMetres(Me.GetActorLocation(), Lead.Place);
-				float StepY = RowY + 41.f * Scale;
-				for (const FString& Line : WrapJobText(Text, Step, 10.8f * Scale, EWeight::Regular, SideW))
-				{
-					Text.Draw(Line, SideX, StepY, 10.8f * Scale, P.IvorySoft);
-					StepY += 18.f * Scale;
-				}
-			}
-			return;
-		}
-
-		float BodyX = X + Pad, BodyY = Top;
-		if (bGiver)
-		{
-			if (RowsH > 0.f) DrawJobRows(B, Text, Panel, Me, BodyX, Top, W - Pad * 2.f, RowsH, Scale);
-			BodyY += RowsH;
-		}
-		else
-		{
-			const float ListW = 270.f * Scale;
-			DrawJobRows(B, Text, Panel, Me, BodyX, Top, ListW, H - 82.f * Scale, Scale);
-			B.AddRect(BodyX + ListW + 14.f * Scale, Top, 1.f, H - 82.f * Scale, P.Hairline);
-			B.Flush(Text.Canvas);
-			BodyX += ListW + 32.f * Scale;
-		}
-		const float BodyW = X + W - Pad - BodyX;
-		if (Job) DrawJobDetails(B, Text, Me, *Job, bGiver, !bRows, Panel.IsAsking(), BodyX, BodyY, BodyW, Scale, true);
-		else Text.Draw(bGiver ? TEXT("No work right now.") : TEXT("No jobs yet."), BodyX, BodyY, 12.f * Scale, P.IvorySoft);
-		for (int32 I = 0; I < ReplyLines.Num(); ++I)
-			Text.Draw(ReplyLines[I], BodyX, Foot - (3.f + 17.f * (ReplyLines.Num() - I)) * Scale, 10.6f * Scale, P.AmberBright);
-		DrawJobButtonRow(B, Text, Panel, BodyX, Foot, Scale);
-	}
+#include "HuntFieldJournal.inl"

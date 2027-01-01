@@ -70,9 +70,9 @@ Calyx targets Windows desktop PCs with keyboard and mouse from `720p` through `1
 
 The desktop HUD in `ACalyxHUD` and `HuntCombatHUD.inl` ([hud.md](../unreal/design/hud.md)) is designed to leave over 90% of the screen clear.
 
-- **Framing and desktop controls** · Peripheral chamfered slate-pine panels use sub-linear desktop scaling (`720p`–`1440p`) and engine FreeType text, with `Tab` cursor toggle, `H` nameplate toggle, `Home` trail reset, `C` loom fitting panel and desktop guest chat/party/mute controls (`Enter`, `/say`, `/party`).
+- **Framing and desktop controls** · In the Reach, a slim compass follows the camera while health and the tracked job share the upper left. The Foundry boss bar takes the centre, with a circular arena map to the right. Use `Tab` for the cursor, `H` for nameplates, `Home` to reset the trail and `C` for the character sheet. `Enter` opens chat with `/say` and `/party`.
 - **Combat sightline cues** · Camera-trace center reticle with bow draw arcs, an exact `34 cm` jaw **weakpoint highlight** matching the server collider, strictly owner-scoped hit confirmation (`RecentImpacts()`), directional incoming-damage and offscreen threat arcs (Hound lunge and training automaton pulse), world-space enemy HP/jaw/windup/status readouts and staggered floating damage numbers.
-- **Weapon kits, vitals and navigation** · Distinct geometric glyphs for all 8 Spear/Bow skills (`1`–`4`) with cooldown sweeps, vitality, stamina and shield-charge bars, `[F] MANTLE` clasp badge, relay beacon world and offscreen edge waypoints, teammate markers and a whisper keybind footer that dims during aiming and enemy windups.
+- **Legibility** · Use Ysabeau SC for titles and Fira Sans for instructions, measurements and key labels. Save gold for focus, sage for progress and cinnabar for health. The centre stays clear for aiming and attack warnings. Use the remaining edge space for skill and weapon silhouettes, cooldowns, party information and interaction prompts. Hold `F1` to review the controls.
 
 ### Planned for the 20-friend world
 

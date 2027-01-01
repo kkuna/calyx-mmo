@@ -2192,6 +2192,96 @@ bool FCalyxRoadJobSaveTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+// The Lodge's second job: open from the start, two clues in either order, each counted once, paid once.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCalyxLastShiftJobTest, "Calyx.ProfileStore.LastShift",
+	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
+
+bool FCalyxLastShiftJobTest::RunTest(const FString& Parameters)
+{
+	using V = ECalJobVerb;
+	using S = ECalJobSite;
+	constexpr int32 Id = 6;
+	const FCalJobDef* Job = CalyxJobs::Find(Id);
+	if (!TestTrue(TEXT("The job is in the catalogue"), Job && Job->Giver == S::Lodge && !Job->bRepeatable && Job->Goals.Num() == 2)) return false;
+	const FCalJobDef* FirstOnBoard = CalyxJobs::All().FindByPredicate([](const FCalJobDef& Def) { return Def.Giver == S::Lodge; });
+	TestTrue(TEXT("The bounty is still first on the board"), FirstOnBoard && FirstOnBoard->Id == 3);
+	TestTrue(TEXT("Saved site values have not moved"), uint8(S::Camp) == 5 && uint8(S::LostCart) == 6 && uint8(S::WestDepot) == 7);
+
+	const FCalProgress First = CalyxGear::Starter(TEXT("Isha"), MakeDistinctLook());
+	FString Error;
+	for (const bool bCartFirst : { true, false })
+	{
+		const S Sites[] = { bCartFirst ? S::LostCart : S::WestDepot, bCartFirst ? S::WestDepot : S::LostCart };
+		FTempProfileDb Temp;
+		FCalSaveResult Last;
+		auto Receive = [&Last](FCalSaveResult Result) { Last = MoveTemp(Result); };
+		{
+			FCalyxProfileStore Store(Temp.Path);
+			const FGuid Session = FGuid::NewGuid();
+			Store.Open(1, Session, Receive);
+			Store.Create(1, Session, First, Receive);
+			Store.Flush();
+			if (!TestTrue(TEXT("Create a new Seeker"), Last.bOk)) return false;
+
+			FCalProgress P = Last.State;
+			TestTrue(TEXT("A new Seeker can take it"), CalyxJobs::Available(P, Id));
+			TestFalse(TEXT("Looking around without the job counts for nothing"), CalyxJobs::Act(P, V::Use, Sites[0], 0, 0, Error));
+			TestFalse(TEXT("Nell does not hand out Lodge work"), CalyxJobs::Act(P, V::Accept, S::Mechanic, Id, 0, Error));
+			TestTrue(TEXT("Refused requests change nothing"), P == Last.State);
+			if (!TestTrue(TEXT("Take it from the board"), CalyxJobs::Act(P, V::Accept, S::Lodge, Id, 0, Error))) return false;
+			TestTrue(TEXT("Nell's job can run beside it"), CalyxJobs::Act(P, V::Accept, S::Mechanic, 1, 0, Error));
+			TestFalse(TEXT("Cannot take it twice"), CalyxJobs::Act(P, V::Accept, S::Lodge, Id, 1, Error));
+
+			const FCalJournal Before = P.Journal;
+			if (!TestTrue(TEXT("Find the first clue"), CalyxJobs::Act(P, V::Use, Sites[0], 0, 0, Error))) return false;
+			const FString Clue = CalyxJobs::Clue(Before, P.Journal);
+			TestFalse(TEXT("The first clue has words"), Clue.IsEmpty());
+			const FCalJobRun* Road = CalyxJobs::Run(P.Journal, 1);
+			TestTrue(TEXT("The old cart is not Nell's cart"), Road && Road->State == ECalJobState::Active && Road->Counts[0] == 0);
+
+			const FCalProgress Once = P;
+			TestFalse(TEXT("The same clue never counts twice"), CalyxJobs::Act(P, V::Use, Sites[0], 0, 0, Error));
+			TestTrue(TEXT("A second look repeats the clue and saves nothing"), Error == Clue && P == Once && CalyxJobs::Clue(Once.Journal, P.Journal).IsEmpty());
+			TestFalse(TEXT("One clue is not enough"), CalyxJobs::Act(P, V::TurnIn, S::Lodge, Id, 1, Error));
+
+			Store.Commit(1, Session, P, TEXT("job_use"), FString(), Receive);
+			Store.Flush();
+			if (!TestTrue(TEXT("The first clue is saved"), Last.bOk && Last.State.Journal == P.Journal)) return false;
+			Store.Close(1, Session);
+			Store.Flush();
+		}
+		{
+			FCalyxProfileStore Store(Temp.Path);
+			const FGuid Session = FGuid::NewGuid();
+			Store.Open(1, Session, Receive);
+			Store.Flush();
+			FCalProgress P = Last.State;
+			const FCalJournal Before = P.Journal;
+			if (!TestTrue(TEXT("Find the second clue after coming back"), Last.bOk && CalyxJobs::Act(P, V::Use, Sites[1], 0, 0, Error))) return false;
+			TestFalse(TEXT("The second clue has words"), CalyxJobs::Clue(Before, P.Journal).IsEmpty());
+			const FCalJobRun* Run = CalyxJobs::Run(P.Journal, Id);
+			TestTrue(TEXT("Ready to hand in"), Run && Run->State == ECalJobState::Ready);
+			TestFalse(TEXT("Nell does not pay for Lodge work"), CalyxJobs::Act(P, V::TurnIn, S::Mechanic, Id, 1, Error));
+			if (!TestTrue(TEXT("Hand in at the board"), CalyxJobs::Act(P, V::TurnIn, S::Lodge, Id, 1, Error))) return false;
+			TestTrue(TEXT("Paid exactly once"), P.XP == First.XP + Job->RewardXP && P.Shards == First.Shards + Job->RewardShards);
+			TestFalse(TEXT("No second payout"), CalyxJobs::Act(P, V::TurnIn, S::Lodge, Id, 1, Error));
+			TestFalse(TEXT("Not offered again"), CalyxJobs::Available(P, Id));
+			TestTrue(TEXT("The bounty is still open"), CalyxJobs::Available(P, 3));
+
+			Store.Commit(1, Session, P, TEXT("job_turnin"), TEXT("job:6:1"), Receive);
+			Store.Flush();
+			if (!TestTrue(TEXT("The turn-in is saved and opens no relay"), Last.bOk && Last.WorldRelays == 0 && Last.State.Journal.Discovered == 0)) return false;
+			const FCalProgress Paid = Last.State;
+			Store.Commit(1, Session, P, TEXT("job_turnin"), TEXT("job:6:1"), Receive);
+			Store.Flush();
+			TestTrue(TEXT("A retry cannot pay again"), Last.bOk && Last.bDuplicate && Last.State == Paid);
+			Store.Close(1, Session);
+			Store.Flush();
+		}
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCalyxWorkshopSaveTest, "Calyx.ProfileStore.Workshop",
 	EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter)
 

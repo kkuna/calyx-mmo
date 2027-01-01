@@ -52,7 +52,7 @@ namespace CalyxJobUI
 
 enum class ECalJobView : uint8 { Closed, Giver, Journal, Map, Workshop };
 
-enum class ECalJobAct : uint8 { None, Select, Accept, TurnIn, Pin, Unpin, AskAbandon, Abandon, Keep, Travel, Journal, Map, Close, Workshop, Craft };
+enum class ECalJobAct : uint8 { None, Select, Accept, TurnIn, Pin, Unpin, AskAbandon, Abandon, Keep, Travel, Journal, Map, Close, Workshop, Craft, ClearWaypoint };
 
 struct FCalJobButton
 {
@@ -109,8 +109,14 @@ public:
 	const FCalRecipeState* StateOf(int32 Id) const { return Recipes.FindByPredicate([Id](const FCalRecipeState& It) { return It.Id == Id; }); }
 	/** Seconds since this recipe was made and saved, or a large number. */
 	double MadeAge(const ACalyxController& PC, int32 Id) const;
-	void BeginHits() { Hits.Reset(); }
+	void BeginHits() { Hits.Reset(); CmPerPixel = 0.0; WaypointGrip = FBox2D(ForceInit); }
 	void AddHit(const FBox2D& Box, ECalJobAct Act, int32 Id) { Hits.Add({ Box, Act, Id }); }
+	/** A place on the Reach this player marked for themselves, in world cm. Only this screen knows it, and it goes when they leave the character. */
+	const TOptional<FVector2D>& Waypoint() const { return OwnPin; }
+	/** Where the map was drawn: the screen place of a world place, and how much ground one pixel covers. */
+	void ReportMap(const FVector2D& Corner, const FVector2D& Origin, double Cm) { MapCorner = Corner; MapOrigin = Origin; CmPerPixel = Cm; }
+	/** Where the player's own pin was drawn. A right click there takes it up again. */
+	void ReportWaypoint(const FBox2D& Box) { WaypointGrip = Box; }
 
 private:
 	struct FHit { FBox2D Box; ECalJobAct Act = ECalJobAct::None; int32 Id = 0; };
@@ -133,6 +139,7 @@ private:
 	bool Gather(ACalyxController& PC, const ACalyxCharacter& Seeker);
 	void CheckRecipes(const FCalProgress& Player);
 	void Follow(ACalyxController& PC);
+	void RightClickMap(const ACalyxController& PC, const FVector2D& At, bool bOnMap);
 	void Hold(const ACalyxController& PC, ECalBind Bind);
 	bool Tapped(const ACalyxController& PC, ECalBind Bind) const;
 	void WatchHeldKey(const ACalyxController& PC);
@@ -155,6 +162,11 @@ private:
 	ECalJobAct HoverAct = ECalJobAct::None, PressAct = ECalJobAct::None;
 	int32 HoverId = 0, PressId = 0;
 	FVector2D Mouse = FVector2D(-1, -1);
+
+	TOptional<FVector2D> OwnPin, RightPress; // RightPress is on the screen
+	FVector2D MapCorner = FVector2D::ZeroVector, MapOrigin = FVector2D::ZeroVector;
+	double CmPerPixel = 0.0; // 0 while no map is drawn
+	FBox2D WaypointGrip = FBox2D(ForceInit);
 
 	// The key that opened or closed the panel repeats while it is held. It counts again only after it has been let go.
 	FKey Held;

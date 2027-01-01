@@ -9,6 +9,7 @@
 #include "CalyxCraft.h"
 #include "SunreachGather.h"
 #include "ReachTraversal.h"
+#include "WestReach.h"
 #include "RoadCart.h"
 #include "GameFramework/GameStateBase.h"
 #include "CalyxCharacter.h"
@@ -30,6 +31,7 @@
 #include "Camera/PlayerCameraManager.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
+#include "Slate/SceneViewport.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "Framework/Application/SlateApplication.h"
@@ -314,6 +316,24 @@ namespace
 			PendingRelease.AddUnique(Key);
 		}
 
+		// Reposition the offscreen viewport on both halves of the click. Slate can send
+		// a synthetic mouse move between frames. Never move the desktop cursor.
+		bool PointAtMeadow(ACalyxController& PC)
+		{
+			UGameViewportClient* Client = PC.GetWorld()->GetGameViewport();
+			FSceneViewport* Scene = Client ? Client->GetGameViewport() : nullptr;
+			if (!Scene) return false;
+			const FVector2D Size(Scene->GetSizeXY());
+			const FGeometry Geometry = FGeometry::MakeRoot(Size, FSlateLayoutTransform());
+			const FVector2D Point = Size * FVector2D(.235, .585);
+			const TSet<FKey> Buttons;
+			const FPointerEvent Move(0, Point, Point, Buttons, EKeys::Invalid, 0.f, FModifierKeysState());
+			Scene->OnMouseMove(Geometry, Move);
+			float X = 0.f, Y = 0.f;
+			const bool bMoved = PC.GetMousePosition(X, Y);
+			return bMoved && FVector2D(X, Y).Equals(Point, 1.1);
+		}
+
 		bool FlushPendingReleases(ACalyxController& PC)
 		{
 			if (PendingRelease.IsEmpty())
@@ -324,6 +344,7 @@ namespace
 			PendingRelease.Reset();
 			for (const FKey& Key : ToRelease)
 			{
+				if (Key == EKeys::RightMouseButton && PC.Jobs && PC.Jobs->Current() == ECalJobView::Map) PointAtMeadow(PC);
 				SetKeyHeld(PC, Key, false);
 			}
 			return true;
@@ -1182,8 +1203,115 @@ namespace
 					if (CalyxJobUI::Context(*Player) == Site) Key(EKeys::F);
 				};
 				if (Now - StageEnteredAt > 9.)
-					return Finish(&PC, false, FString::Printf(TEXT("job step=%d view=%d near=%d details=%s"),
-						RoadStep, int32(PC.Jobs->Current()), int32(CalyxJobUI::Context(*Player)), *Profile->Notice()));
+					return Finish(&PC, false, FString::Printf(TEXT("job step=%d view=%d near=%d details=%s at=%s"),
+						RoadStep, int32(PC.Jobs->Current()), int32(CalyxJobUI::Context(*Player)), *Profile->Notice(), *Player->GetActorLocation().ToString()));
+				if (FParse::Param(FCommandLine::Get(), TEXT("CalyxWestVisit")))
+				{
+					// Start a fresh Seeker at the Lodge. Cross the old boundary on foot and
+					// exercise both clues, the journal, travel and the save using game input.
+					const FCalJobRun* Shift = CalyxJobs::Run(State.Journal, 6);
+					auto At = [&](const FVector2D& P, double Yaw, double Pitch = -8.) {
+						Stand(WestReach::Feet(P), Yaw, Pitch);
+					};
+					switch (RoadStep)
+					{
+					case 0:
+						RoadXP = State.XP; RoadShards = State.Shards;
+						Stand(CalyxJobWorld::At(ECalJobSite::Lodge, World), -119); break;
+					case 1: Use(ECalJobSite::Lodge); break;
+					case 2: if (PC.Jobs->Current() == ECalJobView::Giver && PC.Jobs->ChosenId() == 3) Key(EKeys::Down); break;
+					case 3: if (PC.Jobs->ChosenId() == 6 && !Shift) Shot(TEXT("west_offer.png")); break;
+					case 4: Key(EKeys::Enter); break;
+					case 5: if (Shift && State.Journal.Pinned == 6 && !PC.IsJobsOpen()) Key(EKeys::M); break;
+					case 6:
+						if (PC.Jobs->Current() == ECalJobView::Map)
+						{
+							if (!PointAtMeadow(PC)) return Finish(&PC, false, TEXT("No cursor in map viewport"));
+							Key(EKeys::RightMouseButton);
+						}
+						break;
+					case 7:
+						if (const TOptional<FVector2D>& Pin = PC.Jobs->Waypoint(); Pin.IsSet())
+						{
+							if (Pin->X > -7000. || Pin->Y <= 0. || State.Journal.Pinned != 6)
+								return Finish(&PC, false, TEXT("Pin missed the west meadow or changed the tracked job"));
+							Shot(TEXT("west_map.png"));
+						}
+						break; break;
+					case 8: Key(EKeys::Escape); break;
+					case 9: if (!PC.IsJobsOpen()) At(FVector2D(-3950, 1240), 163); break;
+					case 10: SetKeyHeld(PC, EKeys::W, true); Next(); break;
+					case 11:
+						if (Player->GetActorLocation().X <= -5740.)
+						{
+							SetKeyHeld(PC, EKeys::W, false);
+							UE_LOG(LogCalyx, Display, TEXT("WARDROBECHECK MILESTONE meadow_crossing %s"), *Player->GetActorLocation().ToString());
+							Next();
+						}
+						break;
+					case 12: if (Player->GetCharacterMovement()->IsMovingOnGround()) Shot(TEXT("west_meadow.png")); break;
+					case 13: At(WestReach::LostCart + FVector2D(-36, -172), 78., -13.); break;
+					case 14: if (CalyxJobUI::Context(*Player) == ECalJobSite::LostCart) Shot(TEXT("west_cart.png")); break;
+					case 15: Use(ECalJobSite::LostCart); break;
+					case 16: if (Shift && Shift->Counts.IsValidIndex(1) && Shift->Counts[0] == 1 && Shift->Counts[1] == 0)
+						Key(EKeys::J); break;
+					case 17: if (PC.Jobs->Current() == ECalJobView::Journal) Shot(TEXT("west_journal.png")); break;
+					case 18: Key(EKeys::Escape); break;
+					case 19: if (!PC.IsJobsOpen()) At(FVector2D(-9760, 0), -162., 3.); break;
+					case 20: Shot(TEXT("west_road.png")); break;
+					case 21: At(WestReach::Depot + FVector2D(151, 50), -163., -5.); break;
+					case 22: if (CalyxJobUI::Context(*Player) == ECalJobSite::WestDepot) Shot(TEXT("west_depot.png")); break;
+					case 23: Use(ECalJobSite::WestDepot); break;
+					case 24: if (Shift && Shift->State == ECalJobState::Ready && Shift->Counts.IsValidIndex(1)
+						&& Shift->Counts[0] == 1 && Shift->Counts[1] == 1) Shot(TEXT("west_board.png")); break;
+					// Climb the fallen deck from its broken lip under movement physics.
+					case 25: At(WestReach::Depot + FVector2D(-446., 107.).GetRotated(14.), -76., 7.); break;
+					case 26: SetKeyHeld(PC, EKeys::W, true); Next(); break;
+					case 27:
+					{
+						const FVector Here = Player->GetActorLocation();
+						const double Floor = Here.Z - Player->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+						if (Here.Y < -856. && Floor > WestReach::Feet(WestReach::Depot).Z + 222.)
+						{
+							SetKeyHeld(PC, EKeys::W, false);
+							PC.SetControlRotation(FRotator(-15., 55., 0.));
+							UE_LOG(LogCalyx, Display, TEXT("WARDROBECHECK MILESTONE climbed_span %s"), *Here.ToString());
+							Next();
+						}
+						break;
+					}
+					case 28: if (Player->GetCharacterMovement()->IsMovingOnGround()) Shot(TEXT("west_span.png")); break;
+					case 29:
+					{
+						const FCalGatherSpot* Scrap = SunreachGather::Find(12);
+						if (!Scrap) return Finish(&PC, false, TEXT("Missing ridge salvage"));
+						At(FVector2D(Scrap->Feet) + FVector2D(124., 42.), -149., -18.);
+						break;
+					}
+					case 30: if (const auto* Spot = CalyxJobUI::GatherSpot(*Player); Spot && Spot->Id == 12) Key(EKeys::F); break;
+					case 31: if (Profile->GatherSecondsLeft(12) > 0 && State.Salvage > 0)
+						At(WestReach::Lookout + FVector2D(396, 409), -134., 6.); break;
+					case 32: Shot(TEXT("west_ridge.png")); break;
+					case 33: Key(EKeys::M); break;
+					case 34:
+						if (PC.Jobs->Current() == ECalJobView::Map && PC.Jobs->Waypoint().IsSet())
+							Key(EKeys::Delete);
+						break;
+					case 35:
+						if (PC.Jobs->Current() == ECalJobView::Map && !PC.Jobs->Waypoint().IsSet())
+							Shot(TEXT("west_return.png"));
+						break;
+					case 36: Key(EKeys::Enter); break;
+					case 37: if (!PC.IsJobsOpen() && FVector::Dist2D(Player->GetActorLocation(), CalyxJobWorld::At(ECalJobSite::Camp, World)) < 1000.)
+						Stand(CalyxJobWorld::At(ECalJobSite::Lodge, World), -119); break;
+					case 38: Use(ECalJobSite::Lodge); break;
+					case 39: if (PC.Jobs->Current() == ECalJobView::Giver && PC.Jobs->ChosenId() == 6) Shot(TEXT("west_reward.png")); break;
+					case 40: Key(EKeys::Enter); break;
+					case 41: if (Shift && Shift->Completions == 1 && State.XP == RoadXP + 70 && State.Shards == RoadShards + 20)
+						StepCapture(PC, TEXT("west_lodge.png"), TEXT("west_complete"), EStage::Complete, Now); break;
+					}
+					return;
+				}
 				switch (RoadStep)
 				{
 				case 0: RoadXP = State.XP; RoadShards = State.Shards; RoadSalves = CalyxGear::ItemCount(State, ECalItem::HealingSalve); Shot(TEXT("road_start.png")); break;

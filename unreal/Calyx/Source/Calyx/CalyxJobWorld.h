@@ -9,11 +9,11 @@ class UWorld;
 
 /**
  * Where road jobs are done, and who shares in a hunt. Needs nothing that is drawn, so a server and a client give the same answers.
- * The mechanic, board, cart and relay station are used with F. Camp is only somewhere to travel to. Game thread.
+ * The mechanic, board, cart, relay station and the two places on the old west road are used with F. Camp is only somewhere to travel to. Game thread.
  */
 namespace CalyxJobWorld
 {
-/** The place itself, at ground level: the mechanic's own feet, the reading spot, the middle of the cart, the spot at the relay station, the first camp arrival. Zero for None. */
+/** The place itself, at ground level: the mechanic's own feet, the reading spot, the middle of the cart, the spot at the relay station, the first camp arrival, the overturned cart, the depot's shift board. Zero for None. */
 FVector At(ECalJobSite Site, const UWorld* World);
 
 /** The closest place this Seeker can use right now, or None. For prompts. */

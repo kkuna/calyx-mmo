@@ -16,6 +16,12 @@ Then the bell rings. You can follow the patrol, cut across the ridge for a shot 
 
 **On a quiet evening** the cart still makes the trip. Follow it from the gate to the wreck and back and you can see the same load end up on Nell’s bench. At dusk the next shift lights the forge and repairs the patrol’s gear. Save the sky flare for the occasional big valley event. Keep essential services available even when a delivery is late.
 
+### A Lodge errand in the western Reach
+
+[The Last Shift](../unreal/design/west-reach.md) starts at the Lodge. Sella needs a safe walking route for the next salvage crew. Last spring's wreck bears the same crew mark as the shift board at West Depot. A pine and two notches point to Pine Lookout and the high trail home. The road still works, but a Scrap-Hound has learned where crates fall off the carts.
+
+Players can read either clue first, take the ridge without a job, or bring supplies straight back to Nell. The wreck predates her current delivery. Her cart keeps moving and her investigation of the signal stays separate.
+
 ## One problem on the road
 
 You're an apprentice Seeker. Your crew brings people and parts home. Lately, **machines have started attacking anyone who calls for help**.
