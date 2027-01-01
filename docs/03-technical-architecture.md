@@ -146,12 +146,13 @@ game/
 
 ### 3D asset pipeline
 
-Use Tripo Studio for original organic forms, clothing, creatures and other detailed props. Keep moving joints, breakable parts and gameplay collision explicit. The [workshop](../art/waystation/README.md) is an example of using the same Blender dimensions to generate a rendered prop and a traversal surface.
+Start with the [art notes](../art/README.md). The existing Seeker rig, workshop building tools and machine parts give artists and agents a local starting point. Reuse a compatible mesh, derive a variant or build in Blender when the design is already understood. Reserve Tripo Studio for a new design whose form is difficult to establish locally.
 
-1. **Prepare a reference.** Use an original design with readable proportions, distinct materials and a clear silhouette. For gear, include a guide for the body and its attachment points. Keep inspiration screenshots private.
-2. **Generate once per design.** Follow [Tripo Studio MCP](https://github.com/Tripo-Developer/Tripo-Studio-MCP) through OAuth. Record the input, generation settings and estimated cost. Keep job identifiers and raw exports local. Retrying a dropped response uses the original request key. The Studio subscription and [API balance](https://www.tripo3d.ai/help/api-plugins/tripo-studiotripo-api) are separate.
-3. **Fit in Blender.** Use metres and the existing rest pose. Remove baked lighting, repair seams, simplify hidden geometry, set material roughness, and keep each piece attached through a full turn, stride, jump and roll. Decouple visual geometry from attack volumes.
-4. **Ship locally.** Store reusable source and conversion notes under `art/` and optimized models under `apps/client/public/models/`. Include all textures in the asset or its local manifest. Check both desktop browsers, the real third-person camera and the production download budget. Players need no modeling service or account.
+1. **Prepare a whole-model reference.** Show the complete original design, head to toe or nose to tail, with room around the silhouette and gaps between moving parts. A neutral rest pose helps with rigging. Keep inspiration screenshots private.
+2. **Generate the entire model in one job.** Use [Tripo Studio MCP](https://github.com/Tripo-Developer/Tripo-Studio-MCP) through OAuth. Keep job identifiers and raw exports local. Record the input, settings and cost estimate. Retrying a dropped response uses the original request key. The Studio subscription and [API balance](https://www.tripo3d.ai/help/api-plugins/tripo-studiotripo-api) are separate.
+3. **Separate and fit in Blender.** Preserve the complete reference, then split a working copy into the base, removable equipment, rigid mechanisms and breakable parts. Build hidden surfaces and attachment points. Use metres, the existing rest pose and explicit collision shapes. Check every part through a turn, stride, jump and roll.
+4. **Keep what the next artist needs.** Document measured proportions, material response, pivots, weights and repairs. Save reusable tools under `art/`. A later variation should start from that work locally.
+5. **Ship locally.** Put optimized models under `apps/client/public/models/`. Include all textures in the asset or its local manifest. Check both desktop browsers, the real third-person camera and the production download budget. Players need no modeling service or account.
 
 ### Rendering equipment
 
