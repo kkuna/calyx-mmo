@@ -1,6 +1,7 @@
 import { afterEach, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { initPhysics, Movement, STEP, type MoveInput } from '../src/movement';
+import { buildArena, groundHeight, SPAWN } from '../src/arena';
+import { initPhysics, Movement, STEP, type MoveInput, type MovementCheckpoint } from '../src/movement';
 import {
   decrementTimer,
   rollSpeedAt,
@@ -91,7 +92,9 @@ function stepN(movement: Movement, n: number, input: MoveInput = IDLE): void {
 
 const activeMovements: Movement[] = [];
 
-function createMovement(arena: TestArena, spawn = { x: 0, y: 0.05, z: 0 }): Movement {
+type MovementArena = ConstructorParameters<typeof Movement>[0];
+
+function createMovement(arena: MovementArena, spawn = { x: 0, y: 0.05, z: 0 }): Movement {
   const m = new Movement(arena, spawn);
   activeMovements.push(m);
   return m;
@@ -730,5 +733,432 @@ describe('Camera sphere sweep cast() and reset()/dispose()', () => {
     const q = yawToQuatY(Math.PI / 2);
     assert.ok(Math.abs(q.x) < 1e-12 && Math.abs(q.z) < 1e-12);
     assert.ok(Math.abs(q.y - Math.SQRT1_2) < 1e-12 && Math.abs(q.w - Math.SQRT1_2) < 1e-12);
+  });
+});
+
+function roundTripCheckpoint(cp: MovementCheckpoint): MovementCheckpoint {
+  return JSON.parse(JSON.stringify(cp)) as MovementCheckpoint;
+}
+
+function makeProgressedPolluted(arena: MovementArena, spawn: { x: number; y: number; z: number }): Movement {
+  const m = createMovement(arena, spawn);
+  stepN(m, 15, IDLE);
+  // Drive into sprint, exhaust stamina, recover past exhaustion, enter roll, and buffer jump + dodge
+  for (let i = 0; i < 360; i++) {
+    m.step(makeInput({ x: Math.SQRT1_2, z: -Math.SQRT1_2, cameraYaw: 1.2, sprint: true }));
+    if (m.state.stamina <= 0) break;
+  }
+  stepN(m, 110, IDLE);
+  m.step(makeInput({ x: -1, z: 0, cameraYaw: 0.7, dodge: true }));
+  stepN(m, 6, makeInput({ x: -1, z: 0, cameraYaw: 0.7, jump: true, dodge: true }));
+  return m;
+}
+
+describe('Movement save() / restore() checkpointing', () => {
+  it('produces a flat JSON-serializable checkpoint, retains state identity on restore, and handles dispose safely', () => {
+    const m = createMovement(makeFlatGround(), { x: 0, y: 0.05, z: 0 });
+    const stateRef = m.state;
+    stepN(m, 12, IDLE);
+    // Idle roll at cameraYaw=0 exercises -Math.sin(0) === -0 normalization
+    m.step(makeInput({ cameraYaw: 0, dodge: true }));
+    stepN(m, 5, makeInput({ x: 0.5, z: -0.5, sprint: true, jump: true }));
+
+    const cp = m.save();
+    for (const [k, v] of Object.entries(cp)) {
+      assert.ok(
+        (typeof v === 'number' && Number.isFinite(v)) || typeof v === 'boolean',
+        `checkpoint field ${k} must be flat finite number or boolean, got ${String(v)}`,
+      );
+    }
+
+    const serialized = roundTripCheckpoint(cp);
+    assert.deepEqual(serialized, cp, 'checkpoint must survive JSON round-trip identically');
+
+    // Mutate instance away, then restore and confirm state object identity and values
+    stepN(m, 40, makeInput({ x: 1, z: 0, sprint: true }));
+    assert.notDeepEqual(m.state, {
+      x: cp.x,
+      y: cp.y,
+      z: cp.z,
+      yaw: cp.yaw,
+      speed: cp.speed,
+      verticalSpeed: cp.verticalSpeed,
+      grounded: cp.grounded,
+      roll: cp.roll,
+      stamina: cp.stamina,
+    });
+
+    m.restore(serialized);
+    assert.equal(m.state, stateRef, 'restore() must retain readonly state reference');
+    assert.deepEqual(m.save(), serialized, 'restored checkpoint must match immediately');
+
+    // Disposed instances ignore restore and do not crash on save
+    m.dispose();
+    const afterDispose = m.save();
+    assert.equal(afterDispose.x, serialized.x);
+    m.restore(serialized);
+  });
+
+  it('restores fresh unstepped checkpoint into a progressed instance and vice versa with bit-exact replay', () => {
+    const arena = makeFlatGround();
+    arena.obstacles.push(
+      { kind: 'box', x: 2.5, y: 1, z: -4, hx: 1, hy: 1, hz: 1, yaw: 0.35 },
+      { kind: 'cylinder', x: -2, y: 1, z: -6, radius: 0.8, halfHeight: 1 },
+    );
+
+    const freshRef = createMovement(arena, { x: 0, y: 0.05, z: 0 });
+    const freshCp = roundTripCheckpoint(freshRef.save());
+    assert.equal(freshCp.groundedHelpersEnabled, false);
+
+    // Progressed instance (groundedHelpersEnabled=true, active roll/buffers) restores fresh checkpoint
+    const progressed = makeProgressedPolluted(arena, { x: 12, y: 0.05, z: 8 });
+    assert.equal(progressed.save().groundedHelpersEnabled, true);
+    progressed.restore(freshCp);
+    assert.deepEqual(progressed.state, freshRef.state);
+
+    const script: MoveInput[] = [];
+    for (let t = 0; t < 150; t++) {
+      const angle = t * 0.04;
+      script.push(makeInput({
+        x: Math.sin(angle) * 0.9,
+        z: -Math.cos(angle) * 0.9,
+        cameraYaw: angle,
+        sprint: t >= 15 && t < 80,
+        jump: t === 30 || t === 95,
+        dodge: t === 55 || t === 120,
+      }));
+    }
+
+    for (let t = 0; t < script.length; t++) {
+      freshRef.step(script[t]);
+      progressed.step(script[t]);
+      assert.deepEqual(progressed.state, freshRef.state, `progressed->fresh diverged at tick ${t}`);
+    }
+    assert.deepEqual(progressed.save(), freshRef.save());
+
+    // Conversely, fresh instance at another spawn restores progressed checkpoint mid-run
+    const midCp = roundTripCheckpoint(freshRef.save());
+    const freshRestore = createMovement(arena, { x: -18, y: 4, z: 15 });
+    freshRestore.restore(midCp);
+
+    for (let t = 0; t < 120; t++) {
+      const inp = makeInput({
+        x: Math.cos(t * 0.07),
+        z: -Math.sin(t * 0.05),
+        cameraYaw: t * 0.03,
+        sprint: t < 50,
+        jump: t === 10 || t === 65,
+        dodge: t === 35 || t === 90,
+      });
+      freshRef.step(inp);
+      freshRestore.step(inp);
+      assert.deepEqual(freshRestore.state, freshRef.state, `fresh->progressed diverged at tick ${t}`);
+    }
+    assert.deepEqual(freshRestore.save(), freshRef.save());
+  });
+
+  it('replays coyote time, jump buffer, dodge buffer, exhaustion/regen, and slope/autostep helpers identically', () => {
+    // 1. Coyote time preservation after stepping off a ledge
+    {
+      const arena = makeFlatGround();
+      arena.obstacles.push({ kind: 'box', x: 0, y: 2.0, z: 0, hx: 3, hy: 2.0, hz: 3, yaw: 0 });
+      const ref = createMovement(arena, { x: 0, y: 4.05, z: -2.0 });
+      stepN(ref, 12, IDLE);
+      while (ref.state.grounded) {
+        ref.step(makeInput({ z: -1, sprint: true }));
+      }
+      stepN(ref, 2, makeInput({ z: -1 }));
+      const cp = roundTripCheckpoint(ref.save());
+      assert.ok(cp.coyoteTimer > 0 && !cp.grounded);
+
+      const fresh = createMovement(arena, { x: 10, y: 0.05, z: 10 });
+      const polluted = makeProgressedPolluted(arena, { x: -10, y: 0.05, z: 10 });
+      fresh.restore(cp);
+      polluted.restore(cp);
+
+      const tail = [
+        makeInput({ z: -1 }),
+        makeInput({ z: -1, jump: true }),
+        ...Array.from({ length: 45 }, () => makeInput({ x: 0.4, z: -0.8 })),
+      ];
+      let maxY = ref.state.y;
+      for (let i = 0; i < tail.length; i++) {
+        ref.step(tail[i]);
+        fresh.step(tail[i]);
+        polluted.step(tail[i]);
+        if (ref.state.y > maxY) maxY = ref.state.y;
+        assert.deepEqual(fresh.state, ref.state, `coyote fresh diverged at ${i}`);
+        assert.deepEqual(polluted.state, ref.state, `coyote polluted diverged at ${i}`);
+      }
+      assert.ok(maxY > 5.0, `coyote jump should have launched cleanly above 5m, got maxY=${maxY}`);
+    }
+
+    // 2. Jump buffer preservation before landing
+    {
+      const arena = makeFlatGround();
+      const ref = createMovement(arena, { x: 0, y: 0.05, z: 0 });
+      stepN(ref, 10, IDLE);
+      ref.step(makeInput({ jump: true }));
+      while (ref.state.verticalSpeed > -7.0) {
+        ref.step(IDLE);
+      }
+      ref.step(makeInput({ jump: true })); // buffer jump near touchdown
+      const cp = roundTripCheckpoint(ref.save());
+      assert.ok(cp.jumpBufferTimer > 0 && !cp.grounded);
+
+      const fresh = createMovement(arena, { x: 5, y: 0.05, z: 5 });
+      const polluted = makeProgressedPolluted(arena, { x: -5, y: 0.05, z: 5 });
+      fresh.restore(cp);
+      polluted.restore(cp);
+
+      let launched = false;
+      for (let i = 0; i < 30; i++) {
+        ref.step(IDLE);
+        fresh.step(IDLE);
+        polluted.step(IDLE);
+        if (ref.state.verticalSpeed > 6.5) launched = true;
+        assert.deepEqual(fresh.state, ref.state, `jump buffer fresh diverged at ${i}`);
+        assert.deepEqual(polluted.state, ref.state, `jump buffer polluted diverged at ${i}`);
+      }
+      assert.equal(launched, true, 'buffered jump must fire after restore');
+    }
+
+    // 3. Dodge buffer + mid-roll chaining preservation
+    {
+      const arena = makeFlatGround();
+      const ref = createMovement(arena, { x: 0, y: 0.05, z: 0 });
+      stepN(ref, 10, IDLE);
+      ref.step(makeInput({ z: -1, dodge: true }));
+      stepN(ref, 23, IDLE);
+      ref.step(makeInput({ x: -1, dodge: true })); // buffer 2nd roll
+      const cp = roundTripCheckpoint(ref.save());
+      assert.ok(cp.rolling && cp.dodgeBufferTimer > 0);
+
+      const fresh = createMovement(arena, { x: 8, y: 0.05, z: 8 });
+      const polluted = makeProgressedPolluted(arena, { x: -8, y: 0.05, z: 8 });
+      fresh.restore(cp);
+      polluted.restore(cp);
+
+      let secondRollSeen = false;
+      for (let i = 0; i < 45; i++) {
+        const inp = makeInput({ x: -1 });
+        ref.step(inp);
+        fresh.step(inp);
+        polluted.step(inp);
+        if (i >= 5 && ref.state.roll >= 0) secondRollSeen = true;
+        assert.deepEqual(fresh.state, ref.state, `dodge buffer fresh diverged at ${i}`);
+        assert.deepEqual(polluted.state, ref.state, `dodge buffer polluted diverged at ${i}`);
+      }
+      assert.equal(secondRollSeen, true, 'buffered 2nd roll must fire after restore');
+    }
+
+    // 4. Exhaustion lockout & stamina regen delay preservation
+    {
+      const arena = makeFlatGround();
+      const ref = createMovement(arena, { x: 0, y: 0.05, z: 0 });
+      stepN(ref, 10, IDLE);
+      while (ref.state.stamina > 0) {
+        ref.step(makeInput({ z: -1, sprint: true }));
+      }
+      stepN(ref, 15, makeInput({ z: -1, sprint: true }));
+      const cpDelay = roundTripCheckpoint(ref.save());
+      assert.equal(cpDelay.exhausted, true);
+      assert.ok(cpDelay.staminaRegenDelay > 0);
+
+      const fresh = createMovement(arena, { x: 4, y: 0.05, z: 4 });
+      const polluted = makeProgressedPolluted(arena, { x: -4, y: 0.05, z: 4 });
+      fresh.restore(cpDelay);
+      polluted.restore(cpDelay);
+
+      for (let i = 0; i < 160; i++) {
+        const inp = makeInput({ z: -1, sprint: true, dodge: i === 20 });
+        ref.step(inp);
+        fresh.step(inp);
+        polluted.step(inp);
+        assert.deepEqual(fresh.state, ref.state, `exhaustion fresh diverged at ${i}`);
+        assert.deepEqual(polluted.state, ref.state, `exhaustion polluted diverged at ${i}`);
+      }
+      assert.equal(ref.save().exhausted, false, 'should have recovered from exhaustion');
+      assert.ok(ref.state.speed > 7.5, 'sprint should resume after exhaustion recovery');
+    }
+
+    // 5. Slope descent & 0.4m autostep (groundedHelpersEnabled synced to Rapier controller)
+    {
+      const rampArena = makeRampArena(30);
+      const ref = createMovement(rampArena, { x: 0, y: 0.05, z: 2 });
+      stepN(ref, 10, IDLE);
+      stepN(ref, 140, makeInput({ z: -1 }));
+      stepN(ref, 10, makeInput({ z: 1 })); // start descending 30-deg slope
+      const cp = roundTripCheckpoint(ref.save());
+      assert.equal(cp.groundedHelpersEnabled, true);
+      assert.equal(cp.grounded, true);
+
+      // Fresh instance has groundedHelpersEnabled=false on its KCC before restore
+      const fresh = createMovement(rampArena, { x: 0, y: 5, z: 5 });
+      fresh.restore(cp);
+
+      for (let i = 0; i < 90; i++) {
+        const inp = makeInput({ z: 1 });
+        ref.step(inp);
+        fresh.step(inp);
+        assert.equal(fresh.state.grounded, true, `slope descent lost ground at ${i}`);
+        assert.deepEqual(fresh.state, ref.state, `slope descent diverged at ${i}`);
+      }
+
+      const stepArena = makeFlatGround();
+      stepArena.obstacles.push({ kind: 'box', x: 0, y: 0.2, z: -6, hx: 3, hy: 0.2, hz: 3, yaw: 0 });
+      const sRef = createMovement(stepArena, { x: 0, y: 0.05, z: -2.2 });
+      stepN(sRef, 10, IDLE);
+      stepN(sRef, 8, makeInput({ z: -1 }));
+      const sCp = roundTripCheckpoint(sRef.save());
+      assert.equal(sCp.groundedHelpersEnabled, true);
+
+      const sFresh = createMovement(stepArena, { x: 10, y: 5, z: 10 });
+      sFresh.restore(sCp);
+      for (let i = 0; i < 45; i++) {
+        const inp = makeInput({ z: -1 });
+        sRef.step(inp);
+        sFresh.step(inp);
+        assert.deepEqual(sFresh.state, sRef.state, `autostep diverged at ${i}`);
+      }
+      assert.ok(Math.abs(sFresh.state.y - 0.4) < 0.04, `should auto-step onto 0.4m curb, got y=${sFresh.state.y}`);
+    }
+  });
+
+  it('replays deterministically against the real Emerald Reach collision map across many phases from fresh and progressed instances', () => {
+    const arena = buildArena();
+    const spawn = { ...SPAWN, y: groundHeight(SPAWN.x, SPAWN.z) + 0.08 };
+    const farSpawn = { x: -18, y: groundHeight(-18, 12) + 0.5, z: 12 };
+    const otherSpawn = { x: 14, y: groundHeight(14, 10) + 0.1, z: 10 };
+
+    // Build a rich 600-tick input script covering settle, jog, sprint, jump, roll, slopes, exhaustion, regen
+    const inputs: MoveInput[] = [];
+    for (let t = 0; t < 600; t++) {
+      if (t < 15) {
+        inputs.push(IDLE);
+      } else if (t < 60) {
+        // Jog north-northwest along terrain slope
+        inputs.push(makeInput({ x: -0.35, z: -Math.sqrt(1 - 0.35 * 0.35), cameraYaw: 0.35 }));
+      } else if (t < 140) {
+        // Sprint with a jump mid-way
+        inputs.push(makeInput({
+          x: -0.25,
+          z: -Math.sqrt(1 - 0.25 * 0.25),
+          cameraYaw: 0.25,
+          sprint: true,
+          jump: t === 85,
+        }));
+      } else if (t < 195) {
+        // Directional dodge roll + buffered chain roll
+        inputs.push(makeInput({
+          x: Math.SQRT1_2,
+          z: -Math.SQRT1_2,
+          cameraYaw: -Math.PI / 4,
+          dodge: t === 140 || t === 165,
+        }));
+      } else if (t < 245) {
+        // Idle regen delay then active stamina regen
+        inputs.push(IDLE);
+      } else if (t < 500) {
+        // Continuous curved sprint across uneven terrain to drive exhaustion + slope climb/descent
+        const angle = (t - 245) * 0.025;
+        inputs.push(makeInput({
+          x: Math.sin(angle),
+          z: -Math.cos(angle),
+          cameraYaw: -angle,
+          sprint: true,
+          jump: t === 320 || t === 410,
+          dodge: t === 360,
+        }));
+      } else {
+        // Recovery jog + final roll & jump
+        inputs.push(makeInput({
+          x: 0.6,
+          z: 0.8,
+          cameraYaw: 2.2,
+          sprint: t > 550,
+          jump: t === 535,
+          dodge: t === 565,
+        }));
+      }
+    }
+
+    // Record full reference trajectory and checkpoints at many distinct phases
+    const captureTicks = new Set([
+      0,   // fresh unstepped spawn
+      15,  // settled idle on terrain
+      30,  // mid-acceleration jog on slope
+      75,  // sprinting with stamina drain
+      92,  // mid-jump ascending
+      112, // mid-jump descending
+      142, // early roll
+      155, // mid roll
+      166, // roll with buffered 2nd dodge
+      205, // stamina regen delay
+      235, // active stamina regeneration
+      325, // sprint-jump airborne
+      450, // exhausted / low-stamina curved slope traversal
+      520, // recovering jog on terrain
+    ]);
+
+    const ref = createMovement(arena, spawn);
+    const statesByTick: ReturnType<Movement['save']>[] = [];
+    const checkpoints = new Map<number, MovementCheckpoint>();
+
+    if (captureTicks.has(0)) {
+      checkpoints.set(0, roundTripCheckpoint(ref.save()));
+    }
+    for (let t = 0; t < inputs.length; t++) {
+      ref.step(inputs[t]);
+      statesByTick.push(ref.save());
+      if (captureTicks.has(t + 1)) {
+        checkpoints.set(t + 1, roundTripCheckpoint(ref.save()));
+      }
+    }
+
+    // Sanity-check that we actually hit all expected gameplay phases on the real map
+    assert.equal(checkpoints.get(0)!.grounded, false);
+    assert.equal(checkpoints.get(15)!.grounded, true);
+    assert.ok(checkpoints.get(75)!.speed > 7.5, 'expected sprint phase');
+    assert.ok(!checkpoints.get(92)!.grounded && checkpoints.get(92)!.verticalSpeed > 0, 'expected ascending jump phase');
+    assert.ok(!checkpoints.get(112)!.grounded && checkpoints.get(112)!.verticalSpeed < 0, 'expected descending jump phase');
+    assert.ok(checkpoints.get(142)!.rolling && checkpoints.get(142)!.roll >= 0, 'expected active roll phase');
+    assert.ok(checkpoints.get(166)!.dodgeBufferTimer > 0, 'expected buffered dodge phase');
+    assert.ok(checkpoints.get(205)!.staminaRegenDelay > 0, 'expected stamina regen delay phase');
+    assert.ok(checkpoints.get(235)!.staminaRegenDelay === 0 && checkpoints.get(235)!.stamina < 100, 'expected active stamina regen phase');
+    assert.equal(checkpoints.get(450)!.exhausted, true, 'expected exhausted phase');
+
+    // Replay from EVERY captured checkpoint into BOTH a fresh instance and a progressed instance
+    const replayWindow = 80;
+    const progressed = makeProgressedPolluted(arena, otherSpawn);
+
+    for (const [startTick, cp] of checkpoints) {
+      const fresh = createMovement(arena, farSpawn);
+      fresh.restore(cp);
+      progressed.restore(cp);
+
+      const endTick = Math.min(inputs.length, startTick + replayWindow);
+      for (let t = startTick; t < endTick; t++) {
+        const inp = inputs[t];
+        fresh.step(inp);
+        progressed.step(inp);
+
+        const expected = statesByTick[t];
+        assert.deepEqual(
+          fresh.save(),
+          expected,
+          `real-map fresh replay from phase tick ${startTick} diverged at tick ${t}`,
+        );
+        assert.deepEqual(
+          progressed.save(),
+          expected,
+          `real-map progressed replay from phase tick ${startTick} diverged at tick ${t}`,
+        );
+      }
+      fresh.dispose();
+      // Remove disposed fresh instance from activeMovements bookkeeping
+      const idx = activeMovements.indexOf(fresh);
+      if (idx >= 0) activeMovements.splice(idx, 1);
+    }
   });
 });

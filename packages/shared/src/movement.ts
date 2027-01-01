@@ -56,6 +56,25 @@ export interface MovementState {
   stamina: number;
 }
 
+export interface MovementCheckpoint extends Readonly<MovementState> {
+  readonly bodyX: number;
+  readonly bodyY: number;
+  readonly bodyZ: number;
+  readonly vx: number;
+  readonly vy: number;
+  readonly vz: number;
+  readonly coyoteTimer: number;
+  readonly jumpBufferTimer: number;
+  readonly dodgeBufferTimer: number;
+  readonly rolling: boolean;
+  readonly rollElapsed: number;
+  readonly rollDirX: number;
+  readonly rollDirZ: number;
+  readonly staminaRegenDelay: number;
+  readonly exhausted: boolean;
+  readonly groundedHelpersEnabled: boolean;
+}
+
 export interface MoveInput {
   x: number;
   z: number;
@@ -600,6 +619,95 @@ export class Movement {
     this.state.grounded = false;
     this.state.roll = -1;
     this.state.stamina = MAX_STAMINA;
+  }
+
+  save(): MovementCheckpoint {
+    const clean = (n: number): number => (n === 0 ? 0 : n);
+    let bodyX = this.state.x;
+    let bodyY = this.state.y + FEET_TO_CENTER;
+    let bodyZ = this.state.z;
+    if (!this.disposed) {
+      this.characterCollider.translation(this.scratchPos);
+      bodyX = this.scratchPos.x;
+      bodyY = this.scratchPos.y;
+      bodyZ = this.scratchPos.z;
+    }
+
+    return {
+      x: clean(this.state.x),
+      y: clean(this.state.y),
+      z: clean(this.state.z),
+      yaw: clean(this.state.yaw),
+      speed: clean(this.state.speed),
+      verticalSpeed: clean(this.state.verticalSpeed),
+      grounded: this.state.grounded,
+      roll: clean(this.state.roll),
+      stamina: clean(this.state.stamina),
+      bodyX: clean(bodyX),
+      bodyY: clean(bodyY),
+      bodyZ: clean(bodyZ),
+      vx: clean(this.vx),
+      vy: clean(this.vy),
+      vz: clean(this.vz),
+      coyoteTimer: clean(this.coyoteTimer),
+      jumpBufferTimer: clean(this.jumpBufferTimer),
+      dodgeBufferTimer: clean(this.dodgeBufferTimer),
+      rolling: this.rolling,
+      rollElapsed: clean(this.rollElapsed),
+      rollDirX: clean(this.rollDirX),
+      rollDirZ: clean(this.rollDirZ),
+      staminaRegenDelay: clean(this.staminaRegenDelay),
+      exhausted: this.exhausted,
+      groundedHelpersEnabled: this.groundedHelpersEnabled,
+    };
+  }
+
+  restore(cp: MovementCheckpoint): void {
+    if (this.disposed) return;
+
+    this.scratchPos.x = cp.bodyX;
+    this.scratchPos.y = cp.bodyY;
+    this.scratchPos.z = cp.bodyZ;
+    this.characterBody.setTranslation(this.scratchPos, true);
+    this.world.propagateModifiedBodyPositionsToColliders();
+
+    if (cp.groundedHelpersEnabled) {
+      if (!this.groundedHelpersEnabled) {
+        this.controller.enableAutostep(AUTOSTEP_MAX_HEIGHT, AUTOSTEP_MIN_WIDTH, false);
+        this.controller.enableSnapToGround(SNAP_TO_GROUND_DISTANCE);
+        this.groundedHelpersEnabled = true;
+      }
+    } else if (this.groundedHelpersEnabled) {
+      this.controller.disableAutostep();
+      this.controller.disableSnapToGround();
+      this.groundedHelpersEnabled = false;
+    }
+
+    this.vx = cp.vx;
+    this.vy = cp.vy;
+    this.vz = cp.vz;
+    this.yaw = cp.yaw;
+    this.grounded = cp.grounded;
+    this.coyoteTimer = cp.coyoteTimer;
+    this.jumpBufferTimer = cp.jumpBufferTimer;
+    this.dodgeBufferTimer = cp.dodgeBufferTimer;
+    this.rolling = cp.rolling;
+    this.rollElapsed = cp.rollElapsed;
+    this.rollDirX = cp.rollDirX;
+    this.rollDirZ = cp.rollDirZ;
+    this.stamina = cp.stamina;
+    this.staminaRegenDelay = cp.staminaRegenDelay;
+    this.exhausted = cp.exhausted;
+
+    this.state.x = cp.x;
+    this.state.y = cp.y;
+    this.state.z = cp.z;
+    this.state.yaw = cp.yaw;
+    this.state.speed = cp.speed;
+    this.state.verticalSpeed = cp.verticalSpeed;
+    this.state.grounded = cp.grounded;
+    this.state.roll = cp.roll;
+    this.state.stamina = cp.stamina;
   }
 
   cast(
