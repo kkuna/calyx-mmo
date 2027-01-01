@@ -1,7 +1,7 @@
 import { readdirSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
 import type { MovementState } from '@calyx/shared'
-import { BEACONS } from '@calyx/shared/arena'
+import { BEACONS, REEDBINDER_SITE } from '@calyx/shared/arena'
 
 declare global {
   interface Window {
@@ -12,12 +12,24 @@ declare global {
       pitch: number
       cameraYaw: number
       camera: number[]
+      visibility: number
     }
   }
 }
 
 const snapshot = (page: Page) => page.evaluate(() => window.calyxSnapshot())
 const settings = (page: Page) => page.getByRole('button', { name: 'Open settings' })
+
+// Turn through the same input path used to walk the trail. Leave the character facing
+// the direction of the last stride so the two views also exercise a stationary orbit.
+async function lookToward(page: Page, yaw: number) {
+  const { cameraYaw } = await snapshot(page)
+  const movementX = Math.round((cameraYaw - yaw) / 0.0023)
+  await page.evaluate(movementX => {
+    document.dispatchEvent(new MouseEvent('mousemove', { movementX }))
+  }, movementX)
+  await page.waitForFunction(yaw => Math.abs(window.calyxSnapshot().cameraYaw - yaw) < 0.003, yaw)
+}
 
 async function load(page: Page) {
   const errors: string[] = []
@@ -66,6 +78,13 @@ test('follow the creek, climb the steps and awaken the ring', async ({ page }, i
   await walkTo(page, BEACONS[1], 1.5)
   await expect(objective).toContainText('High terrace')
   await page.screenshot({ path: info.outputPath('riverbank.png') })
+  const bank = await snapshot(page)
+  await lookToward(page, Math.atan2(bank.x - REEDBINDER_SITE.x, bank.z - REEDBINDER_SITE.z) + 0.19)
+  await page.keyboard.press('h')
+  await expect(objective).toBeHidden()
+  await page.screenshot({ path: info.outputPath('reedbinder.png') })
+  await page.keyboard.press('h')
+  expect((await snapshot(page)).visited).toBe(3)
   await walkTo(page, { x: 1.9, z: -5.5 })
   await walkTo(page, { x: 2.7, z: -9 })
   await walkTo(page, { x: 4.7, z: -12.7 })
@@ -90,6 +109,43 @@ test('follow the creek, climb the steps and awaken the ring', async ({ page }, i
   expect(errors).toEqual([])
 })
 
+test('follow the eastern path into the workshop and return to the overlook', async ({ page }, info) => {
+  const model = page.waitForResponse(r => r.url().endsWith('/models/waystation.glb'))
+  const errors = await load(page)
+  expect((await model).ok()).toBe(true)
+  const initial = await snapshot(page)
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => document.pointerLockElement === document.getElementById('game'))
+  await page.keyboard.press('h')
+  await walkTo(page, { x: 4.6, z: 8.6 })
+  await walkTo(page, { x: 9.4, z: 6.4 })
+  await lookToward(page, -1.21)
+  await page.screenshot({ path: info.outputPath('waystation.png') })
+  await walkTo(page, { x: 11.1, z: 6.1 }, 0.45)
+  await walkTo(page, { x: 15.2, z: 5.25 }, 0.45)
+  const platform = await snapshot(page)
+  expect(platform.y).toBeGreaterThan(2.5)
+  expect(platform.grounded).toBe(true)
+  expect(platform.visited).toBe(0)
+  await page.screenshot({ path: info.outputPath('workshop.png') })
+  await walkTo(page, { x: 11.1, z: 6.1 })
+  await walkTo(page, { x: 4.6, z: 8.6 })
+  await walkTo(page, initial)
+  expect((await snapshot(page)).visited).toBe(0)
+  expect(errors).toEqual([])
+})
+
+test('a missing workshop shows a recoverable asset error', async ({ page }) => {
+  await page.route('**/models/waystation.glb', route => route.fulfill({ status: 503 }), { times: 1 })
+  await page.goto('/?inspect')
+  const dialog = page.getByRole('alertdialog')
+  await expect(dialog).toContainText('workshop model')
+  await expect(dialog).not.toContainText('WebGL')
+  await dialog.getByRole('button', { name: 'Reload', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Click to begin playing' })).toBeVisible()
+  await expect(dialog).toBeHidden()
+})
+
 test('play, sprint, jump, dodge, wake the first relay and release the mouse', async ({ page }, info) => {
   const errors = await load(page)
   await page.screenshot({ path: info.outputPath('overlook.png') })
@@ -98,10 +154,18 @@ test('play, sprint, jump, dodge, wake the first relay and release the mouse', as
   expect(initial.visited).toBe(0)
   await page.getByRole('button', { name: 'Click to begin playing' }).click()
   await page.waitForFunction(() => document.pointerLockElement === document.getElementById('game'))
+  await expect(settings(page)).toBeHidden()
+  await expect(page.getByLabel('Controls', { exact: true })).toBeHidden()
+  await expect(page.getByLabel('Current objective')).toBeVisible()
+  await page.screenshot({ path: info.outputPath('in-play.png') })
   await page.keyboard.press('h')
   await expect(page.getByLabel('Current objective')).toBeHidden()
   await expect(settings(page)).toBeHidden()
   await page.screenshot({ path: info.outputPath('meadow.png') })
+  await lookToward(page, Math.PI)
+  await page.screenshot({ path: info.outputPath('seeker.png') })
+  expect((await snapshot(page)).visibility).toBe(1)
+  await lookToward(page, 0)
   await page.keyboard.press('h')
   await expect(page.getByLabel('Current objective')).toBeVisible()
   await page.keyboard.down('Shift')
@@ -126,6 +190,7 @@ test('play, sprint, jump, dodge, wake the first relay and release the mouse', as
   await page.keyboard.up('w')
   await page.waitForFunction(() => window.calyxSnapshot().speed < 0.03)
   await expect(page.getByRole('button', { name: 'Click to resume playing' })).toBeVisible()
+  await expect(page.getByLabel('Controls', { exact: true })).toBeVisible()
   await settings(page).click()
   await page.getByRole('button', { name: 'Reset Trail' }).click()
   await expect(page.getByLabel('Current objective')).toContainText('0/3')

@@ -149,6 +149,11 @@ export class Movement {
         const wedge = RAPIER.ColliderDesc.convexHull(obs.points);
         if (!wedge) throw new Error('Invalid stair geometry');
         desc = wedge.setCollisionGroups(ENV_COLLISION_GROUPS);
+      } else if (obs.kind === 'canopy') {
+        desc = RAPIER.ColliderDesc.trimesh(obs.points, obs.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+          .setTranslation(obs.x, obs.y, obs.z)
+          .setRotation(yawToQuatY(obs.yaw))
+          .setCollisionGroups(ENV_COLLISION_GROUPS);
       } else if (obs.kind === 'box') {
         desc = RAPIER.ColliderDesc.cuboid(obs.hx, obs.hy, obs.hz)
           .setTranslation(obs.x, obs.y, obs.z)

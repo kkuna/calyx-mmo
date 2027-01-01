@@ -1,9 +1,11 @@
 import {
-  BEACONS, Movement, RelayTrail, SPAWN, STEP, buildArena, groundHeight, initPhysics,
+  BEACONS, Movement, REEDBINDER_SITE, RelayTrail, SPAWN, STEP, buildArena, groundHeight, initPhysics,
 } from '@calyx/shared'
+import { createReedbinder } from '../entities/Reedbinder'
 import { createSeeker, type SeekerPose } from '../entities/Seeker'
 import type { HudHandle, Settings } from '../ui'
 import { createWorld } from '../world'
+import { loadWaystation } from '../world/waystation'
 import { createAudio } from './audio'
 import { Controls } from './controls'
 import { bindInput } from './input'
@@ -25,22 +27,25 @@ export async function createGame(
   }
 
   try {
-    const loading = initPhysics()
     const arena = buildArena()
+    const loading = Promise.all([initPhysics(), loadWaystation(arena.layout.waystation)])
     const spawn = { ...SPAWN, y: groundHeight(SPAWN.x, SPAWN.z) + 0.05 }
     const trail = new RelayTrail(BEACONS)
     const controls = new Controls()
-    await loading
+    const [, workshop] = await loading
     const player = new Movement(arena, spawn)
     cleanup.push(() => player.dispose())
     const state = player.state
     const view = createView(canvas, player.cast.bind(player), settings.quality)
     cleanup.push(() => view.dispose())
+    view.scene.add(workshop)
     const world = createWorld(view.scene, arena)
     cleanup.push(() => world.dispose())
     world.setQuality(settings.quality)
     const hero = createSeeker(view.scene)
     cleanup.push(() => hero.dispose())
+    const reedbinder = createReedbinder(view.scene, REEDBINDER_SITE)
+    cleanup.push(() => reedbinder.dispose())
     const effects = createTraversalFx(view.scene, arena.layout.waterLevel)
     cleanup.push(() => effects.dispose())
     const audio = createAudio(arena.layout.creek)
@@ -107,11 +112,12 @@ export async function createGame(
       if (footfall !== 0) {
         audio.footstep(footfall, pose.speed, onStone, pose.y < arena.layout.waterLevel - 0.03)
       }
+      reedbinder.update(elapsed, dt, pose.x, pose.z)
       world.update(elapsed, dt, trail.mask)
     }
 
     function syncHud() {
-      audio.listen(state.x, state.z, controls.yaw)
+      audio.listen(state.x, state.z, controls.yaw, reedbinder.attention, reedbinder.effort)
       hud.update({
         yaw: controls.yaw, targetBearing: trail.bearing, distance: Math.round(trail.distance),
         collected: trail.collected, target: trail.target, stamina: Math.floor(state.stamina),

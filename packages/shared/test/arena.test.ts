@@ -1,12 +1,70 @@
 import assert from 'node:assert/strict'
 import { before, test } from 'node:test'
-import { buildArena, groundHeight, initPhysics, Movement, SPAWN, type MoveInput } from '../src'
+import { buildArena, groundHeight, initPhysics, Movement, REEDBINDER_SITE, SPAWN, type MoveInput } from '../src'
 
 const arena = buildArena()
 const spawn = { ...SPAWN, y: groundHeight(SPAWN.x, SPAWN.z) + 0.08 }
 const idle: MoveInput = { x: 0, z: 0, cameraYaw: 0, sprint: false, jump: false, dodge: false }
 
 before(initPhysics)
+
+test('the workshop has a clear stair entrance, a solid loom and a cloth roof above jump height', () => {
+  const { x, y, z, yaw } = arena.layout.waystation
+  const c = Math.cos(yaw), s = Math.sin(yaw)
+  const player = new Movement(arena, { x, y: y + 0.1, z })
+  const at = (u: number, v: number) => ({ x: x + u * c + v * s, z: z - u * s + v * c })
+  try {
+    for (const [u, v] of [[0, 0], [-1.1, 0], [0.4, 0.1]]) {
+      const p = at(u, v)
+      const roof = 0.1 + player.cast(p.x, y + 0.1, p.z, 0, 1, 0, 7, 0)
+      assert.ok(roof > 3.7 && roof < 5.3)
+      const overhead = 7 - player.cast(p.x, y + 7, p.z, 0, -1, 0, 7, 0)
+      assert.ok(Math.abs(roof - overhead) < 0.001)
+      const lens = 1.3 + player.cast(p.x, y + 1.3, p.z, 0, 1, 0, 6, 0.15)
+      assert.ok(lens < roof - 0.14 && lens > roof - 0.25)
+    }
+    const stair = at(-2.5, 0.4)
+    assert.equal(player.cast(stair.x, y + 0.3, stair.z, 0, 1, 0, 6, 0.1), 6)
+    for (const [u, height] of [[1.5, 0.98], [1.78, 2.6]]) {
+      const p = at(u, -0.6)
+      assert.ok(Math.abs(3 - player.cast(p.x, y + 3, p.z, 0, -1, 0, 4, 0) - height) < 0.001)
+    }
+    for (let i = 0; i < 30; i++) player.step(idle)
+    player.step({ ...idle, jump: true })
+    let peak = 0
+    for (let i = 0; i < 85; i++) {
+      player.step(idle)
+      peak = Math.max(peak, player.state.y - y)
+    }
+    assert.ok(peak > 1 && player.state.grounded)
+    assert.ok(Math.abs(player.state.y - y) < 0.05)
+  } finally {
+    player.dispose()
+  }
+})
+
+test('the Reedbinder stands in the creek and blocks a player and camera from either bank', () => {
+  const { x, z, yaw, waterLevel } = REEDBINDER_SITE
+  assert.equal(waterLevel, arena.layout.waterLevel)
+  const player = new Movement(arena, spawn)
+  try {
+    for (const sign of [-1, 1]) {
+      const dx = sign * Math.sin(yaw), dz = sign * Math.cos(yaw)
+      const px = x + dx * 1.7, pz = z + dz * 1.7
+      assert.ok(groundHeight(x + dx * 0.6, z + dz * 0.6) < waterLevel)
+      const cast = player.cast(px, waterLevel + 1, pz, -dx, 0, -dz, 3, 0.15)
+      assert.ok(cast > 0.8 && cast < 1.1)
+      player.reset({ x: px, y: groundHeight(px, pz) + 0.1, z: pz })
+      for (let i = 0; i < 20; i++) player.step(idle)
+      const input = { ...idle, x: -dx, z: -dz }
+      for (let i = 0; i < 80; i++) player.step(input)
+      const gap = (player.state.x - x) * dx + (player.state.z - z) * dz
+      assert.ok(gap > 0.8 && gap < 1.15, `unexpected gap ${gap}`)
+    }
+  } finally {
+    player.dispose()
+  }
+})
 
 test('a Seeker can start and stop on every flight of stairs, even between treads', () => {
   const player = new Movement(arena, spawn)

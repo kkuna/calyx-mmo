@@ -38,6 +38,13 @@ export function disposeScene(scene: Scene): void {
   }
   collect(scene.background);
   for (const geometry of geometries) geometry.dispose();
-  for (const texture of textures) texture.dispose();
+  // GLTFLoader can share one decoded WebP bitmap between several sampler views.
+  // Releasing the GPU texture alone leaves that decoded image in memory.
+  const bitmaps = new Set<ImageBitmap>();
+  for (const texture of textures) {
+    if (typeof ImageBitmap !== 'undefined' && texture.image instanceof ImageBitmap) bitmaps.add(texture.image);
+    texture.dispose();
+  }
+  for (const bitmap of bitmaps) bitmap.close();
   scene.clear();
 }

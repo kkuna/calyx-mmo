@@ -2,6 +2,7 @@ import './base.css'
 import { mountHud } from './ui'
 import { normalizeSettings } from './ui/types'
 import type { Game } from './engine/game'
+import { SceneLoadError } from './engine/sceneLoadError'
 
 const storageKey = 'calyx.preferences.v1'
 function loadPreferences() {
@@ -39,7 +40,8 @@ function fail(reason: unknown) {
   game = undefined
   hud.update({
     ready: false, locked: false,
-    error: 'The clearing could not load. Check that hardware acceleration and WebGL 2 are available, then reload.',
+    error: reason instanceof SceneLoadError ? reason.message :
+      'The clearing could not load. Check that hardware acceleration and WebGL 2 are available, then reload.',
   })
 }
 

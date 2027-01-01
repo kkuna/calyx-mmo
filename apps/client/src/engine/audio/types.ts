@@ -1,6 +1,6 @@
 export interface CalyxAudio {
   setActive(active: boolean): void;
-  listen(x: number, z: number, yaw: number): void;
+  listen(x: number, z: number, yaw: number, attention: number, effort: number): void;
   update(
     dt: number,
     speed: number,

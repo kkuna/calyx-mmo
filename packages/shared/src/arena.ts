@@ -6,10 +6,13 @@
  * Compass used in comments: the player spawns looking "north" (-Z); "east" is +X.
  */
 
+import { CANOPY_COLUMNS, CANOPY_POINTS } from './waystationCanopy'
+
 export type ArenaObstacle =
   | { kind: 'box'; x: number; y: number; z: number; hx: number; hy: number; hz: number; yaw: number }
   | { kind: 'cylinder'; x: number; y: number; z: number; radius: number; halfHeight: number }
   | { kind: 'stairs'; x: number; z: number; radius: number; points: Float32Array }
+  | { kind: 'canopy'; x: number; y: number; z: number; yaw: number; radius: number; points: Float32Array; indices: Uint32Array }
 
 export interface ArenaPoint { readonly x: number; readonly z: number }
 
@@ -48,6 +51,7 @@ export interface ArenaLayout {
   playRadius: number
   creek: { points: readonly ArenaPoint[]; halfWidths: readonly number[] }
   trails: readonly ArenaTrail[]
+  waystation: { x: number; y: number; z: number; yaw: number }
   relay: { x: number; y: number; z: number; yaw: number; centerY: number; innerRadius: number; outerRadius: number; halfDepth: number }
   stones: readonly ArenaStone[]
   columns: readonly ArenaColumn[]
@@ -148,6 +152,11 @@ function yawAlong(dx: number, dz: number): number { return Math.atan2(-dz, dx) }
 // Composition: the route, the water and the Relay outcrop
 
 const WATER_LEVEL = 0
+
+/** The Reedbinder works from one fixed footing beside the creek-bend relay.
+ * Local +X follows the flow. Its boom and feelers move above this footprint. */
+export const REEDBINDER_SITE = { x: -7.7, z: -7.8, yaw: -0.22, waterLevel: WATER_LEVEL } as const
+
 const HALF = 64
 const CELL = 1
 const N = (HALF * 2) / CELL
@@ -414,7 +423,7 @@ function buildEastGate(): void {
 }
 
 /** Waystation footing right of spawn: stairs, a terrace and a jump line to its highest wall. */
-function buildWaystation(): void {
+function buildWaystation(): ArenaLayout['waystation'] {
   const cx = 16, cz = 4.6, yaw = 0.2, c = Math.cos(yaw), s = Math.sin(yaw)
   const at = (u: number, v: number): ArenaPoint => ({ x: cx + c * u + s * v, z: cz - s * u + c * v })
   const g = groundHeight(cx, cz), floor = g + 1.5
@@ -443,6 +452,36 @@ function buildWaystation(): void {
   const drum = at(-4.9, -2.2)
   const dg = groundHeight(drum.x, drum.z)
   columns.push({ x: drum.x, y: dg + 0.2, z: drum.z, radius: 0.4, halfHeight: 0.42 })
+
+  // The Blender asset's origin is the centre of the walkable floor. Its extra
+  // supports are set directly into the existing two pillars and the east wall.
+  for (const [u, v, base, top] of [
+    [-2, -1.72, 2.7, 5.03], [-2, 1.75, 1.05, 4.57],
+    [2.18, -1.8, 2.5, 5.18], [2.18, 1.25, 2.5, 5.67],
+  ] as const) {
+    cylinder({ ...at(u, v), y: floor + (base + top) / 2, radius: 0.09, halfHeight: (top - base) / 2 })
+  }
+  cylinder({ ...at(2.18, -1.8), y: floor + 5.485, radius: 0.25, halfHeight: 0.305 })
+  // The low bench and spool support jumps. The upright loom stops the camera
+  // before the back wall, without blocking the floor in front of the bench.
+  const bench = at(1.5, -0.36), loom = at(1.78, -0.59)
+  box(bench.x, floor + 0.49, bench.z, 0.4, 0.49, 0.96, yaw)
+  box(loom.x, floor + 1.79, loom.z, 0.095, 0.81, 0.8, yaw)
+
+  // The lens can look down from above or below the sagging cloth. A coarse
+  // sample from the Blender weave keeps the open sides clear in both cases.
+  const n = CANOPY_COLUMNS, rows = CANOPY_POINTS.length / (3 * n)
+  const indices = new Uint32Array((rows - 1) * (n - 1) * 6)
+  let k = 0
+  for (let row = 0; row < rows - 1; row++) {
+    for (let column = 0; column < n - 1; column++) {
+      const a = row * n + column, b = a + n
+      indices.set([a, b, a + 1, a + 1, b, b + 1], k)
+      k += 6
+    }
+  }
+  obstacles.push({ kind: 'canopy', x: cx, y: floor, z: cz, yaw, radius: 2.9, points: CANOPY_POINTS, indices })
+  return { x: cx, y: floor, z: cz, yaw }
 }
 
 /** Broad worn treads bedded in the ramp. Low risers: they read as stairs but never snag feet. */
@@ -669,7 +708,7 @@ export function buildArena(): Arena {
 
   buildAqueduct()
   buildEastGate()
-  buildWaystation()
+  const waystation = buildWaystation()
   buildRelaySteps()
   buildRelayColliders()
   for (const c of columns) cylinder(c)
@@ -684,13 +723,19 @@ export function buildArena(): Arena {
   buildTrees()
   buildBoundary()
 
+  // Protect the planted legs and chassis without blocking the bank or ford.
+  const site = REEDBINDER_SITE
+  const bed = groundHeight(site.x, site.z) - 0.1
+  const top = site.waterLevel + 2.05
+  box(site.x, (top + bed) / 2, site.z, 1.15, (top - bed) / 2, 0.62, site.yaw)
+
   cached = {
     vertices, indices, obstacles,
     layout: {
       terrainHalf: HALF, terrainCell: CELL, waterLevel: WATER_LEVEL,
       playCenter: PLAY, playRadius: PLAY_RADIUS,
       creek: { points: CREEK, halfWidths: CREEK_HALF },
-      trails: TRAILS, relay: RELAY,
+      trails: TRAILS, relay: RELAY, waystation,
       stones, columns, rocks, steppingStones, trees, arches, banners,
     },
   }

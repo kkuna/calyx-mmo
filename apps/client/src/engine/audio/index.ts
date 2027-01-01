@@ -1,6 +1,7 @@
 import { createEmptySampleLibrary, loadSampleLibrary } from './samples';
-import type { ArenaLayout } from '@calyx/shared/arena';
+import { REEDBINDER_SITE, type ArenaLayout } from '@calyx/shared/arena';
 import { playCreek } from './creek';
+import { playReedbinder } from './reedbinder';
 import {
   createLoopingPinkNoiseBuffer,
   createWindRig,
@@ -74,6 +75,7 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
   let noiseBuffer: AudioBuffer | null = null;
   let windRig: WindRig | null = null;
   let stream: ReturnType<typeof playCreek> | undefined;
+  let machine: ReturnType<typeof playReedbinder> | undefined;
   let forestSource: AudioBufferSourceNode | null = null;
   let forestFilter: BiquadFilterNode | null = null;
   let forestGain: GainNode | null = null;
@@ -293,6 +295,9 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
       relayBus = relay;
       noiseBuffer = noise;
       windRig = wind;
+      if (typeof audioCtx.createStereoPanner === 'function') {
+        machine = playReedbinder(audioCtx, noise, ambience, REEDBINDER_SITE);
+      }
 
       if (!visibilityAttached && typeof document !== 'undefined') {
         document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -1005,8 +1010,10 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
       prevInWater = wet;
     },
 
-    listen(x, z, yaw) {
-      if (isAudible()) stream?.listen(x, z, yaw);
+    listen(x, z, yaw, attention, effort) {
+      if (!isAudible()) return;
+      stream?.listen(x, z, yaw);
+      machine?.listen(x, z, yaw, attention, effort);
     },
 
     footstep(side, speed, onStone, inWater) {
@@ -1044,6 +1051,8 @@ export function createAudio(creek: ArenaLayout['creek']): CalyxAudio {
 
       stream?.dispose();
       stream = undefined;
+      machine?.dispose();
+      machine = undefined;
       if (abortController) {
         abortController.abort();
         abortController = null;

@@ -37,7 +37,7 @@ test('camera pulls in immediately at a wall and eases back out into the open', (
   assert.ok(Math.abs(camera.position.z - full) < 0.01)
 })
 
-test('full shoulder orbits at a tree, a rock and a ruin stay outside terrain and props', () => {
+test('full shoulder orbits at a tree, a rock and inside the workshop stay outside terrain and props', () => {
   const arena = buildArena()
   const camera = new PerspectiveCamera(60, 16 / 9, 0.1, 550)
   const player = new Movement(arena, { x: 0, y: 3, z: 14 })
@@ -46,8 +46,12 @@ test('full shoulder orbits at a tree, a rock and a ruin stay outside terrain and
   const tree = arena.layout.trees[0]
   const rock = arena.layout.rocks[0]
   try {
-    for (const [x, z] of [[tree.x + 1, tree.z], [rock.x, rock.z + 1.8], [16.95, 4.4]]) {
-      const y = 15 - player.cast(x, 15, z, 0, -1, 0, 30, 0)
+    const workshop = arena.layout.waystation
+    for (const [x, z, startY] of [
+      [tree.x + 1, tree.z, 15], [rock.x, rock.z + 1.8, 15],
+      [workshop.x, workshop.z, workshop.y + 1], [16.6, 4.4, workshop.y + 1],
+    ]) {
+      const y = startY - player.cast(x, startY, z, 0, -1, 0, 30, 0)
       const pose = { x, y, z, yaw: 0, pitch: 0, speed: 0, grounded: true, roll: -1 }
       for (const pitch of [-1.1, -0.12, 0.6, 1.1]) {
         pose.pitch = pitch
