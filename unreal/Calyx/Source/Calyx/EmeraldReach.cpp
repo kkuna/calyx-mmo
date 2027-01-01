@@ -17,6 +17,7 @@
 #include "SunreachPeople.h"
 #include "Reedbinder.h"
 #include "ReachVista.h"
+#include "ReachLocalArt.h"
 #include "ReachLighting.h"
 #include "SunreachTown.h"
 #include "WestReach.h"
@@ -1163,6 +1164,7 @@ void ACalyxClearing::BeginPlay()
 		if (K >= Reach::GrassA) Plants += Count;
 		else if (K >= Reach::OakA && K <= Reach::PineB) Trees += Count;
 	}
+	ReachLocalArt::Apply(this);
 	UE_LOG(LogCalyx, Display, TEXT("Emerald Reach: %d meadow plants, %d trees, %d ordinary meshes that cast shadows"), Plants, Trees, Casters);
 	if (Unpainted) UE_LOG(LogCalyx, Warning, TEXT("Emerald Reach: %d colour variants fell back. Turn on Allow CPU Access for the poppy, grass and oak meshes."), Unpainted);
 	if (Older) UE_LOG(LogCalyx, Warning, TEXT("Emerald Reach: %d kinds of plant use their older mesh. Run scripts/meadow_import.py in the editor."), Older);

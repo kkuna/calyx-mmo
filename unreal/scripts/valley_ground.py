@@ -12,6 +12,7 @@ a road, the walls behind the closing banks, and the roads themselves. CalyxValle
 In here distances are metres east and north, as on the map. See design/valley.md.
 """
 from pathlib import Path
+import json
 import math
 import struct
 import sys
@@ -555,11 +556,21 @@ def first_region(B):
     Z, worn, creek = d[..., 0], d[..., 1], d[..., 2]
     gx, gy = np.gradient(Z, ax, axis=1), np.gradient(Z, ay, axis=0)
     wet = smooth(520, 300, creek) * smooth(2000, 2400, np.hypot(X, Y))
+    # Under trees, for the scanned ground only: M_ReachGround does not read alpha. It ends before the valley's pieces begin, which carry no such thing.
+    kinds = json.loads((LAYOUT / "layout.json").read_text())["kinds"]
+    places = np.fromfile(LAYOUT / "places.bin", "<f4").reshape(-1, 10)
+    open_ = np.ones_like(Z)
+    for k, x, y, size in places[:, [0, 1, 2, 7]]:
+        if kinds[int(k)] in ("PineA", "PineB", "OakA", "OakB"):
+            wide = (430 if kinds[int(k)].startswith("Pine") else 560) * size
+            j, i = np.s_[np.searchsorted(ay, y - wide):np.searchsorted(ay, y + wide)], np.s_[np.searchsorted(ax, x - wide):np.searchsorted(ax, x + wide)]
+            open_[j, i] *= 1 - .85 * smooth(wide, wide * .35, np.hypot(X[j, i] - x, Y[j, i] - y))
+    woods = (1 - open_) * smooth(0, 700, np.minimum(np.minimum(X - ax[0], ax[-1] - X), np.minimum(Y - ay[0], ay[-1] - Y)))
     i = np.arange(nx * ny).reshape(ny, nx)
     q = np.stack([i[:-1, :-1], i[:-1, 1:], i[1:, 1:], i[1:, :-1]], -1).reshape(-1, 4)
     m = B.Mesh()
     m.add("ground", np.stack([X, Y, Z], -1), np.stack([-gx, -gy, np.ones_like(Z)], -1).reshape(-1, 3), np.stack([X, Y], -1).reshape(-1, 2) / 250,
-          np.stack([worn, smooth(.78, 1.15, np.hypot(gx, gy)), wet, 0 * Z], -1).reshape(-1, 4), np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]]]))
+          np.stack([worn, smooth(.78, 1.15, np.hypot(gx, gy)), wet, woods], -1).reshape(-1, 4), np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]]]))
     m.save("SM_ReachGround")
     w = np.fromfile(LAYOUT / "water.bin", "<f4").reshape(520, 320, 2).astype(float)
     X, Y = np.meshgrid((np.arange(320) - 60) * 60., (np.arange(520) - 260) * 60.)

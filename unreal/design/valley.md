@@ -47,6 +47,8 @@ python scripts/check_valley.py
 
 Moving a solid object anywhere outside the first region needs the last three. The server compares what stands there with what the navigation was built round. If they differ it logs an error and machines stay in the first region. Players can still walk everywhere.
 
+If only the colours of the first region's ground changed, run `reach_ground_import.py` instead of `valley_import.py`. It touches nothing solid. [The scanned ground](scanned-ground.md) is drawn over all of this on machines that have it.
+
 ## Where the old ground meets the new
 
 - Inside 50 m of the line in `WestReach.h` nothing changed. Over the next 6 m the old hills turn into the valley's.

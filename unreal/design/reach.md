@@ -32,8 +32,9 @@ The layout block in the C++ file is the only source of placement, and of terrain
 - Ground is flat at Z 0 inside 21 m, matching the collision floor.
 - Nothing solid stands within 14 m of the centre. The nearest is at 15.2 m.
 - Solid stones are created before the dedicated-server exit, with fixed names, so server and clients agree on them.
+- [Scans](scanned-ground.md) may replace how the ground and boulders look, never what is solid.
 - Masonry, rock and land use Nanite. Plants and trees use authored LODs. Meadow plants cast contact shadows only. Bushes, ivy and trees well outside the walkable edge cast none.
-- Vertex colours carry data. Stone: R shade, G moss, B tone. Ground: R bare earth, G rock, B wet. Plants: RGB colour, A wind.
+- Vertex colours carry data. Stone: R shade, G moss, B tone. Ground: R bare earth, G rock, B wet, A close to trees, which only [the scanned ground](scanned-ground.md) reads. Plants: RGB colour, A wind.
 
 ## Still to judge in Unreal
 

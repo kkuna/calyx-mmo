@@ -46,7 +46,7 @@ Every set below is free, and each contributor claims it on their own Fab account
 | Set | Listings to claim | Save the downloads to | Import with | Used for |
 | --- | --- | --- | --- | --- |
 | Workshop props | [Free Medieval Environment Props Collection](https://www.fab.com/listings/e1ca7a68-3914-4756-aa15-b7133167b45c) by Adman | `unreal/cache/fab-inspect/SourceArt/medievalassetpack.zip` | From `unreal`: `python.exe scripts/local_runtime.py workshop_props.py` | Crates, sacks, barrels and a lantern [west of the Reach](../unreal/design/west-reach.md) |
-| Reach ground, rocks, trees and village pieces | The first batch under [World and ground](#world-and-ground): Forest Floor, Uncut Grass, Forest Path, Pebble Ground, Mossy Forest Boulder, Nordic Forest Cliff Large, DZ Sample Trees and Medieval Village Megascans Sample | To be filled in when the trial lands | To be filled in when the trial lands | A trial that started on 1 January 2027. Not in the game yet |
+| Reach ground and rocks | Six by Quixel Megascans: [Forest Floor](https://www.fab.com/listings/dae56d09-862c-4f77-9e72-a41281c49633), [Uncut Grass](https://www.fab.com/listings/69f0e5f2-0fce-43f5-b737-b3d18de2eb62), [Forest Path](https://www.fab.com/listings/6614ed94-d322-48eb-aa7c-658c2d7db47e), [Pebble Ground](https://www.fab.com/listings/46b12aaf-9ea8-4246-af71-56512059a77d), [Mossy Forest Boulder](https://www.fab.com/listings/8cf6b5fa-fc74-4e00-aa37-8cb239bf9782), [Nordic Forest Cliff Large](https://www.fab.com/listings/3a67a52f-0d3c-4f84-aa60-67b771062e0a) | `unreal/cache/fab-world/`, as the six zips [named below](#scanned-ground-and-rocks). Do not unpack them | From `unreal`: `python.exe scripts/local_runtime.py fab_world_import.py` | Meadow, forest floor, road, creek bed, boulders and the cliffs in the banks. See [the scanned ground](../unreal/design/scanned-ground.md) |
 
 ### Workshop prop check
 
@@ -64,6 +64,28 @@ The FBXs imported at their supplied scale with a pivot at the base. Each has one
 
 The FBXs lack smoothing groups. In the Reach, enable instanced static mesh usage on each material before compiling and saving. The first depot pass showed grey props without that flag. The corrected game capture showed timber, hoops and sackcloth. The local meshes are decorative. [WestReachArt](../unreal/Calyx/Source/Calyx/WestReachArt.cpp) supplies the same play surfaces on the server and on clients without those assets. Keep the editable Blender scene and source downloads in the ignored review folder.
 
+### Scanned ground and rocks
+
+On 1 January 2027 we downloaded six listings by Quixel Megascans under the [Fab Standard License](https://www.fab.com/eula), from the Unreal editor's own Fab plugin. Save each to `unreal/cache/fab-world/`:
+
+| Listing | File, glTF format | Size | Becomes |
+| --- | --- | ---: | --- |
+| Uncut Grass | `uncut_grass_oilpt20_2k_ue_mid.zip` | 25 MB | Turf everywhere in the Reach |
+| Forest Floor | `forest_floor_sfjmafua_2k_ue_mid.zip` | 26 MB | Ground under trees |
+| Forest Path | `forest_path_ugsnfawlw_2k_ue_mid.zip` | 26 MB | Roads, and the grain of brown tracks in the valley |
+| Pebble Ground | `pebble_ground_uk1medslw_2k_ue_mid.zip` | 25 MB | The creek bed, and old cobbles in the road |
+| Mossy Forest Boulder | `mossy_forest_boulder_wfstcdnaw_ue_high.zip` | 95 MB | All 145 boulders |
+| Nordic Forest Cliff Large | `nordic_forest_cliff_large_xibsff1_ue_high.zip` | 107 MB | 18 cliffs in the banks that close the valley |
+
+- **Getting the files.** On the listing's page choose glTF, at 2K for the four surfaces and at the High tier for the two rocks. These names come from the editor's plugin. We have not compared them with a download from the website. A zip with another name works as long as the short code in it is there, such as `sfjmafua`.
+- **Nothing else to set.** The import needs no plugin, no network and no step in the Fab window. It takes about 25 seconds and can be run again at any time. Build the editor first.
+- **What we changed.** Textures are capped at 2048 × 2048, and the green of the normal maps is turned over for Unreal. Colours are scaled to the surfaces they replace. The boulder is squashed to three cuts of our own boulders' size. The cliff keeps its shape and gets a mirrored twin. Both use Nanite, at 14,252 and 20,292 triangles.
+- **The rocks' textures come at 4K** and are used at 2K, which looks sharp at the game's camera distance. We did not compare the two side by side.
+- **The cliff has no back.** Keep it in a hillside.
+- **The path is wood chips and litter up close.** On its own it looks like garden mulch. Cobbles showing through in patches fixed that.
+- **A surface scan on a steep slope looks wrong** when it is stretched to hide repeats, because the chips grow to the size of a hand. Steep ground keeps our own stone.
+
+
 ### Sound effects
 
 Listen to the [existing cues](../unreal/design/sound.md) first. Compare a new take at the same perceived volume and camera distance. Keep attack warnings audible and preserve the limits on simultaneous sounds.
@@ -78,7 +100,7 @@ Listen to the [existing cues](../unreal/design/sound.md) first. Compare a new ta
 
 ### World and ground
 
-Checked on 1 January 2027 against Fab’s public listing data. The first batch is claimed and [being tried in the Reach](#art-that-is-not-in-git). None of it is in the game yet. “Both” means the Personal and Professional tiers are free.
+Checked on 1 January 2027 against Fab’s public listing data. The [scanned ground and rocks](#scanned-ground-and-rocks) of the first batch are in the Reach. The rest is not in the game. “Both” means the Personal and Professional tiers are free.
 
 Quixel Megascans are free on Fab today. Quixel [announced it](https://quixel.com/news/update-megascans-are-going-free-again) on 5 November 2026 and gave no end date. Add the ones we want to the library anyway. Megascans come from one creator and should look like they belong together. Most list FBX, glTF or texture downloads and no Unreal asset pack, so expect to import them and turn on Nanite ourselves.
 
