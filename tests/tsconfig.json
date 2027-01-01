@@ -12,6 +12,7 @@
     "../packages/shared/test",
     "../apps/client/vite.config.ts",
     "../playwright.config.ts",
+    "../playwright.multiplayer.config.ts",
     "./**/*.ts"
   ]
 }
