@@ -47,7 +47,7 @@ export const yokeSkin: SkinFn = (x) => {
 };
 
 export const headSkin: SkinFn = (_x, y) => {
-  const t = smooth(1.5, 1.57, y);
+  const t = smooth(1.49, 1.556, y);
   return [[B.head, t], [B.neck, 1 - t]];
 };
 

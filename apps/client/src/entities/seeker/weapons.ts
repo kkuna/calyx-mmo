@@ -1,8 +1,8 @@
 import { boss, clamp, loft, mix, ngon, place, shell, smooth, strand, superellipse, sweep } from './geometry';
-import type { Part, SkinFn, SkinnedMeshBuilder, V3 } from './geometry';
+import type { Part, SkinFn, SkinWeights, SkinnedMeshBuilder, V3 } from './geometry';
 import { TAU, buckle, powerCell, serving, stud } from './body';
 import { M } from './palette';
-import { B, BOW_AT, BOW_HINGE, BOW_RISER, BOW_TILT } from './skeleton';
+import { ARROW_AT, ARROW_LENGTH, B, BOW_AT, BOW_HINGE, BOW_RISER, BOW_TILT, NOCK_Y } from './skeleton';
 
 /** First carried weapon: a laminated recurve and its quiver, modelled in the bow's own frame. */
 export function buildBow(b: SkinnedMeshBuilder): void {
@@ -15,10 +15,10 @@ export function buildBow(b: SkinnedMeshBuilder): void {
   put(sweep([
     [0, R + 0.002, 0.14, 0, 0.011, 0.013], [0.2, R - 0.005, 0.088, 0, 0.0155, 0.021], [0.38, R + 0.012, 0.035, 0, 0.0125, 0.014],
     [0.55, R + 0.014, -0.012, 0, 0.0125, 0.014], [0.78, R - 0.005, -0.082, 0, 0.0155, 0.022], [1, R + 0.002, -0.14, 0, 0.011, 0.013],
-  ], 9, 14, [0, 0, 1], M.verdigris, 2.8), B.pack, 34);
-  put(serving([[R + 0.012, 0.05, 0], [R + 0.0145, 0.008, 0], [R + 0.011, -0.036, 0]], 11, 0.0155, 0.0142, M.leatherLight, [1, 0, 0]), B.pack, 50);
+  ], 9, 14, [0, 0, 1], M.verdigris, 2.8), B.bow, 34);
+  put(serving([[R + 0.012, 0.05, 0], [R + 0.0145, 0.008, 0], [R + 0.011, -0.036, 0]], 11, 0.0155, 0.0142, M.leatherLight, [1, 0, 0]), B.bow, 50);
   for (const s of [1, -1]) {
-    put(place(boss(ngon(6, 0.0075, 0.013), 0.005, 0.3, M.steelDark, M.glowSoft), { at: [R - 0.004, s * 0.083, 0.0135] }), B.pack, 22);
+    put(place(boss(ngon(6, 0.0075, 0.013), 0.005, 0.3, M.steelDark, M.glowSoft), { at: [R - 0.004, s * 0.083, 0.0135] }), B.bow, 22);
     // Cradle joining bow to quiver.
     put(sweep([[0, 0.098, s * 0.07, -0.04, 0.009, 0.006], [1, R - 0.008, s * 0.07, -0.006, 0.008, 0.006]], 6, 2, [0, 1, 0], M.steelDark, 3), B.pack, 30);
   }
@@ -48,9 +48,13 @@ export function buildBow(b: SkinnedMeshBuilder): void {
   // A charm of feather and bone swings from the upper limb.
   put(strand([[R - 0.08, 0.43, 0.006], [R - 0.07, 0.405, 0.012], [R - 0.066, 0.372, 0.012]], 5, 4, 0.0017, M.sinew), B.bowUp, 70);
   put(strand([[R - 0.066, 0.378, 0.012], [R - 0.06, 0.34, 0.014], [R - 0.05, 0.298, 0.012]], 5, 6, (v) => [0.0092 * Math.sin(Math.PI * Math.min(0.97, v * 0.86 + 0.1)), 0.0012], (_i, j) => (j > 3 ? M.hairDeep : M.bone), [1, 0.3, 0]), B.bowUp, 50);
-  // One straight segment, each end owned by its limb, so the string always spans the tips.
-  put(sweep([[0, 0.001, -0.592, 0, 0.0021, 0.0021], [1, 0.001, 0.592, 0, 0.0021, 0.0021]], 5, 1, [0, 0, 1], M.sinew),
-    (_x, y) => (y > BOW_AT[1] ? [[B.bowUp, 1]] : [[B.bowLow, 1]]), 80);
+  // Each end of the string is owned by its limb and the middle by the nock, so it always spans the tips.
+  const string = (_x: number, y: number): SkinWeights => {
+    const along = (y - BOW_AT[1]) / Math.cos(BOW_TILT);
+    return [[along > NOCK_Y + 0.03 ? B.bowUp : along < NOCK_Y - 0.03 ? B.bowLow : B.nock, 1]];
+  };
+  put(sweep([[0, 0.001, -0.592, 0, 0.0021, 0.0021], [0.5, 0.001, NOCK_Y, 0, 0.0021, 0.0021], [1, 0.001, 0.592, 0, 0.0021, 0.0021]], 5, 2, [0, 0, 1], M.sinew), string, 80);
+  put(serving([[0.001, NOCK_Y - 0.024, 0], [0.001, NOCK_Y + 0.024, 0]], 9, 0.0028, 0.0028, M.oxbloodHide, [1, 0, 0]), B.nock, 60);
 }
 
 function quiver(put: (p: Part, s: number | SkinFn, crease: number, jitter?: number) => void): void {
@@ -78,17 +82,25 @@ function quiver(put: (p: Part, s: number | SkinFn, crease: number, jitter?: numb
   // Arrows: barred fletching bound at both ends, each leaning its own way.
   const arrows = [[-0.026, -0.006, 0.42], [-0.01, 0.014, 0.455], [0.008, -0.012, 0.438], [0.02, 0.012, 0.47], [0.031, -0.004, 0.415], [-0.004, -0.022, 0.462]] as const;
   arrows.forEach(([x, z, top], k) => {
-    const ax = (y: number): number => Q + x + x * 0.55 * smooth(0.2, 0.48, y), az = (y: number): number => qz + z + z * 0.4 * smooth(0.2, 0.48, y);
-    put(sweep([[0, ax(0.2), 0.2, az(0.2), 0.0031, 0.0031], [1, ax(top), top, az(top), 0.0031, 0.0031]], 6, 2, [1, 0, 0], M.woodLight), B.pack, 65);
-    put(sweep([[0, ax(top), top, az(top), 0.0042, 0.0042], [1, ax(top), top + 0.013, az(top), 0.0032, 0.0022]], 6, 1, [1, 0, 0], k === 3 ? M.glowSoft : M.bone), B.pack, 40);
-    for (const y of [top - 0.016, top - 0.103]) put(sweep([[0, ax(y), y, az(y), 0.0039, 0.0039], [1, ax(y), y - 0.011, az(y), 0.0039, 0.0039]], 6, 2, [1, 0, 0], M.ochreCord), B.pack, 60);
+    // One stands straight, whole down to its head: the next to be taken.
+    const next = k === 3, bone = next ? B.arrow : B.pack;
+    const ax = (y: number): number => (next ? ARROW_AT[0] : Q + x + x * 0.55 * smooth(0.2, 0.48, y)), az = (y: number): number => (next ? ARROW_AT[2] : qz + z + z * 0.4 * smooth(0.2, 0.48, y));
+    if (next) {
+      const head = ARROW_AT[1] - ARROW_LENGTH;
+      put(sweep([[0, ax(0), 0.21, az(0), 0.0031, 0.0031], [1, ax(0), head + 0.05, az(0), 0.0031, 0.0031]], 6, 1, [1, 0, 0], M.woodLight), bone, 65);
+      put(serving([[ax(0), head + 0.076, az(0)], [ax(0), head + 0.05, az(0)]], 7, 0.0043, 0.0043, M.sinew, [1, 0, 0]), bone, 60);
+      put(sweep([[0, ax(0), head + 0.058, az(0), 0.004, 0.003], [0.3, ax(0), head + 0.044, az(0), 0.0115, 0.0036], [1, ax(0), head, az(0), 0.0012, 0.0012]], 4, 4, [1, 0, 0], M.steel), bone, 25);
+    }
+    put(sweep([[0, ax(0.2), 0.2, az(0.2), 0.0031, 0.0031], [1, ax(top), top, az(top), 0.0031, 0.0031]], 6, 2, [1, 0, 0], M.woodLight), bone, 65);
+    put(sweep([[0, ax(top), top, az(top), 0.0042, 0.0042], [1, ax(top), top + 0.013, az(top), 0.0032, 0.0022]], 6, 1, [1, 0, 0], k === 3 ? M.glowSoft : M.bone), bone, 40);
+    for (const y of [top - 0.016, top - 0.103]) put(sweep([[0, ax(y), y, az(y), 0.0039, 0.0039], [1, ax(y), y - 0.011, az(y), 0.0039, 0.0039]], 6, 2, [1, 0, 0], M.ochreCord), bone, 60);
     for (let f = 0; f < 3; f++) {
       const a = f * (TAU / 3) + k * 0.8;
       put(shell(4, 1, (u, v) => {
         const y = top - 0.018 - u * 0.08 + v * 0.013 * (1 - u);
         const r = 0.0028 + v * 0.0165 * Math.sin(Math.min(1, u * 1.5 + 0.3) * Math.PI * 0.6) * (1 - 0.1 * ((u * 5) % 2));
         return [ax(y) + Math.cos(a) * r, y, az(y) + Math.sin(a) * r];
-      }, { thickness: 0.0011, face: (i) => (f === 0 ? M.oxblood : i % 3 === 1 ? M.woolDark : M.bone) }), B.pack, 30);
+      }, { thickness: 0.0011, face: (i) => (f === 0 ? M.oxblood : i % 3 === 1 ? M.woolDark : M.bone) }), bone, 30);
     }
   });
 }

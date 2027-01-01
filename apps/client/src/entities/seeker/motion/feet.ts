@@ -6,6 +6,7 @@ import type { Gait } from './gait';
  * Where the feet are. A planted foot keeps its place in the world while the body travels and turns over
  * it, so it cannot skate; a foot in the air follows the measured swing from its last print to the next.
  * Standing still, each foot steps into place only when the body has left it behind.
+ * Braking hard, one foot is thrown out ahead and holds while the weight stops, and the run resumes off it.
  */
 
 const D = Math.PI / 180, TAU = Math.PI * 2;
@@ -17,6 +18,12 @@ const REST = [rest(-HIP_X - 0.034, -0.08, 19 * D), rest(HIP_X + 0.008, 0.035, -1
 const TOE_OUT = 5 * D;
 /** Narrowest track the boots and leg armour allow. */
 const TRACK = 0.056;
+/** Braking: where the planted foot ends up ahead of the stopped body, and the furthest ahead it is ever set down. */
+const BRACE = 0.17, LUNGE = 0.48;
+/** Least time in the air, in seconds, for a leg that changes direction. */
+const SWING = 0.13;
+/** Furthest a planted foot can be turned from the hips before it pivots on its ball. */
+const PIVOT = 48 * D;
 
 const wrap = (a: number): number => a - TAU * Math.round(a / TAU);
 
@@ -44,13 +51,17 @@ interface Track extends Foot {
   p: number; off: number;
   /** Standing step: progress or -1, and the ankle pose it began from in the world. */
   step: number; pace: number; sx: number; sz: number; rise: number; syaw: number; spitch: number;
-  /** Fading difference from the pose shown before the gait took over. */
+  /** Where a braking step is going in the world; other steps go to the relaxed stance. */
+  aimed: boolean; tx: number; tz: number; tyaw: number;
+  /** Fading difference from the pose shown before the gait took over, along the world's axes. */
   ex: number; ey: number; ez: number; epitch: number; eyaw: number;
+  /** Size of that difference to begin with. */
+  span: number;
 }
 
 const track = (side: -1 | 1): Track => ({
   side, x: 0, y: ANKLE, z: 0, pitch: 0, toe: 0, incline: 0, yaw: 0, ground: 0, clear: 0, load: 1, straight: 1, planted: true, push: 0,
-  px: 0, py: 0, pz: 0, pyaw: 0, p: 0, off: 0.6, step: -1, pace: 4, sx: 0, sz: 0, rise: 0, syaw: 0, spitch: 0, ex: 0, ey: 0, ez: 0, epitch: 0, eyaw: 0,
+  px: 0, py: 0, pz: 0, pyaw: 0, p: 0, off: 0.6, step: -1, pace: 4, sx: 0, sz: 0, rise: 0, syaw: 0, spitch: 0, aimed: false, tx: 0, tz: 0, tyaw: 0, ex: 0, ey: 0, ez: 0, epitch: 0, eyaw: 0, span: 0,
 });
 
 /** What the feet need to know about the body this frame. */
@@ -67,6 +78,12 @@ export class Feet {
   readonly right = track(1);
   private readonly both = [this.left, this.right] as const;
   walking = false;
+  /** The foot that took the weight in the latest braking, and whether braking goes on. */
+  brace: Track | null = null;
+  braking = false;
+  open: -1 | 1 = 1;
+  /** A braking step that came down during the latest update. */
+  landed: -1 | 0 | 1 = 0;
   private sin = 0;
   private cos = 1;
   /** Ankle relative to the ball for the pitch last asked for. */
@@ -76,6 +93,8 @@ export class Feet {
   /** Puts both feet where they belong, without a step: after a teleport, a landing or a roll. */
   seat(g: Ground, gait: Gait, phase: number, walking: boolean): void {
     this.walking = walking;
+    this.braking = false;
+    this.brace = null;
     this.face(g);
     for (const f of this.both) {
       f.step = -1;
@@ -100,13 +119,91 @@ export class Feet {
     stand.off = gait.duty;
     stand.planted = true;
     swing.planted = false;
-    const stepping = swing.step >= 0;
     l.step = r.step = -1;
     this.walking = true;
-    if (stepping) {
-      const x = swing.x, y = swing.y, z = swing.z, pitch = swing.pitch, yaw = swing.yaw;
-      this.swing(swing, g, gait);
-      swing.ex = x - swing.x; swing.ey = y - swing.y; swing.ez = z - swing.z; swing.epitch = pitch - swing.pitch; swing.eyaw = wrap(yaw - swing.yaw);
+    this.braking = false;
+    // It peels off the ground from however it was standing.
+    this.join(swing, g, gait);
+    return l.p;
+  }
+
+  /** Carries a foot over from the pose it is in to the stride's own path for its phase. */
+  private join(f: Track, g: Ground, gait: Gait): void {
+    const x = f.x, y = f.y, z = f.z, pitch = f.pitch, yaw = f.yaw;
+    this.swing(f, g, gait);
+    const dx = x - f.x, dz = z - f.z;
+    f.ex = this.cos * dx + this.sin * dz; f.ez = this.cos * dz - this.sin * dx;
+    f.ey = y - f.y; f.epitch = pitch - f.pitch; f.eyaw = wrap(yaw - f.yaw);
+    f.span = Math.hypot(dx, dz);
+  }
+
+  /**
+   * Hard braking, with `stop` metres still to go. A foot already far enough ahead takes the weight;
+   * otherwise the free one is thrown out in front. `side` is the leg to prefer, if either would do.
+   */
+  brake(g: Ground, stop: number, side: -1 | 0 | 1): void {
+    this.face(g);
+    this.braking = true;
+    const l = this.left, r = this.right;
+    for (const f of this.both) { f.step = -1; f.ex = f.ey = f.ez = f.epitch = f.eyaw = 0; }
+    const ahead = (f: Track): number => (f.planted ? this.along(f, g) - stop : -9);
+    const held = ahead(l) > ahead(r) ? l : r;
+    if (ahead(held) > -0.1) { this.brace = held; return; }
+    // Moving sideways the outer leg is the only one that can reach without crossing.
+    const outer = g.dirX < 0 ? l : r, reach = (f: Track): number => f.x * g.dirX + f.z * g.dirZ;
+    const f = Math.abs(g.dirX) > 0.6 ? outer : l.planted ? r : r.planted ? l : side !== 0 ? (side < 0 ? l : r) : reach(l) > reach(r) ? l : r;
+    this.lunge(f, g, stop);
+  }
+
+  private lunge(f: Track, g: Ground, stop: number): void {
+    const behind = Math.max(0, 0.3 - (f.x * g.dirX + f.z * g.dirZ)), seconds = clamp(0.055 + 0.07 * behind, 0.055, 0.105);
+    this.begin(f, g, seconds);
+    // The body covers some of the distance while the foot is on its way down.
+    const covered = stop * (1 - (1 - Math.min(1, seconds / 0.118)) ** 2);
+    const far = Math.min(stop + BRACE, covered + LUNGE), x = f.side * TRACK * 1.5 + g.dirX * far, z = g.dirZ * far;
+    f.aimed = true;
+    f.tx = g.x + this.cos * x + this.sin * z; f.tz = g.z - this.sin * x + this.cos * z;
+    f.tyaw = g.yaw - f.side * TOE_OUT * 2;
+    this.brace = f;
+  }
+
+  /** The braking foot is still in the air. */
+  get reaching(): boolean { return this.braking && this.brace !== null && this.brace.step >= 0; }
+
+  /**
+   * Takes up the stride in the direction now travelled, off whichever planted foot can push that way.
+   * Returns the left foot's phase; `open` is then the way to turn that keeps the legs from crossing: 1 left, -1 right.
+   */
+  drive(g: Ground, gait: Gait, speed: number): number {
+    this.face(g);
+    const l = this.left, r = this.right, room = gait.duty - 0.02;
+    const phase = (f: Track): number => Math.max(0, (gait.reach - this.along(f, g)) / gait.cycle);
+    const can = (f: Track | null): f is Track => f !== null && f.planted && phase(f) < room;
+    // Running, the braced leg springs back. Walking, the weight passes straight to the foot that now leads.
+    const first = this.along(l, g) > this.along(r, g) ? l : r, second = first === l ? r : l;
+    const push = gait.running > 0.5 && can(this.brace) ? this.brace : can(first) ? first : can(second) ? second : null;
+    this.braking = false;
+    this.brace = push;
+    // With nothing to push from, the foot on the side of travel is brought down soonest.
+    const lead = push ? (push === l ? r : l) : Math.abs(g.dirX) > 0.3 ? (g.dirX < 0 ? l : r) : first;
+    // However late in its contact the pushing foot is, the other needs time to come round.
+    const p = push ? Math.min((phase(push) + 0.5) % 1, 1 - (SWING * speed) / gait.cycle) : 0.84;
+    // The standing foot should pass the body on its own side. Pushing off in front, that leaves the other leg to open
+    // toward the new direction.
+    this.open = push ? (this.along(push, g) < 0 ? push.side : push === l ? 1 : -1) : lead === l ? 1 : -1;
+    for (const f of this.both) {
+      f.p = f === lead ? p : (p + 0.5) % 1;
+      f.off = gait.duty;
+      f.step = -1;
+      if (f === push) continue;
+      if (f.planted) this.hold(f, g);
+      f.planted = f.p < gait.duty && f.planted;
+      if (f.planted) continue;
+      // As if it had left the ground where a steady stride would have left it.
+      const gone = gait.reach - gait.cycle * f.p, x = f.side * Math.max(TRACK, gait.width) + g.dirX * gone, z = g.dirZ * gone;
+      f.px = g.x + this.cos * x + this.sin * z; f.pz = g.z - this.sin * x + this.cos * z;
+      f.py = g.y + f.ground; f.pyaw = g.yaw - f.side * TOE_OUT; f.push = 0;
+      this.join(f, g, gait);
     }
     return l.p;
   }
@@ -119,24 +216,26 @@ export class Feet {
 
   /** Brings a foot caught in the air down where it will stand. */
   stop(g: Ground): void {
-    this.walking = false;
+    this.walking = this.braking = false;
     this.face(g);
-    for (const f of this.both) if (!f.planted) this.begin(f, g, 0.24);
+    for (const f of this.both) if (!f.planted && f.step < 0) this.begin(f, g, 0.24);
   }
 
   update(g: Ground, gait: Gait, phase: number, dt: number): void {
     this.face(g);
-    if (this.walking) this.stride(g, gait, phase, dt); else this.stand(g, dt);
+    this.landed = 0;
+    if (this.walking && !this.braking) this.stride(g, gait, phase, dt); else if (this.walking) this.skid(g, dt); else this.stand(g, dt);
   }
 
   private stride(g: Ground, gait: Gait, phase: number, dt: number): void {
-    const fade = Math.exp(-11 * dt);
+    const fade = Math.exp(-13 * dt);
     for (const f of this.both) {
       const p = f.side < 0 ? phase : (phase + 0.5) % 1;
       if (p < f.p - 0.5) {
         // Touchdown, back-dated to the instant it happened within the frame.
         const ahead = gait.reach - gait.cycle * p;
-        this.print(f, g, f.side * Math.max(TRACK, gait.width) + g.dirX * ahead + f.ex, g.dirZ * ahead + f.ez, -f.side * TOE_OUT);
+        const ex = this.cos * f.ex - this.sin * f.ez, ez = this.sin * f.ex + this.cos * f.ez;
+        this.print(f, g, this.beside(f, g, gait) + g.dirX * ahead + ex, this.across(f, g) + g.dirZ * ahead + ez, -f.side * TOE_OUT);
         f.ex = f.ey = f.ez = f.epitch = f.eyaw = 0;
       } else if (f.planted && p >= gait.duty) {
         f.planted = false;
@@ -145,8 +244,24 @@ export class Feet {
       f.p = p;
       f.ex *= fade; f.ey *= fade; f.ez *= fade; f.epitch *= fade; f.eyaw *= fade;
       if (f.planted) this.stance(f, g, gait, dt); else this.swing(f, g, gait);
-      f.x += f.ex; f.y += f.ey; f.z += f.ez; f.pitch += f.epitch; f.yaw += f.eyaw;
+      if (f.planted) continue;
+      // How much of the distance is still to be made up. The foot is picked up clear of the ground for it.
+      const left = f.span > 0.02 ? Math.min(1, Math.hypot(f.ex, f.ez) / f.span) : 0;
+      f.x += this.cos * f.ex - this.sin * f.ez; f.z += this.sin * f.ex + this.cos * f.ez;
+      // The toes bend only as far as the heel has really come up.
+      if (f.pitch < 0) f.toe *= clamp((f.pitch + f.epitch) / f.pitch, 0, 1);
+      f.pitch += f.epitch; f.yaw += f.eyaw;
+      if (left > 0) this.skirt(f, f === this.left ? this.right : this.left, Math.min(1, left * 3));
+      this.hinge(f.pitch);
+      f.y = Math.max(f.y + f.ey, f.ground + this.up) + 0.4 * Math.min(f.span, 0.5) * left * (1 - left);
+      f.clear = f.y - f.ground - this.up;
     }
+  }
+
+  /** A leg changing direction goes around the standing one, on its own side, and not through it. */
+  private skirt(f: Track, other: Track, amount: number): void {
+    const x = f.x - other.x + f.side * 0.08, z = f.z - other.z, away = Math.hypot(x, z) || 1, short = Math.max(0, 0.22 - away) * amount;
+    f.x += (x / away) * short; f.z += (z / away) * short;
   }
 
   private stance(f: Track, g: Ground, gait: Gait, dt: number): void {
@@ -170,7 +285,7 @@ export class Feet {
     fromX -= aside * g.dirZ; fromZ += aside * g.dirX;
     this.hinge(gait.stance(0) * forward);
     const ahead = gait.reach + gait.cycle * (1 - f.p), yaw = -f.side * TOE_OUT;
-    const toX = f.side * Math.max(TRACK, gait.width) + g.dirX * ahead + Math.sin(yaw) * this.back, toZ = g.dirZ * ahead + Math.cos(yaw) * this.back;
+    const toX = this.beside(f, g, gait) + g.dirX * ahead + Math.sin(yaw) * this.back, toZ = this.across(f, g) + g.dirZ * ahead + Math.cos(yaw) * this.back;
     const t = gait.progress(q), up1 = this.up;
     f.x = mix(fromX, toX, t) + f.side * gait.drift(q);
     f.z = mix(fromZ, toZ, t);
@@ -187,41 +302,88 @@ export class Feet {
     f.straight = Math.max(1 - smooth(0, 0.35, q), smooth(0.7, 1, q));
   }
 
+  /** Out from the centre line: wider when travelling sideways, where the legs would otherwise meet. */
+  private beside(f: Track, g: Ground, gait: Gait): number { return f.side * (Math.max(TRACK, gait.width) + 0.05 * Math.abs(g.dirX)); }
+  /** Sidestepping, the leg that has to cross passes in front of the other. */
+  private across(f: Track, g: Ground): number { return g.dirX * f.side < 0 ? 0.13 * g.dirX * f.side : 0.06 * g.dirX * f.side; }
+
+  /** Braking: the brace holds, and the other leg stays down for as long as it can before gathering in under the hips. */
+  private skid(g: Ground, dt: number): void {
+    for (const f of this.both) {
+      if (f.step >= 0) {
+        this.advance(f, g, dt);
+        if (f.planted) this.landed = f.side;
+        continue;
+      }
+      const trail = -this.along(f, g);
+      if (f.planted && (f === this.brace || trail < 0.36)) {
+        this.settle(f, g, dt);
+        f.pitch += (-clamp((trail - 0.08) * 130, 0, 42) - f.pitch) * (1 - Math.exp(-24 * dt));
+        f.toe = Math.max(0, -f.pitch);
+        f.load = f === this.brace ? 1 : smooth(0.36, 0.2, trail);
+        f.straight = 1;
+        this.hold(f, g);
+        continue;
+      }
+      f.planted = false;
+      const k = 1 - Math.exp(-13 * dt), x = f.side * 0.13 - g.dirX * 0.16, z = BACK - g.dirZ * 0.16;
+      f.x += (x - f.x) * k; f.z += (z - f.z) * k;
+      f.pitch += (-30 - f.pitch) * k; f.yaw += wrap(-f.side * TOE_OUT - f.yaw) * k;
+      f.clear += (0.09 - f.clear) * k;
+      f.toe *= 1 - k; f.load = 0; f.straight += (0.3 - f.straight) * k;
+      f.ground = f.py - g.y;
+      this.hinge(f.pitch);
+      f.y = f.ground + this.up + f.clear;
+    }
+  }
+
   /** Standing: hold the prints, and step one foot at a time once the body has moved or turned off them. */
   private stand(g: Ground, dt: number): void {
     const l = this.left, r = this.right;
     for (const f of this.both) {
-      const rest = REST[f.side < 0 ? 0 : 1];
-      if (f.step < 0) {
-        this.settle(f, g, dt);
-        f.pitch += (0 - f.pitch) * (1 - Math.exp(-16 * dt));
-        f.toe = Math.max(0, -f.pitch);
-        f.load = f.straight = 1;
-        this.hold(f, g);
-        continue;
-      }
-      f.step = Math.min(1, f.step + dt * f.pace);
-      const t = smooth(0, 1, f.step), x0 = f.sx - g.x, z0 = f.sz - g.z;
-      const fromX = this.cos * x0 - this.sin * z0, fromZ = this.sin * x0 + this.cos * z0;
-      const toX = rest.x + Math.sin(rest.yaw) * BACK, toZ = rest.z + Math.cos(rest.yaw) * BACK;
-      const far = Math.min(0.5, Math.hypot(toX - fromX, toZ - fromZ));
-      f.x = mix(fromX, toX, t); f.z = mix(fromZ, toZ, t);
-      f.ground = mix(f.py - g.y, this.slope(g, rest.x, rest.z), t);
-      f.clear = mix(f.rise, 0, t) + (0.03 + 0.12 * far) * Math.sin(Math.PI * f.step);
-      f.pitch = mix(f.spitch, 0, smooth(0, 0.8, f.step)) - 14 * Math.sin(Math.PI * Math.min(1, f.step * 1.3)) * Math.min(1, far * 6);
-      f.yaw = mix(wrap(f.syaw - g.yaw), rest.yaw, t);
-      this.hinge(f.pitch);
-      f.y = f.ground + this.up + f.clear;
-      this.tilt(f, g);
-      f.toe *= Math.exp(-14 * dt);
-      f.load = smooth(0.8, 1, f.step);
-      f.straight = 1;
-      if (f.step >= 1) { f.step = -1; f.planted = true; this.print(f, g, rest.x, rest.z, rest.yaw); }
+      if (f.step >= 0) { this.advance(f, g, dt); continue; }
+      this.settle(f, g, dt);
+      f.pitch += (0 - f.pitch) * (1 - Math.exp(-16 * dt));
+      f.toe = Math.max(0, -f.pitch);
+      f.load = f.straight = 1;
+      this.hold(f, g);
     }
     // One foot keeps the weight until the other is nearly down.
     if (Math.max(l.step, r.step) >= 0 && Math.max(l.step, r.step) < 0.8 || (l.step >= 0 && r.step >= 0)) return;
     const a = l.step < 0 ? this.stray(l, g) : 0, b = r.step < 0 ? this.stray(r, g) : 0, f = a > b ? l : r, worst = Math.max(a, b);
     if (worst > 1) this.begin(f, g, clamp(0.3 - 0.05 * (worst - 1), 0.15, 0.3));
+  }
+
+  /** One frame of a single step, ending in a print. */
+  private advance(f: Track, g: Ground, dt: number): void {
+    const rest = REST[f.side < 0 ? 0 : 1];
+    let restX = rest.x, restZ = rest.z, restYaw = rest.yaw;
+    if (f.aimed) {
+      const x = f.tx - g.x, z = f.tz - g.z;
+      restX = this.cos * x - this.sin * z; restZ = this.sin * x + this.cos * z; restYaw = wrap(f.tyaw - g.yaw);
+    }
+    f.step = Math.min(1, f.step + dt * f.pace);
+    // A braking leg is already moving: it only slows into its print.
+    const t = f.aimed ? f.step * (1.4 - 0.4 * f.step) : smooth(0, 1, f.step), x0 = f.sx - g.x, z0 = f.sz - g.z;
+    const fromX = this.cos * x0 - this.sin * z0, fromZ = this.sin * x0 + this.cos * z0;
+    const toX = restX + Math.sin(restYaw) * BACK, toZ = restZ + Math.cos(restYaw) * BACK;
+    const far = Math.min(0.5, Math.hypot(toX - fromX, toZ - fromZ));
+    f.x = mix(fromX, toX, t); f.z = mix(fromZ, toZ, t);
+    f.ground = mix(f.py - g.y, this.slope(g, restX, restZ), t);
+    f.clear = f.aimed ? mix(f.rise, 0, f.step * f.step) + 0.14 * far * (1 - smooth(0.02, 0.12, f.rise)) * Math.sin(Math.PI * f.step) : mix(f.rise, 0, t) + (0.03 + 0.12 * far) * Math.sin(Math.PI * f.step);
+    f.pitch = f.aimed ? mix(f.spitch, 9 * this.forward(g), smooth(0, 0.8, f.step))
+      : mix(f.spitch, 0, smooth(0, 0.8, f.step)) - 14 * Math.sin(Math.PI * Math.min(1, f.step * 1.3)) * Math.min(1, far * 6);
+    f.yaw = wrap(mix(0, wrap(restYaw - wrap(f.syaw - g.yaw)), t) + wrap(f.syaw - g.yaw));
+    this.hinge(f.pitch);
+    f.y = f.ground + this.up + f.clear;
+    this.tilt(f, g);
+    f.toe *= Math.exp(-14 * dt);
+    f.load = smooth(f.aimed ? 0.5 : 0.8, 1, f.step);
+    f.straight = 1;
+    if (f.step < 1) return;
+    f.step = -1;
+    this.print(f, g, restX, restZ, restYaw);
+    if (f.aimed) this.hold(f, g);
   }
 
   /** How far a print is from where the foot would rest; above 1 it is worth a step. */
@@ -231,7 +393,7 @@ export class Feet {
   }
 
   private begin(f: Track, g: Ground, seconds: number): void {
-    f.step = 0; f.pace = 1 / seconds; f.planted = false;
+    f.step = 0; f.pace = 1 / seconds; f.planted = f.aimed = false;
     f.sx = g.x + this.cos * f.x + this.sin * f.z; f.sz = g.z - this.sin * f.x + this.cos * f.z;
     f.rise = f.clear; f.syaw = g.yaw + f.yaw; f.spitch = f.pitch;
     f.py = g.y + f.ground;
@@ -242,6 +404,8 @@ export class Feet {
     this.hinge(f.pitch);
     const x = f.px - g.x, z = f.pz - g.z;
     f.yaw = wrap(f.pyaw - g.yaw);
+    // The ball stays put while the heel comes round with the hips.
+    if (Math.abs(f.yaw) > PIVOT) { f.yaw = Math.sign(f.yaw) * PIVOT; f.pyaw = g.yaw + f.yaw; }
     f.x = this.cos * x - this.sin * z + Math.sin(f.yaw) * this.back;
     f.z = this.sin * x + this.cos * z + Math.cos(f.yaw) * this.back;
     f.ground = f.py - g.y;

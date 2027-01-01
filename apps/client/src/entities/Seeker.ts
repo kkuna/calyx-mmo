@@ -1,13 +1,16 @@
 import * as THREE from 'three';
+import type { CombatPose } from '@calyx/shared/combat-types';
 import { SeekerAnimator, collectSupports } from './seeker/animator';
 import { SeekerCloth } from './seeker/cloth';
 import type { ClothFrame } from './seeker/cloth';
 import { ATLAS_METRES, createClothTexture } from './seeker/clothTexture';
 import { createDetailTexture } from './seeker/detailTexture';
+import { CombatRig } from './seeker/combat/rig';
 import { buildEyes } from './seeker/eyes';
 import { buildFinery } from './seeker/finery';
 import type { Finery } from './seeker/finery';
 import { clamp, smooth } from './seeker/geometry';
+import { applyIdentity, identityDye, prepareIdentities } from './seeker/identity';
 import { createBodyMaterial, createClothMaterial, createContactShadow, createEyeMaterial, createHeadMaterial, createUniforms } from './seeker/materials';
 import { buildSeekerBody } from './seeker/model';
 import { reduce } from './seeker/reduced';
@@ -35,6 +38,8 @@ export interface SeekerPose {
   groundY: number;
   /** 1 = fully visible, 0 = hidden (camera obstruction). */
   visibility: number;
+  /** What the hands are doing. Without it, or with nothing equipped, both weapons ride on the back. */
+  combat?: CombatPose;
 }
 
 /** A foot meeting the ground this frame: -1 left, 1 right, 0 neither. */
@@ -42,6 +47,8 @@ export type Footfall = -1 | 0 | 1;
 
 export interface Seeker {
   root: THREE.Group;
+  /** Use the server's display name for the same appearance on every client. Empty returns to the solo kit. */
+  identify(name: string): void;
   /** Poses the character and reports the stride contact made in this frame, if any. */
   update(pose: SeekerPose, dt: number): Footfall;
   /** Puts on or takes off the Reed crown and the Spool guards. Both start off. Instant and allocation-free. */
@@ -150,8 +157,13 @@ function release(kit: Kit): void {
  *
  * `head` comes from `loadSeekerHead()` and belongs to the Seeker from here on. Without it a plain modelled head stands in.
  */
-export function createSeeker(scene: THREE.Scene, head?: SeekerHead): Seeker {
-  return assemble(scene, createKit(head));
+export function createSeeker(scene: THREE.Scene, head?: SeekerHead, name = ''): Seeker {
+  const hero = assemble(scene, createKit(head));
+  if (name) {
+    prepareIdentities(hero.root);
+    hero.identify(name);
+  }
+  return hero;
 }
 
 function assemble(scene: THREE.Scene, kit: Kit, options?: TwinOptions): Twin & Pick<Seeker, 'twin'> {
@@ -161,10 +173,17 @@ function assemble(scene: THREE.Scene, kit: Kit, options?: TwinOptions): Twin & P
   root.name = 'Seeker';
 
   const uniforms = createUniforms(kit.detail);
-  if (options?.dye !== undefined) {
-    const { r, g, b } = new THREE.Color(options.dye);
+  const dye = (colour?: THREE.ColorRepresentation): void => {
+    if (colour === undefined) {
+      uniforms.uDye.value.set(0, 0, 0, 0);
+      return;
+    }
+    const { r, g, b } = new THREE.Color(colour);
     uniforms.uDye.value.set(r, g, b, 1);
-  }
+  };
+  dye(options?.dye);
+  let identity = '';
+  let clearIdentity: (() => void) | undefined;
   const { bones, skeleton } = createRig();
   const bodyMaterial = createBodyMaterial(uniforms);
   const body = new THREE.SkinnedMesh(lighter?.body.geometry ?? kit.body, bodyMaterial);
@@ -182,6 +201,7 @@ function assemble(scene: THREE.Scene, kit: Kit, options?: TwinOptions): Twin & P
   cloak.castShadow = true;
   cloak.receiveShadow = true;
   cloak.frustumCulled = false;
+  cloth.hang(cloak);
 
   const face: THREE.SkinnedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
   if (kit.head && kit.eyes) {
@@ -246,6 +266,7 @@ function assemble(scene: THREE.Scene, kit: Kit, options?: TwinOptions): Twin & P
   }
 
   const animator = new SeekerAnimator(bones, finery.supports(false, false));
+  const combat = new CombatRig(bones);
   const frame: ClothFrame = {
     x: 0, y: 0, z: 0, yaw: 0, groundY: 0, slopeX: 0, slopeZ: 0, speed: 0, time: 0, roll: 0,
   };
@@ -277,16 +298,25 @@ function assemble(scene: THREE.Scene, kit: Kit, options?: TwinOptions): Twin & P
 
   return {
     root,
+    identify(name) {
+      if (disposed || name === identity) return;
+      identity = name;
+      clearIdentity = applyIdentity(root, name);
+      dye(name ? identityDye(name) : options?.dye);
+    },
     get detail() { return detail; },
     set detail(level) { detail = level; },
-    update(pose, rawDt, every = 1) {
+    update(asked, rawDt, every = 1) {
       if (disposed) return 0;
       root.visible = true;
       const dt = clamp(Number.isFinite(rawDt) ? rawDt : 0, 0, MAX_DT);
+      const pose = combat.before(asked, dt);
       root.position.set(pose.x, pose.y, pose.z);
       root.rotation.set(0, pose.yaw, 0);
 
       animator.update(pose, dt, root);
+      if (animator.teleported) combat.reset();
+      combat.update(pose, animator, dt);
       if (animator.teleported) cloth.reset();
 
       frame.x = pose.x; frame.y = pose.y; frame.z = pose.z; frame.yaw = pose.yaw;
@@ -338,6 +368,7 @@ function assemble(scene: THREE.Scene, kit: Kit, options?: TwinOptions): Twin & P
     dispose() {
       if (disposed) return;
       disposed = true;
+      clearIdentity?.();
       root.removeFromParent();
       bodyMaterial.dispose();
       for (const mesh of face) mesh.material.dispose();

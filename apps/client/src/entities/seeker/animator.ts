@@ -5,12 +5,16 @@ import { B, BONE_COUNT, HIP_JOINT_Y, HIP_X, HIP_Y, SHIN, SOFT_BONES, THIGH } fro
 import { Feet } from './motion/feet';
 import type { Foot, Ground } from './motion/feet';
 import { G, Gait } from './motion/gait';
+import { Momentum } from './motion/momentum';
 
 /**
  * Animator. Walking and running replay measured human motion (see `motion/`), blended by speed; the
  * other states are keyed. Every state writes Euler channels (x = pitch, y = twist, z = roll) for all
  * bones; channels are blended, legs are solved with two-bone IK onto feet that hold their prints in
  * the world, then the roll layer is composed on top and floor-resolved from real mesh extremes.
+ *
+ * Everything but the roll works in the frame of the visible heading, which follows the pose's facing with
+ * some inertia (see `motion/momentum.ts`). The hips carry the difference, so the root keeps the exact facing.
  *
  * Sign conventions (character faces -Z, right = +X):
  *   +x swings a hanging limb forward / tips an upright one backward; knees flex negative.
@@ -20,6 +24,14 @@ import { G, Gait } from './motion/gait';
 const TAU = Math.PI * 2;
 const D = Math.PI / 180;
 const RIGHT = new THREE.Vector3(1, 0, 0);
+const UP = new THREE.Vector3(0, 1, 0);
+/** Trunk channels a running average flattens, and how much of each to give back. */
+const LIVELY = [[G.pelvisTwist, 1.35], [G.pelvisRoll, 1.2], [G.chestPitch, 1.7], [G.chestTwist, 1.9], [G.chestRoll, 2.6]] as const;
+
+/** Braking from faster than this waits: easing a sprint back to a jog sheds speed just as hard. */
+const COMMIT = 4.45;
+/** Seconds of standstill before a runner counts as stopped: a reversal passes through it. */
+const PAUSE = 0.05;
 
 const damp = (rate: number, dt: number): number => 1 - Math.exp(-rate * dt);
 const wrap = (a: number): number => a - TAU * Math.round(a / TAU);
@@ -59,9 +71,9 @@ set(FALL, B.thighR, 12, 0, 5); set(FALL, B.shinR, -34); set(FALL, B.footR, -18);
 set(FALL, B.armR, 14, 14, 66); set(FALL, B.foreR, 46); set(FALL, B.armL, 4, -14, -62); set(FALL, B.foreL, 50);
 set(FALL, B.handR, -12, 0, 8); set(FALL, B.handL, -12, 0, -8); set(FALL, B.clavR, 0, 0, 8); set(FALL, B.clavL, 0, 0, -8);
 
-/** Tight shoulder-roll ball: chin in, shins gathered, bow arm across the knees. */
+/** Tight shoulder-roll ball: shins gathered, bow arm across the knees. The trunk does the curling; the neck stops where the chin meets the scarf. */
 const TUCK = channels();
-set(TUCK, B.spine, -34); set(TUCK, B.chest, -34, 7); set(TUCK, B.neck, -26); set(TUCK, B.head, -30, -8);
+set(TUCK, B.spine, -42); set(TUCK, B.chest, -42, 7); set(TUCK, B.neck, -16); set(TUCK, B.head, -8, -8);
 set(TUCK, B.clavL, 0, 16, 6); set(TUCK, B.clavR, 0, -16, -6);
 set(TUCK, B.thighL, 124, 0, -7); set(TUCK, B.shinL, -140); set(TUCK, B.footL, -24); set(TUCK, B.toeL, -6);
 set(TUCK, B.thighR, 116, 0, 7); set(TUCK, B.shinR, -138); set(TUCK, B.footR, -28); set(TUCK, B.toeR, -6);
@@ -101,6 +113,8 @@ export class SeekerAnimator {
   slopeZ = 0;
   time = 0;
   teleported = false;
+  /** Visible heading less the pose's facing, radians. Near zero except while the body comes round in a sharp turn. */
+  lag = 0;
   /** Stride contact made during the latest update. */
   footfall: Footfall = 0;
 
@@ -122,15 +136,28 @@ export class SeekerAnimator {
   private readonly shift = new Float64Array(2);
   private readonly shiftZ = new Float64Array(2);
   private phase = 0;
+  /** Stride phase still to be made up by the trunk and arms after the feet changed step. */
+  private late = 0;
+  private readonly momentum = new Momentum();
+  /** Pace the stride is sized for. Holds up through a reversal, where the speed itself passes through zero. */
+  private stride = 0;
+  private resuming = 0;
+  private still = 0;
+  /** Direction of travel for the trunk. */
+  private forward = 1;
+  private side = 0;
+  /** 0..1 while braking and turning about: lower hips, wider arms. */
+  private brace = 0;
+  private readonly sink = new Float64Array(2);
+  private readonly tip = new Float64Array(2);
+  private readonly leadX = new Float64Array(2);
+  private readonly wristL = new Float64Array(2);
+  private readonly wristR = new Float64Array(2);
+  private readonly lastArm = new Float64Array(2);
   private started = false;
   private px = 0;
   private pz = 0;
-  private pyaw = 0;
   private py = 0;
-  private dirX = 0;
-  private dirZ = -1;
-  private accel = 0;
-  private lastSpeed = 0;
   private turn = 0;
   private bank = 0;
   private move = 0;
@@ -160,6 +187,7 @@ export class SeekerAnimator {
   private hipVelocity = 0;
 
   private readonly qHips = new THREE.Quaternion();
+  private readonly qLag = new THREE.Quaternion();
   private readonly qRoll = new THREE.Quaternion();
   private readonly qInv = new THREE.Quaternion();
   private readonly qLeg = new THREE.Quaternion();
@@ -191,48 +219,81 @@ export class SeekerAnimator {
     const t = this.time;
 
     /* ---- stride ---- */
-    const gait = this.gait, feet = this.feet, g = this.ground;
-    gait.choose(speed);
+    const gait = this.gait, feet = this.feet, g = this.ground, body = this.momentum;
+    this.stride = pose.speed < this.stride && (feet.braking || this.resuming > 0) ? this.stride + (speed - this.stride) * damp(1.5, dt) : this.stride + (speed - this.stride) * damp(40, dt);
+    this.resuming = Math.max(0, this.resuming - dt);
+    gait.choose(this.stride);
     const r = this.running;
     this.carriage.choose(this.pace, r * r * (3 - 2 * r));
     const jog = this.carriage.running;
-    g.x = pose.x; g.y = pose.y; g.z = pose.z; g.yaw = pose.yaw;
-    const length = Math.sqrt(this.dirX * this.dirX + this.dirZ * this.dirZ) || 1;
-    g.dirX = this.dirX / length; g.dirZ = this.dirZ / length;
-    const s = Math.sin(pose.yaw), k = Math.cos(pose.yaw);
-    g.slopeX = this.slopeX * k - this.slopeZ * s; g.slopeZ = this.slopeX * s + this.slopeZ * k;
-    const walking = pose.speed > (feet.walking ? 0.3 : 0.45);
-    if (walking && !feet.walking && !this.unseated) this.phase = feet.start(g, gait);
-    const before = this.phase;
-    const after = before + (walking ? (speed / gait.cycle) * dt : 0);
+    this.place(pose);
+    const moving = pose.speed > (feet.walking ? 0.3 : 0.45);
+    this.still = moving ? 0 : this.still + dt;
+    const walking = moving || (feet.walking && !this.unseated && this.still < PAUSE);
+    const shown = this.phase;
+    let before = shown;
+    if (walking && !this.unseated) {
+      const settled = pose.grounded && pose.roll < 0 && this.tuck < 0.01 && this.rollAngle === 0;
+      if (!feet.walking) {
+        if (body.reversed) { body.turnabout(); this.place(pose); }
+        before = feet.start(g, gait);
+      } else if (body.reversed ? !feet.reaching : feet.braking && !body.braking && moving && !feet.reaching) {
+        const about = body.reversed;
+        if (about) { body.turnabout(); this.place(pose); }
+        else { this.stride = pose.speed; gait.choose(this.stride); }
+        before = feet.drive(g, gait, this.stride);
+        if (about) body.through(feet.open);
+        this.resuming = about ? 0.3 : 0;
+      } else if (settled && !feet.braking && body.braking && pose.speed < COMMIT && pose.speed > 1.2) {
+        // Veering off as well: the outside leg should take it, leaving the inside one free to open the turn.
+        const veer = (body.ax * Math.cos(body.yaw) - body.az * Math.sin(body.yaw)) * 0.1;
+        feet.brake(g, body.stopping(pose.speed), veer > 1 ? -1 : veer < -1 ? 1 : 0);
+      }
+    }
+    if (before !== shown) this.late += shown - before - Math.round(shown - before);
+    const after = before + (walking && !feet.braking ? (pose.speed / gait.cycle) * dt : 0);
     this.phase = after % 1;
-    this.footfall = this.contact(pose, before, after);
     if (this.unseated) feet.seat(g, gait, this.phase, walking);
     else if (!walking && feet.walking) feet.stop(g);
     this.unseated = false;
     feet.update(g, gait, this.phase, dt);
-    const ph = this.phase * TAU;
-    const swing = Math.cos(ph); // +1: left foot forward
+    this.footfall = this.contact(pose, before, after);
+    this.late = (this.late - Math.round(this.late)) * (1 - damp(9, dt));
+    const upper = (this.phase + this.late + 2) % 1;
+    const swing = Math.cos(upper * TAU); // +1: left foot forward
 
     /* ---- pelvis ---- */
-    const forward = -g.dirZ; // 1 forward, -1 backpedal
-    const side = g.dirX;
+    // Judged against where the body will face, so that coming about never passes for running backwards.
+    const front = body.yaw + body.ahead, frontS = Math.sin(front), frontC = Math.cos(front), ease = damp(14, dt);
+    this.forward += (-(frontS * body.dirX + frontC * body.dirZ) - this.forward) * ease;
+    this.side += (frontC * body.dirX - frontS * body.dirZ - this.side) * ease;
+    const forward = this.forward; // 1 forward, -1 backpedal
+    const side = this.side;
     const breathe = Math.sin(t * 1.75);
     const idle = 1 - move;
     const motion = this.motion;
-    for (let channel = 0; channel < motion.length; channel++) motion[channel] = this.carriage.body(channel, this.phase) * move * (1 - this.tuck);
+    const turning = clamp(Math.abs(body.ahead) * 0.7, 0, 1);
+    this.brace += (Math.max(feet.braking ? 1 : 0, turning * move) - this.brace) * damp(feet.braking ? 22 : 9, dt);
+    const brace = this.brace, measured = move * (1 - this.tuck), calm = 1 - 0.55 * brace;
+    for (let channel = 0; channel < motion.length; channel++) motion[channel] = this.carriage.body(channel, upper) * measured;
+    // Averaging strides and runners together flattened what each of them did; a run gets its full turn back.
+    for (const [channel, gain] of LIVELY) motion[channel] = this.carriage.swung(channel, upper, mix(1, gain, jog) * calm) * measured;
     // At rest the weight stays over the right leg and only drifts.
     const shiftW = (0.85 + 0.35 * Math.sin(t * 0.43)) * idle;
     const compress = clamp(spring(this.crouch, 0, 210, 21, dt), -0.05, 0.34);
     // Effort and hills tip the whole body; the spring lets it arrive late and settle.
     const climb = clamp(-(g.slopeX * g.dirX + g.slopeZ * g.dirZ) * -24, -7, 12) * move;
-    const effort = spring(this.lean, clamp(this.accel * 1.05, -12, 12) + climb, 190, 20, dt);
+    const sin = Math.sin(body.yaw), cos = Math.cos(body.yaw), push = -(body.ax * sin + body.az * cos), across = body.ax * cos - body.az * sin;
+    const effort = spring(this.lean, clamp(push * 0.95, -17, 21) * (1 - this.tuck) + climb, 190, 20, dt);
+    // The whole body tips into the change: hips travel ahead of the feet that drive them, and sink over the bent leg.
+    const tipX = spring(this.tip, clamp(across * 0.0026, -0.085, 0.085) * brace, 200, 24, dt);
+    const sink = spring(this.sink, brace * (feet.braking ? 0.085 : 0.055) * (1 - this.tuck), 230, 25, dt);
     const lean = -motion[G.chestPitch]! * forward + effort;
     // A body that has just stopped is still over its last prints, and follows the feet in.
     const midX = clamp((feet.left.x + feet.right.x) / 2 + 0.013, -0.12, 0.12) * idle, midZ = clamp((feet.left.z + feet.right.z) / 2 + 0.022, -0.16, 0.16) * idle;
-    const hipX = 0.024 * shiftW + motion[G.x]! + spring(this.shift, midX * 0.6, 120, 20, dt);
-    const hipZ = (motion[G.z]! + 0.0012 * climb) * forward + spring(this.shiftZ, midZ * 0.6, 120, 20, dt);
-    let hipY = HIP_Y - mix(0.016 + 0.004 * breathe, 0, move) + motion[G.y]! - 0.006 * (1 - jog) * move - compress - 0.03 * Math.abs(this.bank) * move;
+    const hipX = tipX + 0.024 * shiftW + motion[G.x]! + spring(this.shift, midX * 0.6, 120, 20, dt);
+    const hipZ = (motion[G.z]! + 0.0012 * climb) * forward - clamp(effort - climb, -20, 20) * 0.0032 * brace + spring(this.shiftZ, midZ * 0.6, 120, 20, dt);
+    let hipY = HIP_Y - mix(0.016 + 0.004 * breathe, 0, move) + motion[G.y]! - 0.006 * (1 - jog) * move - compress - sink - 0.03 * Math.min(1, Math.abs(this.bank)) * move;
     const hipPitch = motion[G.pelvisPitch]! - lean * 0.36 - compress * 60;
     const hipTwist = motion[G.pelvisTwist]! * forward - 5 * idle;
     const hipRoll = this.bank * 11 - side * move * 5 + motion[G.pelvisRoll]! + 2.7 * shiftW;
@@ -240,27 +301,31 @@ export class SeekerAnimator {
     /* ---- upper body ---- */
     // Measured chest against pelvis, shared out along the back; the shoulder girdle takes the last of the twist.
     const chestTwist = motion[G.chestTwist]! * forward + idle, twist = chestTwist - hipTwist, roll = motion[G.chestRoll]! - motion[G.pelvisRoll]!;
-    const girdle = motion[G.chestTwist]! * 0.25 * forward;
-    set(c, B.spine, -lean * 0.3 - motion[G.pelvisPitch]! * 0.5 - compress * 38 + 0.7 * breathe * idle, twist * 0.42 - girdle * 0.4, roll * 0.5 - (this.bank * 11 - side * move * 5 + 2.7 * shiftW) * 0.4 + this.bank * 3);
-    set(c, B.chest, -lean * 0.34 - motion[G.pelvisPitch]! * 0.5 - compress * 30 + 1.3 * breathe * idle, twist * 0.58 - girdle * 0.6, roll * 0.5 - (this.bank * 11 - side * move * 5 + 2.7 * shiftW) * 0.45 + this.bank * 5);
+    const girdle = motion[G.chestTwist]! * 0.28 * forward;
+    // Eyes, then shoulders, then hips come round.
+    const lead = spring(this.leadX, clamp(body.ahead / D, -130, 130) * (1 - this.air) * (1 - this.tuck), 420, 38, dt);
+    const shoulders = clamp(lead * 0.24, -24, 24);
+    set(c, B.spine, -lean * 0.3 - motion[G.pelvisPitch]! * 0.5 - compress * 38 + 0.7 * breathe * idle, twist * 0.42 - girdle * 0.4 + shoulders * 0.4, roll * 0.5 - (this.bank * 11 - side * move * 5 + 2.7 * shiftW) * 0.4 + this.bank * 3);
+    set(c, B.chest, -lean * 0.34 - motion[G.pelvisPitch]! * 0.5 - compress * 30 + 1.3 * breathe * idle, twist * 0.58 - girdle * 0.6 + shoulders * 0.6, roll * 0.5 - (this.bank * 11 - side * move * 5 + 2.7 * shiftW) * 0.45 + this.bank * 5);
     // Head stays level and looks into turns; at rest it idly scans the treeline.
     const scan = (Math.sin(t * 0.31) + Math.sin(t * 0.83 + 1.3) * 0.5) * idle;
     const headLevel = lean * 0.84 + compress * 95;
     const look = clamp(this.turn * 5.5, -24, 24);
-    const face = chestTwist * 0.85 - girdle;
-    set(c, B.neck, headLevel * 0.45, -face * 0.45 + look * 0.4 + scan * 6, -motion[G.chestRoll]! * 0.4);
-    set(c, B.head, headLevel * 0.5 + 1.2 * Math.sin(t * 0.57) * idle, -face * 0.55 + look * 0.6 + scan * 9, this.bank * -5 + scan * 1.5 - motion[G.chestRoll]! * 0.4);
+    // A little of the shoulders' turn reaches the head, or it looks mounted on a gimbal.
+    const face = chestTwist * mix(0.85, 0.72, jog) - girdle, seek = clamp(lead * 0.55, -58, 58) - shoulders;
+    set(c, B.neck, headLevel * 0.45, -face * 0.45 + look * 0.4 + seek * 0.45 + scan * 6, -motion[G.chestRoll]! * 0.4);
+    set(c, B.head, headLevel * 0.5 + 1.2 * Math.sin(t * 0.57) * idle, -face * 0.55 + look * 0.6 + seek * 0.55 + scan * 9, this.bank * -5 + scan * 1.5 - motion[G.chestRoll]! * 0.4);
 
     /* ---- arms ---- */
-    this.arm(-1, this.phase, girdle, compress, breathe, run, jog);
-    this.arm(1, (this.phase + 0.5) % 1, girdle, compress, breathe, run, jog);
+    this.arm(-1, upper, girdle, compress, breathe, run, jog, dt);
+    this.arm(1, (upper + 0.5) % 1, girdle, compress, breathe, run, jog, dt);
 
     /* ---- legs ---- */
     this.euler.set(hipPitch * D, hipTwist * D, hipRoll * D, 'ZXY');
     this.qHips.setFromEuler(this.euler);
     this.qInv.copy(this.qHips).invert();
     const short = Math.max(this.stretch(feet.left, hipX, hipY, hipZ, dt), this.stretch(feet.right, hipX, hipY, hipZ, dt)) * (1 - this.air);
-    this.drop += (short - this.drop) * damp(20, dt);
+    this.drop += (short - this.drop) * damp(feet.braking ? 40 : 20, dt);
     hipY -= this.drop;
     this.leg(feet.left, hipX, hipY, hipZ, hipTwist);
     this.leg(feet.right, hipX, hipY, hipZ, hipTwist);
@@ -327,7 +392,10 @@ export class SeekerAnimator {
       this.bones[b]!.quaternion.setFromEuler(this.euler);
     }
     const hips = this.bones[B.hips]!;
-    hips.position.set(hipX, hipY, hipZ);
+    const lagS = Math.sin(this.lag), lagC = Math.cos(this.lag);
+    hips.position.set(lagC * hipX + lagS * hipZ, hipY, lagC * hipZ - lagS * hipX);
+    this.qHips.premultiply(this.qLag.setFromAxisAngle(UP, this.lag));
+    for (const foot of [this.footL, this.footR]) { const { x, z } = foot; foot.x = lagC * x + lagS * z; foot.z = lagC * z - lagS * x; }
     if (this.rollAngle !== 0 || tuck > 0) {
       // Over the right shoulder rather than straight over the neck.
       const w = Math.sin(clamp(-this.rollAngle / TAU, 0, 1) * Math.PI);
@@ -373,27 +441,23 @@ export class SeekerAnimator {
     this.teleported = !this.started || step > Math.max(2.5, 30 * dt) || Math.abs(dy) > Math.max(3, 60 * dt);
     if (this.teleported) {
       this.unseated = true;
-      this.pyaw = pose.yaw;
       this.speed = pose.speed;
       this.pace = pose.speed;
       this.running = pose.speed > 2.2 ? 1 : 0;
-      this.lastSpeed = pose.speed;
       this.slopeX = this.slopeZ = 0;
       // Whatever the body was in the middle of stays behind: no landing, bank or roll carries over.
       this.airTime = this.airSpeed = this.lastFall = this.air = 0;
       this.rolling = false;
       this.rollAngle = this.rollEntry = this.tuck = 0;
-      this.accel = this.turn = this.bank = 0;
+      this.turn = this.bank = this.late = this.brace = this.resuming = this.still = this.lag = 0;
+      this.stride = pose.speed;
+      this.momentum.seat(pose.yaw);
+      for (const s of [this.sink, this.tip, this.leadX, this.wristL, this.wristR, this.lean]) s.fill(0);
       this.move = smooth(0.15, 1.3, pose.speed);
       this.crouch.fill(0);
       this.started = true;
     } else if (dt > 0) {
       if (step > 0.25 * dt) {
-        const s = Math.sin(pose.yaw), k = Math.cos(pose.yaw);
-        const lx = (k * dx - s * dz) / step, lz = (s * dx + k * dz) / step;
-        const a = damp(12, dt);
-        this.dirX += (lx - this.dirX) * a;
-        this.dirZ += (lz - this.dirZ) * a;
         // Recover the ground gradient from successive footfalls (projection update).
         if (pose.grounded && step > 0.004 && Math.abs(dy) < step * 1.2) {
           const error = dy - this.slopeX * dx - this.slopeZ * dz;
@@ -402,17 +466,18 @@ export class SeekerAnimator {
           this.slopeZ = clamp(this.slopeZ + g * dz, -0.8, 0.8);
         }
       }
-      const rate = clamp(wrap(pose.yaw - this.pyaw) / ds, -12, 12);
-      this.turn += (rate - this.turn) * damp(10, dt);
+      const body = this.momentum;
+      body.travel(dx, dz, ds);
+      body.turn(pose.yaw, pose.roll >= 0 || this.tuck > 0 ? 45 : pose.grounded ? 24 : 18, dt);
+      this.lag = wrap(body.yaw - pose.yaw);
+      this.turn += (clamp(body.rate, -12, 12) - this.turn) * damp(10, dt);
       this.speed += (pose.speed - this.speed) * damp(16, dt);
-      const accel = clamp((pose.speed - this.lastSpeed) / ds, -40, 40);
-      this.accel += (accel * -this.dirZ - this.accel) * damp(9, dt);
-      this.lastSpeed = pose.speed;
     }
-    this.px = pose.x; this.pz = pose.z; this.py = pose.y; this.pyaw = pose.yaw;
+    this.px = pose.x; this.pz = pose.z; this.py = pose.y;
     if (dt <= 0) return;
 
-    this.bank += (clamp(this.turn * this.speed * 0.045, -1, 1) - this.bank) * damp(9, dt);
+    const left = -(this.momentum.ax * Math.cos(this.momentum.yaw) - this.momentum.az * Math.sin(this.momentum.yaw));
+    this.bank += (clamp(left * 0.045, -1.5, 1.5) * (pose.grounded ? 1 : 0.4) * (1 - this.tuck) - this.bank) * damp(12, dt);
     const going = smooth(0.15, 1.3, this.speed);
     this.pace += (this.speed - this.pace) * damp(8, dt);
     this.running = clamp(this.running + (this.speed > 2.2 ? dt : -dt) / 0.32, 0, 1);
@@ -477,9 +542,19 @@ export class SeekerAnimator {
   private contact(pose: SeekerPose, before: number, after: number): Footfall {
     if (this.teleported || !pose.grounded || pose.roll >= 0 || this.rollAngle !== 0) return 0;
     // Below this the feet barely leave the ground: settling, starting off or turning on the spot.
+    // A braking foot stamps down however little speed is left.
+    if (this.feet.landed !== 0) return this.feet.landed;
     if (pose.speed <= 0.6 || this.move <= 0.3) return 0;
     if (after >= 1) return -1;
     return before < 0.5 && after >= 0.5 ? 1 : 0;
+  }
+
+  /** Where the feet find the body this frame, in the frame of its visible heading. */
+  private place(pose: SeekerPose): void {
+    const g = this.ground, body = this.momentum, s = Math.sin(body.yaw), k = Math.cos(body.yaw);
+    g.x = pose.x; g.y = pose.y; g.z = pose.z; g.yaw = body.yaw;
+    g.dirX = k * body.dirX - s * body.dirZ; g.dirZ = s * body.dirX + k * body.dirZ;
+    g.slopeX = this.slopeX * k - this.slopeZ * s; g.slopeZ = this.slopeX * s + this.slopeZ * k;
   }
 
   private twin(b: number): number {
@@ -491,19 +566,29 @@ export class SeekerAnimator {
   }
 
   /** One arm from the measured swing, in the chest's frame. `p` is the stride phase of the foot on the same side. */
-  private arm(side: 1 | -1, p: number, girdle: number, compress: number, breathe: number, run: number, jog: number): void {
-    const c = this.c, gait = this.carriage, move = this.move, left = side < 0;
+  private arm(side: 1 | -1, p: number, girdle: number, compress: number, breathe: number, run: number, jog: number, dt: number): void {
+    const c = this.c, gait = this.carriage, move = this.move, left = side < 0, brace = this.brace * move;
     const clav = left ? B.clavL : B.clavR, arm = clav + 1, fore = clav + 2, hand = clav + 3;
-    let x = gait.body(G.armX, p);
+    const calm = 1 - 0.5 * brace, middle = gait.swung(G.armX, p, 0);
+    let x = gait.swung(G.armX, p, mix(1.1, mix(1.5, 1.15, run), jog) * calm);
     // The drape over the left shoulder only covers so much swing at a sprint.
     if (left) x = -18 + (x + 18) * (1 - 0.32 * run);
-    const y = gait.body(G.armY, p), z = gait.body(G.armZ, p), bend = gait.body(G.fore, p);
+    // Behind the right one hangs the quiver, which the elbow eases off before and passes wide of.
+    else if (x < -30) x = -30 - 11 * (1 - Math.exp((x + 30) / 11));
+    // The shoulder itself goes with the arm, forward and up in front, drawn back behind.
+    const reach = (x - middle) * 0.16 * jog;
+    const y = gait.body(G.armY, p), z = gait.body(G.armZ, p), bend = gait.swung(G.fore, p, mix(1.1, 1.3, jog) * calm) - 16 * brace * jog;
     // Armour is thicker than the actor: the elbow rides a little wider, most of all where it passes the ribs.
-    const out = mix(8, 9 + 3 * run, jog) - Math.min(0, z * 0.6);
-    set(c, clav, 0, girdle, side * (1.2 * breathe * (1 - move) + move * run * 2));
+    const behind = left ? 0 : Math.max(0, -24 - x) * 0.6;
+    const out = mix(8, 9 + 3 * run, jog) - Math.min(0, z * 0.6) + 15 * brace + behind + Math.max(0, x) * 0.18 * jog;
+    // Hands trail the forearm a touch, as loose wrists do.
+    const last = left ? 0 : 1, speed = clamp((x - this.lastArm[last]!) / Math.max(dt, 1e-3), -700, 700);
+    this.lastArm[last] = x;
+    const flick = spring(left ? this.wristL : this.wristR, -speed * 0.022 * move, 260, 19, dt);
+    set(c, clav, 0, girdle + side * reach, side * (1.2 * breathe * (1 - move) + move * run * 2 + Math.max(0, reach) * 0.5));
     set(c, arm, mix(left ? REST[0] : 1 - 1.2 * breathe, x, move), mix(left ? REST[1] : 19, -side * y, move), mix(left ? REST[2] : 9, side * out, move) + side * compress * 60);
     set(c, fore, mix(left ? REST[3] : 24 - 2 * breathe, bend, move) + compress * 90 * (left ? move : 1), mix(left ? REST[4] : 0, 0, move));
-    set(c, hand, mix(left ? REST[5] : 6, 8, move), 0, mix(left ? REST[6] : 0, -4 * side, move));
+    set(c, hand, mix(left ? REST[5] : 6, 8, move) + flick, 0, mix(left ? REST[6] : 0, -4 * side, move));
   }
 
   /** How much the hips must drop for a loaded foot to stay on its print. A trailing foot rolls further onto its toes first. */

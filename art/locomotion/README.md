@@ -19,6 +19,12 @@ node art/locomotion/convert.mjs
 
 The captures go to `.artifacts/locomotion/cmu/bvh`, which Git ignores. The output is the same on every run.
 
+## Direction changes in play
+
+The [braking step](../../apps/client/src/entities/seeker/motion/momentum.ts) lets a planted foot take the weight before the other foot pushes in the new direction. The head and shoulders can start turning while the hips catch up. The gait restores shoulder and arm motion lost when averaging takes. These adjustments belong to the animation layer, so the network controller can change direction immediately.
+
+The combat rig uses `pose.yaw + animator.lag` for the visible heading. The camera and hit tests still follow the player's aim. Check repeated A/D changes both empty-handed and with a bow drawn, then a roll with the chin clear of the scarf. Run [the reversal tests](../../apps/client/test/locomotion-reversal.test.ts) when changing the captures, joint placement or hand poses.
+
 ## Source and credit
 
 The data used in this project was obtained from [mocap.cs.cmu.edu](https://mocap.cs.cmu.edu/). The database was created with funding from NSF EIA-0196217. It is free to use in research and commercial projects. Keep this credit with the tables.

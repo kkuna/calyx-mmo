@@ -5,6 +5,8 @@ import type { V3 } from './geometry';
 import { B, BOW_AT, BOW_TILT, bindPosition } from './skeleton';
 import { ATLAS } from './clothTexture';
 import type { ClothChart, ClothStyle } from './clothTexture';
+import { Drape } from './drape';
+import type { Pattern } from './drape';
 
 /**
  * Secondary cloth: several small position-based lattices (not a full cloth sim) steered toward
@@ -172,9 +174,15 @@ export class SeekerCloth {
   private readonly reach: Float32Array;
   private readonly lift: Float32Array;
   private readonly pinned: Uint8Array;
+  /** Where each particle that is free to move starts in `p`. */
+  private readonly free: Uint16Array;
+  /** Where the two ends of each link start in `p`, its length, its pull on a free end, and which ends are free (1 or 0). */
   private readonly link: Uint16Array;
-  private readonly linkRest: Float32Array;
-  private readonly linkStiff: Float32Array;
+  private readonly linkRest: Float64Array;
+  private readonly linkPull: Float64Array;
+  private readonly linkFree: Float64Array;
+  /** The wind's flutter on each particle, the same through all of one update's steps. Scratch, so every wearer shares it. */
+  private readonly wave: Float64Array;
 
   // Upsampling tables (one entry per surface point, before thickness).
   private readonly surfaceCount: number;
@@ -193,6 +201,9 @@ export class SeekerCloth {
   /** Rim duplicates: source surface vertex and outward side (+1 outer face, -1 lining). */
   private readonly rimSource: Uint16Array;
   private readonly rimBase: number;
+  private readonly pattern: Pattern;
+  /** Set once the GPU works the surface out. Until then `skin` does. */
+  private drape: Drape | null = null;
   private lastH = 1 / 120;
   private ready = false;
 
@@ -249,11 +260,14 @@ export class SeekerCloth {
         }
       }
     });
+    const loose: number[] = [];
     const tie = (a: number, b: number, stiff: number): void => {
-      const p = restAt[a]!, q = restAt[b]!;
-      links.push(a, b);
-      rests.push(Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]));
-      stiffs.push(stiff);
+      const p = restAt[a]!, q = restAt[b]!, freeA = this.pinned[a] ? 0 : 1, freeB = this.pinned[b] ? 0 : 1;
+      if (freeA + freeB === 0) return;
+      links.push(a * 3, b * 3);
+      rests.push(Math.fround(Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])));
+      stiffs.push(Math.fround(stiff) / (freeA + freeB));
+      loose.push(freeA, freeB);
     };
     GARMENTS.forEach(({ cols, rows }, k) => {
       const id = (c: number, r: number): number => first[k]! + r * cols + c;
@@ -271,11 +285,15 @@ export class SeekerCloth {
       }
     });
     this.link = Uint16Array.from(links);
-    this.linkRest = Float32Array.from(rests);
-    this.linkStiff = Float32Array.from(stiffs);
+    this.linkRest = Float64Array.from(rests);
+    this.linkPull = Float64Array.from(stiffs);
+    this.linkFree = Float64Array.from(loose);
+    this.free = Uint16Array.from(Array.from({ length: n }, (_, i) => i).filter((i) => !this.pinned[i]), (i) => i * 3);
+    this.wave = new Float64Array(n);
 
     /* ---- surface tables ---- */
     const wi: number[] = [], wp: number[] = [], wu: number[] = [], wv: number[] = [];
+    const place: number[] = [], lattice: number[] = [];
     const fold: number[] = [], foldU: number[] = [], foldV: number[] = [], thick: number[] = [];
     const uv: number[] = [], faces: number[] = [], rim: Array<[number, number]> = [];
     const cubic = (t: number, n: number): { i: number[]; w: number[]; d: number[] } => {
@@ -295,6 +313,8 @@ export class SeekerCloth {
     };
     const point = (g: Garment, from: number, cu: number, cv: number): void => {
       const a = cubic(cu, g.cols), b = cubic(cv, g.rows);
+      place.push(clamp(cu, 0, 1) * (g.cols - 1), clamp(cv, 0, 1) * (g.rows - 1));
+      lattice.push(from, g.cols, g.rows, 0);
       for (let r = 0; r < 4; r++) {
         for (let c = 0; c < 4; c++) {
           wi.push(from + b.i[r]! * g.cols + a.i[c]!);
@@ -389,8 +409,22 @@ export class SeekerCloth {
     this.rimSource = Uint16Array.from(rimSource);
     const total = this.rimBase + rimSource.length;
     const allUv = new Float32Array(total * 2);
+    const pattern = this.pattern = {
+      place: new Float32Array(total * 3), facing: new Int8Array(total * 4), lattice: new Uint8Array(total * 4), pleat: new Float32Array(total * 3),
+    };
     for (let i = 0; i < total; i++) {
       const source = i < S ? i : i < this.rimBase ? i - S : rimSource[i - this.rimBase]!;
+      const rimmed = i - this.rimBase, outer = rimmed < 0 ? i < S : rimmed % 4 < 2;
+      pattern.place.set([place[source * 2]!, place[source * 2 + 1]!, outer ? thick[source]! : -thick[source]!], i * 3);
+      pattern.lattice.set(lattice.slice(source * 4, source * 4 + 4), i * 4);
+      pattern.pleat.set([fold[source]!, foldU[source]!, foldV[source]!], i * 3);
+      if (rimmed < 0) pattern.facing[i * 4 + 2] = outer ? 127 : -127;
+      else {
+        const a = rimSource[rimmed - (rimmed % 4)]!, b = rimSource[rimmed - (rimmed % 4) + 1]!;
+        const across = (place[b * 2]! - place[a * 2]!) / (lattice[a * 4 + 1]! - 1), down = (place[b * 2 + 1]! - place[a * 2 + 1]!) / (lattice[a * 4 + 2]! - 1);
+        const k = 127 / Math.hypot(across, down);
+        pattern.facing.set([Math.round(across * k), Math.round(down * k)], i * 4);
+      }
       allUv[i * 2] = uv[source * 2]! + (i >= S && i < this.rimBase ? 1 : 0);
       allUv[i * 2 + 1] = uv[source * 2 + 1]!;
     }
@@ -427,6 +461,11 @@ export class SeekerCloth {
     return twin;
   }
 
+  /** Has the GPU work out the surface for `mesh`, which must wear this geometry and not have been drawn yet. */
+  hang(mesh: THREE.Mesh<THREE.BufferGeometry, THREE.Material>): void {
+    this.drape = new Drape(mesh, this.pattern, this.count);
+  }
+
   /** Drop all momentum and snap to the drape (spawn, teleport). */
   reset(): void {
     this.ready = false;
@@ -443,9 +482,24 @@ export class SeekerCloth {
     if (dt > 0) {
       const steps = clamp(Math.ceil(dt * rate), 1, 5);
       const h = dt / steps;
+      this.blow(frame);
       for (let s = 1; s <= steps; s++) this.step(bones, frame, h, 1 / (steps - s + 1));
     }
-    this.skin(frame);
+    if (this.drape) this.send(this.drape, frame);
+    else this.skin(frame);
+  }
+
+  /** The lattice in root space, for the GPU. */
+  private send(drape: Drape, f: ClothFrame): void {
+    const { p } = this, { particles } = drape;
+    const cos = Math.cos(f.yaw), sin = Math.sin(f.yaw);
+    for (let i = 0; i < this.count; i++) {
+      const x = p[i * 3]! - f.x, z = p[i * 3 + 2]! - f.z;
+      particles[i * 4] = cos * x - sin * z;
+      particles[i * 4 + 1] = p[i * 3 + 1]! - f.y;
+      particles[i * 4 + 2] = sin * x + cos * z;
+    }
+    drape.send();
   }
 
   private writeGoals(bones: readonly THREE.Bone[]): void {
@@ -470,8 +524,18 @@ export class SeekerCloth {
     }
   }
 
+  /** Travelling flutter, strongest at the free hem and with speed. */
+  private blow(f: ClothFrame): void {
+    const { wave, cv, cu, flutter } = this;
+    for (let i = 0; i < this.count; i++) {
+      const v = cv[i]!;
+      wave[i] = (Math.sin(f.time * (6 + f.speed * 1.3) - v * 6.5 + cu[i]! * 4) * (0.35 + f.speed * 0.95)
+        + Math.sin(f.time * 3.1 + cu[i]! * 7 + v * 3) * 0.5) * flutter[i]!;
+    }
+  }
+
   private step(bones: readonly THREE.Bone[], f: ClothFrame, h: number, blend: number): void {
-    const { p, q, goal, cv, cu, pull, drag, flutter, pinned, link, linkRest, linkStiff } = this;
+    const { p, q, goal, cv, pull, drag, wave: waves, pinned, link, linkRest, linkPull, linkFree } = this, ties = linkRest.length;
     const back = -Math.sin(f.yaw), backZ = -Math.cos(f.yaw);
     const windX = 0.9 + 0.5 * Math.sin(f.time * 0.7), windZ = 0.35 + 0.4 * Math.sin(f.time * 0.43 + 1);
     const ratio = h / this.lastH;
@@ -494,9 +558,7 @@ export class SeekerCloth {
       const air = Math.sqrt(rx * rx + ry * ry + rz * rz);
       const slow = drag[i]! * air + 0.9;
       const k = pull[i]! * (1 - 0.55 * f.roll);
-      // Travelling flutter, strongest at the free hem and with speed.
-      const wave = (Math.sin(f.time * (6 + f.speed * 1.3) - v * 6.5 + cu[i]! * 4) * (0.35 + f.speed * 0.95)
-        + Math.sin(f.time * 3.1 + cu[i]! * 7 + v * 3) * 0.5) * flutter[i]!;
+      const wave = waves[i]!;
       vx += (k * (goal[o]! - p[o]!) - slow * rx - back * wave) * h;
       vy += (k * (goal[o + 1]! - p[o + 1]!) - slow * ry - 9.81 * (0.45 + 0.55 * v)) * h;
       vz += (k * (goal[o + 2]! - p[o + 2]!) - slow * rz - backZ * wave) * h;
@@ -508,16 +570,14 @@ export class SeekerCloth {
     }
     this.leash(f.roll);
     for (let it = 0; it < 4; it++) {
-      for (let l = 0; l < linkRest.length; l++) {
-        const i = link[l * 2]!, j = link[l * 2 + 1]!;
-        const a = i * 3, b = j * 3;
-        const dx = p[b]! - p[a]!, dy = p[b + 1]! - p[a + 1]!, dz = p[b + 2]! - p[a + 2]!;
+      for (let l = 0; l < ties; l++) {
+        const a = link[l * 2]!, b = link[l * 2 + 1]!;
+        const ax = p[a]!, ay = p[a + 1]!, az = p[a + 2]!, bx = p[b]!, by = p[b + 1]!, bz = p[b + 2]!;
+        const dx = bx - ax, dy = by - ay, dz = bz - az;
         const d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-6;
-        const wa = pinned[i] === 1 ? 0 : 1, wb = pinned[j] === 1 ? 0 : 1;
-        if (wa + wb === 0) continue;
-        const k = ((d - linkRest[l]!) / d) * linkStiff[l]! / (wa + wb);
-        p[a] = p[a]! + dx * k * wa; p[a + 1] = p[a + 1]! + dy * k * wa; p[a + 2] = p[a + 2]! + dz * k * wa;
-        p[b] = p[b]! - dx * k * wb; p[b + 1] = p[b + 1]! - dy * k * wb; p[b + 2] = p[b + 2]! - dz * k * wb;
+        const k = ((d - linkRest[l]!) / d) * linkPull[l]!, wa = linkFree[l * 2]!, wb = linkFree[l * 2 + 1]!;
+        p[a] = ax + dx * k * wa; p[a + 1] = ay + dy * k * wa; p[a + 2] = az + dz * k * wa;
+        p[b] = bx - dx * k * wb; p[b + 1] = by - dy * k * wb; p[b + 2] = bz - dz * k * wb;
       }
       if (it & 1) this.collide(bones, f);
     }
@@ -541,29 +601,29 @@ export class SeekerCloth {
   }
 
   private collide(bones: readonly THREE.Bone[], f: ClothFrame): void {
-    const { p, q, pinned } = this;
+    const { p, q, free } = this;
     this.tuckUnderPack(bones);
     for (let c = 0; c < COLLIDERS.length; c++) {
-      const k = COLLIDERS[c]!;
-      const m = bones[k.bone]!.matrixWorld.elements;
+      const { bone, y0, y1, rx, rz, ox, oz, ball } = COLLIDERS[c]!;
+      const m = bones[bone]!.matrixWorld.elements;
+      const m0 = m[0]!, m1 = m[1]!, m2 = m[2]!, m4 = m[4]!, m5 = m[5]!, m6 = m[6]!, m8 = m[8]!, m9 = m[9]!, m10 = m[10]!;
       const tx = m[12]!, ty = m[13]!, tz = m[14]!;
-      const reach = Math.max(Math.abs(k.y0), Math.abs(k.y1)) + 0.25;
-      for (let i = 0; i < this.count; i++) {
-        if (pinned[i] === 1) continue;
-        const o = i * 3;
+      const reach = Math.max(Math.abs(y0), Math.abs(y1)) + 0.25, within = reach * reach, rx2 = rx * rx, rz2 = rz * rz;
+      for (let i = 0; i < free.length; i++) {
+        const o = free[i]!;
         const x = p[o]! - tx, y = p[o + 1]! - ty, z = p[o + 2]! - tz;
-        if (x * x + y * y + z * z > reach * reach) continue;
-        const ly = m[4]! * x + m[5]! * y + m[6]! * z;
-        if (ly < k.y0 || ly > k.y1) continue;
-        const lx = m[0]! * x + m[1]! * y + m[2]! * z - k.ox;
-        const lz = m[8]! * x + m[9]! * y + m[10]! * z - k.oz;
-        const e = Math.sqrt((lx * lx + (k.ball ? ly * ly : 0)) / (k.rx * k.rx) + (lz * lz) / (k.rz * k.rz));
+        if (x * x + y * y + z * z > within) continue;
+        const ly = m4 * x + m5 * y + m6 * z;
+        if (ly < y0 || ly > y1) continue;
+        const lx = m0 * x + m1 * y + m2 * z - ox;
+        const lz = m8 * x + m9 * y + m10 * z - oz;
+        const e = Math.sqrt((lx * lx + (ball ? ly * ly : 0)) / rx2 + (lz * lz) / rz2);
         if (e >= 1 || e < 1e-4) continue;
         const g = 1 / e - 1;
-        const px = lx * g, py = k.ball ? ly * g : 0, pz = lz * g;
-        p[o] = p[o]! + m[0]! * px + m[4]! * py + m[8]! * pz;
-        p[o + 1] = p[o + 1]! + m[1]! * px + m[5]! * py + m[9]! * pz;
-        p[o + 2] = p[o + 2]! + m[2]! * px + m[6]! * py + m[10]! * pz;
+        const px = lx * g, py = ball ? ly * g : 0, pz = lz * g;
+        p[o] = p[o]! + m0 * px + m4 * py + m8 * pz;
+        p[o + 1] = p[o + 1]! + m1 * px + m5 * py + m9 * pz;
+        p[o + 2] = p[o + 2]! + m2 * px + m6 * py + m10 * pz;
       }
     }
     for (let i = 0; i < this.count; i++) {

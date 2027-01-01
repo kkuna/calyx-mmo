@@ -44,24 +44,33 @@ The file is in the rig's space: metres, Y up, facing −Z. `_LID` is how far a p
 
 ## Measurements to keep in step
 
+These are heights in the GLB and in the source, where the head is **modelled**. The game **wears the whole head 30 mm lower**: `HEAD_SEAT` in `skeleton.ts` seats the head joint below its bind position, and the face, eyes, hair and headgear follow. Keep using the modelled heights in `build.py`, `head.ts` and any new head.
+
+| | Modelled | Worn, standing |
+| --- | --- | --- |
+| Eye centres | 1.674 m | 1.644 m |
+| Chin | 1.553 m | 1.523 m |
+| Notch of the collar | 1.485 m | 1.485 m |
+| Skin showing between them | 68 mm | 38 mm |
+
 | What | Value | Also in |
 | --- | --- | --- |
 | Right eye centre | 0.0321, 1.6737, −0.0612 | `EYE` in `skeleton.ts` |
 | Eyeball radius | 0.0135 | `EYE_RADIUS` in `skeleton.ts` |
 | Full blink | 37° about the eye centre | `animator.ts` |
 | Skull under kit and hair | centre 0, 1.69, 0.0105 | `SKULL`, `WRAP_FIT` and `CROWN_FIT` in `head.ts` |
-| Neck | 0.093 m wide at its narrowest, flaring from 1.50 m down | collar in `chest.ts` |
+| Neck | 0.093 m wide at its narrowest, flaring from 1.50 m down. `bindHead` in `sculpt.ts` adds up to 8.5% above the collar. | collar in `chest.ts` |
 | Chin | 1.553 m | scarf edges in `cloak.ts` |
 
 ## Neck and scarf
 
 The first scarf was two closed rings 0.22 m wide that reached almost to the chin. Players read it as the neck. Keep these when changing it:
 
-- Skin shows from the jaw to the collar. The neck is about three quarters as wide as the jaw.
+- Skin shows from the jaw to the collar, and only a little: players twice found the neck too long. Change its length with `HEAD_SEAT`, never by moving the sculpt. The neck is about three quarters as wide as the jaw.
 - The shirt collar fills the opening, so there is no dark well beside the throat.
 - The scarf is one strip, described by `LAP` and `FALL` in `cloak.ts`. It laps the shoulders, crosses itself and hangs. Each row gives the height and reach of both edges.
 - It follows the chest and collarbones. Only the nape gives a little with the neck, so the cloth stays put when the head turns.
 
 ## Checks
 
-`apps/client/test/seeker-head.test.ts` covers file size, neck proportions, lid closure, skin weights and a bare throat. After a change, also look at a full blink from the front and side, the back of the neck in a turn, a roll, and the face at the loom in shade.
+`apps/client/test/seeker-head.test.ts` covers file size, neck proportions, lid closure, skin weights, a bare throat and the seat of the head. The [fitting guide](../fit/README.md) shows both heights. After a change, also look at a full blink from the front and side, the back of the neck in a turn, a roll, and the face at the loom in shade.

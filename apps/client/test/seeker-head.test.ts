@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { BufferAttribute, BufferGeometry, Vector3 } from 'three'
+import { BufferAttribute, BufferGeometry, Matrix4, SkinnedMesh, Vector3 } from 'three'
 import { buildSeekerBody } from '../src/entities/seeker/model'
 import { bindHead } from '../src/entities/seeker/sculpt'
-import { B, EYE, EYE_RADIUS } from '../src/entities/seeker/skeleton'
+import { B, EYE, EYE_RADIUS, HEAD_SEAT, bindPosition, createRig } from '../src/entities/seeker/skeleton'
 
 const file = readFileSync(new URL('../public/models/seeker-head.glb', import.meta.url))
 const jsonSize = file.readUInt32LE(12)
@@ -94,4 +94,34 @@ test('cloth rests on the shoulders and leaves the throat bare', () => {
     if (z < -0.06 && y > 1.4 && y < 1.47 && Math.abs(x) < 0.1) for (let k = 0; k < 4; k++) if (c.getComponent(i, k) === B.neck) assert.ok(w.getComponent(i, k) < 0.01)
   }
   assert.equal(low, Infinity)
+})
+
+test('the head is carried low on the shoulders, whole, with its eyes, hair and crown', () => {
+  const { bones, skeleton } = createRig()
+  bones[B.hips]!.updateMatrixWorld(true)
+  skeleton.update()
+  const seat = new Vector3(), at = new Vector3()
+  const drop = (bone: number): number => bindPosition(bone)[1] - at.setFromMatrixPosition(bones[bone]!.matrixWorld).y
+  for (const bone of [B.head, B.eyeL, B.eyeR, B.lids, B.tuft, B.tuftTip, B.reed, B.reedTip]) assert.ok(Math.abs(drop(bone) - HEAD_SEAT) < 1e-6)
+  for (const bone of [B.neck, B.chest, B.clavL, B.clavR, B.pack]) assert.ok(Math.abs(drop(bone)) < 1e-6)
+
+  const g = geometry(), p = g.getAttribute('position')
+  const mesh = new SkinnedMesh(g)
+  mesh.bind(skeleton, new Matrix4())
+  const throat: Vector3[] = []
+  let chin = Infinity
+  for (let i = 0; i < p.count; i++) {
+    mesh.getVertexPosition(i, seat)
+    // Face and jaw come down as one piece.
+    if (points[i]!.y > 1.56 || points[i]!.z < -0.065) assert.ok(Math.abs(points[i]!.y - HEAD_SEAT - seat.y) < 1e-4)
+    if (points[i]!.z < -0.07) chin = Math.min(chin, seat.y)
+    if (points[i]!.y > 1.46 && points[i]!.y < 1.55) throat.push(new Vector3(points[i]!.y, seat.y, 0))
+  }
+  // Skin between the notch of the collar (1.485 m) and the chin: short, and never closed up.
+  assert.ok(chin - 1.485 > 0.025 && chin - 1.485 < 0.05, `${chin}`)
+  // The throat is gathered evenly and never folds over itself.
+  const level = new Map<number, number>()
+  for (const { x, y } of throat) level.set(Math.round(x * 200), Math.min(level.get(Math.round(x * 200)) ?? Infinity, y))
+  const rows = [...level].sort(([a], [b]) => a - b)
+  for (let i = 1; i < rows.length; i++) assert.ok(rows[i]![1] > rows[i - 1]![1] - 1e-4)
 })

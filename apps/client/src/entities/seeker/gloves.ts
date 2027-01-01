@@ -11,7 +11,7 @@ export function buildGloves(b: SkinnedMeshBuilder): void {
     const put = (p: Part, s: number | SkinFn, crease: number, jitter = 0): void => { b.add(right ? p : mirror(p), s, crease, jitter); };
     b.occlusionShift = side * 0.32;
     vambrace(put, right, right ? B.foreR : B.foreL);
-    hand(put, right ? B.handR : B.handL);
+    hand(put, right ? [B.handR, B.fingerR, B.fingertipR, B.thumbR] : [B.handL, B.fingerL, B.fingertipL, B.thumbL]);
     b.occlusionShift = 0;
   }
 }
@@ -73,7 +73,12 @@ function vambrace(put: Put, right: boolean, fore: number): void {
   for (const cord of lashing(() => [X, -0.001], rx, top - 0.012, WRIST + 0.02, 2.6, 0.0022, M.sinew)) put(cord, fore, 70);
 }
 
-function hand(put: Put, bone: number): void {
+function hand(put: Put, [bone, finger, tip, thumb]: readonly [number, number, number, number]): void {
+  const digit: SkinFn = (_x, y) => {
+    const k = smooth(WRIST - 0.074, WRIST - 0.088, y), t = smooth(WRIST - 0.113, WRIST - 0.127, y);
+    return [[bone, 1 - k], [finger, k * (1 - t)], [tip, k * t]];
+  };
+  const ball: SkinFn = (_x, y) => { const k = smooth(WRIST - 0.03, WRIST - 0.05, y); return [[bone, 1 - k], [thumb, k]]; };
   // Open-fingered glove over the palm.
   put(loft([
     [WRIST + 0.014, 0.027, 0.031, X, -0.002, 2.3], [WRIST - 0.012, 0.0245, 0.033, X, -0.003, 2.5], [WRIST - 0.05, 0.022, 0.0415, X - 0.002, -0.004, 2.8], [WRIST - 0.088, 0.017, 0.0385, X - 0.004, -0.004, 2.8],
@@ -88,15 +93,15 @@ function hand(put: Put, bone: number): void {
     const z = -0.0325 + f * 0.0192, l = [0.92, 1.04, 1, 0.82][f]!, y = WRIST - 0.082;
     const spread = (f - 1.5) * 0.0022;
     // Leather stops at the first knuckle; joints and nails are bare.
-    put(sweep([[0, X - 0.003, y, z, 0.0102, 0.0112], [1, X - 0.006, y - 0.026 * l, z + spread * 0.5, 0.0104, 0.0112]], 6, 1, [0, 0, 1], M.leatherDark), bone, 60);
+    put(sweep([[0, X - 0.003, y, z, 0.0102, 0.0112], [1, X - 0.006, y - 0.026 * l, z + spread * 0.5, 0.0104, 0.0112]], 6, 1, [0, 0, 1], M.leatherDark), digit, 60);
     put(sweep([
       [0, X - 0.005, y - 0.02 * l, z + spread * 0.4, 0.0085, 0.0092],
       [0.3, X - 0.008, y - 0.038 * l, z + spread, 0.0092, 0.0097],
       [0.6, X - 0.019, y - 0.058 * l, z + spread, 0.0082, 0.0086],
       [0.72, X - 0.025, y - 0.0645 * l, z + spread, 0.0086, 0.009],
       [1, X - 0.045, y - 0.073 * l, z + spread, 0.0056, 0.0062],
-    ], 6, 6, [0, 0, 1], M.skin), bone, 70);
+    ], 6, 6, [0, 0, 1], M.skin), digit, 70);
   }
-  put(sweep([[0, X - 0.006, WRIST - 0.016, -0.024, 0.0125, 0.0125], [0.55, X - 0.015, WRIST - 0.05, -0.053, 0.0112, 0.0118]], 7, 4, [0, 0, 1], M.leatherDark), bone, 60);
-  put(sweep([[0, X - 0.013, WRIST - 0.044, -0.05, 0.0092, 0.0098], [0.45, X - 0.019, WRIST - 0.068, -0.057, 0.0095, 0.01], [1, X - 0.029, WRIST - 0.095, -0.0565, 0.0062, 0.0068]], 7, 5, [0, 0, 1], M.skin), bone, 70);
+  put(sweep([[0, X - 0.006, WRIST - 0.016, -0.024, 0.0125, 0.0125], [0.55, X - 0.015, WRIST - 0.05, -0.053, 0.0112, 0.0118]], 7, 4, [0, 0, 1], M.leatherDark), ball, 60);
+  put(sweep([[0, X - 0.013, WRIST - 0.044, -0.05, 0.0092, 0.0098], [0.45, X - 0.019, WRIST - 0.068, -0.057, 0.0095, 0.01], [1, X - 0.029, WRIST - 0.095, -0.0565, 0.0062, 0.0068]], 7, 5, [0, 0, 1], M.skin), thumb, 70);
 }

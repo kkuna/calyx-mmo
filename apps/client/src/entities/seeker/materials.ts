@@ -64,6 +64,7 @@ const GRAIN = /* glsl */ `
 	float rough = vSurf.y / 255.0;
 	float metal = vSurf.x / 255.0;
 	float relief = 0.0;
+	float nap = 0.0;
 	float mottle = texture2D( uDetail, vGrain * 4.3 + 0.37 ).b;
 	float fine = texture2D( uDetail, vGrain * 17.0 ).b;
 	float scuff = wear * smoothstep( 0.3, 0.62, fine * 0.65 + wear * 0.35 );
@@ -72,16 +73,20 @@ const GRAIN = /* glsl */ `
 		: kind == 4.0 ? vGrain * vec2( 11.0, 1.1 ) : vGrain * vec2( 5.0, 1.3 );
 	vec4 tap = texture2D( uDetail, grainAt );
 	float twistWidth = fwidth( vGrain.y );
+	// Relief goes before its threads are finer than the screen can draw; the colour of the weave carries on alone.
+	float grainWidth = max( length( dFdx( vGrain ) ), length( dFdy( vGrain ) ) );
 	if ( kind == 1.0 ) {
 		float g = tap.r;
-		relief = g * 0.0008;
-		diffuseColor.rgb *= ( 0.66 + 0.5 * mottle ) * ( 0.8 + 0.26 * g );
+		relief = g * 0.0011 * ( 1.0 - smoothstep( 0.0009, 0.0024, grainWidth ) );
+		diffuseColor.rgb *= ( 0.66 + 0.5 * mottle ) * ( 0.73 + 0.38 * g );
 		diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * 1.75 + vec3( 0.035, 0.022, 0.012 ), scuff * 0.72 );
-		rough += ( 1.0 - g ) * 0.14 - mottle * 0.1;
+		// Handled smooth on the high grain, dry down in the creases.
+		rough += ( 1.0 - g ) * 0.22 - mottle * 0.12 - 0.04;
 	} else if ( kind == 2.0 ) {
 		float g = tap.g;
-		relief = g * 0.0006;
-		diffuseColor.rgb *= ( 0.74 + 0.38 * mottle ) * ( 0.74 + 0.4 * g );
+		relief = g * 0.0008 * ( 1.0 - smoothstep( 0.0003, 0.0009, grainWidth ) );
+		diffuseColor.rgb *= ( 0.74 + 0.38 * mottle ) * ( 0.7 + 0.46 * g );
+		nap = 1.0;
 		diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * 1.35 + 0.012, scuff * 0.55 );
 	} else if ( kind == 3.0 ) {
 		float g = tap.a;
@@ -138,6 +143,8 @@ const RIM = /* glsl */ `
 			float against = saturate( 0.25 - dot( rimSun, rimView ) );
 			rim += pow( graze, 2.0 ) * against * saturate( 0.35 + dot( normal, rimSun ) ) * 1.5;
 		#endif
+		// Raised fibres of wool catch the light that skims them, so folds turn softly instead of going flat.
+		outgoingLight += ( reflectedLight.directDiffuse + reflectedLight.indirectDiffuse ) * ( NAP * 0.55 * graze * graze );
 		outgoingLight += uRimColor * ( 0.2 + 1.25 * diffuseColor.rgb ) * rim * uRimStrength * EDGE;
 		float fill = 0.25 + 0.75 * saturate( dot( normal, normalize( rimView + rimUp * 0.55 ) ) );
 		outgoingLight += diffuseColor.rgb * vec3( 1.0, 0.98, 0.94 ) * ( uFill * fill );
@@ -152,7 +159,9 @@ function decorate(material: THREE.MeshStandardMaterial, uniforms: SeekerUniforms
     patch(shader);
     shader.fragmentShader = FRAGMENT_HEAD + shader.fragmentShader
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\n${DITHER}`)
-      .replace('#include <opaque_fragment>', RIM.replace('EDGE', shader.fragmentShader.includes('float edge =') ? 'edge' : '1.0'));
+      .replace('#include <opaque_fragment>', RIM
+        .replace('EDGE', shader.fragmentShader.includes('float edge =') ? 'edge' : '1.0')
+        .replace('NAP', shader.fragmentShader.includes('float nap =') ? 'nap' : '0.0'));
   };
   material.customProgramCacheKey = () => key;
 }
@@ -179,6 +188,9 @@ export function createBodyMaterial(uniforms: SeekerUniforms): THREE.MeshStandard
 /**
  * The sculpted head, skin and scalp together: skin keeps blood beneath it and a soft sheen, hair is rougher.
  * `aShade` is how open each point is to the light, baked with the model.
+ *
+ * The sculpt is painted far more finely than anything worn below it. Blotches and pores are held back to the scale of
+ * the leather and wool, while lids, brows and lips, which differ strongly from the skin round them, stay crisp.
  */
 export function createHeadMaterial(uniforms: SeekerUniforms, map: THREE.Texture, normalMap: THREE.Texture): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ map, normalMap, roughness: 1, metalness: 0 });
@@ -189,10 +201,18 @@ export function createHeadMaterial(uniforms: SeekerUniforms, map: THREE.Texture,
       .replace('#include <map_fragment>', `#include <map_fragment>
 	// Nothing on the face is as dark as hair, so the colour itself says which is which.
 	float hairy = 1.0 - smoothstep( 0.045, 0.12, dot( diffuseColor.rgb, vec3( 0.3, 0.6, 0.1 ) ) );
+	vec3 broad = texture2D( map, vMapUv, 3.0 ).rgb;
+	float feature = smoothstep( 0.2, 0.55, length( diffuseColor.rgb - broad ) / ( dot( broad, vec3( 0.5, 0.7, 0.3 ) ) + 0.03 ) );
+	diffuseColor.rgb = mix( diffuseColor.rgb, broad, 0.7 * ( 1.0 - feature ) * ( 1.0 - hairy ) );
 	// Cavities fill with warm bounce, so skin darkens toward red and never toward grey.
-	diffuseColor.rgb *= mix( pow( vec3( vShade ), vec3( 0.7, 1.12, 1.2 ) ), vec3( vShade ), hairy );
-	float pore = texture2D( uDetail, vMapUv * 23.0 ).b;`)
-      .replace('#include <roughnessmap_fragment>', `float roughnessFactor = mix( 0.6 + ( pore - 0.5 ) * 0.12 + 0.25 * ( 1.0 - vShade ), 0.66, hairy );`)
+	diffuseColor.rgb *= mix( pow( vec3( mix( vShade, 1.0, 0.16 ) ), vec3( 0.7, 1.12, 1.2 ) ), vec3( vShade ), hairy );
+	// The same broad weathering as the bare arms.
+	float mottle = texture2D( uDetail, vMapUv * 2.6 + 0.37 ).b;
+	diffuseColor.rgb *= mix( mix( vec3( 0.94, 0.9, 0.88 ), vec3( 1.05, 1.06, 1.07 ), mottle ), vec3( 1.0 ), hairy );`)
+      .replace('#include <normal_fragment_maps>', `vec3 form = normal;
+	#include <normal_fragment_maps>
+	normal = normalize( mix( normal, form, 0.5 * ( 1.0 - hairy ) ) );`)
+      .replace('#include <roughnessmap_fragment>', `float roughnessFactor = mix( 0.7 + ( 0.5 - mottle ) * 0.1 + 0.16 * ( 1.0 - vShade ), 0.7, hairy );`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 	totalEmissiveRadiance += diffuseColor.rgb * vec3( 0.16, 0.05, 0.028 ) * ( 1.0 - hairy );`)
       // Edge light reaches neither into cavities nor between lashes.
@@ -226,12 +246,13 @@ export function createClothMaterial(uniforms: SeekerUniforms, map: THREE.Texture
 	float lining = step( 1.0, vMapUv.x );
 	diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * 0.45 + vec3( 0.012, 0.007, 0.005 ), lining );
 	thread *= 1.0 - lining;
+	float nap = 1.0 - thread;
 	vec2 grain = vMapUv * ${metresPerTile.toFixed(4)};
 	float weave = texture2D( uDetail, grain * 13.0 ).g;
 	diffuseColor.rgb *= ( 0.74 + 0.4 * weave ) * ( 0.76 + 0.36 * texture2D( uDetail, grain * 3.1 ).b );`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix( 0.92, 0.6, thread );')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = 0.2 * thread;')
-      .replace('#include <normal_fragment_maps>', 'normal = reliefNormal( normal, - vViewPosition, weave * 0.0006 + thread * 0.0006, faceDirection );');
+      .replace('#include <normal_fragment_maps>', 'normal = reliefNormal( normal, - vViewPosition, weave * 0.0008 * ( 1.0 - smoothstep( 0.0003, 0.0009, max( length( dFdx( grain ) ), length( dFdy( grain ) ) ) ) ) + thread * 0.0006, faceDirection );');
   });
   return material;
 }

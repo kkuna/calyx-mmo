@@ -10,6 +10,17 @@ Check the closest existing design before using credits. A different hood, a crac
 | Timber, cloth, rope and metal | [Blender workshop kit](waystation/README.md) | Reuse the material sheets and building tools. Derive solid supports and camera collision from the same measurements as the visible model. |
 | Faces and surface detail | [First Seeker sculpt](seeker/README.md) | Measure eye spacing, lid travel, neck seam and hair clearance. Keep fine relief in maps. |
 
+## Ready-made character options
+
+The current guest system uses [local variations of the Seeker](../apps/client/src/entities/seeker/identity.ts). It keeps one skeleton, one set of armor mounts and the same movements for everyone. The server-assigned guest name is a temporary way to choose a face, hairstyle and dyes. Save explicit choices with the character when accounts arrive.
+
+Before making a new rig, compare these options at the loom and in a crowded clearing.
+
+- [MPFB for Blender](https://static.makehumancommunity.org/mpfb.html) offers a way to make additional adult builds and faces. Check the [license for each pack](https://static.makehumancommunity.org/assets/assetpacks.html). The project labels Hair 01, Shoes 01 and Suits 02 as CC0. Some other packs require attribution. Check the shoulders, eyes, neck seam and guard fit after retargeting.
+- [Quaternius Universal Base Characters](https://quaternius.itch.io/universal-base-characters) and the matching [modular fantasy outfits](https://quaternius.itch.io/modular-character-outfits-fantasy) give a consistent humanoid rig and a wardrobe of 62 parts. The creator lists the 12 face controls and 20 hairstyles in the Source edition. Trial the standard rig and one clothed outfit first. Compare its style against Calyx's worn leather, woven wraps and salvaged ceramic plates.
+
+Neither pack is shipped with Calyx. Test a sprint, a hard turn, a blink, a roll, a bow draw and a gear change before committing to a new base. Record sources, permissions and attribution with any imported files.
+
 ## When the design needs Tripo
 
 Generate **one complete model in one job**. Show the whole design in a neutral, well-separated pose. For a hunter, include the boots, hands and all worn layers. For a machine, show its working mechanism, feet and tail. Keep a local copy of the intact result as the scale and material reference.

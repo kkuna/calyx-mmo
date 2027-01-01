@@ -1,5 +1,5 @@
 // Rebuilds the local fitting reference from the live Seeker source. See README.md.
-//   node --import tsx art/fit/build.ts [--head <candidate.glb> | --head proxy]
+//   node --import tsx art/fit/build.ts [--head <candidate.glb> | --head proxy] [--out <folder>]
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
@@ -20,13 +20,15 @@ import { buildLegs } from '../../apps/client/src/entities/seeker/legs'
 import { buildSeekerBody } from '../../apps/client/src/entities/seeker/model'
 import { OXBLOOD } from '../../apps/client/src/entities/seeker/palette'
 import { bindHead } from '../../apps/client/src/entities/seeker/sculpt'
-import { B, BOW_AT, BOW_TILT, EYE, bindPosition, createRig } from '../../apps/client/src/entities/seeker/skeleton'
+import { buildShield } from '../../apps/client/src/entities/seeker/shield'
+import { ARROW_AT, B, BOW_AT, BOW_TILT, EYE, SHIELD_AT, SPEAR_AT, bindPosition, bowPoint, createRig } from '../../apps/client/src/entities/seeker/skeleton'
+import { buildSpear } from '../../apps/client/src/entities/seeker/spear'
 import { buildBlade, buildBow } from '../../apps/client/src/entities/seeker/weapons'
 
 const ROOT = resolve(import.meta.dirname, '../..')
-const OUT = join(ROOT, '.artifacts/fit')
 const BLENDER = process.env.BLENDER ?? 'C:/Program Files/Blender Foundation/Blender 5.3/blender.exe'
-const { values } = parseArgs({ options: { head: { type: 'string' } } })
+const { values } = parseArgs({ options: { head: { type: 'string' }, out: { type: 'string' } } })
+const OUT = values.out ? resolve(values.out) : join(ROOT, '.artifacts/fit')
 const shipped = join(ROOT, 'apps/client/public/models/seeker-head.glb')
 const headFile = values.head === 'proxy' ? undefined : values.head ? resolve(values.head) : existsSync(shipped) ? shipped : undefined
 
@@ -85,7 +87,14 @@ async function readHead(path: string): Promise<{ geometry: THREE.BufferGeometry;
 const head = headFile ? await readHead(headFile) : undefined
 if (head) {
   put('head', 'Body', head.geometry, { image: head.image })
-  put('eyes', 'Body', buildEyes(), { tint: 0xd8d2c4 })
+  // The game draws the iris in a shader. Here each ring of the globe takes the colour it would show.
+  const eyes = buildEyes(), local = eyes.getAttribute('aEye'), color = new Float32Array(local.count * 4)
+  for (let i = 0; i < local.count; i++) {
+    const r = Math.hypot(local.getX(i), local.getY(i))
+    color.set(r < 0.15 ? [0.003, 0.003, 0.003, 1] : r < 0.43 ? [0.085, 0.05, 0.02, 1] : r < 0.48 ? [0.02, 0.014, 0.008, 1] : [0.36, 0.31, 0.27, 1], i * 4)
+  }
+  eyes.setAttribute('color', new THREE.BufferAttribute(color, 4))
+  put('eyes', 'Body', eyes)
 }
 
 // Cut the game's own body mesh back into its slots. Whatever comes before the headgear is the person, and a piece
@@ -93,6 +102,7 @@ if (head) {
 const slots: ReadonlyArray<readonly [string, (b: SkinnedMeshBuilder) => void]> = [
   ['headgear', buildHeadgear], ['chest', buildChest], ['gloves', buildGloves], ['legs', buildLegs],
   ['scarf', buildCloak], ['bow', buildBow], ['blade', buildBlade], ['belt', buildBelt],
+  ['spear', buildSpear], ['shield', buildShield],
 ]
 const body = buildSeekerBody(head !== undefined), total = body.index!.count
 const corner = (g: THREE.BufferGeometry, i: number): THREE.Vector3 => new THREE.Vector3().fromBufferAttribute(g.getAttribute('position'), g.index!.getX(i))
@@ -132,6 +142,8 @@ type Bone = keyof typeof B
 const at = (bone: Bone): V3 => bindPosition(B[bone])
 const between = (a: Bone, b: Bone, t: number): V3 => at(a).map((v, i) => mix(v, at(b)[i]!, t)) as V3
 const FRONT: V3 = [0, 0, -1], BACK: V3 = [0, 0, 1], UP: V3 = [0, 1, 0]
+/** Along the bow, which every stowed weapon lies parallel to. */
+const ALONG: V3 = [-Math.sin(BOW_TILT), Math.cos(BOW_TILT), 0]
 const SKIN = head ? ['head', 'hair'] : ['head']
 const WORN = ['chest', 'gloves', 'legs', 'belt']
 
@@ -143,7 +155,11 @@ const mounts: Mount[] = [
   { name: 'chest', bone: 'chest', at: between('chest', 'neck', 0.4), out: FRONT, up: UP, over: WORN },
   { name: 'back', bone: 'chest', at: between('chest', 'neck', 0.4), out: BACK, up: UP, over: WORN },
   // The bow's own frame: up runs along the bow, +X to the riser, and the origin lies on the string.
-  { name: 'bow', bone: 'pack', at: BOW_AT, out: FRONT, up: [-Math.sin(BOW_TILT), Math.cos(BOW_TILT), 0] },
+  { name: 'bow', bone: 'pack', at: BOW_AT, out: FRONT, up: ALONG },
+  // Each of these is the exact point its weapon turns about: nock, middle of the grip, middle of the plate.
+  { name: 'arrow', bone: 'arrow', at: bowPoint(...ARROW_AT), out: BACK, up: ALONG },
+  { name: 'spear', bone: 'spear', at: bowPoint(...SPEAR_AT), out: BACK, up: ALONG },
+  { name: 'shield', bone: 'shield', at: bowPoint(...SHIELD_AT), out: BACK, up: ALONG },
   { name: 'belt front', bone: 'hips', at: at('hips'), out: FRONT, up: UP, over: WORN },
   { name: 'belt back', bone: 'hips', at: at('hips'), out: BACK, up: UP, over: WORN },
 ]
@@ -170,12 +186,14 @@ for (const [s, x] of [['L', -1], ['R', 1]] as const) {
     { name: `shoulder.${s}`, bone: `arm${s}`, at: at(`arm${s}`), out: side, up: UP, over: WORN },
     { name: `elbow.${s}`, bone: `fore${s}`, at: at(`fore${s}`), out: BACK, up: UP, over: WORN },
     { name: `guard.${s}`, bone: `fore${s}`, at: between(`fore${s}`, `hand${s}`, 0.5), out: side, up: UP, over: WORN },
+    { name: `palm.${s}`, bone: `hand${s}`, at: between(`hand${s}`, `finger${s}`, 0.75), out: [-x, 0, 0], up: UP, over: ['gloves'] },
     { name: `hip.${s}`, bone: 'hips', at: at('hips'), out: side, up: UP, over: ['chest', 'legs', 'belt'] },
     { name: `knee.${s}`, bone: `shin${s}`, at: at(`shin${s}`), out: FRONT, up: UP, over: WORN },
     { name: `shin.${s}`, bone: `shin${s}`, at: between(`shin${s}`, `foot${s}`, 0.5), out: FRONT, up: UP, over: WORN },
   )
   hulls.push(
-    { name: `upper arm.${s}`, bones: [`arm${s}`] }, { name: `forearm.${s}`, bones: [`fore${s}`] }, { name: `hand.${s}`, bones: [`hand${s}`] },
+    { name: `upper arm.${s}`, bones: [`arm${s}`] }, { name: `forearm.${s}`, bones: [`fore${s}`] },
+    { name: `hand.${s}`, bones: [`hand${s}`, `finger${s}`, `fingertip${s}`, `thumb${s}`] },
     { name: `thigh.${s}`, bones: [`thigh${s}`] }, { name: `shin.${s}`, bones: [`shin${s}`] }, { name: `boot.${s}`, bones: [`foot${s}`, `toe${s}`] },
   )
   guides.push({
@@ -187,8 +205,10 @@ for (const [s, x] of [['L', -1], ['R', 1]] as const) {
 }
 
 const source = headFile ? relative(ROOT, headFile).replaceAll('\\', '/') : 'modelled proxy'
+/** `at`: where the joint is modelled. `worn`: where the standing Seeker carries it, which for the head is lower. */
 const joints = bones.map((bone, i) => ({
   name: bone.name, parent: bone.parent instanceof THREE.Bone ? bone.parent.name : null, at: bindPosition(i),
+  worn: new THREE.Vector3().setFromMatrixPosition(bone.matrixWorld).toArray(),
 }))
 const data = join(OUT, 'seeker.json')
 writeFileSync(data, JSON.stringify({ head: source, sculpted: head !== undefined, eye: EYE, skull: SKULL, skin: [...SKIN, ...WORN], joints, meshes, mounts, hulls, guides }))

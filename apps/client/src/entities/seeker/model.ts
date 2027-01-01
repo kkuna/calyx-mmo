@@ -6,6 +6,8 @@ import { SkinnedMeshBuilder } from './geometry';
 import { buildGloves } from './gloves';
 import { buildGather, buildHair, buildHead, buildHeadForm, buildHeadgear, buildTail } from './head';
 import { buildLegs } from './legs';
+import { buildShield } from './shield';
+import { buildSpear } from './spear';
 import { buildBlade, buildBow } from './weapons';
 
 type Builder = (b: SkinnedMeshBuilder) => void;
@@ -23,6 +25,8 @@ const OUTFIT = {
   primary: buildBow,
   secondary: buildBlade,
   kit: buildBelt,
+  spear: buildSpear,
+  shield: buildShield,
 } satisfies Record<string, Builder>;
 
 /**

@@ -2,6 +2,9 @@
 
 Input is in the game's axes: metres, Y up, facing -Z, the character's right at +X. Blender gets Z up, facing +Y,
 right still at +X, which is what its glTF exporter turns back into the game's axes.
+
+Everything is built at modelling height, the armature's Rest Position. The saved pose then seats each joint where the
+standing Seeker carries it, so the file opens with the game's own proportions.
 """
 import base64
 import json
@@ -23,7 +26,7 @@ to_blender = lambda p: np.stack([p[..., 0], -p[..., 2], p[..., 1]], -1)
 to_game = lambda p: np.stack([p[..., 0], p[..., 2], -p[..., 1]], -1)
 vec = lambda p: Vector(to_blender(np.array(p, float)))
 linear = lambda c: np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
-tidy = lambda p: [round(float(v), 4) for v in p]
+tidy = lambda p: [round(float(v), 4) + 0.0 for v in p]
 
 
 def check(ok, message):
@@ -69,14 +72,17 @@ rig = bpy.data.objects.new('Seeker rig', bpy.data.armatures.new('Seeker rig'))
 groups['Rig'].objects.link(rig)
 rig.data.display_type = 'STICK'
 rig.data.show_names = rig.show_in_front = True
+rig.data.pose_position = 'REST'
 bpy.context.view_layer.objects.active = rig
 bpy.ops.object.mode_set(mode='EDIT')
 for joint in src['joints']:
     bone = rig.data.edit_bones.new(joint['name'])
     bone.head = vec(joint['at'])
     bone.tail = bone.head + Vector((0, 0.03, 0))
+# The game may list a joint before the one it hangs on.
+for joint in src['joints']:
     if joint['parent']:
-        bone.parent = rig.data.edit_bones[joint['parent']]
+        rig.data.edit_bones[joint['name']].parent = rig.data.edit_bones[joint['parent']]
 bpy.ops.object.mode_set(mode='OBJECT')
 names = [joint['name'] for joint in src['joints']]
 for joint in src['joints']:
@@ -95,6 +101,8 @@ def ride(ob, bone, matrix=Matrix()):
 # --------------------------------------------------------------------------------------------- meshes
 
 read = lambda m, key, width, kind=np.float32: np.frombuffer(base64.b64decode(m[key]), kind).reshape(-1, width)
+shift_of = lambda j: to_blender(np.array(j['worn'], float) - np.array(j['at'], float))
+worn_at = {}  # name: points as the standing Seeker wears them
 solid = {}  # name: (points in Blender axes, triangles, strongest joint of each point)
 for m in src['meshes']:
     used, index = np.unique(read(m, 'index', 3, np.uint32), return_inverse=True)
@@ -130,15 +138,34 @@ for m in src['meshes']:
                 group.add([int(i)], float(share[i]), 'REPLACE')
         ob.parent = rig
         ob.modifiers.new('Rig', 'ARMATURE').object = rig
+        # Joints are only shifted at rest, so a point goes the way its weights share out.
+        seats = np.array([shift_of(j) for j in src['joints']])
+        worn_at[ob.name] = points + np.einsum('nk,nkd->nd', weight, seats[joint])
+    else:
+        worn_at[ob.name] = points
     solid[ob.name] = (points, index, strongest)
 
-# The rest pose must leave every point where the game has it.
+# The seat of each joint, as a shift from its parent: today only the head has one. Bones share the scene's axes.
+by_name = {joint['name']: joint for joint in src['joints']}
+shift = {n: vec(j['worn']) - vec(j['at']) for n, j in by_name.items()}
+for name, joint in by_name.items():
+    rig.pose.bones[name].location = shift[name] - (shift[joint['parent']] if joint['parent'] else Vector())
+moved = [name for name in names if shift[name].length > 1e-5]
+
+# The rest pose must leave every point where it was modelled.
 bpy.context.view_layer.update()
 depsgraph = bpy.context.evaluated_depsgraph_get()
+
+
+def evaluated(name):
+    mesh = bpy.data.objects[name].evaluated_get(depsgraph).data
+    posed = np.empty(len(mesh.vertices) * 3, np.float32)
+    mesh.vertices.foreach_get('co', posed)
+    return posed.reshape(-1, 3)
+
+
 for name, (points, *_) in solid.items():
-    posed = np.empty(points.size, np.float32)
-    bpy.data.objects[name].evaluated_get(depsgraph).data.vertices.foreach_get('co', posed)
-    check(np.abs(posed.reshape(-1, 3) - points).max() < 1e-5, f'{name} moves in the rest pose')
+    check(np.abs(evaluated(name) - points).max() < 1e-5, f'{name} moves in the rest pose')
 
 # A misplaced head would put the mounts in the wrong place too, so stop there first.
 if src['sculpted']:
@@ -165,6 +192,8 @@ def tree(wanted):
 
 report = dict(
     head=src['head'], units='metres', axes='game: X right, Y up, -Z front',
+    heights='joints, mounts and hulls are where parts are modelled (Rest Position); worn_shift is how far each joint is carried from there in the game',
+    worn_shift={n: tidy(to_game(np.array(shift[n]))) for n in moved},
     joints={j['name']: tidy(j['at']) for j in src['joints']}, mounts={}, hulls={})
 frames = []
 for m in src['mounts']:
@@ -222,15 +251,40 @@ arrow.rotation_euler.x = -np.pi / 2
 
 # --------------------------------------------------------------------------------------- sanity checks
 
-figure = to_game(np.concatenate([solid[m['name']][0] for m in src['meshes'] if m['group'] != 'Examples']))
+# From here on the Seeker stands as in the game. Everything hung on a joint must have come along with it.
+rig.data.pose_position = 'POSE'
+bpy.context.view_layer.update()
+depsgraph = bpy.context.evaluated_depsgraph_get()
+for joint in src['joints']:
+    check((rig.pose.bones[joint['name']].head - vec(joint['worn'])).length < 1e-5, f'joint {joint["name"]} is not where the game carries it')
+for name, points in worn_at.items():
+    check(np.abs(evaluated(name) - points).max() < 1e-5, f'{name} is not worn where the game wears it')
+for ob, frame in frames:
+    check((ob.matrix_world.translation - frame.translation - shift[ob['joint']]).length < 1e-5, f'{ob.name} did not follow {ob["joint"]}')
+if src['sculpted']:
+    for side, name in ((-1, 'eyeL'), (1, 'eyeR')):
+        ball = evaluated('eyes')
+        off = ball[ball[:, 0] * side > 0] - np.array(rig.pose.bones[name].head)
+        # Only the front of each eye is modelled: centred on its joint across and up, and one radius from it all over.
+        middle = (off.min(0) + off.max(0)) / 2
+        reach = np.linalg.norm(off, axis=1)
+        check(np.hypot(middle[0], middle[2]) < 0.001 and np.ptp(reach) < 0.002, f'{name} is out of its socket')
+
+figure = to_game(np.concatenate([worn_at[m['name']] for m in src['meshes'] if m['group'] != 'Examples']))
 low, high = figure.min(0), figure.max(0)
 report['clothed'] = dict(min=tidy(low), max=tidy(high))
 check(abs(low[1]) < 0.03 and 1.6 < high[1] < 2.1, f'the figure stands from {low[1]:.3f} to {high[1]:.3f} m')
 joint = report['joints']
 check(joint['toeR'][2] < joint['footR'][2] and joint['handR'][0] > 0 > joint['handL'][0], 'the figure faces the wrong way')
 scene['head'] = src['head']
-for name in ('Examples', 'Hulls'):
+scene['worn_shift'] = json.dumps(report['worn_shift'])
+# Opens on the dressed Seeker in colour. The eye beside each collection brings the working layers back.
+for name in ('Examples', 'Rig', 'Mounts', 'Guides', 'Hulls'):
     bpy.context.view_layer.layer_collection.children[name].hide_viewport = True
+for screen in bpy.data.screens:
+    for area in screen.areas:
+        if area.type == 'VIEW_3D':
+            area.spaces.active.shading.color_type = 'VERTEX'
 bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, 'fit.blend'), compress=True)
 with open(os.path.join(OUT, 'measurements.json'), 'w', encoding='utf8') as f:
     json.dump(report, f, indent=1)
@@ -249,17 +303,19 @@ def stick(a, b, color, r=0.0022):
     sticks.append(add_mesh('stick', 'Mounts', [p + s for p in (a, b) for s in ring], faces=faces, color=color))
 
 
-for _, frame in frames:
+for ob, _ in frames:
+    frame = ob.matrix_world
     at = frame.translation
     for axis, color in enumerate(((0.9, 0.03, 0.03), (0.03, 0.7, 0.03), (0.05, 0.15, 1))):
         stick(at, at + frame.col[axis].to_3d() * 0.07, color)
 for j in src['joints']:
-    if j['parent']:
-        stick(rig.data.bones[j['parent']].head_local, rig.data.bones[j['name']].head_local, (1, 0.6, 0.02), 0.0014)
+    # Some weapon joints share a point until they slide apart.
+    if j['parent'] and (rig.pose.bones[j['parent']].head - rig.pose.bones[j['name']].head).length > 1e-4:
+        stick(rig.pose.bones[j['parent']].head.copy(), rig.pose.bones[j['name']].head.copy(), (1, 0.6, 0.02), 0.0014)
 for g in src['guides']:
     for loop in g['rings']:
         for a, b in zip(loop, loop[1:] + loop[:1]):
-            stick(vec(a), vec(b), (0.02, 0.6, 0.7), 0.0007)
+            stick(vec(a) + shift[g['bone']], vec(b) + shift[g['bone']], (0.02, 0.6, 0.7), 0.0007)
 
 camera = bpy.data.objects.new('Camera', bpy.data.cameras.new('Camera'))
 scene.collection.objects.link(camera)

@@ -11,7 +11,7 @@ import type { GaitData } from './gaits';
 export const G = { x: 0, y: 1, z: 2, pelvisPitch: 3, pelvisTwist: 4, pelvisRoll: 5, chestPitch: 6, chestTwist: 7, chestRoll: 8, armX: 9, armY: 10, armZ: 11, fore: 12 } as const;
 const CHANNELS = 13;
 
-interface Clip { data: GaitData; body: Float64Array; samples: number; stance: Float64Array; pitch: Float64Array; lift: Float64Array; progress: Float64Array; drift: Float64Array }
+interface Clip { data: GaitData; body: Float64Array; mean: Float64Array; samples: number; stance: Float64Array; pitch: Float64Array; lift: Float64Array; progress: Float64Array; drift: Float64Array }
 
 const scaled = (values: readonly number[], k: number): Float64Array => Float64Array.from(values, (v) => v * k);
 
@@ -20,6 +20,7 @@ const CLIPS: readonly Clip[] = GAITS.map((data) => {
   for (const [name, channel] of Object.entries(G)) body.set(scaled(data.body[name as keyof typeof G], channel < 3 ? 0.001 : 0.1), channel * samples);
   return {
     data, body, samples,
+    mean: Float64Array.from({ length: CHANNELS }, (_, k) => body.subarray(k * samples, (k + 1) * samples).reduce((sum, v) => sum + v, 0) / samples),
     stance: scaled(data.stance, 0.1), pitch: scaled(data.pitch, 0.1), lift: scaled(data.lift, 0.001), progress: scaled(data.progress, 0.001), drift: scaled(data.drift, 0.001),
   };
 });
@@ -61,6 +62,7 @@ class Pair {
   body(channel: number, phase: number): number {
     return mix(loop(this.a.body, channel * this.a.samples, this.a.samples, phase), loop(this.b.body, channel * this.b.samples, this.b.samples, phase), this.w);
   }
+  mean(channel: number): number { return mix(this.a.mean[channel]!, this.b.mean[channel]!, this.w); }
   foot(key: 'stance' | 'pitch' | 'lift' | 'progress' | 'drift', t: number): number { return mix(span(this.a[key], t), span(this.b[key], t), this.w); }
 }
 
@@ -94,6 +96,12 @@ export class Gait {
   body(channel: number, phase: number): number {
     const r = this.running;
     return r <= 0 ? this.walk.body(channel, phase) : r >= 1 ? this.run.body(channel, phase) : mix(this.walk.body(channel, phase), this.run.body(channel, phase), r);
+  }
+
+  /** The same channel with its movement about the average scaled. */
+  swung(channel: number, phase: number, gain: number): number {
+    const mean = mix(this.walk.mean(channel), this.run.mean(channel), this.running);
+    return mean + (this.body(channel, phase) - mean) * gain;
   }
 
   /** Foot pitch through contact, `s` from touchdown to toe-off. */
