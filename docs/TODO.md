@@ -49,11 +49,12 @@ Settled on 1 January 2027, all as recommended.
 - **The Bellow-Bull alone stays at 6,000 health for now.** It is short at 97 s, but the test wore starting gear; it is timed in level 6 gear before it changes. (Claude.)
 - **Trees:** the valley keeps its present trees. Scanned trees are used only as a few accents near paths, after measuring. (Settled by Claude on 1 January 2027 from the trial's numbers.)
 - **Planting before landmarks:** the Reach is planted with the plants the game already has, by rules in code, before the level is moved to placed actors and World Partition. (Settled by Claude on 1 January 2027.)
+- **Landmarks are modelled by script, not bought or generated:** large structures need exact size, collision and reusable parts, so the overpass and the gate are made in Blender scripts in the style of the existing aqueduct. Tripo stays for creatures, gear and one-off props. (Claude, 2 January 2027.)
 - **Tempering small pieces:** a temper never charges for a level that adds nothing. One press goes to the next level that improves a stat, at the summed price. Power is unchanged. (Decided by Claude while the owner was away; say so to change it.)
 
 ## In progress
 
-One helper is working: parallel Unreal runs. Each line below is marked **(now)** further down.
+Two helpers are working: parallel Unreal runs, being switched on, and the first two landmarks, being modelled. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. Bull valve commissions, choose-after-you-see retuning and the temper rule are done and committed. Save format 6
 2. **World stage 2:** done and committed
@@ -205,7 +206,7 @@ One helper is working: parallel Unreal runs. Each line below is marked **(now)**
   - [ ] The same double colour conversion is still in the ground of Redrock, Frostveil and the Crater (`M_ValleyGround`, `M_ScanValley`). Fix it, and remove the Reach's compensation, when those regions are planted
   - [ ] Grass looks silvery against the low sun and its clumps are darker than the turf; one soft change of ground tone shows where the first region ends; the waterfall is a flat white sheet
   - [ ] The 20-player check needs more time for the Scrap-Hound's new health; a 48-second run ends before it dies
-  - [ ] Landmarks are still plain blocks and now stand out more than anything else. Start with the Broken Overpass and the Aqueduct Gate, then the waterfall
+  - [ ] **(now)** Landmarks are still plain blocks and now stand out more than anything else. The Broken Overpass and the Aqueduct Gate are being built from Blender scripts, like the aqueduct by Sunreach. The waterfall follows if time allows, then the dish
   - [ ] The skyline east of town is emptier without the painted cliff, and the stones on the hill by the aqueduct look evenly scattered
   - [ ] Two long, empty stretches to shorten or give a stop: the High road above the overpass (1:20) and the Ash stair (1:28)
   - [ ] Spread 20 players across the regions, and test a packaged server. Server memory rose from about 1.6 GB to 2.0 GB
