@@ -1,6 +1,7 @@
 // The Emerald Reach: a ruined aqueduct crossing a late-summer valley. What is drawn, and the list of what is solid.
 // See design/reach.md and design/traversal.md.
 #include "CalyxWorld.h"
+#include "CalyxValley.h"
 #include "ReachTraversal.h"
 #include "ReachNavigation.h"
 #include "CalyxRescue.h"
@@ -42,7 +43,7 @@
 namespace
 {
 // >>> layout
-// Pure maths with no engine calls beyond FMath, WestReach.h and SunreachTown.h. scripts/reach_layout.py compiles this block on its own
+// Pure maths with no engine calls beyond FMath, WestReach.h, SunreachTown.h and the shared block of CalyxValley.h. scripts/reach_layout.py compiles this block on its own
 // to build the terrain mesh, the previews and the clearance checks, so the three can never disagree.
 // Centimetres. X is the way the hunter faces at the start, Y is to the right.
 namespace Reach
@@ -116,13 +117,22 @@ inline float Height(const FVector2D& P)
 	const float Cut = 1 - Smooth(210, 640, C);
 	return Out * (Bank * (Sides + Back + Lumps + Knolls) - 190.f * Cut + 14.f * (1 - Cut));
 }
+/** The land as it was shaped: the first region's own up to 50 m from its middle line, and the whole valley's from 56 m. */
+inline float Shaped(const FVector2D& P)
+{
+	const float D = (float)WestReach::DistanceToSpine(P);
+	if (D < Valley::Kept || !Valley::Covers(P)) return Height(P);
+	const float T = Smooth(Valley::Kept, Valley::Joined, D);
+	return T >= 1 ? Valley::Ground(P) : FMath::Lerp(Height(P), Valley::Ground(P), T);
+}
 /**
  * The height the ground mesh really has. Its cells are 75 cm wide near the middle and up to 4 m wide at the far end of the
  * western valley, where the finest lumps in Height() fall between its corners. Same axis and diagonals as scripts/reach_layout.py.
+ * The last column is where the valley's own ground takes over.
  */
 struct FFarGround
 {
-	static constexpr int32 Cols = 45, Rows = 161;
+	static constexpr int32 Cols = 41, Rows = 161;
 	float West[Cols]; // cm west of the middle
 	float Z[Rows][Cols];
 	FFarGround()
@@ -130,24 +140,27 @@ struct FFarGround
 		float Step = 75.f;
 		West[0] = 6000.f;
 		for (int32 I = 1; I < Cols; ++I) { Step *= 1.045f; West[I] = West[I - 1] + Step; }
+		West[Cols - 1] = (float)-Valley::PatchWest;
 		for (int32 J = 0; J < Rows; ++J)
-			for (int32 I = 0; I < Cols; ++I) Z[J][I] = Height(FVector2D(-West[I], (J - 80) * 75.f));
+			for (int32 I = 0; I < Cols; ++I) Z[J][I] = Shaped(FVector2D(-West[I], (J - 80) * 75.f));
 	}
 };
 inline float Surface(const FVector2D& P)
 {
-	if (P.X >= -6000 || P.Y <= -6000 || P.Y >= 6000) return Height(P);
+	if (!Valley::InPatch(P)) return Valley::Covers(P) ? Valley::Ground(P) : Height(P);
+	if (P.X >= -6000) return Shaped(P);
 	static const FFarGround Far;
 	int32 I = 1;
-	while (I < FFarGround::Cols && Far.West[I] < -P.X) ++I;
-	if (I == FFarGround::Cols) return Height(P);
-	const int32 J = (int32)FMath::Floor(P.Y / 75.0) + 80;
+	while (I < FFarGround::Cols - 1 && Far.West[I] < -P.X) ++I;
+	const int32 J = FMath::Min((int32)FMath::Floor(P.Y / 75.0) + 80, FFarGround::Rows - 2);
 	const float U = (float)((Far.West[I] + P.X) / (Far.West[I] - Far.West[I - 1])), V = (float)(P.Y / 75.0 - (J - 80));
 	const float A = Far.Z[J][I], B = Far.Z[J + 1][I - 1];
 	if (U > V) { const float C = Far.Z[J][I - 1]; return A + U * (C - A) + V * (B - C); }
 	const float C = Far.Z[J + 1][I];
 	return A + V * (C - A) + U * (B - C);
 }
+/** Ground a Seeker can get to beyond the first region, with a margin in cm. */
+inline bool InValley(const FVector2D& P, float Extra = 0) { return Valley::Inside(P) > -Extra; }
 /** Signed distances in the aqueduct's own frame: X along the span, Y behind it. */
 inline FVector2D SpanFrame(const FVector2D& P) { const FVector2D Q = P - SpanOrigin; return FVector2D(Q.X * SpanDir.X + Q.Y * SpanDir.Y, -Q.X * SpanDir.Y + Q.Y * SpanDir.X); }
 inline FVector2D OnSpan(float S, float Back = 0) { return SpanOrigin + SpanDir * S + FVector2D(-SpanDir.Y, SpanDir.X) * Back; }
@@ -185,7 +198,9 @@ inline float Worn(const FVector2D& P)
 	const float Patches = (1 - Smooth(1500, 2300, R)) * Smooth(0.66f, 0.80f, Noise(P * 0.0031 + FVector2D(11, 2)));
 	// the lane and its spurs, trodden hard in the middle and frayed at the edge
 	const float Lane = 1 - Smooth(-50, 75, SunreachTown::TreadGap(P) + 90.f * (Noise(P * 0.0085 + FVector2D(5, 31)) - 0.5f));
-	return FMath::Max(FMath::Max(Trail, Lane) * 0.95f, FMath::Max(Scuff * 0.85f, Patches * 0.7f));
+	// the roads and trails that leave for the rest of the valley
+	const float Way = 1 - Smooth(110, 260, Valley::RoadDistance(P) + 110.f * (Noise(P * 0.0085 + FVector2D(5, 31)) - 0.5f));
+	return FMath::Max(FMath::Max(FMath::Max(Trail, Lane), Way) * 0.95f, FMath::Max(Scuff * 0.85f, Patches * 0.7f));
 }
 
 // ---- the western valley. Its ways and sites come from WestReach.h; the woods and stones between them are set out here
@@ -433,23 +448,26 @@ template <class F> void Scene(F&& Put)
 	for (int32 I = 0; I < 9; ++I) Stack(OnSpan(-860.f - 45.f * I, -290), 50.f + 30.f * I, 5.f, 30.f, FVector(1.1, 1.35, 1.35), 770 + I);
 	for (int32 I = 0; I < 2; ++I) Stack(OnSpan(-1315.f - 112.f * I, -300), 292.f, -50.f, 30.f, FVector(1.35, 1.35, 1.35), 780 + I);
 
-	// ---- the edge of the walkable valley: boulders and hazel, low enough to see over
+	// ---- where the first region used to end: boulders and hazel, thinned now that people walk out between them
 	for (int32 I = 0; I < 120; ++I)
 	{
+		if (I % 4 > 1) continue;
 		const float A = 2 * PI * (I + 0.4f * Hash(I, 96)) / 120, R = Rim + 60 + 90 * Hash(I, 97), Size = 1.0f + 0.6f * Hash(I, 98);
 		const FVector2D P(FMath::Cos(A) * R, FMath::Sin(A) * R), S = SpanFrame(P);
 		if (P.X < 0) continue; // open to the west
 		if (FMath::Abs(S.Y) < 330 && S.X < -900) continue; // the piers stand here
+		if (Valley::RoadDistance(P) < 550) continue;
 		const FRotator Spin(0, 360 * Hash(I, 99), 0);
-		if (I % 2 == 0 || CreekDistance(P) < 480) Put(I % 4 ? BoulderA : BoulderB, FVector(P, Height(P) - 20 * Size), Spin, One * Size);
-		else Put(Bush, FVector(P, Height(P) - 8), Spin, One * Size);
+		if (I % 2 == 0 || CreekDistance(P) < 480) Put(I % 8 ? BoulderA : BoulderB, FVector(P, Surface(P) - 20 * Size), Spin, One * Size);
+		else Put(Bush, FVector(P, Surface(P) - 8), Spin, One * Size);
 	}
 
-	// The western edge changes as you follow it: shoulders of broken rock, then thicket, with the wood standing close behind.
-	// Nothing in it leaves a gap that looks like a way through.
+	// The same in the west: shoulders of broken rock, then thicket, with the wood standing close behind. Two in five are left,
+	// so there are ways through on every side.
 	for (int32 I = 0; I < 140; ++I)
 	{
 		const float Along = (I + 0.5f * Hash(I, 201)) * EdgeLong / 140, Mood = EdgeMood(Along), Turn = 360 * Hash(I, 202);
+		if (Hash(I, 215) > 0.4f || Valley::RoadDistance(OnRim(Along, 0)) < 650) continue;
 		if (Mood > 0.52f || I % 3 == 0)
 		{
 			const float Size = (Mood > 0.52f ? 1.5f : 1.1f) + 0.8f * Hash(I, 203);
@@ -472,7 +490,7 @@ template <class F> void Scene(F&& Put)
 		const float Along = (I + 0.6f * Hash(I, 221)) * EdgeLong / 190, Mood = EdgeMood(Along), Size = 0.85f + 0.55f * Hash(I, 222);
 		if (Along < 500 || Along > EdgeLong - 500 || Hash(I, 223) < 0.9f * Smooth(0.5f, 0.75f, Mood)) continue;
 		const FVector2D P = OnRim(Along, 190 + 1000 * ((I * 89) % 144) / 144.f); // neighbours along the edge stand far apart in depth
-		if (ShadesTown(P, 1600 * Size)) continue;
+		if (ShadesTown(P, 1600 * Size) || Valley::RoadDistance(P) < 380) continue;
 		Put(Hash(I, 224) < 0.8f ? (I % 2 ? PineA : PineB) : (I % 2 ? OakA : OakB), FVector(P, Surface(P) - 15), FRotator(0, 360 * Hash(I, 225), 0), FVector(Size, Size, Size * (0.95f + 0.25f * Hash(I, 226))));
 	}
 	// Tall pines along the crest. The far ranges were cut to what the eastern disc can see, and from the high flanks
@@ -481,14 +499,15 @@ template <class F> void Scene(F&& Put)
 	{
 		const float Along = 700 + (I + 0.5f * Hash(I, 311)) * (EdgeLong - 1400) / 100, Size = 1.05f + 0.35f * Hash(I, 312);
 		const FVector2D P = OnRim(Along, 1300 + 1300 * ((I * 37) % 64) / 64.f);
-		Put(I % 2 ? PineB : PineA, FVector(P, Height(P) - 20), FRotator(0, 360 * Hash(I, 313), 0), FVector(Size, Size, Size * (1 + 0.2f * Hash(I, 314))));
+		if (Valley::RoadDistance(P) < 380) continue;
+		Put(I % 2 ? PineB : PineA, FVector(P, Surface(P) - 20), FRotator(0, 360 * Hash(I, 313), 0), FVector(Size, Size, Size * (1 + 0.2f * Hash(I, 314))));
 	}
 	for (int32 I = 0; I < 15; ++I) // cliffs above it, out of the camera's reach
 	{
 		const float Size = 0.9f + 0.8f * Hash(I, 231);
 		const FVector2D P = OnRim((I + 0.2f + 0.6f * Hash(I, 232)) * EdgeLong / 15, 430 + 520 * Size);
-		if (P.X > -1200) continue;
-		Put(Crag, FVector(P, Height(P) - 200 * Size), FRotator(0, 360 * Hash(I, 233), 0), FVector(1, 1, 0.8f + 0.6f * Hash(I, 234)) * Size);
+		if (P.X > -1200 || InValley(P, 600)) continue; // a crag has no collision
+		Put(Crag, FVector(P, Surface(P) - 200 * Size), FRotator(0, 360 * Hash(I, 233), 0), FVector(1, 1, 0.8f + 0.6f * Hash(I, 234)) * Size);
 	}
 
 	// ---- the western valley: groves, their skirts and stones in the grass
@@ -506,7 +525,7 @@ template <class F> void Scene(F&& Put)
 				const float E = GroveEdge(G, P);
 				if (E > 1 || Hash(K, 243) < 0.10f) continue; // a glade here and there
 				const bool bPine = Hash(K, 244) < G.Pine;
-				if (!Westward(P, -270) || OnWay(P, bPine ? 300 : 380, bPine ? 200 : 240) || Taken(P, 110)) continue;
+				if (!Westward(P, -270) || OnWay(P, bPine ? 300 : 380, bPine ? 200 : 240) || Taken(P, 110) || Valley::RoadDistance(P) < 300) continue;
 				bool bNear = false;
 				for (const FTree& T : HeroTrees()) bNear |= FMath::Square(P.X - T.X) + FMath::Square(P.Y - T.Y) < 220000;
 				for (const FOutcrop& O : Outcrops) bNear |= (P - FVector2D(O.X, O.Y)).Size() < 70 + 200 * O.Size;
@@ -520,7 +539,7 @@ template <class F> void Scene(F&& Put)
 			const float T = 2 * PI * (I + Hash(Seed + I, 251)) / Brush, Out = 0.72f + 0.42f * Hash(Seed + I, 252);
 			const float X = FMath::Cos(T) * G.HalfX * Out, Y = FMath::Sin(T) * G.HalfY * Out;
 			const FVector2D P(G.X + X * C - Y * Sin, G.Y + X * Sin + Y * C);
-			if (Noise(P * 0.0026 + FVector2D(2, 8)) < 0.42f || !Westward(P, 0) || OnWay(P, 260, 150) || Taken(P, 70)) continue;
+			if (Noise(P * 0.0026 + FVector2D(2, 8)) < 0.42f || !Westward(P, 0) || OnWay(P, 260, 150) || Taken(P, 70) || Valley::RoadDistance(P) < 200) continue;
 			Put(Bush, FVector(P, Surface(P) - 10), FRotator(0, 360 * Hash(Seed + I, 253), 0), One * (0.6f + 0.65f * Hash(Seed + I, 254)));
 		}
 	}
@@ -544,6 +563,7 @@ template <class F> void Scene(F&& Put)
 		const FVector2D P(-2500 + 12500 * Hash(I, 51), -8500 + 13500 * Hash(I, 52));
 		const float C = CreekDistance(P);
 		if (C > 430 || C < 120 || P.Size() < 2200) continue;
+		if (WestReach::DistanceToSpine(P) > Valley::Kept || Valley::RoadDistance(P) < 320) continue; // past there the river runs in a bed of its own
 		if (FordDistance(P) < 330 || (P - RelaySite).Size() < 620 || (P - OnRelay(0, -600)).Size() < 380 || (P - ReedbinderSite).Size() < 420 || StepsDistance(P) < 300) continue;
 		const float Size = 0.16f + 0.5f * FMath::Square(Hash(I, 53));
 		Put(I % 2 ? BoulderA : BoulderB, FVector(P, Height(P) - 20 * Size), FRotator(30 * Hash(I, 54), 360 * Hash(I, 55), 0), One * Size);
@@ -552,8 +572,9 @@ template <class F> void Scene(F&& Put)
 	{
 		const float A = 2 * PI * Hash(I, 61), R = 5200 + 9500 * Hash(I, 62);
 		const FVector2D P(FMath::Cos(A) * R, FMath::Sin(A) * R), S = SpanFrame(P);
-		const float Z = Height(P);
+		const float Z = Surface(P);
 		const float Size = 0.8f + 1.1f * Hash(I, 65);
+		if (InValley(P, 800)) continue;
 		if (Z < 900 || (FMath::Abs(S.Y) < 1400 && S.X > -6800 && S.X < 7800)) continue;
 		if (Westward(P, 430 + 520 * Size)) continue; // crags are scenery, so none within reach of a Seeker or the camera
 		Put(Crag, FVector(P, Z - 160), FRotator(0, 360 * Hash(I, 63), 0), FVector(1, 1, 0.8 + 0.7 * Hash(I, 64)) * Size);
@@ -562,14 +583,15 @@ template <class F> void Scene(F&& Put)
 	for (const FVector& C : { FVector(9400, -3900, 2.0), FVector(10200, -5400, 2.3), FVector(10500, -1500, 1.35), FVector(11700, -1150, 1.0) })
 	{
 		const FVector2D P(C.X, C.Y);
-		Put(Crag, FVector(P, Height(P) - 190 * C.Z), FRotator(0, 360 * Hash((int32)C.X, 66), 0), FVector(0.85, 0.85, 1.6) * C.Z);
+		if (InValley(P, 800)) continue;
+		Put(Crag, FVector(P, Surface(P) - 190 * C.Z), FRotator(0, 360 * Hash((int32)C.X, 66), 0), FVector(0.85, 0.85, 1.6) * C.Z);
 	}
 	for (const FTree& T : HeroTrees()) { const FVector2D P(T.X, T.Y); Put(T.Kind, FVector(P, Surface(P) - 15), FRotator(0, 360 * Hash((int32)T.X, (int32)T.Y), 0), One * T.Scale); }
 	for (int32 I = 0; I < 2100; ++I)
 	{
 		const float A = 2 * PI * Hash(I, 71), R = 2700 + 13500 * FMath::Pow(Hash(I, 72), 0.75f);
 		const FVector2D P(FMath::Cos(A) * R, FMath::Sin(A) * R), S = SpanFrame(P);
-		const float Z = Height(P), C = CreekDistance(P), Grove = Noise(P * 0.00062 + FVector2D(5, 1));
+		const float Z = Surface(P), C = CreekDistance(P), Grove = Noise(P * 0.00062 + FVector2D(5, 1));
 		const bool bSpan = FMath::Abs(S.Y) < 620 && S.X > -6900 && S.X < 7900;
 		const float Bearing = FMath::RadiansToDegrees(FMath::Atan2((float)P.Y, (float)P.X + 1400));
 		// nothing tall may stand between the hunter and the aqueduct, or in the gap beyond it
@@ -577,7 +599,7 @@ template <class F> void Scene(F&& Put)
 		// and nothing may shade the machine: step back along the sun from the hunting ground
 		const bool bSunLane = P.Y < 0 && FMath::Abs((float)P.X - 300 - (float)P.Y * 0.625f) < 650 && P.Y > -3700;
 		if (WorkshopDistance(P) < 650 || PathDistance(P) < 300 || SunreachTown::Inside(P) > 0 || SunreachTown::WallGap(P) < 380) continue;
-		if (Westward(P, 190) || OnWay(P, 380, 240)) continue; // the groves above stand there instead
+		if (Westward(P, 190) || OnWay(P, 380, 240) || Valley::RoadDistance(P) < 420) continue; // the groves above stand there instead
 		if (bSpan || bView || bSunLane || C < 620 || Grove < FMath::Lerp(0.56f, 0.34f, Smooth(300, 2600, Z))) continue;
 		bool bNear = false;
 		for (const FTree& T : HeroTrees()) bNear |= FMath::Square(P.X - T.X) + FMath::Square(P.Y - T.Y) < 360000;
@@ -595,7 +617,7 @@ template <class F> void Scene(F&& Put)
 		if (FMath::Abs(S.Y) < 260 || (P - RelaySite).Size() < 760) continue;
 		if (SunreachTown::Inside(P) > 0 || SunreachTown::WallGap(P) < 150 || SunreachTown::TreadGap(P) < 130) continue;
 		if (WorkshopDistance(P) < 110 || PathDistance(P) < 210 || FordDistance(P) < 300 || StepsDistance(P) < 260 || (P - ReedbinderSite).Size() < 420) continue;
-		if (OnWay(P, 260, 150) || Taken(P, 70)) continue;
+		if (OnWay(P, 260, 150) || Taken(P, 70) || Valley::RoadDistance(P) < 230) continue;
 		Put(Bush, FVector(P, Surface(P) - 10), FRotator(0, 360 * Hash(I, 83), 0), One * ((bLow ? 0.45f : 0.7f) + 0.55f * Hash(I, 84)));
 	}
 
@@ -631,13 +653,15 @@ template <class F> void Grasses(F&& Put)
 			if ((R > 2100 && C < 395) || (P - RelaySite).Size() < 470) continue;
 			const float Town = SunreachTown::Inside(P), Wall = Town > 0 ? SunreachTown::WallGap(P) : 1000.f, Tread = P.X > -2900 ? SunreachTown::TreadGap(P) : 1000.f;
 			if (TerraceDistance(P) < 15 || Wall < 6 || PathDistance(P) < 55 + 55 * Hash(Id, 7) || StepsDistance(P) < 100) continue;
-			float Shade = 0, Trodden = Smooth(150, 20, Tread); // people wear the verges of a path short
+			const float Way = Valley::RoadDistance(P); // the roads that leave for the rest of the valley
+			if (Way < 110 + 70 * Hash(Id, 7)) continue;
+			float Shade = 0, Trodden = FMath::Max(Smooth(150, 20, Tread), Smooth(420, 170, Way)); // people wear the verges of a path short
 			if (P.X < -2600)
 			{
 				const float Road = (float)WestReach::RoadDistance(P), Byway = (float)WestReach::BywayDistance(P), Site = SiteEdge(P);
 				if (Road < 150 + 80 * Hash(Id, 7) || Byway < 35 + 60 * Hash(Id, 7) || WestReach::NearGather(P)) continue;
 				if (Hash(Id, 9) > 0.12f + 0.88f * Smooth(0.35f, 1.05f, Site)) continue;
-				Trodden = FMath::Max(1 - Smooth(0.7f, 1.2f, Site), FMath::Max(1 - Smooth(190, 520, Road), 1 - Smooth(70, 220, Byway)));
+				Trodden = FMath::Max3(Trodden, 1 - Smooth(0.7f, 1.2f, Site), FMath::Max(1 - Smooth(190, 520, Road), 1 - Smooth(70, 220, Byway)));
 				Shade = 1 - Smooth(0.75f, 1.12f, NearestGrove(P));
 			}
 			const float Big = Noise(P * 0.0019), Fine = Noise(P * 0.0083 + FVector2D(4, 4)), Kind = Hash(Id, 4), Size = Hash(Id, 5);
@@ -651,6 +675,8 @@ template <class F> void Grasses(F&& Put)
 				Put(K, At, FRotator(0, Yaw, 0), FVector(Wide * Far, Wide * Far, Tall));
 			};
 			// In the settlement feet and goats keep it down. It grows out only where nobody walks: along the foot of a wall or a fence.
+			// Above the town the ground climbs towards the camera, so seed heads there would fill the view behind the Lodge.
+			const bool bBank = P.X > -2200 && P.X < 1900 && P.Y < -2950 && P.Y > -4500;
 			if (Town > 0.35f)
 			{
 				bool bSown = false; // the two drifts inside the walls
@@ -692,9 +718,9 @@ template <class F> void Grasses(F&& Put)
 			// a low sward towards the pool, so water shows under the arches
 			const float Look = FMath::RadiansToDegrees(FMath::Atan2((float)P.Y, (float)P.X + 1400));
 			const float Open = Smooth(3, 8, Look) * Smooth(36, 29, Look) * Smooth(1500, 2100, R);
-			const float Tall = FMath::Lerp(0.55f, 1.12f, Meadow) * (0.66f + 0.5f * Big + 0.28f * Fine) * (1 - 0.45f * Bare) * (1 - 0.58f * Open) * (1 - 0.5f * Trodden);
+			const float Tall = FMath::Lerp(0.55f, 1.12f, Meadow) * (0.66f + 0.5f * Big + 0.28f * Fine) * (1 - 0.45f * Bare) * (1 - 0.58f * Open) * (1 - 0.5f * Trodden) * (bBank ? 0.62f : 1.f);
 			if (Kind > 0.90f - 0.2f * Fine && R < 3200) Plant(Clover, 0.9f + 0.5f * Size, 0.8f + 0.4f * Size);
-			else if (Meadow > 0.3f && Open < 0.3f && Trodden < 0.5f && Kind > 0.80f - 0.45f * Smooth(0.5f, 0.75f, Big)) Plant(GrassSeed, 0.9f + 0.35f * Size, Tall * (0.8f + 0.4f * Size) * Uneven);
+			else if (!bBank && Meadow > 0.3f && Open < 0.3f && Trodden < 0.5f && Kind > 0.80f - 0.45f * Smooth(0.5f, 0.75f, Big)) Plant(GrassSeed, 0.9f + 0.35f * Size, Tall * (0.8f + 0.4f * Size) * Uneven);
 			else if ((Meadow < 0.55f || Trodden > 0.6f) && Kind < 0.45f) Plant(GrassShort, 0.95f + 0.4f * Size, 0.7f + 0.5f * Size);
 			else Plant(GrassA, 0.9f + 0.4f * Size, Tall * (0.8f + 0.4f * Size));
 		}
@@ -834,6 +860,7 @@ bool PaintMesh(UStaticMeshComponent* H, const UStaticMesh* Mesh, const EPaint Pa
 static_assert(Reach::Rim == ReachTraversal::Rim && Reach::Rim == WestReach::Radius, "The stones at the edge must stand where the edge is");
 
 float ReachTraversal::SurfaceZ(const FVector2D& XY) { return Reach::Surface(XY); }
+float ReachTraversal::Moved(const FVector2D& XY) { return Reach::Surface(XY) - Reach::Height(XY); }
 
 TArray<FReachSolid> ReachSolids()
 {
@@ -877,7 +904,8 @@ TArray<FReachSolid> ReachSolids()
 	// ---- everything else that stands within reach, from the placements that are drawn
 	Reach::Scene([&](const Reach::EKind K, const FVector& At, const FRotator& Rot, const FVector& Scale)
 	{
-		const double R = WestReach::DistanceToSpine(FVector2D(At.X, At.Y)); // from the middle, or from the line west of it
+		// From the middle, or from the line west of it. Whatever stands on the rest of the valley's ground counts as near.
+		const double R = Reach::InValley(FVector2D(At.X, At.Y), 500) ? 0.0 : WestReach::DistanceToSpine(FVector2D(At.X, At.Y));
 		const FTransform Frame(Rot, At, Scale);
 		const float Wide = (float)Scale.X;
 		switch (K)
@@ -939,6 +967,23 @@ TArray<FReachSolid> ReachSolids()
 		AddTrunk(Beacons[I] + FVector(0, 0, bTerrace ? 92 : 120), bTerrace ? 30.f : 38.f, bTerrace ? 120.f : 150.f);
 	}
 	WestReachArt::AppendSolids(Out);
+
+	// ---- the plain shapes that mark the rest of the valley. Last, because the gates on the Ash stair come and go
+	for (const Valley::FMark& M : Valley::Marks())
+	{
+		if (!M.bSolid) continue;
+		const FVector Half = M.At.GetScale3D() * 50;
+		const FTransform Frame(M.At.GetRotation(), M.At.GetLocation());
+		if (M.Shape == Valley::EMark::Box) { AddBox(Frame, -Half, Half); continue; }
+		// Four boxes through one middle share their sides with an eight-sided drum. A cone narrows, so it gets three drums.
+		const int32 Floors = M.Shape == Valley::EMark::Cone ? 3 : 1;
+		for (int32 F = 0; F < Floors; ++F)
+		{
+			const double Wide = 1 - (F + 0.5) / Floors * (Floors > 1), Out2 = Half.X * Wide, Side = Out2 * FMath::Tan(PI / 8);
+			const double Lo = -Half.Z + 2 * Half.Z * F / Floors, Hi = Lo + 2 * Half.Z / Floors;
+			for (int32 I = 0; I < 4; ++I) AddBox(FTransform(FRotator(0, I * 45.f, 0)) * Frame, FVector(-Out2, -Side, Lo), FVector(Out2, Side, Hi));
+		}
+	}
 	return Out;
 }
 
@@ -981,6 +1026,7 @@ void ACalyxClearing::BeginPlay()
 	BuildRelayLandmark(this);
 	QuietTrail(this);
 	if (FParse::Param(FCommandLine::Get(), TEXT("nullrhi"))) return;
+	Valley::Build(this);
 	BuildReachVista(this);
 	WestReachArt::Build(this);
 	BuildReachLighting(this);

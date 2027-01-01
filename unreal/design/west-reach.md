@@ -22,7 +22,7 @@ Nell's salvage cart still moves on its usual route. The wreck is older, and the 
 
 ## Building the area
 
-[WestReach.h](../Calyx/Source/Calyx/WestReach.h) holds the paths, places, gathering spots and boundary. The centreline extends 84 m west. The two rounded ends and the strip between them enclose about 15,540 m² before obstacles, compared with about 7,390 m² in the clearing. Rocks, ruins, trees and steep ground take some of that space. [Traversal](traversal.md) explains the collision mesh.
+[WestReach.h](../Calyx/Source/Calyx/WestReach.h) holds the paths, places, gathering spots and boundary. The centreline extends 84 m west. The two rounded ends and the strip between them enclose about 15,540 m² before obstacles, compared with about 7,390 m² in the clearing. This is no longer the edge of the world: the High road and the Meadow path carry on past it into [the rest of the valley](valley.md). Rocks, ruins, trees and steep ground take some of that space. [Traversal](traversal.md) explains the collision mesh.
 
 - Keep the first ten field IDs in order. The next eight give four patches of Sunleaf and four salvage piles. The Lodge clues have their own identifiers.
 - [WestReachArt.cpp](../Calyx/Source/Calyx/WestReachArt.cpp) places the depot, cart and lookout. Its collision data works even on a headless server. When moving major groves, rocks or bridge spans, check the matching terrain illustration in [HuntJobsHUD.inl](../Calyx/Source/Calyx/HuntJobsHUD.inl).

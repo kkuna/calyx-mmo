@@ -29,7 +29,7 @@ BASE = {"reach": 4, "redrock": 18, "frost": 88, "crater": 104}
 
 ROADS = {
     # name: (points, kind)
-    "East road": ([(17, 23), (34, 44), (88, 56), (150, 30), (215, -5), (290, -22), (345, -35), (400, -70), (455, -140), (520, -205)], "road"),
+    "East road": ([(17, 23), (34, 44), (81, 52), (108, 53), (150, 30), (215, -5), (290, -22), (345, -35), (400, -70), (455, -140), (520, -205)], "road"),
     "Foundry road": ([(520, -205), (565, -150), (600, -95), (640, -50)], "road"),
     "Vault cut": ([(640, -50), (700, -95), (745, -130), (800, -165)], "trail"),
     "Raider loop": ([(520, -205), (560, -290), (640, -345), (725, -310), (770, -235), (800, -165)], "trail"),
@@ -40,15 +40,19 @@ ROADS = {
     "Storm crossing": ([(305, 600), (380, 560), (450, 545), (530, 570), (600, 575), (655, 545)], "trail"),
     "Crater floor": ([(655, 545), (700, 565), (755, 555)], "trail"),
     "Ash stair": ([(700, 420), (712, 330), (690, 235), (705, 150), (665, 50), (640, -50)], "late"),
-    "Meadow path": ([(-31, -6), (-51, -17), (-67, -20), (-120, -70), (-180, -95), (-240, -40), (-225, 75)], "trail"),
+    "Meadow path": ([(-31, -6), (-51, -17), (-67, -20), (-86, -22), (-106, -31), (-120, -50), (-134, -72), (-180, -95), (-240, -40), (-225, 75)], "trail"),
     "Ridge path": ([(-31, 17), (-51, 27), (-76, 32), (-93, 22), (-107, 3)], "trail"),
     "Lake path": ([(28, -2), (35, -60), (30, -120), (62, -165), (130, -150), (180, -80), (215, -5)], "trail"),
     "Dish steps": ([(-15, 30), (-22, 60), (-52, 92)], "trail"),
     "Surveyor's hill": ([(34, 44), (60, 95), (130, 120), (175, 85), (150, 30)], "trail"),
 }
-RIVER = [(95, 455), (70, 405), (58, 345), (72, 285), (48, 225), (55, 165), (38, 100), (34, 45), (32, 11), (29, -4), (40, -60),
-         (22, -110), (45, -160), (85, -205)]
+# Past Sunreach it is the creek that is already there: in under the north bank, past Relay 1, out to the southeast.
+RIVER = [(95, 455), (70, 405), (58, 345), (72, 285), (48, 225), (55, 165), (38, 100), (27, 72), (23, 60), (30, 36), (34, 17), (33, 3), (32, -7),
+         (33, -17), (38, -24), (47, -30), (60, -33), (74, -58), (72, -105), (84, -150), (85, -185)]
 LAKE = [(40, -185), (80, -170), (125, -185), (140, -220), (105, -250), (55, -245), (30, -215)]
+TITAN = [(-35, 700), (30, 742), (110, 768), (190, 762), (265, 738), (318, 700)]
+# Hills that stand alone: east, north, height, radius.
+KNOLLS = [(-52, 92, 13, 34), (130, 120, 17, 52)]
 AQUEDUCT = [(45, 5), (105, -38), (170, -62), (240, -58), (310, -42), (390, -20), (480, -18), (560, -35), (622, -45)]
 
 # east, north, label, symbol, label side
@@ -186,6 +190,9 @@ def relief():
     cx, cy = at((755, 555))
     r = np.hypot(xx - cx, yy - cy) / PX
     z += 52 * np.exp(-((r - 178) / 26) ** 2) * (1 - passes) - 30 * np.exp(-(r / 110) ** 2)
+    for e, n, up, wide in KNOLLS:
+        kx, ky = at((e, n))
+        z += up * np.exp(-((np.hypot(xx - kx, yy - ky) / PX / wide * 1.5) ** 2))
     z -= 9 * line(RIVER, 12, 5)
     return z, soft, passes, r
 
@@ -265,9 +272,8 @@ def draw():
                         d.ellipse((x - 3.6, y - 3.6, x + 3.6, y + 3.6), fill="#3a3128")
                         d.ellipse((x - 2.3, y - 2.3, x + 2.3, y + 2.3), fill=c)
     # The Titan lies along Frostveil's crest.
-    spine = [(-35, 700), (30, 742), (110, 768), (190, 762), (265, 738), (318, 700)]
-    d.line(path(spine), fill="#2e353b", width=15, joint="curve")
-    for i, p in enumerate(smooth(spine, 3)):
+    d.line(path(TITAN), fill="#2e353b", width=15, joint="curve")
+    for i, p in enumerate(smooth(TITAN, 3)):
         x, y = at(p)
         d.line((x, y, x + (i - 8) * 2.2, y + 30 - abs(i - 8) * 1.5), fill="#2e353b", width=6)
     hx, hy = at((-50, 692))
@@ -279,7 +285,7 @@ def draw():
     d.rounded_rectangle((a[0] - r, a[1], b[0] + r, b[1]), radius=r, outline="#ffd34d", width=4)
     small, name, big = font("seguisb", 19), font("seguisb", 23), font("georgiab", 40)
     note = font("segoeui", 19)
-    text(d, (a[0] - r - 6, a[1] - 3), "Playable today", small, "#ffd34d", anchor="rs")
+    text(d, (a[0] - r - 6, a[1] - 3), "Finished ground", small, "#ffd34d", anchor="rs")
     for p, s, f, e, sub in (((-150, -262), "EMERALD REACH", "#f4f7d8", "#34481f", "Levels 1–6"), ((600, -462), "REDROCK RUINS", "#ffe3c4", "#6a2f19", "Levels 6–12"),
                             ((60, 822), "FROSTVEIL RIDGE", "#ffffff", "#3d5566", "Levels 12–17"), ((742, 800), "SIGNAL CRATER", "#ffd5cc", "#3a2023", "Levels 17–20")):
         x, y = at(p)

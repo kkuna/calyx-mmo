@@ -1,4 +1,5 @@
 #include "CalyxPassage.h"
+#include "CalyxValley.h"
 #include "WestReach.h"
 
 namespace CalyxPassage
@@ -100,7 +101,7 @@ bool IsInsideReachPlayableRim(const FVector2D& XY, float CapsuleRadiusCm)
 {
 	static_assert(ReachRimCm == WestReach::Radius);
 	const double Margin = double(FMath::Max(0.f, CapsuleRadiusCm)) + ReachReturnRimMarginCm;
-	return WestReach::Contains(XY, Margin);
+	return Valley::Map().Z ? Valley::Contains(XY, Margin) : WestReach::Contains(XY, Margin);
 }
 
 double ExpectedReachReturnSurfaceZ(const FVector2D& XY, double FallbackTerrainZ)

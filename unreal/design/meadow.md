@@ -10,7 +10,7 @@ Finer grass and wildflowers for the walkable valley. They replace the look of si
 - **Where flowers grow.** In sixteen drifts, at sunny edges and by the water. Plain grass covers the rest, and it is trodden short beside paths. There are about 1,700 flowers, down from 13,000.
 - **Planting.** Flowers turn to the sun, give or take 75 degrees. One plant in ten in a flower drift is a neighbour of another colour. Drift edges are looser, and the two seed drifts near the start let more green through.
 
-Plant count, paths, wind, cull distances and material are as before. Ferns, clover, short grass and the far hillside planting in `ReachVista.cpp` keep their Reach meshes.
+Paths, wind, cull distances and material are as before. The meadow now runs 84 m west, so `meadow_check.py` budgets the plants within 64 m of a player, past which no grass is drawn: at most 80,000, and 78,000 in the thickest stretch. On the bank above Sunreach the grass is short and has no seed heads, because the camera backs into it behind the Lodge. Ferns, clover, short grass and the far hillside planting in `ReachVista.cpp` keep their Reach meshes.
 
 ## Files
 

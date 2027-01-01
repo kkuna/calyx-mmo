@@ -22,6 +22,18 @@ Turning and walking gives the same picture: 22.0 ms before, 9.7 on Epic now and 
 
 The GPU is the limit everywhere. The game thread takes about 1.5 ms and the render thread under 3.
 
+## What the whole valley's ground costs
+
+Nothing that can be measured. The same build ran twice each way, on Epic at full resolution, with the new ground and with it turned off.
+
+| View | With, frame / GPU ms | Without, frame / GPU ms |
+| --- | --- | --- |
+| Town | 9.23 / 8.18 and 9.24 / 8.24 | 9.05 / 8.07 and 9.10 / 8.10 |
+| Hunting ground | 9.72 / 8.74 and 9.76 / 8.79 | 10.05 / 9.05 and 10.06 / 9.09 |
+| Western road | 9.06 / 8.10 and 9.11 / 8.15 | 9.20 / 8.21 and 9.22 / 8.25 |
+
+"Without" puts the old painted ranges back, so the two roughly swap places. The new regions themselves have no views here yet.
+
 ## What was decided
 
 | Change | Where | GPU time saved on Epic |
@@ -54,6 +66,7 @@ The GPU is the limit everywhere. The game thread takes about 1.5 ms and the rend
 python scripts/check_perf.py --build --cook                    # private copy in cache/perfstage, then the three views
 python scripts/check_perf.py --quiet --views "west:move"       # turn and walk, once other programs are calm
 python scripts/check_perf.py --sets "base@;fog@r.VolumetricFog=0" --views "town;west"
+python scripts/check_perf.py -- -CalyxNoValley                 # the same build without the valley's ground
 python scripts/check_perf.py --start player                    # what the first launch does to saved settings
 ```
 

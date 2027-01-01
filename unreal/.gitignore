@@ -25,6 +25,8 @@ __pycache__/
 /assets/**/preview/
 /assets/**/renders/
 /assets/reach/layout/
+# 60 MB that scripts/valley_ground.py makes again in seconds.
+/assets/valley/mesh/
 # Raw generation downloads and intermediate geometry stay on the artist's machine.
 /assets/hound/source/
 /assets/seeker/raw/

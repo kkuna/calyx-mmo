@@ -123,6 +123,11 @@ def stage():
         target = STAGE / "Calyx/Config" / file.name
         target.unlink(missing_ok=True)
         shutil.copy2(file, target)
+    for file in (ROOT / "Calyx/Content/Hunt/Valley").glob("Valley*.*"):  # read as they are, so the cook does not bring them
+        target = STAGE / "Calyx/Content/Hunt/Valley" / file.name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.unlink(missing_ok=True)
+        shutil.copy2(file, target)
     return STAGE / SHIP
 
 

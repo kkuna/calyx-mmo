@@ -1,4 +1,5 @@
 #include "CalyxPassage.h"
+#include "CalyxValley.h"
 #include "WestReach.h"
 #include "Misc/AutomationTest.h"
 
@@ -50,10 +51,18 @@ bool FCalyxReachCheckpointBounds::RunTest(const FString& Parameters)
 		TestTrue(TEXT("The western routes accept a normal saved location"), IsInsideReachPlayableRim(P));
 	}
 	TestTrue(TEXT("The path along the north bank remains playable"), IsInsideReachPlayableRim(FVector2D(-6850, -4400)));
-	TestFalse(TEXT("The south wall bounds the new section"), IsInsideReachPlayableRim(FVector2D(-6500, 4900)));
-	TestFalse(TEXT("The northwest corner outside the hillside is scenery"), IsInsideReachPlayableRim(FVector2D(-12400, -3200)));
-	TestFalse(TEXT("Do not restore a capsule against the west wall"), IsInsideReachPlayableRim(FVector2D(-13190, 0)));
-	TestFalse(TEXT("Keep the boundary behind the ford"), IsInsideReachPlayableRim(FVector2D(4800, 0)));
+	TestTrue(TEXT("The whole valley's ground is loaded"), Valley::Map().Z != nullptr);
+	TestTrue(TEXT("The old south wall is open ground now"), IsInsideReachPlayableRim(FVector2D(-6500, 4900)));
+	TestTrue(TEXT("So is the ground past the ford"), IsInsideReachPlayableRim(FVector2D(4800, 0)));
+	for (const Valley::FRoad& Road : Valley::Roads())
+		for (const FVector2D& P : Road.Points)
+			if (!IsInsideReachPlayableRim(P)) AddError(FString::Printf(TEXT("%s runs outside the valley at %s"), *Road.Name, *P.ToString()));
+	TestFalse(TEXT("The bank west of the Reach is scenery"), IsInsideReachPlayableRim(FVector2D(-40000, 0)));
+	TestFalse(TEXT("The ridge between the Reach and Redrock is scenery"), IsInsideReachPlayableRim(FVector2D(20000, 30000)));
+	TestFalse(TEXT("Past the eastern mesas is scenery"), IsInsideReachPlayableRim(FVector2D(97000, 0)));
+	TestFalse(TEXT("Off the map is not ground at all"), IsInsideReachPlayableRim(FVector2D(180000, 0)));
+	for (const Valley::FWall& W : Valley::Walls())
+		if (IsInsideReachPlayableRim((W.A + W.B) * 0.5)) { AddError(TEXT("A capsule could be restored inside a wall")); break; }
 	return true;
 }
 

@@ -31,10 +31,10 @@ Settled on 1 January 2027, all as recommended.
 
 ## In progress
 
-Two helpers are still working. Each line below is marked **(now)** further down.
+One helper is still working. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. A second helper is on Bull valve commissions, better retuning and the temper rule
-2. **World stage 2:** rough ground for the whole valley
+2. **World stage 2:** done and committed
 3. **Gear looks:** done and committed for all five weapons, the helm and the pauldrons
 4. **Screens and small fixes:** done and committed
 
@@ -129,14 +129,22 @@ Two helpers are still working. Each line below is marked **(now)** further down.
 - [x] World plan for the whole valley, with a map
 - [x] World stage 1: Sunreach as a real settlement with a lodge, bunkhouse, well, stalls, watchtower and two gates. New Seekers arrive inside the west gate. Navigation 19 of 19, walking routes, first job and save-restore all pass
 - [ ] Sunreach follow-ups:
-  - [ ] **(now)** Move the Sower that grazes right beside the west gate
+  - [x] The Sower now stands away from the west gate
   - [x] The painted map shows Sunreach: the lane, both gates, the Lodge, Nell's forge, the bunkhouse, the stalls, the watchtower and the well
   - [x] Relay pennants and beacon shafts fixed in the relay's own code
   - [ ] Remove the old relay workaround (`QuietTrail`) from `EmeraldReach.cpp`, and the two unused pennant models from `relay_import.py`
-  - [ ] **(now)** Tall seed heads can fill the camera on the slope behind the Lodge
-  - [ ] **(now)** Run the connected and Foundry routes on the new layout
-  - [ ] **(now)** `reach_check.py` and `meadow_check.py` fail; both also failed before this round
-- [ ] **(now)** World stage 2: rough ground for the whole valley, walkable and mostly bare, with a 20-player server check
+  - [x] Tall seed heads removed from the slope behind the Lodge
+  - [x] Connected and Foundry routes pass on the new layout
+  - [x] `reach_check.py` and `meadow_check.py` pass. The first check was wrong; the second had a plant budget older than the western area
+- [x] World stage 2: the whole 1.4 km valley is rough walkable ground, with roads, river, lake, passes and plain shapes for landmarks ([how it works](../unreal/design/valley.md)). Every road walked (16 of 16), navigation 35 of 35, 20 players on a headless server at 60 updates a second. No slowdown at Sunreach or the western road. Walking times came within four seconds of the plan, so 1.4 km stays
+- [ ] Valley follow-ups:
+  - [ ] Painted map for the whole valley. Today it covers only the first region and hides players beyond it
+  - [ ] Ground texture, planting and machines still stop at the first region
+  - [ ] The skyline east of town is emptier without the painted cliff, and the stones on the hill by the aqueduct look evenly scattered
+  - [ ] Two long, empty stretches to shorten or give a stop: the High road above the overpass (1:20) and the Ash stair (1:28)
+  - [ ] Spread 20 players across the regions, and test a packaged server. Server memory rose from about 1.6 GB to 2.0 GB
+  - [ ] Moving anything solid outside the first region needs a new navigation bake (under a minute)
+- [ ] Before world stage 3: move placed objects from code into the level, then World Partition, simplified distant buildings, automatic planting and network updates limited by distance. Landscape was not needed; the ground is 132 Nanite meshes
 - [ ] World stage 3: the Reach (dish, overpass, lake, hill, Sower Fields, Aqueduct Gate)
 - [ ] World stage 4: Redrock (Sunk Street, tower, Raider Yard, Foundry at the end of the road)
 - [ ] Enemies, following the [roster plan](10-enemy-roster.md):
@@ -200,7 +208,6 @@ The game lagged at 2560×1440 on Epic. Measured cause: the graphics card is the 
 - [x] Helm and pauldrons are wearable gear that other players see: a Rare or Epic Forge Visor shows the helm, and a Rare or Epic Foundry Cuirass shows the pauldrons. Epic has violet and gilded trim
 - [x] One look table ([CalyxGearLooks.cpp](../unreal/Calyx/Source/Calyx/CalyxGearLooks.cpp)) and a recipe for adding a weapon ([art notes](../art/README.md))
 - [ ] Gear-look follow-ups:
-  - [ ] Rerun the look checks once the valley's navigation is rebuilt; they last stopped on a stale navigation file, not on the looks
   - [ ] The left shoulder still opens at the furthest backswing. Needs a new split of the pauldron or an extra bone
   - [ ] The quiver's arrows touch the right pauldron
   - [ ] Uncommon heavy armour looks like Common. Gloves, legs, back and the light pieces don't show quality yet

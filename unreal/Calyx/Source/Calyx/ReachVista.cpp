@@ -1,5 +1,7 @@
 // What lies beyond the walkable valley. Shapes come from scripts/vista_build.py, materials from scripts/vista_import.py.
 #include "ReachVista.h"
+#include "CalyxValley.h"
+#include "ReachTraversal.h"
 #include "WestReach.h"
 #include "Calyx.h"
 #include "Components/DecalComponent.h"
@@ -361,7 +363,19 @@ bool OnWalkableWest(const FPiece& P)
 {
 	static constexpr float HalfLong[] = { 730, 520, 990, 110, 130, 75, 140, 60, 45, 45, 60, 60, 0, 0 }; // at full size, in the order of Kinds
 	static_assert(UE_ARRAY_COUNT(HalfLong) == UE_ARRAY_COUNT(Kinds));
-	return P.X < 0 && WestReach::Contains(FVector2D(P.X, P.Y), -(HalfLong[P.Kind] * P.Wide * 0.01 + 60));
+	const double Reach = HalfLong[P.Kind] * P.Wide * 0.01 + 60;
+	return P.X < 0 && WestReach::Contains(FVector2D(P.X, P.Y), -Reach);
+}
+
+/** Pieces 48 m and more from the middle line stand on ground that the valley has changed. Stones go wherever a Seeker can now walk. Plants stay, off the roads. */
+bool Keep(const FPiece& P)
+{
+	if (OnWalkableWest(P)) return false;
+	const FVector2D At(P.X, P.Y);
+	const bool bIvy = P.Kind >= 12, bPlant = P.Kind >= 6 && P.Kind < 10;
+	if (bIvy || !Valley::Covers(At)) return true;
+	if (bPlant) return Valley::RoadDistance(At) > 300;
+	return !Valley::Contains(At, -400);
 }
 
 UStaticMesh* Mesh(const TCHAR* Name)
@@ -373,7 +387,7 @@ UStaticMesh* Mesh(const TCHAR* Name)
 
 bool ReachVistaReplaces(const TCHAR* ReachMesh)
 {
-	if (FCString::Strcmp(ReachMesh, TEXT("SM_ReachMountains")) == 0) return ReachVista::Mesh(TEXT("SM_VistaRanges")) != nullptr;
+	if (FCString::Strcmp(ReachMesh, TEXT("SM_ReachMountains")) == 0) return Valley::Map().Z || ReachVista::Mesh(TEXT("SM_VistaRanges")) != nullptr;
 	if (FCString::Strcmp(ReachMesh, TEXT("SM_ReachFall")) == 0) return ReachVista::Mesh(TEXT("SM_VistaFall")) != nullptr;
 	return false;
 }
@@ -400,12 +414,15 @@ void BuildReachVista(AActor* Owner)
 	};
 
 	// ---- one of each. The ranges carry their own shade, so none of these draws a shadow map
+	// The painted ranges, forest and mist begin where the valley's own land now is. CalyxValley.cpp draws both it and the ranges past it.
 	const TPair<const TCHAR*, FTransform> Singles[] = {
-		{ TEXT("SM_VistaRanges"), FTransform::Identity }, { TEXT("SM_VistaForest"), FTransform::Identity }, { TEXT("SM_VistaMist"), FTransform::Identity },
 		{ TEXT("SM_VistaFall"), FTransform(FRotator(0, SpanYaw, 0), FallAt) },
+		{ TEXT("SM_VistaRanges"), FTransform::Identity }, { TEXT("SM_VistaForest"), FTransform::Identity }, { TEXT("SM_VistaMist"), FTransform::Identity },
 	};
+	const bool bOwnLand = Valley::Map().Z != nullptr;
 	for (const TPair<const TCHAR*, FTransform>& One : Singles)
 	{
+		if (bOwnLand && One.Key != Singles[0].Key) break;
 		UStaticMesh* M = Mesh(One.Key);
 		if (!M) { ++Missing; continue; }
 		UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(Owner);
@@ -418,7 +435,12 @@ void BuildReachVista(AActor* Owner)
 	// ---- outcrops, talus and growth
 	TArray<FTransform> Places[UE_ARRAY_COUNT(Kinds)];
 	for (const FPiece& P : Pieces)
-		if (!OnWalkableWest(P)) Places[P.Kind].Add(FTransform(FRotator(P.Pitch, P.Yaw, P.Roll), FVector(P.X, P.Y, P.Z), FVector(P.Wide, P.Wide, P.Tall) * 0.01));
+		if (Keep(P))
+		{
+			const FVector2D At(P.X, P.Y);
+			const float Lift = P.Kind < 12 && Valley::Covers(At) ? ReachTraversal::Moved(At) : 0.f; // onto today's ground from the ground it was baked on
+			Places[P.Kind].Add(FTransform(FRotator(P.Pitch, P.Yaw, P.Roll), FVector(P.X, P.Y, P.Z + Lift), FVector(P.Wide, P.Wide, P.Tall) * 0.01));
+		}
 	int32 Count = 0;
 	for (int32 K = 0; K < UE_ARRAY_COUNT(Kinds); ++K)
 	{

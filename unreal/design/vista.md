@@ -1,5 +1,7 @@
 # The vista
 
+**The far half of this is retired.** The valley's own land now stands where the painted ranges, woods and mist began, so `SM_VistaRanges`, `SM_VistaForest` and `SM_VistaMist` are drawn only if `Valley.ground` is missing. New ranges past the valley's edge, out to 2.5 km, are one mesh made by `valley_ground.py`. See [the whole valley](valley.md). What is still in use here: the waterfall, the growth and stains on the aqueduct, and the slopes round the first region.
+
 Ridges, woods, mist and weathering around the [Emerald Reach](reach.md). All of it is original and made locally. It is scenery only: no collision, replication, ticking or light.
 
 ## The view
@@ -39,6 +41,7 @@ Import with `scripts/vista_import.py`, after `reach_import.py`. It writes `/Game
 
 ## Rules to keep
 
+- Stones in the table that stand where a Seeker can now walk are left out when the level starts, because they have no collision. Plants there stay, moved onto the new ground and kept off the roads.
 - Nothing new stands on the ground inside 49 m. What hangs on the aqueduct nearer than that stays at least 9 m up. The spray is the one exception, and it sits where the old one did.
 - The peaks are a list of bearing, distance and height at the top of `vista_build.py`. Keep bearings -4 to +12 under about 8 degrees, apart from the right-hand massif behind the aqueduct.
 - The pines, bushes and ivy placed here cast no shadows.

@@ -5,18 +5,12 @@
 Reads the same assets/reach/mesh files as reach_import.py, so the ground a player walks on has exactly the triangles of
 the ground they see. Writes that one folder and nothing else. Run again after any change to the terrain or the stones.
 """
-import array, os, re, struct
+import array, os, struct
 import unreal
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ART = os.path.join(os.path.dirname(HERE), 'assets', 'reach', 'mesh')
 ROOT = '/Game/Hunt/Reach/Collision'
-# The visible valley and its hidden physics surface use the same vertex positions.
-# Keep extra triangles behind both rounded ends, including the coarse cells in the west.
-with open(os.path.join(os.path.dirname(HERE), 'Calyx', 'Source', 'Calyx', 'WestReach.h'), encoding='utf-8') as header:
-    extent = dict(re.findall(r'constexpr float (Radius|Extension) = ([0-9.]+)f;', header.read()))
-REACH = float(extent['Radius']) + 850.
-WEST = -float(extent['Extension'])
 EAL = unreal.EditorAssetLibrary
 
 def read(name):
@@ -30,16 +24,6 @@ def read(name):
         t = array.array('I'); t.frombytes(d[o:o + nt * 12]); o += nt * 12
         base = len(verts); verts += zip(*[iter(p)] * 3); tris += [(a + base, b + base, c + base) for a, b, c in zip(*[iter(t)] * 3)]
     return verts, tris
-
-def near(verts, tris):
-    """Only the ground a player can reach, with unused corners dropped."""
-    inside = [(x - min(0., max(WEST, x))) ** 2 + y * y < REACH * REACH for x, y, _ in verts]
-    tris = [t for t in tris if inside[t[0]] or inside[t[1]] or inside[t[2]]]
-    new, out = {}, []
-    for t in tris:
-        for v in t:
-            if v not in new: new[v] = len(out); out.append(verts[v])
-    return out, [tuple(new[v] for v in t) for t in tris]
 
 def dynamic(verts, tris):
     mesh, b = unreal.DynamicMesh(), unreal.GeometryScriptSimpleMeshBuffers()
@@ -64,7 +48,8 @@ def asset(name, mesh, trace):
 COMPLEX, SIMPLE = unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE, unreal.CollisionTraceFlag.CTF_USE_DEFAULT
 
 # ---- the ground. Not Nanite: its collision would come from the reduced fallback mesh, not from these triangles
-verts, tris = near(*read('Ground'))
+# All of it, because the rest of the valley's ground begins exactly where this ends.
+verts, tris = read('Ground')
 path, sm = asset('Ground', dynamic(verts, tris), COMPLEX)
 built = sm.get_num_triangles(0)
 if sm.get_editor_property('body_setup').get_editor_property('collision_trace_flag') != COMPLEX: raise RuntimeError('the ground lost its complex collision')
@@ -73,7 +58,7 @@ if not EAL.save_asset(path, False): raise RuntimeError('could not save ' + path)
 unreal.log('TRAVERSAL ground: %d triangles' % built)
 
 # ---- stones. One convex hull each, so there is no crevice for a capsule to catch in
-ground_only = '-reachgroundonly' in unreal.SystemLibrary.get_command_line().lower().split()
+ground_only = globals().get('GROUND_ONLY') or '-reachgroundonly' in unreal.SystemLibrary.get_command_line().lower().split()
 for name in (() if ground_only else ('BoulderA', 'BoulderB', 'Rubble')):
     mesh = dynamic(*read(name))
     path, sm = asset(name, mesh, SIMPLE)

@@ -4,6 +4,7 @@
 #include "CalyxBowView.h"
 #include "CalyxTrainingDummy.h"
 #include "CalyxRouteCheck.h"
+#include "CalyxValleyCheck.h"
 #include "CalyxStrideCheck.h"
 #include "CalyxSocial.h"
 #include "CalyxGuestSession.h"
@@ -364,7 +365,7 @@ void ACalyxGameMode::StartPlay()
 		const FRotator Face = (FVector(-950, 0, Base.Z) - Base).Rotation();
 		GetWorld()->SpawnActor<ACalyxTrainingDummy>(Base, Face);
 		PlaceMachine(*GetWorld(), ECalMachine::Fanear, FVector2D(280, 2770), -80.f);
-		PlaceMachine(*GetWorld(), ECalMachine::Sower, FVector2D(-2310, -1440), 20.f);
+		PlaceMachine(*GetWorld(), ECalMachine::Sower, FVector2D(-4150, -1150), 20.f);
 		PlaceMachine(*GetWorld(), ECalMachine::Sower, FVector2D(-2750, -820), -10.f);
 		PlaceWestWildlife(*GetWorld());
 	}
@@ -809,6 +810,11 @@ void ACalyxController::PostProcessInput(const float Dt, const bool bPaused)
 	if (C && RouteCheck)
 	{
 		RouteCheck->Step(*this, *C, Dt);
+		return;
+	}
+	if (C && CalyxValleyCheck::IsEnabled())
+	{
+		CalyxValleyCheck::Step(*this, *C, Dt);
 		return;
 	}
 #endif

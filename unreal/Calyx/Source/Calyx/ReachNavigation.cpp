@@ -1,5 +1,6 @@
 #include "ReachNavigation.h"
 #include "Calyx.h"
+#include "CalyxValley.h"
 #include "ReachTraversal.h"
 #include "WestReach.h"
 #include "CollisionQueryParams.h"
@@ -11,12 +12,20 @@
 #include "EngineUtils.h"
 #include "GameFramework/Actor.h"
 #include "Misc/CommandLine.h"
+#include "Misc/Compression.h"
+#include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
+#include "Misc/Paths.h"
 #include "PhysicsEngine/BodySetup.h"
+#include "Serialization/MemoryReader.h"
+#include "Serialization/MemoryWriter.h"
+#include "Serialization/ObjectAndNameAsStringProxyArchive.h"
+#include "TimerManager.h"
 #include "WorldCollision.h"
 
 #include "NavMesh/NavMeshBoundsVolume.h"
 #include "NavMesh/RecastNavMesh.h"
+#include "NavMesh/RecastNavMeshDataChunk.h"
 #include "NavigationData.h"
 #include "NavigationSystem.h"
 
@@ -101,6 +110,158 @@ FDiagnosticState& DiagnosticState()
 	static FDiagnosticState State;
 	return State;
 }
+
+// ---- the rest of the valley. Its tiles are built once, by check_navigation.py --bake, and laid round the ones the server builds itself
+constexpr int32 OuterMagic = 0x314E5943; // CYN1
+
+FString OuterPath() { return FPaths::ProjectContentDir() / TEXT("Hunt/Valley/ValleyNav.bin"); }
+
+bool IsBaking()
+{
+	static const bool bBaking = FParse::Param(FCommandLine::Get(), TEXT("CalyxNavBake"));
+	return bBaking;
+}
+
+/** Ground whose tiles the server always builds for itself. A tile here is a whole tile inside the bounds, so its edges match a baked one. */
+FBox InnerBox() { return DefaultValleyBounds().ExpandBy(FVector(-150, -150, 0)); }
+
+/** Everything solid that the baked tiles were built round, as plain numbers. */
+TArray<float> OuterSolids()
+{
+	TArray<float> Out;
+	const FBox Inner = InnerBox().ExpandBy(FVector(-1100, -1100, 0));
+	for (const FReachSolid& S : ReachSolids())
+	{
+		const FVector At = S.At.GetLocation(), Size = S.Half * S.At.GetScale3D(), Front = S.At.GetRotation().GetAxisX(), Up = S.At.GetRotation().GetAxisZ();
+		if (Inner.IsInsideXY(At)) continue;
+		for (const double V : { At.X, At.Y, At.Z, Size.X, Size.Y, Size.Z, Front.X * 500, Front.Y * 500, Up.X * 500, Up.Z * 500 }) Out.Add((float)V);
+	}
+	return Out;
+}
+
+struct FOuter
+{
+	TWeakObjectPtr<UWorld> World;
+	FTimerHandle Timer;
+	bool bWaiting = false;
+	int32 Tiles = 0;
+};
+FOuter& Outer()
+{
+	static FOuter State;
+	return State;
+}
+
+/** Lays the baked tiles down. They replace the outermost of the server's own, which were cut off at its bounds. */
+bool AttachOuter(ARecastNavMesh& NavMesh)
+{
+	TArray<uint8> File;
+	if (!FFileHelper::LoadFileToArray(File, *OuterPath(), FILEREAD_Silent))
+	{
+		UE_LOG(LogCalyx, Error, TEXT("ReachNavigation: %s is missing. Machines can only walk the first region. Run scripts/check_navigation.py --bake."), *OuterPath());
+		return false;
+	}
+	FMemoryReader In(File);
+	int32 Magic = 0, Size = 0;
+	uint32 Stamp = 0;
+	TArray<float> Solids;
+	In << Magic << Stamp << Size;
+	bool bMatch = Magic == OuterMagic && Stamp == Valley::Stamp() && Size > 0 && Size < (256 << 20);
+	if (bMatch)
+	{
+		In << Solids;
+		const TArray<float> Now = OuterSolids();
+		const bool bOpenStair = FParse::Param(FCommandLine::Get(), TEXT("CalyxAshStair")); // a walking check that leaves two gates out
+		bMatch = bOpenStair || Now.Num() == Solids.Num();
+		for (int32 I = 0; bMatch && !bOpenStair && I < Now.Num(); ++I) bMatch = FMath::Abs(Now[I] - Solids[I]) < 2.f; // cm
+	}
+	TArray<uint8> Packed, Bytes;
+	if (bMatch)
+	{
+		In << Packed;
+		Bytes.SetNumUninitialized(Size);
+		bMatch = !In.IsError() && FCompression::UncompressMemory(NAME_Zlib, Bytes.GetData(), Size, Packed.GetData(), Packed.Num());
+	}
+	if (!bMatch)
+	{
+		UE_LOG(LogCalyx, Error, TEXT("ReachNavigation: the ground or what stands on it has changed since the valley's navigation was built. Machines can only walk the first region. Run scripts/check_navigation.py --bake."));
+		return false;
+	}
+	FMemoryReader Reader(Bytes);
+	FObjectAndNameAsStringProxyArchive Ar(Reader, false);
+	URecastNavMeshDataChunk* Chunk = NewObject<URecastNavMeshDataChunk>(&NavMesh, NAME_None, RF_Transient);
+	Chunk->Serialize(Ar);
+	const int32 Count = Chunk->GetNumTiles();
+	NavMesh.AttachNavMeshDataChunk(*Chunk);
+	Chunk->MarkAsGarbage();
+	Outer().Tiles = Count;
+	UE_LOG(LogCalyx, Display, TEXT("ReachNavigation: laid %d ready-made tiles over the rest of the valley, %d in all"), Count, NavMesh.GetNumActiveTiles());
+	return Count > 0;
+}
+
+/** Waits for the server's own tiles, because building them starts a new mesh, and then adds the rest. */
+void AwaitInner(UWorld* World)
+{
+	FOuter& State = Outer();
+	if (State.World.Get() == World || !Valley::Map().Z || IsBaking()) return;
+	State = FOuter();
+	State.World = World;
+	State.bWaiting = true;
+	World->GetTimerManager().SetTimer(State.Timer, FTimerDelegate::CreateWeakLambda(World, [World]()
+	{
+		FOuter& Now = Outer();
+		if (Now.World.Get() != World || !Now.bWaiting) return;
+		const UNavigationSystemV1* NavSys = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World);
+		const ARecastNavMesh* NavMesh = GetDefaultRecastNavMesh(NavSys);
+		if (!IsRecastReady(NavSys, NavMesh)) return;
+		FTimerHandle Done = Now.Timer;
+		AttachOuter(*const_cast<ARecastNavMesh*>(NavMesh));
+		Now.bWaiting = false;
+		World->GetTimerManager().ClearTimer(Done);
+	}), 0.1f, true);
+}
+
+/** The chunk asks for the mesh's private half, which the engine only hands to subclasses. */
+struct FMeshInside : ARecastNavMesh
+{
+	static const FPImplRecastNavMesh* Of(const ARecastNavMesh& Mesh)
+	{
+		const FPImplRecastNavMesh* (ARecastNavMesh::*Get)() const = &FMeshInside::GetRecastNavMeshImpl;
+		return (Mesh.*Get)();
+	}
+};
+
+/** Writes every tile the server will not build for itself. */
+bool SaveOuter(const ARecastNavMesh& NavMesh)
+{
+	TArray<FNavTileRef> All, Keep;
+	NavMesh.GetAllNavMeshTiles(All);
+	const FBox Inner = InnerBox();
+	for (const FNavTileRef Ref : All)
+	{
+		const FBox Box = NavMesh.GetNavMeshTileBounds(Ref);
+		if (Box.IsValid && !(Inner.IsInsideXY(Box.Min) && Inner.IsInsideXY(Box.Max))) Keep.Add(Ref);
+	}
+	URecastNavMeshDataChunk* Chunk = NewObject<URecastNavMeshDataChunk>();
+	Chunk->GetTiles(FMeshInside::Of(NavMesh), Keep, EGatherTilesCopyMode::CopyData, false);
+	TArray<uint8> Bytes, Packed;
+	FMemoryWriter Writer(Bytes);
+	FObjectAndNameAsStringProxyArchive Ar(Writer, false);
+	Chunk->Serialize(Ar);
+	int32 Small = FCompression::CompressMemoryBound(NAME_Zlib, Bytes.Num());
+	Packed.SetNumUninitialized(Small);
+	if (!FCompression::CompressMemory(NAME_Zlib, Packed.GetData(), Small, Bytes.GetData(), Bytes.Num())) return false;
+	Packed.SetNum(Small);
+	TArray<uint8> File;
+	FMemoryWriter Out(File);
+	int32 Magic = OuterMagic, Size = Bytes.Num();
+	uint32 Stamp = Valley::Stamp();
+	TArray<float> Solids = OuterSolids();
+	Out << Magic << Stamp << Size << Solids << Packed;
+	const bool bSaved = Keep.Num() > 0 && FFileHelper::SaveArrayToFile(File, *OuterPath());
+	UE_LOG(LogCalyx, Display, TEXT("NAVBAKE kept %d of %d tiles, %.1f MB, %.1f MB on disk"), Keep.Num(), All.Num(), Size / 1048576.0, File.Num() / 1048576.0);
+	return bSaved;
+}
 } // anonymous namespace
 
 FBox DefaultValleyBounds()
@@ -129,8 +290,11 @@ bool IsAuthorityNavWorld(const UWorld* World)
 	return World != nullptr && World->IsGameWorld() && World->GetNetMode() != NM_Client;
 }
 
-ANavMeshBoundsVolume* EnsureBoundsVolume(UWorld* World, const FBox& Bounds)
+ANavMeshBoundsVolume* EnsureBoundsVolume(UWorld* World, const FBox& Asked)
 {
+	// The one run that builds the whole valley covers all of it. Every other builds only the first region.
+	const FBox Bounds = IsBaking() && Valley::Map().Z
+		? FBox(FVector(Valley::West, Valley::North, DefaultBoundsMinZCm), FVector(Valley::East, Valley::South, 20000)) : Asked;
 	if (!IsAuthorityNavWorld(World) || !Bounds.IsValid)
 	{
 		return nullptr;
@@ -212,6 +376,7 @@ void NotifyLateSolidsAndBuild(UWorld* World)
 	}
 
 	EnsureBoundsVolume(World, DefaultValleyBounds());
+	AwaitInner(World);
 
 	UNavigationSystemV1* NavSys = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World);
 	if (!NavSys)
@@ -258,7 +423,7 @@ bool IsReady(const UWorld* World)
 
 	const UNavigationSystemV1* NavSys = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World);
 	const ARecastNavMesh* NavMesh = GetDefaultRecastNavMesh(NavSys);
-	return IsRecastReady(NavSys, NavMesh);
+	return IsRecastReady(NavSys, NavMesh) && !(Outer().bWaiting && Outer().World.Get() == World);
 }
 
 bool SampleAuthoritativeGround(
@@ -563,7 +728,7 @@ bool FindRandomReachablePoint(
 
 bool IsDiagnosticEnabled()
 {
-	static const bool bEnabled = FParse::Param(FCommandLine::Get(), TEXT("CalyxNavCheck"));
+	static const bool bEnabled = FParse::Param(FCommandLine::Get(), TEXT("CalyxNavCheck")) || IsBaking();
 	return bEnabled;
 }
 
@@ -589,7 +754,7 @@ void TickDiagnostic(UWorld* World, float Dt)
 
 	State.WaitElapsed += FMath::Max(0.f, Dt);
 
-	constexpr float BuildTimeoutSec = 30.f; // twice the ground it used to cover
+	const float BuildTimeoutSec = IsBaking() ? 1500.f : 30.f;
 	if (!IsReady(World))
 	{
 		if (State.WaitElapsed >= BuildTimeoutSec)
@@ -612,6 +777,12 @@ void TickDiagnostic(UWorld* World, float Dt)
 	const UNavigationSystemV1* NavSys = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World);
 	const ARecastNavMesh* NavMesh = GetDefaultRecastNavMesh(NavSys);
 	const int32 ActiveTiles = NavMesh ? NavMesh->GetNumActiveTiles() : 0;
+	if (IsBaking())
+	{
+		const bool bSaved = NavMesh && SaveOuter(*NavMesh);
+		UE_LOG(LogCalyx, Display, TEXT("NAVBAKE %s buildSec=%.1f"), bSaved ? TEXT("DONE") : TEXT("FAILED"), State.WaitElapsed);
+		return;
+	}
 
 	int32 Passed = 0;
 	int32 Total = 0;
@@ -653,7 +824,7 @@ void TickDiagnostic(UWorld* World, float Dt)
 		const FVector OutsideRim(static_cast<double>(ReachTraversal::Rim + 750.f), 0.0, ReachTraversal::SurfaceZ(FVector2D(ReachTraversal::Rim + 750.f, 0.0)));
 		FVector Projected = FVector::ZeroVector;
 		const bool bHit = ProjectToGround(*World, OutsideRim, Projected, nullptr, 150.f);
-		const bool bContained = !bHit || FVector2D(Projected.X, Projected.Y).Size() <= static_cast<double>(ReachTraversal::Rim + 20.f);
+		const bool bContained = !bHit || (Valley::Map().Z ? Valley::Contains(FVector2D(Projected), -20.0) : FVector2D(Projected.X, Projected.Y).Size() <= static_cast<double>(ReachTraversal::Rim + 20.f));
 		Record(TEXT("rim_containment"), bContained, FString::Printf(TEXT("hit=%d dist=%.1f"), bHit ? 1 : 0, bHit ? FVector2D(Projected.X, Projected.Y).Size() : 0.0));
 	}
 	// The same past the flank and the far end of the western valley.
@@ -663,9 +834,56 @@ void TickDiagnostic(UWorld* World, float Dt)
 		for (const FVector& Outside : { West(-Half, Past), West(-Half, -Past), West(-WestReach::Extension - Past, 0.0) })
 		{
 			FVector Projected = FVector::ZeroVector;
-			if (ProjectToGround(*World, Outside, Projected, nullptr, 150.f)) bContained &= WestReach::Contains(FVector2D(Projected), -20.0);
+			if (ProjectToGround(*World, Outside, Projected, nullptr, 150.f)) bContained &= Valley::Map().Z ? Valley::Contains(FVector2D(Projected), -20.0) : WestReach::Contains(FVector2D(Projected), -20.0);
 		}
 		Record(TEXT("west_rim_containment"), bContained, TEXT("both flanks and the far end"));
+	}
+
+	// Nothing may lead through the walls round the valley, and every road on the plan has to lead on, in steps of about 50 m.
+	if (Valley::Map().Z)
+	{
+		int32 Leaks = 0, Tried = 0;
+		FString Where;
+		for (const Valley::FWall& W : Valley::Walls())
+		{
+			// There is ground on the far side too, so ask for a way across from just inside.
+			const FVector2D Mid = (W.A + W.B) * 0.5, Across = FVector2D(W.B.Y - W.A.Y, W.A.X - W.B.X).GetSafeNormal() * 300;
+			const FVector2D P = Valley::Inside(Mid + Across) > Valley::Inside(Mid - Across) ? Mid + Across : Mid - Across, Q = Mid * 2 - P;
+			FVector From, To;
+			if (!ProjectToGround(*World, West(P.X, P.Y), From, nullptr, 150.f) || !ProjectToGround(*World, West(Q.X, Q.Y), To, nullptr, 150.f)) continue;
+			if (Valley::Contains(FVector2D(To), -20.0)) continue;
+			TArray<FVector> Through;
+			bool bPartial = false;
+			++Tried;
+			if (FindGroundPath(*World, From, To, Through, DefaultAgentRadiusCm, nullptr, &bPartial) && !bPartial) { ++Leaks; Where = To.ToCompactString(); }
+		}
+		Record(TEXT("valley_walls"), Leaks == 0 && Tried > 50, FString::Printf(TEXT("walls=%d tried=%d leaks=%d %s"), Valley::Walls().Num(), Tried, Leaks, *Where));
+
+		TArray<FVector> Leg;
+		for (const Valley::FRoad& Road : Valley::Roads())
+		{
+			if (Road.bLate) continue; // shut at both ends
+			FVector From = West(Road.Points[0].X, Road.Points[0].Y);
+			double Length = 0, Since = 0;
+			int32 Legs = 0, Broken = 0;
+			FString First;
+			for (int32 I = 1; I < Road.Points.Num(); ++I)
+			{
+				Since += FVector2D::Distance(Road.Points[I - 1], Road.Points[I]);
+				if (Since < 5000 && I + 1 < Road.Points.Num()) continue;
+				const FVector To = West(Road.Points[I].X, Road.Points[I].Y);
+				bool bPartial = false;
+				++Legs;
+				if (!FindGroundPath(*World, From, To, Leg, DefaultAgentRadiusCm, nullptr, &bPartial) || bPartial)
+				{
+					if (!Broken++) First = From.ToCompactString() + TEXT(" to ") + To.ToCompactString();
+				}
+				else Length += ComputePolylineLength2D(Leg);
+				From = To;
+				Since = 0;
+			}
+			Record(*(TEXT("road_") + Road.Name.Replace(TEXT(" "), TEXT("_"))), Broken == 0, FString::Printf(TEXT("legs=%d broken=%d len=%.0f %s"), Legs, Broken, Length, *First));
+		}
 	}
 
 	// 3. Multi-obstacle and slope routes.

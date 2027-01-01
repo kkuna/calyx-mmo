@@ -7,6 +7,9 @@ public class Calyx : ModuleRules
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput", "NetCore", "AnimationCore", "AnimGraphRuntime", "RHI", "RenderCore", "SlateCore", "Slate" });
 		PrivateDependencyModuleNames.AddRange(new string[] { "ApplicationCore", "NavigationSystem", "Json", "SQLiteCore", "MeshDescription", "StaticMeshDescription" });
 		RuntimeDependencies.Add("$(ProjectDir)/Config/Jobs.json", StagedFileType.UFS);
+		// The valley's heights, roads and walls, and the server's ready-made navigation. CalyxValley.cpp and ReachNavigation.cpp read them as they are.
+		RuntimeDependencies.Add("$(ProjectDir)/Content/Hunt/Valley/Valley.ground", StagedFileType.UFS);
+		RuntimeDependencies.Add("$(ProjectDir)/Content/Hunt/Valley/ValleyNav.bin", StagedFileType.UFS);
 		// The runtime Slate font family uses raw files. Listing them here also
 		// invalidates cached receipts when a fallback face joins the family.
 		foreach (string Face in new[]

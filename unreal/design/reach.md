@@ -19,12 +19,13 @@ The sun sits behind the hunter's left shoulder. It lights the near faces of the 
 | --- | --- |
 | `Calyx/Source/Calyx/EmeraldReach.cpp` | `ACalyxClearing::BeginPlay`: layout, light, haze and solid stones |
 | `scripts/reach_layout.py` | Compiles the layout block alone and writes out heights and placements |
-| `scripts/reach_build.py` | Builds meshes and textures in Blender |
+| `scripts/reach_build.py` | Builds meshes and textures in Blender, apart from the ground and the creek |
+| `scripts/valley_ground.py` | Makes the ground and the creek, because they have to meet the rest of the valley |
 | `scripts/reach_import.py` | Imports to `/Game/Hunt/Reach`. Run in Unreal |
 | `scripts/reach_check.py` | Offline checks, about 5 seconds |
 | `scripts/reach_preview.py` | Offline renders. Uses the GPU |
 
-The layout block in the C++ file is the only source of terrain height and placement. After editing it, run `reach_layout.py`. If the terrain or creek moved, also run `reach_build.py -- land` and import again.
+The layout block in the C++ file is the only source of placement, and of terrain height within 50 m of the line in `WestReach.h`. Past that the ground belongs to [the whole valley](valley.md). After editing the block, run `reach_layout.py`. If the terrain or creek moved, follow the steps in the valley note. `SM_ReachMountains` is no longer drawn.
 
 ## Rules to keep
 

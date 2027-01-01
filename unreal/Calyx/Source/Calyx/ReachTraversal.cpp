@@ -1,5 +1,6 @@
 // The solid side of the Emerald Reach. What stands where is decided in EmeraldReach.cpp; this only makes it solid.
 #include "ReachTraversal.h"
+#include "CalyxValley.h"
 #include "ReachNavigation.h"
 #include "WestReach.h"
 #include "Calyx.h"
@@ -15,9 +16,9 @@
 
 namespace
 {
-UStaticMesh* WalkMesh(const TCHAR* Name)
+UStaticMesh* WalkMesh(const TCHAR* Name, const TCHAR* Folder = TEXT("Reach"))
 {
-	UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Game/Hunt/Reach/Collision/SM_Walk%s.SM_Walk%s"), Name, Name), nullptr, LOAD_NoWarn | LOAD_Quiet);
+	UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Game/Hunt/%s/Collision/SM_Walk%s.SM_Walk%s"), Folder, Name, Name), nullptr, LOAD_NoWarn | LOAD_Quiet);
 #if WITH_EDITOR
 	if (Mesh) // an uncooked build may still be preparing the mesh, and a component has no collision until that is done
 	{
@@ -83,21 +84,54 @@ void UReachTraversalComponent::InitializeComponent()
 		West = 0.f;
 	}
 
+	// ---- the rest of the valley, in pieces 128 m wide
+	int32 Tiles = 0, Lost = 0;
+	const bool bValley = Valley::Map().Z && West > 0;
+	for (int32 Y = 0; bValley && Y < Valley::TilesY; ++Y)
+		for (int32 X = 0; X < Valley::TilesX; ++X)
+		{
+			if (!Valley::IsTileSolid(X, Y)) continue;
+			const FString Name = FString::Printf(TEXT("Valley_%02d_%02d"), X, Y);
+			if (UStaticMesh* Ground = WalkMesh(*Name, TEXT("Valley"))) { MakeMesh(*Name, Ground, FTransform::Identity, true); ++Tiles; }
+			else ++Lost;
+		}
+	if (Lost) UE_LOG(LogCalyx, Error, TEXT("Reach traversal: %d pieces of the valley have no collision. Run scripts/valley_import.py."), Lost);
+
 	// ---- the edge of the walkable valley. It stops Seekers, never arrows or the camera
-	// Forty-eight straight lengths. The western half stands at the far end of the valley, and the two that face straight
-	// out to either side are drawn out into the flanks, so both rounded ends run into them without a seam.
-	constexpr int32 Sides = 48, Quarter = Sides / 4;
-	for (int32 I = 0; I < Sides; ++I)
+	auto MakeWall = [Owner, &Place](const TCHAR* Name, const FVector& Half, const FTransform& At)
 	{
-		const FRotator Turn(0, I * 360.f / Sides, 0);
-		const bool bFlank = I == Quarter || I == 3 * Quarter;
-		const FVector Middle(bFlank ? -West * 0.5f : I > Quarter && I < 3 * Quarter ? -West : 0.f, 0, 1000);
-		UBoxComponent* C = NewObject<UBoxComponent>(Owner, *FString::Printf(TEXT("ReachRim%d"), I));
-		C->InitBoxExtent(FVector(40, Rim * FMath::Tan(PI / Sides) + 20 + (bFlank ? West * 0.5f : 0.f), 3000));
+		UBoxComponent* C = NewObject<UBoxComponent>(Owner, Name);
+		C->InitBoxExtent(Half);
 		C->SetCollisionProfileName(TEXT("BlockAll"));
 		C->SetCollisionResponseToChannel(ECC_Visibility, ECR_Ignore);
 		C->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
-		Place(C, FTransform(Turn, Middle + Turn.Vector() * (Rim + 40)), false);
+		Place(C, At, false);
+	};
+	if (bValley)
+	{
+		// Straight lengths along the foot of the banks. Each overlaps the next, so a corner leaves no gap.
+		const TArray<Valley::FWall>& Walls = Valley::Walls();
+		for (int32 I = 0; I < Walls.Num(); ++I)
+		{
+			const FVector2D Mid = (Walls[I].A + Walls[I].B) * 0.5, Along = Walls[I].B - Walls[I].A;
+			MakeWall(*FString::Printf(TEXT("ValleyWall%d"), I), FVector(Along.Size() * 0.5 + 40, 40, 4000),
+				FTransform(FRotator(0, FMath::RadiansToDegrees(FMath::Atan2(Along.Y, Along.X)), 0), FVector(Mid, Valley::Ground(Mid))));
+		}
+	}
+	else
+	{
+		// Without the valley's data only the first region is open, as it was before.
+		// Forty-eight straight lengths. The western half stands at the far end of the valley, and the two that face straight
+		// out to either side are drawn out into the flanks, so both rounded ends run into them without a seam.
+		constexpr int32 Sides = 48, Quarter = Sides / 4;
+		for (int32 I = 0; I < Sides; ++I)
+		{
+			const FRotator Turn(0, I * 360.f / Sides, 0);
+			const bool bFlank = I == Quarter || I == 3 * Quarter;
+			const FVector Middle(bFlank ? -West * 0.5f : I > Quarter && I < 3 * Quarter ? -West : 0.f, 0, 1000);
+			MakeWall(*FString::Printf(TEXT("ReachRim%d"), I), FVector(40, Rim * FMath::Tan(PI / Sides) + 20 + (bFlank ? West * 0.5f : 0.f), 3000),
+				FTransform(Turn, Middle + Turn.Vector() * (Rim + 40)));
+		}
 	}
 
 	// ---- stones, trunks, masonry, ford and relay. Names follow the list's order, so a missing asset shifts nothing
@@ -125,7 +159,14 @@ void UReachTraversalComponent::InitializeComponent()
 		}
 		else MakeBox(*Name, S.Half, S.At, S.bStep);
 	}
-	UE_LOG(LogCalyx, Display, TEXT("Reach traversal: %d solid pieces inside a %.0f m rim, open %.0f m to the west"), Solids.Num() - Missing, Rim / 100, West / 100);
+	if (bValley)
+	{
+		UE_LOG(LogCalyx, Display, TEXT("Reach traversal: %d solid pieces, %d pieces of valley ground, %d walls"), Solids.Num() - Missing, Tiles, Valley::Walls().Num());
+	}
+	else
+	{
+		UE_LOG(LogCalyx, Display, TEXT("Reach traversal: %d solid pieces inside a %.0f m rim, open %.0f m to the west"), Solids.Num() - Missing, Rim / 100, West / 100);
+	}
 	if (bAffectNav) ReachNavigation::EnsureBoundsVolume(GetWorld());
 	if (Missing) UE_LOG(LogCalyx, Error, TEXT("Reach traversal: %d stones have no hull. Run scripts/traversal_import.py."), Missing);
 }

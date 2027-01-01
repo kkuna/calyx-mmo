@@ -341,9 +341,8 @@ def rocks():
 
 # ------------------------------------------------------------------------------------------- land
 def land():
-    a = np.fromfile(os.path.join(LAY, 'ground.bin'), '<f4'); n = int(a[0]); ax = a[1:n + 1]; d = a[n + 1:].reshape(n, n, 3).astype(float); X, Y = np.meshgrid(ax, ax); Z, worn, creek = d[..., 0], d[..., 1], d[..., 2]; gx = np.gradient(Z, ax, axis=1); gy = np.gradient(Z, ax, axis=0); N = unit(np.stack([-gx, -gy, np.ones_like(Z)], -1)); R = np.hypot(X, Y)
-    g = np.random.default_rng(1); steep = smooth(.78, 1.15, np.hypot(gx, gy)); wet = smooth(520, 300, creek) * smooth(2000, 2400, R); col = np.stack([worn, steep, wet, np.zeros_like(Z)], -1); i = np.arange(n * n).reshape(n, n); q = np.stack([i[:-1, :-1], i[:-1, 1:], i[1:, 1:], i[1:, :-1]], -1); keep = R[:-1, :-1] < 17200; q = q[keep]
-    m = Mesh(); m.add('ground', np.stack([X, Y, Z], -1), N.reshape(-1, 3), np.stack([X, Y], -1).reshape(-1, 2) / 250, col.reshape(-1, 4), np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]]])); m.save('SM_ReachGround')
+    # The ground and the creek are made by valley_ground.py, because they have to meet the rest of the valley.
+    g = np.random.default_rng(1)
     # mountains: a polar sheet that leaves the ground mesh at 155 m and climbs to three separate ranges
     ring = np.fromfile(os.path.join(LAY, 'ring.bin'), '<f4').reshape(12, 720).astype(float); inner = 15500 + np.arange(12) * 250.; r = np.concatenate([inner, np.geomspace(18600, 260000, 150)]); th = np.arange(720) * math.pi / 360; RR, TH = np.meshgrid(r, th, indexing='ij'); X, Y = RR * np.cos(TH), RR * np.sin(TH)
     perm = np.random.default_rng(77).random((256, 256))
@@ -359,9 +358,6 @@ def land():
     wood, grass, rock_, scree = np.array((.245, .30, .165)), np.array((.43, .44, .24)), np.array((.50, .475, .43)), np.array((.60, .57, .51)); j = vn(X / 5200, Y / 5200); j2 = vn(X / 1500, Y / 1500)
     c = mix(grass, wood, smooth(.38, .60, j * .7 + j2 * .3 + .10 * (1 - slope)) * smooth(.62, .30, alt + .12 * (j2 - .5))); c = mix(c, rock_, smooth(.80, .60, slope + .10 * (j2 - .5)) + 0 * slope); c = mix(c, scree, smooth(.42, .75, alt + .2 * (j - .5)) * .8); hollow = np.clip((Z - (np.roll(Z, 3, 1) + np.roll(Z, -3, 1)) / 2) / (RR * .012), -1, 1); c = c * (1 + .18 * hollow)[..., None]
     a_, b_ = np.arange(len(r) - 1), np.arange(720); A, B = np.meshgrid(a_, b_, indexing='ij'); v = lambda a, b: (a * 720 + b % 720).ravel(); q = np.stack([v(A, B), v(A + 1, B), v(A + 1, B + 1), v(A, B + 1)], -1); m = Mesh(); m.add('mountain', P, N.reshape(-1, 3), np.stack([X, Y], -1).reshape(-1, 2) / 8000, np.concatenate([c, np.zeros(c.shape[:2] + (1,))], -1).reshape(-1, 4), np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]]])); m.save('SM_ReachMountains')
-    # creek surface, only where there is water to see
-    w = np.fromfile(os.path.join(LAY, 'water.bin'), '<f4').reshape(520, 320, 2).astype(float); X, Y = np.meshgrid((np.arange(320) - 60) * 60., (np.arange(520) - 260) * 60.); depth = -95 - w[..., 1]; on = (w[..., 0] < 620) & (np.hypot(X, Y) > 2150); i = np.arange(520 * 320).reshape(520, 320); q = np.stack([i[:-1, :-1], i[:-1, 1:], i[1:, 1:], i[1:, :-1]], -1)[on[:-1, :-1] & on[1:, 1:]]; u, t = np.unique(q, return_inverse=True); t = t.reshape(-1, 4); X, Y = X.ravel()[u], Y.ravel()[u]; dep = np.clip(depth.ravel()[u] / 100, 0, 1); fall = np.exp(-(np.hypot(X - 4009, Y - 1483) / 260) ** 2)
-    m = Mesh(); m.add('water', np.stack([X, Y, np.full_like(X, -95)], -1), (0, 0, 1), np.stack([X, Y], -1) / 300, np.stack([dep, fall, 0 * dep, 0 * dep], -1), np.concatenate([t[:, [0, 1, 2]], t[:, [0, 2, 3]]])); m.save('SM_ReachWater')
     # the leak: three overlapping sheets leaving the channel and breaking up on the way down. Y is towards the span
     m = Mesh(); top = 1700 + 95 + 672
     for k, (wid, push, dx) in enumerate(((95, 0, 0), (62, -22, 34), (48, 16, -42))):

@@ -10,6 +10,8 @@ namespace ReachTraversal
 constexpr float Rim = 4850.f;
 /** Ground height in world cm, shared by scenery and the collision for its footings. Follows the mesh where its cells widen, west of X -6000. */
 float SurfaceZ(const FVector2D& XY);
+/** How far the valley's ground lifted the first region's own here. Nothing within 50 m of its middle line. */
+float Moved(const FVector2D& XY);
 }
 
 enum class EReachShape : uint8
