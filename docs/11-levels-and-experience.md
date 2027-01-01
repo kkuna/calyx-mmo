@@ -1,13 +1,13 @@
 # Levels and experience
 
-How hard a machine is when it is above your level, how long each of the 20 levels takes, and where experience comes from. Decided on 1 January 2027. The numbers are first targets to tune against real play.
+How hard a machine is when it is above your level, how long each of the 20 levels takes, and where experience comes from. Decided on 1 January 2027. The owner set the pace at about 30 hours so that levelling never drags. The numbers are first targets to tune against real play.
 
 Related: the [enemy roster](10-enemy-roster.md) says which machine stands where and at what level. The [gameplay systems](02-gameplay-systems.md) cover jobs, crafting and parties.
 
 ## Short version
 
 - **A machine two levels above you is a reason to go and level somewhere else.** Your blows glance off it and it hits you much harder. Three above is not a solo fight.
-- **Level 20 takes about 40 hours**, up from the 15–25 first planned. Early levels take 20–75 minutes each. The last ones take over three hours each.
+- **Level 20 takes about 30 hours**, up from the 15–25 first planned. Early levels take 15–55 minutes each. The last ones take two and a half to three hours each.
 - **Experience comes from hunting and jobs, with a little from everything else.** About 55% from machines, 35% from jobs, 10% from crafting, gathering and discoveries.
 - **A party shares.** Every member near the kill is paid, whoever struck the blow, so the healer levels with the group.
 - **Machines far below you pay almost nothing.** You cannot level at the hunting ground forever.
@@ -38,30 +38,30 @@ Target time for a player who mixes jobs with hunting machines of their own level
 
 | Levels | Region | Minutes for each level | Hours for the stretch |
 | --- | --- | --- | ---: |
-| 1 to 6 | Emerald Reach | 20, 30, 45, 60, 75 | 4 |
-| 6 to 12 | Redrock Ruins | 85, 95, 105, 115, 125, 135 | 11 |
-| 12 to 17 | Frostveil Ridge | 145, 155, 165, 175, 185 | 14 |
-| 17 to 20 | Signal Crater | 200, 215, 230 | 11 |
-| | | **Total** | **about 40** |
+| 1 to 6 | Emerald Reach | 15, 25, 35, 45, 55 | 3 |
+| 6 to 12 | Redrock Ruins | 65, 75, 80, 90, 95, 105 | 8.5 |
+| 12 to 17 | Frostveil Ridge | 110, 115, 125, 130, 140 | 10.5 |
+| 17 to 20 | Signal Crater | 150, 160, 175 | 8 |
+| | | **Total** | **about 30** |
 
 The experience each level needs is worked out from these times, not the other way round. A machine of your own level pays 40 + 10 × its level. One such kill every two and a half minutes, with hunting making up 55% of income, gives:
 
 | To reach | Experience for that level | To reach | Experience for that level |
 | ---: | ---: | ---: | ---: |
-| 2 | 725 | 12 | 14,725 |
-| 3 | 1,300 | 13 | 16,875 |
-| 4 | 2,300 | 14 | 19,175 |
-| 5 | 3,500 | 15 | 21,600 |
-| 6 | 4,900 | 16 | 24,175 |
-| 7 | 6,175 | 17 | 26,900 |
-| 8 | 7,600 | 18 | 30,550 |
-| 9 | 9,175 | 19 | 34,400 |
-| 10 | 10,875 | 20 | 38,475 |
-| 11 | 12,725 | **All 19** | **286,150** |
+| 2 | 550 | 12 | 11,450 |
+| 3 | 1,100 | 13 | 12,800 |
+| 4 | 1,775 | 14 | 14,225 |
+| 5 | 2,625 | 15 | 16,375 |
+| 6 | 3,600 | 16 | 17,975 |
+| 7 | 4,725 | 17 | 20,375 |
+| 8 | 6,000 | 18 | 22,900 |
+| 9 | 6,975 | 19 | 25,600 |
+| 10 | 8,500 | 20 | 29,275 |
+| 11 | 9,675 | **All 19** | **216,500** |
 
 Today the whole table adds up to 85,025 and a Scrap-Hound alone pays 110, so the first levels pass in a few kills.
 
-- **Forty hours needs forty hours of things to do.** The Reach has six jobs and four machines today. The slower pace only feels right once each region has its machines and its jobs. Until then the Reach is tuned and the later levels are numbers.
+- **Thirty hours needs thirty hours of things to do.** The Reach has six jobs and four machines today. The slower pace only feels right once each region has its machines and its jobs. Until then the Reach is tuned and the later levels are numbers.
 - **Measure it.** Every gain of experience is logged with its source, the same way shards are. A report shows experience an hour by source and level, and the table is corrected from real evenings.
 - **Saved characters keep their level.** When the table changes, a character keeps its level and the same share of the way to the next one.
 - **Dying costs no experience.**

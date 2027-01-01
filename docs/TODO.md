@@ -27,17 +27,21 @@ Settled on 1 January 2027, all as recommended.
 - **Gear looks:** Tripo for hard pieces (weapons, helms, plate). Soft pieces (cloth, leather, capes) stay on the existing wardrobe route.
 - **Page file:** raised to 32–64 GB by the owner. Windows can now commit 65 GB, so more than one Unreal run fits in memory. The scripts still allow one at a time.
 - **Level gaps:** a real penalty, not numbers only. Blows glance off a machine above your level and it hits harder; two levels above means level up elsewhere first. See [Levels and experience](11-levels-and-experience.md).
-- **Levelling pace:** about 40 hours to level 20, up from 15–25. Experience from machines, jobs, and a little from crafting, gathering and discoveries. Parties share.
+- **Levelling pace:** about 30 hours to level 20 (the owner's figure; first drafted at 40). Experience from machines, jobs, and a little from crafting, gathering and discoveries. Parties share.
+- **Glancing blows, not misses:** agreed by the owner.
+- **Weapon pace:** attacks go at the weapon's pace, skills share a one-second cooldown, a bow must be drawn, and aiming slows you to a walk instead of rooting you. See [Combat pacing](12-combat-pacing.md). The owner asked for the idea to be thought through; the no-rooting choice is Claude's, say so to change it.
 - **Tempering small pieces:** a temper never charges for a level that adds nothing. One press goes to the next level that improves a stat, at the summed price. Power is unchanged. (Decided by Claude while the owner was away; say so to change it.)
 
 ## In progress
 
-Three helpers are working. Each line below is marked **(now)** further down.
+Five helpers are working. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. A second helper is on Bull valve commissions, better retuning and the temper rule
 2. **World stage 2:** done and committed
 5. **Enemies step A:** placing machines from a table, levels, the level-gap rule, groups, and filling the Reach
 6. **Fab search:** free ground, trees, rocks, ruins and whole environments to adjust, for world stage 3 onward
+8. **Combat pacing:** weapon pace, shared skill cooldown, bow draw and movement, following [the rules](12-combat-pacing.md)
+9. **Debug menu:** F9 opens a panel for testing: set level, give gear, teleport, spawn machines, change combat numbers live
 7. **Levels and experience:** [rules written](11-levels-and-experience.md). The build starts when the economy helper finishes, because both change the same files
 3. **Gear looks:** done and committed for all five weapons, the helm and the pauldrons
 4. **Screens and small fixes:** done and committed
@@ -101,6 +105,9 @@ Three helpers are working. Each line below is marked **(now)** further down.
 ### Phase 3 — World and social loop
 
 **Part 8 — Five weapon roles, threat and healing.** Passed local group checks.
+- [ ] **(now)** Combat pacing, following [the rules](12-combat-pacing.md): weapon pace with hold to repeat, one-second shared skill cooldown, bow draw and snap shots, slower movement while attacking or aiming, heavy hits break a draw
+- [ ] Weapon damage report worked out from the weapon file, against the share each weapon should have
+- [ ] Machine health and damage reset from the fight-length targets, once the new pace and the level rule are both in
 - [ ] Mixed-role balance in larger groups and on different PCs
 
 **Part 9 — Quests, bounties and relays.** First jobs, the journal, the map and one relay work.
@@ -108,13 +115,13 @@ Three helpers are working. Each line below is marked **(now)** further down.
 - [x] Job rewards can't be rerolled by abandoning and re-accepting
 - [ ] In-game check of job rewards
 - [ ] Levels and experience, following the [rules](11-levels-and-experience.md). Waits for the economy helper:
-  - [ ] New level table from the time targets (about 40 hours), saved characters keep their level
+  - [ ] New level table from the time targets (about 30 hours), saved characters keep their level
   - [ ] Machine experience by level, kind and tier, scaled by the level gap; paid at the kill, not at the wreck
   - [ ] Party sharing within 60 m, measured from the highest level near the kill
   - [ ] Jobs re-priced in kills' worth; small experience for crafting, gathering, landmarks and Relays
   - [ ] Experience log and report by source and level, like the shard one
   - [ ] Update section 4 of [gameplay systems](02-gameplay-systems.md), which still says 15–25 hours and full experience for everyone
-- [ ] The rest of the level 1–20 campaign. Forty hours of levels needs jobs and machines in every region
+- [ ] The rest of the level 1–20 campaign. Thirty hours of levels needs jobs and machines in every region
 - [ ] Further routes and relays
 - [ ] Full party and restart verification
 
@@ -249,6 +256,9 @@ From a checklist of rendering terms the owner shared on 1 January 2027. Most of 
 
 - [x] Commit this round locally
 - [x] New playable build, verified: loot, gear screen, new Sunreach and the lag fix together
+- [ ] **(now)** Debug menu on F9 for testing: character (level, experience, shards, gear, no damage, no cooldowns), world (teleport, time of day), machines (spawn, clear, freeze, show level and health), live combat numbers, and readouts. Only where the server allows it, and every change to a saved character is logged
+- [ ] New playable build with everything since: town board, gear looks, valley, frame-limit row, commissions, populated Reach, level rule, combat pacing, debug menu
+- [ ] Let more than one Unreal run at a time, now that the page file allows it
 
 ## Reference
 
