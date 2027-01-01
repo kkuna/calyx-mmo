@@ -87,6 +87,8 @@ def importer():
         kept = {}
         def set_lod_screen_sizes(s, m, v): s.kept[id(m)] = v; return True
         def get_lod_screen_sizes(s, m): return s.kept[id(m)]
+        def get_lod_reduction_settings(s, m, i): return s.kept.setdefault((id(m), i), Thing('Reduction'))
+        def set_lod_reduction_settings(s, m, i, v): s.kept[(id(m), i)] = v
     def append(dm, b, i): n = len(b.d['vertices']); assert n == len(b.d['normals']) == len(b.d['uv0']) == len(b.d['vertex_colors']) and max(map(max, b.d['triangles'])) < n; dm.d['t'] = dm.d.get('t', 0) + len(b.d['triangles'])
     def build(d, path, o): tris[path.split('/')[-1]] = [x.d['t'] for x in (d if isinstance(d, list) else [d])]; made[path] = Thing('StaticMesh')
     def bring(ts):

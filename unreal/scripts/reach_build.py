@@ -457,35 +457,36 @@ def card(m, cell, base, up, side, size, nrm, col, droop=.15, wide=.5, two=True):
         for s in (-1, 1): P.append(np.array(base) + up * size * q + side * s * size * wide - f * size * droop * (q - .5) ** 2 * 4 * (-1) - UP * size * droop * q * q); U.append(((cx + .5 + s * .49) / 2, (cy + 1 - .995 * q) / 2))
     t = []; [t.extend([(2 * k, 2 * k + 1, 2 * k + 3), (2 * k, 2 * k + 3, 2 * k + 2)]) for k in range(len(rows) - 1)]; m.add('leaf', P, nrm, U, [(*col[:3], col[3] * (.35 + .65 * q)) for q in rows for _ in (0, 1)], t)
 def oak(seed, H, spread, lod, lobes):
-    g = np.random.default_rng(seed); m = Mesh(); lean = g.normal(0, 55, 2); R = H * .030; fork = .34 * H; sd = (12, 7, 5)[lod]; tr = lambda q: np.array((lean[0] * q ** 2 + 16 * math.sin(q * 5), lean[1] * q ** 2 + 14 * math.sin(q * 4 + 1), q * H * .86)); q = np.array((-.03, 0, .025, .07, .18, .34, .55, .78, 1)); tube(m, [tr(x) for x in q], R * np.array((2.3, 1.85, 1.35, 1.08, .92, .80, .52, .28, .08)), sd); tips = []
+    g = np.random.default_rng(seed); m = Mesh(); lean = g.normal(0, 55, 2); R = H * .030; fork = .34 * H; sd = (12, 7, 5, 3)[lod]; tr = lambda q: np.array((lean[0] * q ** 2 + 16 * math.sin(q * 5), lean[1] * q ** 2 + 14 * math.sin(q * 4 + 1), q * H * .86)); q = np.array((-.03, 0, .025, .07, .18, .34, .55, .78, 1)); tube(m, [tr(x) for x in q], R * np.array((2.3, 1.85, 1.35, 1.08, .92, .80, .52, .28, .08)), sd); tips = []
     for i in range(lobes):
         q = .36 + .58 * (i / lobes) ** .9; b = tr(q); a = i * 2.4 + g.uniform(-.4, .4); el = lerp(.28, 1.15, (i / lobes) ** 1.3) + g.uniform(-.1, .12); L = spread * (1.06 - .46 * (i / lobes)) * g.uniform(.82, 1.12); d = np.array((math.cos(a) * math.cos(el), math.sin(a) * math.cos(el), math.sin(el))); s = np.array((-math.sin(a), math.cos(a), 0)); wob = g.uniform(-.16, .16); pth = [b + d * L * x + s * L * wob * math.sin(x * 4) + UP * L * .10 * x * x for x in (0, .25, .5, .75, 1)]; r0 = R * .46 * (1.1 - .6 * i / lobes)
-        tube(m, pth, r0 * np.array((1.1, .8, .56, .34, .12)), (7, 5, 3)[lod])
+        if lod < 3: tube(m, pth, r0 * np.array((1.1, .8, .56, .34, .12)), (7, 5, 3)[lod])
         for j in range(7): x = .34 + .66 * (j + .5) / 7; k = min(3, int(x * 4)); p = lerp(np.array(pth[k]), np.array(pth[k + 1]), x * 4 - k); an = a + (1 if j % 2 else -1) * g.uniform(.5, 1.25); l2 = L * g.uniform(.24, .42) * (1.15 - .4 * x); d2 = np.array((math.cos(an), math.sin(an), g.uniform(.05, .65))); e = p + unit(d2) * l2; (tube(m, [p, lerp(p, e, .5) + UP * 5, e], r0 * np.array((.34, .2, .06)), 4) if lod == 0 else None); tips += [(lerp(p, e, .55), 1), (e, 1.1)]
         tips.append((pth[-1], 1.25))
-    tips.append((tr(1), 1.3)); C = np.array([t[0] for t in tips]); mid = C.mean(0) - UP * H * .05; ext = np.abs(C - mid).max(0) + 60; per, size = ((13, 92), (6, 140), (3, 205))[lod]
+    tips.append((tr(1), 1.3)); C = np.array([t[0] for t in tips]); mid = C.mean(0) - UP * H * .05; ext = np.abs(C - mid).max(0) + 60; per, size = ((13, 92), (6, 140), (3, 205), (1, 400))[lod]
+    if lod == 3: tips = tips[::3]  # seen from 140 m and more: a few big sprigs keep the outline
     for c, k in tips:
         for _ in range(per):
             o = unit(g.normal(size=3) * (1, 1, .72) + unit(c - mid) * .75); p = c + o * g.uniform(.05, 1.0) * 84 * k; up = unit(o + UP * .25 + g.normal(0, .35, 3)); side = unit(np.cross(up, g.normal(size=3))); dep = np.linalg.norm((p - mid) / ext); nrm = unit(unit((p - mid) / ext) * 1.1 + o * .55 + UP * .25); card(m, 'oak', p - up * size * .3, up, side, size * g.uniform(.78, 1.2), nrm, (np.clip(.46 + .66 * smooth(.25, 1.05, dep) * (.72 + .28 * smooth(-1, 1, (p - mid)[2] / ext[2])), 0, 1), g.random(), .5, .6), .14, .5, lod < 2)
     return m
 def pine(seed, H, lod, bare):
-    g = np.random.default_rng(seed); m = Mesh(); R = H * .0165; bend = g.normal(0, 40, 2); tr = lambda q: np.array((bend[0] * math.sin(q * 2.6), bend[1] * math.sin(q * 2.1), q * H)); q = np.array((-.02, 0, .03, .15, .4, .7, 1)); tube(m, [tr(x) for x in q], R * np.array((1.9, 1.6, 1.2, 1, .76, .42, .05)), (10, 6, 4)[lod]); rings = 25; size0 = (1, 1.28, 1.7)[lod]; step = (1, 1, 2)[lod]
+    g = np.random.default_rng(seed); m = Mesh(); R = H * .0165; bend = g.normal(0, 40, 2); tr = lambda q: np.array((bend[0] * math.sin(q * 2.6), bend[1] * math.sin(q * 2.1), q * H)); q = np.array((-.02, 0, .03, .15, .4, .7, 1)); tube(m, [tr(x) for x in q], R * np.array((1.9, 1.6, 1.2, 1, .76, .42, .05)), (10, 6, 4, 3)[lod]); rings = 25; size0 = (1, 1.28, 1.7, 2.1)[lod]; step = (1, 1, 2, 2)[lod]
     for i in range(0, rings, 1):
         t = bare + (1 - bare) * (i / rings) ** .88; L = H * .225 * (1 - ((t - bare) / (1 - bare)) ** 1.25) ** .85 * (.55 + .45 * smooth(bare - .02, bare + .16, t)) + 26
         for j in range(6 if t < .8 else 4):
-            if lod == 2 and (i + j) % 2: continue
+            if lod == 2 and (i + j) % 2 or lod == 3 and (i + j) % 3: continue
             if g.random() < .12 * (t < .6): continue
             a = j * 6.283 / (6 if t < .8 else 4) + i * .7 + g.uniform(-.25, .25); l = L * g.uniform(.58, 1.2); rise = lerp(-.16, .55, t ** 1.6); d = np.array((math.cos(a), math.sin(a), 0)); b = tr(t) + UP * g.uniform(-34, 34); pt = lambda x: b + d * l * x + UP * l * (rise * x - .18 * x * x + .12 * x ** 3); s = np.array((-d[1], d[0], 0))
             if lod < 2: tube(m, [pt(0), pt(.5), pt(1)], R * np.array((.30, .2, .05)) * (1.2 - t), (5, 3)[lod])
             n = max(1, round(l / (62 * size0)))
             for k in range(n):
                 x = (k + .55) / n; p = pt(x)
-                for sg in (-1, 1) if k < n - 1 else (0,): an = unit(d * (1 if sg == 0 else .62) + s * sg * .85 + UP * (.10 + .2 * t)); sz = g.uniform(92, 126) * size0 * (1.1 - .42 * t); roll = g.uniform(.35, .95) * (1 if (i + j + k) % 2 else -1); side = unit(np.cross(an, UP) * math.cos(roll) + UP * math.sin(roll)); card(m, 'pine', p - an * 14, unit(an - UP * .12), side, sz, unit(UP * .85 + d * .6 * x + an * .25), (np.clip(.46 + .60 * x * (.6 + .5 * t), 0, 1), g.random(), .5, .45), .12, .46, lod == 0)
+                for sg in (-1, 1) if k < n - 1 else (0,): an = unit(d * (1 if sg == 0 else .62) + s * sg * .85 + UP * (.10 + .2 * t)); sz = g.uniform(92, 126) * size0 * (1.1 - (.42 if lod < 3 else .72) * t); roll = g.uniform(.35, .95) * (1 if (i + j + k) % 2 else -1); side = unit(np.cross(an, UP) * math.cos(roll) + UP * math.sin(roll)); card(m, 'pine', p - an * 14, unit(an - UP * .12), side, sz, unit(UP * .85 + d * .6 * x + an * .25), (np.clip(.46 + .60 * x * (.6 + .5 * t), 0, 1), g.random(), .5, .45), .12, .46, lod == 0)
     for k in range(3): card(m, 'pine', tr(.95), UP, unit(np.array((math.cos(k * 2.1), math.sin(k * 2.1), 0))), 125, UP, (1, .6, .5, .5), 0, .34)
     return m
 def trees():
     for name, f in (('SM_ReachOakA', lambda l: oak(11, 1280, 590, l, 20)), ('SM_ReachOakB', lambda l: oak(14, 1060, 600, l, 17)), ('SM_ReachPineA', lambda l: pine(21, 1750, l, .24)), ('SM_ReachPineB', lambda l: pine(25, 1420, l, .12))):
-        for l in range(3): f(l).save(name, l)
+        for l in range(4): f(l).save(name, l)
     for lod, n, sz in ((0, 74, 66), (1, 30, 98), (2, 14, 138)):
         g = np.random.default_rng(41); m = Mesh()
         if lod == 0: [tube(m, [(0, 0, -5), (math.cos(a) * 22, math.sin(a) * 22, 45), (math.cos(a) * 52, math.sin(a) * 52, 105)], (3, 2, .6), 4) for a in np.arange(6) * 1.05]

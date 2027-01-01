@@ -22,6 +22,8 @@ The sun sits behind the hunter's left shoulder. It lights the near faces of the 
 | `scripts/reach_build.py` | Builds meshes and textures in Blender, apart from the ground and the creek |
 | `scripts/valley_ground.py` | Makes the ground and the creek, because they have to meet the rest of the valley |
 | `scripts/reach_import.py` | Imports to `/Game/Hunt/Reach`. Run in Unreal |
+| `scripts/reach_trees_import.py` | Imports only the four trees. Run in Unreal |
+| `scripts/reach_lods.py` | Makes the game use our own lighter versions of every plant, and checks it. Run in Unreal |
 | `scripts/reach_check.py` | Offline checks, about 5 seconds |
 | `scripts/reach_preview.py` | Offline renders. Uses the GPU |
 
@@ -33,7 +35,7 @@ The layout block in the C++ file is the only source of placement, and of terrain
 - Nothing solid stands within 14 m of the centre. The nearest is at 15.2 m.
 - Solid stones are created before the dedicated-server exit, with fixed names, so server and clients agree on them.
 - [Scans](scanned-ground.md) may replace how the ground and boulders look, never what is solid.
-- Masonry, rock and land use Nanite. Plants and trees use authored LODs. Meadow plants cast contact shadows only. Bushes, ivy and trees well outside the walkable edge cast none.
+- Masonry, rock and land use Nanite. Plants and trees use authored LODs, which Unreal replaces with its own unless [`reach_lods.py`](planting.md#how-it-is-drawn) says not to. Meadow plants cast contact shadows only. Bushes, ivy and trees well outside the walkable edge cast none.
 - Vertex colours carry data. Stone: R shade, G moss, B tone. Ground: R bare earth, G rock, B wet, A close to trees, which only [the scanned ground](scanned-ground.md) reads. Plants: RGB colour, A wind.
 
 ## Still to judge in Unreal
