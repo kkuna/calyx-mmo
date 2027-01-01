@@ -67,6 +67,43 @@ Listen to the [existing cues](../unreal/design/sound.md) first. Compare a new ta
 - [Electric Dreams](https://www.fab.com/listings/d79688f5-29be-4fb2-a650-2d4a813f5306) shows how Unreal can distribute plants and rocks along a curve. Study the spline example for a single stretch of the ford. Leave paths, combat sightlines and interactable objects clear. Keep shared collision, harvesting and spawn locations under server control.
 - [Lyra Starter Game](https://www.fab.com/listings/93faede1-4434-47c0-85f1-bf27c0820ad0) is a useful reference for multiplayer gameplay systems. Check that a proposed tool works with our engine version, the Windows package and the headless server before adopting it. Keep editor-only tools out of the client and server builds.
 
+### World and ground
+
+Checked on 1 January 2027 against Fab’s public listing data. Nothing here has been downloaded or imported yet. “Both” means the Personal and Professional tiers are free.
+
+Quixel Megascans are free on Fab today. Quixel [announced it](https://quixel.com/news/update-megascans-are-going-free-again) on 5 November 2026 and gave no end date. Add the ones we want to the library anyway. Megascans come from one creator and should look like they belong together. Most list FBX, glTF or texture downloads and no Unreal asset pack, so expect to import them and turn on Nanite ourselves.
+
+The ground today is [generated meshes](../unreal/design/valley.md), not a Landscape. Surface textures can go on those meshes. An automatic landscape material has to wait for a Landscape.
+
+| Candidate | Where it would go | What Fab listed |
+| --- | --- | --- |
+| [Forest Floor](https://www.fab.com/listings/dae56d09-862c-4f77-9e72-a41281c49633) and [Uncut Grass](https://www.fab.com/listings/69f0e5f2-0fce-43f5-b737-b3d18de2eb62) by Quixel Megascans | Under the Reach woods and meadows | Surface scans, 2 × 2 m. Both. |
+| [Forest Path](https://www.fab.com/listings/6614ed94-d322-48eb-aa7c-658c2d7db47e) and [Pebble Ground](https://www.fab.com/listings/46b12aaf-9ea8-4246-af71-56512059a77d) by Quixel Megascans | Roads in the Reach and the bed of the ford | Surface scans, 2 × 2 m. Both. |
+| [Canyon Rocky Ground](https://www.fab.com/listings/38029a85-6f25-4944-9f9d-60c9a6163f06) and [Cracked Sandstone Mud](https://www.fab.com/listings/f7b31bff-2684-43c3-b543-3df7e52c03f0) by Quixel Megascans | Redrock floor and dry channels | Surface scans, 2 × 2 m. Both. |
+| [Fresh Snow](https://www.fab.com/listings/6b239c80-a0e3-48a4-a9bd-fdbb47ad539e) and [Volcanic Gravel Ground](https://www.fab.com/listings/3ca1a0c0-7a72-45f2-b7ba-78e47e3f53ff) by Quixel Megascans | Frostveil and the Signal Crater | Surface scans, 2 × 2 m and 3 × 3 m. Both. |
+| [MW Landscape Auto Material](https://www.fab.com/listings/6602874e-ef24-48c9-9055-a7ac07384696) by MAWI United | Later, once the ground is a Landscape | UE 5.2 to 5.9 asset pack. Mostly 4K textures. Both. |
+| [DZ Sample Trees](https://www.fab.com/listings/7c95ac5f-246e-42fb-9d2a-4807db87f69d) by DropZone Studios | First tree trial. Use the pine, aspen and cork oak and leave the palms | UE 5.1 to 5.9. Nanite, 62,000 to 493,000 triangles, mostly 4K. Both. |
+| Megaplants [Baltic Pine](https://www.fab.com/listings/a2b04e81-5075-479f-a9d2-4940022f330a) and [English Oak](https://www.fab.com/listings/83642c38-7661-4df1-8629-0422e1898d26) by Quixel | Trial only. Compare with the trees above | UE 5.7 to 5.8. Needs the experimental Nanite Foliage setting. Both. |
+| [Mossy Forest Boulder](https://www.fab.com/listings/8cf6b5fa-fc74-4e00-aa37-8cb239bf9782) and [Nordic Forest Cliff Large](https://www.fab.com/listings/3a67a52f-0d3c-4f84-aa60-67b771062e0a) by Quixel Megascans | Reach boulders, banks and the passes | FBX and glTF. About 2 m and 13 m across. Both. |
+| [Red Sandstone Cliff](https://www.fab.com/listings/727ee1ec-189b-4719-96da-6493c472c423) and [Massive Sandstone Cliff](https://www.fab.com/listings/4f2be7b3-22de-418c-bd78-5b6dfe78e6a7) by Quixel Megascans | Redrock canyon walls | FBX and glTF. About 10 m and 18 m across. Both. |
+| [Ice Cliff](https://www.fab.com/listings/82a92999-bb1e-4ad0-bfde-fbed9aa1535c) and [Volcanic Dolerite Cliff](https://www.fab.com/listings/75f33c57-50f6-4efe-9194-0cf93b922e7f) by Quixel Megascans | Frostveil channels and the Crater rim | FBX and glTF. About 7 m across. Both. |
+| [Medieval Village Megascans Sample](https://www.fab.com/listings/2e11a225-a6ea-4781-a3e1-fe975b461894) by Quixel | Take buildings and street pieces for Sunreach | Complete UE 4.26 to 5.9 project. Both. |
+| [Medieval Modular Wall](https://www.fab.com/listings/c43713b5-1633-40c6-8ec9-39a8b1bd9ee5), [Half Timbered Corner Wall](https://www.fab.com/listings/3bd5d618-43b5-47a7-bc68-f90871a1956c) and [Modular Wooden Fence](https://www.fab.com/listings/117eb23f-f678-4419-8752-7bc15ebe9620) by Quixel Megascans | Sunreach walls and yards | FBX and glTF. Both. |
+| [Unfinished Building](https://www.fab.com/listings/25f2e7e5-5cca-48a5-99a3-35c38b8240ac) by Quixel Megascans | Concrete frames in Sunk Street | UE 5.4 to 5.9 asset pack. 50 meshes, textures up to 8K. Both. |
+| [Church Ruin Arch](https://www.fab.com/listings/cb1c3e85-2059-47a2-9bc3-8e03f4bf58ad) by Quixel Megascans | Try as part of an aqueduct pier or the Aqueduct Gate | FBX and glTF. 3.5 m tall. Both. |
+| Industrial Purification [pipe](https://www.fab.com/listings/626dda59-1906-4a92-b35f-c567c26698ee) and [valve](https://www.fab.com/listings/5011d382-a947-4e44-add4-4465cfdfa4aa) by Quixel Megascans | Foundry and the broken aqueduct | FBX and glTF. Both. |
+| [Wasteland Props Free Pack](https://www.fab.com/listings/14520abb-223c-4cc9-a286-f032b406b3fe) by Meshingun Studio | Barrels, tyres and crates for the Raider Yard | UE 5.1 to 5.9. 109 Nanite meshes, 4K textures. Both. |
+| [Forest Strip, PCG Biome Generator](https://www.fab.com/listings/473b11b3-12c7-463e-8627-c37c8b4a68aa) by EzBiomes | Study its tree lines along roads and water | **Limited-time free.** UE 5.6 to 5.8 project. |
+| [Sandstorm FX](https://www.fab.com/listings/707760fe-c844-477b-8463-bab6230d9bd8) by VFX4GAME | Redrock dust | **Limited-time free.** UE 5.0 to 5.9, about 2.8 GB. |
+
+The two limited-time listings are paid ones discounted to free. The account holder has to claim them. Reports say the offer ends on 12 January 2027 at 14:59 UTC. Epic’s own page could not be read to confirm that.
+
+Megaplants and Nanite Foliage are [experimental](https://dev.epicgames.com/documentation/en-us/unreal-engine/nanite-foliage) in 5.9. Quixel’s listings advise against shipping with them. Settle that before planting with them.
+
+Megascans surfaces and buildings can carry 8K textures. Import at 2K unless the camera shows a difference. The art stays local and out of Git, so keep collision in code as the [west Reach](../unreal/design/west-reach.md) does.
+
+Skip stylised village and nature packs. Of the free Epic samples, Valley of the Ancient needs about 205 GB, and Open World Demo Collection and Soul: Cave are old. Electric Dreams is still worth studying for its PCG graphs.
+
 ### Movement and weapon animations
 
 The [Seeker follows the UE5 mannequin](../unreal/design/seeker.md). Check for clips on that skeleton before commissioning motion capture. These are candidates for review, with no imports yet.
