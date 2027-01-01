@@ -169,7 +169,7 @@ The game lagged at 2560×1440 on Epic. Measured cause: the graphics card is the 
 ### Housekeeping
 
 - [x] Commit this round locally
-- [ ] New playable build, verified
+- [x] New playable build, verified: loot, gear screen, new Sunreach and the lag fix together
 
 ## Reference
 
