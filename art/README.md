@@ -7,13 +7,13 @@ Check the closest existing design before using credits. A different hood, a crac
 | Worn pieces | [Seeker fitting](../unreal/design/fitting.md) and [wardrobe](../unreal/design/wardrobe.md) | Head, forearm and back anchors. Check hair, shoulders and the mantle in a roll. |
 | Carried weapons | [Bow and quiver](../unreal/design/armory.md) and [maul and staves](../unreal/design/implements.md) | Keep the grip, striking point and mount on the back. Check both weapon slots. |
 | Walking, running and attacks | [Foot contact](../unreal/design/footing.md), [combat poses](../unreal/design/battle-pose.md) and [motion candidates](#movement-and-weapon-animations) | Match the UE5 mannequin, preserve planted feet and time contact to the weapon data. |
-| A new machine | [Reedbinder model](../apps/client/src/entities/reedbinder/model.ts), [joints](../apps/client/src/entities/reedbinder/rig.ts) and [behaviour](../apps/client/src/entities/reedbinder/behaviour.ts) | A recognizable job and enough space for the mechanism to travel. Put pivots on real bearings. |
-| Timber, cloth, rope and metal | [Blender workshop kit](waystation/README.md) | Reuse the material sheets and building tools. Derive solid supports and camera collision from the same measurements as the visible model. |
+| A new machine | The [Fanear](../unreal/design/fanear.md), [Sower](../unreal/design/sower.md) and [Bellow-Bull](../unreal/design/bull.md) notes, with their build and check scripts | A recognizable job and enough space for the mechanism to travel. Put pivots on real bearings. |
+| Timber, cloth, rope and metal | [Blender workshop kit](waystation/README.md), made for the [browser build](../README.md#threejs-reference) and reused in Unreal | Reuse the material sheets and building tools. Derive solid supports and camera collision from the same measurements as the visible model. |
 | Faces and surface detail | [First Seeker sculpt](seeker/README.md) | Measure eye spacing, lid travel, neck seam and hair clearance. Keep fine relief in maps. |
 
 ## Ready-made character options
 
-The current guest system uses [local variations of the Seeker](../apps/client/src/entities/seeker/identity.ts). It keeps one skeleton, one set of armor mounts and the same movements for everyone. The server-assigned guest name is a temporary way to choose a face, hairstyle and dyes. Save explicit choices with the character when accounts arrive.
+All Seekers are [variations of one figure](../unreal/design/kin.md). They share one skeleton, one set of armor mounts and the same movements. A saved Seeker's face, hair and dyes are the player's own choice and live in the save. A guest gets a fixed look by seat.
 
 Before making a new rig, compare these options at the loom and in a crowded clearing.
 
@@ -78,7 +78,7 @@ Listen to the [existing cues](../unreal/design/sound.md) first. Compare a new ta
 
 ### World and ground
 
-Checked on 1 January 2027 against Fab’s public listing data. Nothing here has been downloaded or imported yet. “Both” means the Personal and Professional tiers are free.
+Checked on 1 January 2027 against Fab’s public listing data. The first batch is claimed and [being tried in the Reach](#art-that-is-not-in-git). None of it is in the game yet. “Both” means the Personal and Professional tiers are free.
 
 Quixel Megascans are free on Fab today. Quixel [announced it](https://quixel.com/news/update-megascans-are-going-free-again) on 5 November 2026 and gave no end date. Add the ones we want to the library anyway. Megascans come from one creator and should look like they belong together. Most list FBX, glTF or texture downloads and no Unreal asset pack, so expect to import them and turn on Nanite ourselves.
 
@@ -126,7 +126,7 @@ Let the server keep movement, hit timing and damage. For the first comparison, p
 
 ## From Tripo Studio to Unreal
 
-For an original design without a suitable base, **Tripo Studio generates the complete model in one job**. Claude Opus 5.6 High takes that result through Blender cleanup, rigging, collision, levels of detail and Unreal integration. Show the whole design in a neutral, well-separated pose. For a hunter, include the boots, hands and all worn layers. For a machine, show its working mechanism, feet and tail. Keep a local copy of the intact result as the scale and material reference.
+For an original design without a suitable base, **Tripo Studio generates the complete model in one job**. One agent takes that result through Blender cleanup, rigging, collision, levels of detail and Unreal integration. Show the whole design in a neutral, well-separated pose. For a hunter, include the boots, hands and all worn layers. For a machine, show its working mechanism, feet and tail. Keep a local copy of the intact result as the scale and material reference.
 
 ### Weapons and equipment
 
@@ -197,7 +197,7 @@ The first Seeker head was a repair to an existing rig. Its original export had *
 
 - Keep enough geometry around the eyelids, lips, ears and hairline for a clean silhouette. Reduce hidden surfaces more aggressively. Bake fine relief from the dense surface onto the game mesh.
 - Align the fitted eye centres with the skeleton. Move the eyes and the surrounding lids separately, then inspect an open eye and a full blink from the front and side.
-- Fit clothing in the game's bind pose. The Seeker uses metres, Y up, facing −Z. Read joint positions from `bindPosition` in the rig. Drawing a part on the body and removing its visual must leave the same collider.
+- Fit clothing in the game's bind pose, on [Manny's skeleton](../unreal/design/seeker.md#rebuild). Drawing a part on the body and removing its visual must leave the same collider.
 - Check the back view too. A shape that reads well in a portrait may hide a weapon, clip the knot of hair or obscure the next foothold.
 
 ## Record useful measurements
