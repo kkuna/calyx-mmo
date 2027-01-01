@@ -308,7 +308,8 @@ From a checklist of rendering terms the owner shared on 1 January 2027. Most of 
 - [x] Documents for new contributors: the background research is in `docs/research/background`, cleaned; documents 01 to 08, the setup guide, the art notes and 18 design notes agree with the game; [docs/README.md](README.md) is the way in; `unreal/scripts/check_links.py` checks every link
 - [ ] Second document pass when the current builds land: `valley.md` still says no machines stand past the first region, and the new notes on machine placement and the debug menu are not committed yet
 - [ ] Combined build and full checks of `main`. Everything the build needs is committed as of 19:25 on 1 January 2027, and the shared folder builds with 162 of 162 rules tests. No commit has been built from a fresh copy yet
-- [ ] New playable build with everything since: town board, gear looks, valley, frame-limit row, commissions, populated Reach, level rule, combat pacing, debug menu
+- [x] New playable build, packaged on 1 January 2027 at 22:31 from `4ed6363` and verified (272 staged files, 165 network samples). It has the town board, gear looks, valley, frame-limit row, commissions, populated Reach, level rule, combat pacing, debug menu, machine tuning, scanned ground and the planted Reach. Not in it: the shorter grass round the West Depot machines
+- [ ] Package again when the machine tuning and planting checks are finished, and try F9 in the packaged game
 - [ ] Let more than one Unreal run at a time, now that the page file allows it
 
 ## Reference
