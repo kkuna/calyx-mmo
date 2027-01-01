@@ -44,14 +44,14 @@ Settled on 1 January 2027, all as recommended.
 
 ## In progress
 
-Four helpers are working. Each line below is marked **(now)** further down.
+Three helpers are working. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. Bull valve commissions, choose-after-you-see retuning and the temper rule are done and committed. Save format 6
 2. **World stage 2:** done and committed
 5. **Enemies step A:** placing machines from a table, levels, the level-gap rule, groups, and filling the Reach
 6. **Fab search:** done. Megascans are free again; a shortlist for every region is in [art/README.md](../art/README.md#world-and-ground). The first batch is claimed and a trial in the Reach is under way
 8. **Combat pacing:** weapon pace, shared skill cooldown, bow draw and movement, following [the rules](12-combat-pacing.md)
-9. **Debug menu:** F9 opens a panel for testing: set level, give gear, teleport, spawn machines, change combat numbers live
+9. **Debug menu:** done and committed. F9 opens a panel for testing: set level, give gear, travel, spawn machines, change combat numbers live
 7. **Levels and experience:** done and committed. Save format 7
 10. **Documents:** done. The background research is in and cleaned; documents 01 to 08, the setup guide, the art notes and 18 design notes agree with the game; [docs/README.md](README.md) is the way in; `check_links.py` found 618 links and none broken
 3. **Gear looks:** done and committed for all five weapons, the helm and the pauldrons
@@ -275,7 +275,11 @@ From a checklist of rendering terms the owner shared on 1 January 2027. Most of 
 
 - [x] Commit this round locally
 - [x] New playable build, verified: loot, gear screen, new Sunreach and the lag fix together
-- [ ] **(now)** Debug menu on F9 for testing: character (level, experience, shards, gear, no damage, no cooldowns), world (teleport, time of day), machines (spawn, clear, freeze, show level and health), live combat numbers, and readouts. Only where the server allows it, and every change to a saved character is logged
+- [x] Debug menu on F9 for testing. Character (level, experience, shards, gear, no damage, no cooldowns, damage multiplier), world (travel to 21 places, fast movement), machines (spawn by kind, level and rank; freeze, reset, remove; show state), live combat numbers, jobs and town, and readouts. Works only where the server was started with `-CalyxDebug`, which the three play launchers pass; saved changes are written to the audit log; "DEBUG" shows while a toggle is on
+  - [ ] **(now)** Level-gap rows: the two rows for damage across a level gap are greyed out until the server can override the gap table
+  - [ ] Try F9 in the next packaged build. The Shipping code compiles; the menu has not been opened in a packaged game
+  - [ ] No time-of-day row: the game has one fixed sun
+  - [ ] Never start a server with `-CalyxDebug` if friends reach it through a tunnel program on the host; they would count as local players. Use no flag for a hosted server
 - [x] Documents for new contributors: the background research is in `docs/research/background`, cleaned; documents 01 to 08, the setup guide, the art notes and 18 design notes agree with the game; [docs/README.md](README.md) is the way in; `unreal/scripts/check_links.py` checks every link
 - [ ] Second document pass when the current builds land: `valley.md` still says no machines stand past the first region, and the new notes on machine placement and the debug menu are not committed yet
 - [ ] Combined build and full checks of `main`. Everything the build needs is committed as of 19:25 on 1 January 2027, and the shared folder builds with 162 of 162 rules tests. No commit has been built from a fresh copy yet
