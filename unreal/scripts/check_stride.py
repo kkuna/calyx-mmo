@@ -17,7 +17,7 @@ from pathlib import Path
 
 SHOTS = ("jog_play", "idle_front", "walk_side", "jog_quarter", "sprint_side", "reverse_front", "dodge_quarter")
 FILM = dict(walk=8, start=8, stop=8, jog=8, sprint=8, pivot=7, strafe=8, strafe_left=8, jump=9, back=9, aim_back=8, aim_back_left=8, aim_back_right=8,
-            jump_up=9, jump_land=9, sprint_hands=8, sprint_bow=8)
+            jump_up=9, jump_land=9, sprint_hands=8, sprint_bow=8, jog_cape=8, sprint_cape=8)
 BACK = dict(back=0, back_left=0, about=0, aim_back=180, aim_back_left=135, aim_back_right=135)  # degrees the chest should be off the way she goes
 MAX_OFF_WAY = 35       # degrees between where the chest should face when going backward and where it does. A raised weapon takes 25 by itself
 MAX_STILL_STEPS = 2    # feet put down again after a landing with no key held

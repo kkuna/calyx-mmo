@@ -49,10 +49,14 @@ USeekerAppearanceComponent::USeekerAppearanceComponent()
 	// Hard references, so a packaged build carries the meshes. Missing assets leave the mannequin on screen.
 	static ConstructorHelpers::FObjectFinderOptional<USkeletalMesh> SeekerAsset(SeekerPath, LOAD_Quiet | LOAD_NoWarn);
 	static ConstructorHelpers::FObjectFinderOptional<USkeletalMesh> MantleAsset(MantlePath, LOAD_Quiet | LOAD_NoWarn);
-	static ConstructorHelpers::FObjectFinderOptional<USkeletalMesh> DrapeAsset(DrapePath, LOAD_Quiet | LOAD_NoWarn);
 	SeekerMesh = SeekerAsset.Get();
 	MantleMesh = MantleAsset.Get();
-	DrapeMesh = DrapeAsset.Get();
+	// Left out while an import script runs: Unreal refuses to rewrite a material that a class already holds.
+	if (!IsRunningCommandlet() || IsRunningCookCommandlet())
+	{
+		static ConstructorHelpers::FObjectFinderOptional<USkeletalMesh> DrapeAsset(DrapePath, LOAD_Quiet | LOAD_NoWarn);
+		DrapeMesh = DrapeAsset.Get();
+	}
 }
 
 void USeekerAppearanceComponent::BeginPlay()
@@ -250,7 +254,7 @@ void USeekerAppearanceComponent::TickComponent(float Dt, ELevelTick Type, FActor
 	// The seat has no notification of its own and can arrive after this character, or change when a friend rejoins.
 	if (const ACalyxCharacter* Wearer = Cast<ACalyxCharacter>(GetOwner()); Wearer && !Profile.bActive && Wearer->Seat != DyedSeat) Dye(Wearer->Seat);
 	if (SizedBuild != Build() && GetOwner()->GetGameTimeSinceCreation() > 0.2f) SizeGear(); // the armory hangs its quiver in the first frames
-	if (!Body || !Body->WasRecentlyRendered(0.5f)) { Swing = SwingSpeed = FVector::ZeroVector; return; }
+	if (!Body || !Body->WasRecentlyRendered(0.5f)) { Swing = SwingSpeed = CapeAt = CapeSpeed = FVector::ZeroVector; return; }
 
 	// Loose hems trail the run on a damped spring. The material moves them by this much at the hem and not at all where they are pinned.
 	const FVector Velocity = GetOwner()->GetVelocity(), Ahead = GetOwner()->GetActorForwardVector();
@@ -261,6 +265,17 @@ void USeekerAppearanceComponent::TickComponent(float Dt, ELevelTick Type, FActor
 	SwingSpeed += ((Goal - Swing) * 70.f - SwingSpeed * 9.f) * Step;
 	Swing = (Swing + SwingSpeed * Step).GetClampedToMaxSize(26.f);
 	Cloth->SetVectorParameterValue(TEXT("Swing"), FLinearColor(Swing));
+
+	// The cape is skinned to the upper arm and would copy each swing of it like a plate. Its hem comes late instead, gives up the
+	// lift that the belt tails get, and hangs lower the further the arm is raised.
+	const FTransform Upper = Driver->GetSocketTransform(TEXT("upperarm_l"));
+	const FVector Along = (Driver->GetSocketLocation(TEXT("lowerarm_l")) - Upper.GetLocation()).GetSafeNormal();
+	const FVector Arm = Upper.GetLocation() + Along * 28.f - GetOwner()->GetActorLocation();
+	if (CapeAt.IsZero()) CapeAt = Arm;
+	CapeSpeed += ((Arm - CapeAt) * 196.f - CapeSpeed * 16.f) * Step;
+	CapeAt = Arm + (CapeAt + CapeSpeed * Step - Arm).GetClampedToMaxSize(16.f);
+	const FVector Late = CapeAt - Arm - FVector(0, 0, FMath::Max(Swing.Z, 0.f) + 12.f * FMath::Clamp(1.f + float(Along.Z), 0.f, 1.f));
+	Cloth->SetVectorParameterValue(TEXT("Cape"), FLinearColor(Late));
 	if (Wardrobe) Wardrobe->Sway(Swing);
 }
 

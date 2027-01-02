@@ -52,6 +52,7 @@ Points 1 and 2 describe the older movement. With the clips, the legs, arms and t
 3. **Dodge.** See below.
 4. **Feet.** Locks, catch-up steps and a small hip drop when a planted leg would run out of length.
 5. **Hands.** The front hand takes the spear shaft where it actually is, as far along as the arm reaches. The bowstring hand follows the held bow. Fingers close around the handle.
+6. **Cloth.** `USeekerAppearanceComponent` gives the cloth's material two offsets that grow towards the hem. `Swing` trails every loose hem behind the run. `Cape` is for the shoulder cape alone, which is skinned to the upper arm: its hem follows the arm late and hangs lower the further the arm is raised. `check_stride.py --film` shows it from behind in `strip_jog_cape.png` and `strip_sprint_cape.png`. Rebuild only the material with `OUTFIT_CLOTH_ONLY=1` and `local_runtime.py outfit_import.py`.
 
 ## Dodge (0.43 s)
 

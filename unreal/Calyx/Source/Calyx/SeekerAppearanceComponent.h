@@ -65,6 +65,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<USkeletalMeshComponent> Drape;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> Cloth;
 	FVector Swing = FVector::ZeroVector, SwingSpeed = FVector::ZeroVector; // how far loose hems trail, in world centimetres
+	FVector CapeAt = FVector::ZeroVector, CapeSpeed = FVector::ZeroVector; // a point on the left upper arm, seen from the Seeker, as the cape's hem follows it
 	TSharedPtr<FStreamableHandle> WeaponLoad; // the spear's and the bow's looks, held while she carries them
 	FCalOutfit Profile;
 	int32 DyedSeat = INDEX_NONE;

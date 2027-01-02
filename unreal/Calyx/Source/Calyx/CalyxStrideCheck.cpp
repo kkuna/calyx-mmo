@@ -21,7 +21,7 @@ namespace CalyxStride
 {
 enum class EPad : uint8 { Steady, Weave, Circle, Corners, About, Brief }; // Brief: the key is let go after Each seconds
 enum class EAct : uint8 { None, Jump, Dodge, Swap };
-enum class EView : uint8 { Play, Front, Side, Quarter };
+enum class EView : uint8 { Play, Front, Side, Quarter, Cape };
 
 struct FPart
 {
@@ -137,7 +137,11 @@ const FPart Film[] = {
 	{ .Name = TEXT("sprint_hands"), .Seconds = 1.55f, .F = 1, .bSprint = true, .Photo = TEXT("sprint_hands"), .PhotoAt = 0.6f, .View = EView::Quarter, .Shots = 8, .Gap = 0.07f },
 	{ .Name = TEXT("rest12"), .Seconds = 1.6f, .bTurn = true, .Act = EAct::Swap, .View = EView::Side },
 	{ .Name = TEXT("sprint_bow"), .Seconds = 1.55f, .F = 1, .bSprint = true, .Photo = TEXT("sprint_bow"), .PhotoAt = 0.6f, .View = EView::Quarter, .Shots = 8, .Gap = 0.07f },
-	{ .Name = TEXT("rest13"), .Seconds = 1.0f, .View = EView::Side },
+	{ .Name = TEXT("rest13"), .Seconds = 1.3f, .bTurn = true, .View = EView::Side },
+	{ .Name = TEXT("jog_cape"), .Seconds = 1.6f, .F = 1, .Photo = TEXT("jog_cape"), .PhotoAt = 0.6f, .View = EView::Cape, .Shots = 8, .Gap = 0.08f },
+	{ .Name = TEXT("rest14"), .Seconds = 1.3f, .bTurn = true, .View = EView::Side },
+	{ .Name = TEXT("sprint_cape"), .Seconds = 1.55f, .F = 1, .bSprint = true, .Photo = TEXT("sprint_cape"), .PhotoAt = 0.6f, .View = EView::Cape, .Shots = 8, .Gap = 0.07f },
+	{ .Name = TEXT("rest15"), .Seconds = 1.0f, .View = EView::Side },
 };
 bool Filming() { static const bool bFilm = FParse::Param(FCommandLine::Get(), TEXT("CalyxStrideFilm")); return bFilm; }
 TConstArrayView<FPart> List() { return Filming() ? MakeArrayView(Film) : MakeArrayView(Parts); }
@@ -272,9 +276,9 @@ void FCalyxStrideCheck::Picture(ACalyxController& PC, const ACalyxCharacter& Pla
 		}
 		// Standing still she keeps her own heading. On the move, and in reversals, the view is the steady reference.
 		const float Front = Part.F == 0 && Part.Keys == EPad::Steady ? Player.GetActorRotation().Yaw : ViewYaw;
-		const float Round = Part.View == EView::Front ? 8.f : Part.View == EView::Side ? 90.f : 42.f;
+		const float Round = Part.View == EView::Front ? 8.f : Part.View == EView::Side ? 90.f : Part.View == EView::Cape ? -138.f : 42.f;
 		const FVector Centre = Player.GetActorLocation() + Player.GetVelocity() * Dt; // where this frame's movement will take her
-		const FVector From = Centre + FRotator(0, Front + Round, 0).Vector() * 560.f + FVector(0, 0, 18);
+		const FVector From = Centre + FRotator(0, Front + Round, 0).Vector() * (Part.View == EView::Cape ? 330.f : 560.f) + FVector(0, 0, Part.View == EView::Cape ? 60 : 18);
 		Camera->SetActorLocationAndRotation(From, (Centre - From).Rotation());
 	}
 	if (Part.Photo && Shot < Part.Shots && Time >= Part.PhotoAt + Shot * Part.Gap && !FScreenshotRequest::IsScreenshotRequested())

@@ -1,5 +1,5 @@
 # Imports the Seeker's woven drape (cape, belt tails, brooch, quiver trim) into /Game/Hunt/Outfit. Runs inside the Unreal 5.9 editor or its
-# Python commandlet. Safe to run again: it updates the same assets. Needs assets/outfit/import/ and Epic's Manny mesh already in the project.
+# Python commandlet. Safe to run again: it updates the same assets. OUTFIT_CLOTH_ONLY=1 rebuilds just the cloth material. Needs assets/outfit/import/ and Epic's Manny mesh already in the project.
 import os, unreal
 try: HERE = os.path.dirname(os.path.abspath(__file__))
 except NameError: HERE = os.path.join(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()), '..', 'scripts')
@@ -58,7 +58,10 @@ def cloth_material(pattern, weave, normal):
     # The second UV set holds how loose each point hangs, and a phase. Loose cloth trails by Swing, in world centimetres, and stirs a little.
     uv = g.node('TextureCoordinate', coordinate_index=1); loose, phase = g.node('ComponentMask', r=True, g=False, b=False, a=False), g.node('ComponentMask', r=False, g=True, b=False, a=False); g.link(uv, loose); g.link(uv, phase)
     beat = g.node('Sine', period=1.0); g.link(g.op('Add', g.op('Multiply', g.node('Time'), g.number(.42)), phase), beat); stir = g.op('Multiply', g.node('VertexNormalWS'), g.op('Multiply', beat, g.scalar('Stir', 1.1)))
-    g.out(g.op('Multiply', g.op('Add', g.vector('Swing', unreal.LinearColor(0, 0, 0, 0)), stir), loose), MP.MP_WORLD_POSITION_OFFSET); return g.done()
+    # Cape moves the shoulder cape alone: what lies over a metre up before she is posed. The belt tails are still pinned at that height.
+    up = g.node('ComponentMask', r=False, g=False, b=True, a=False); g.link(g.node('PreSkinnedPosition'), up); high = g.node('Saturate'); g.link(g.op('Multiply', g.op('Subtract', up, g.number(98)), g.number(.1)), high)
+    cape = g.op('Multiply', g.vector('Cape', unreal.LinearColor(0, 0, 0, 0)), high)
+    g.out(g.op('Multiply', g.op('Add', g.op('Add', g.vector('Swing', unreal.LinearColor(0, 0, 0, 0)), cape), stir), loose), MP.MP_WORLD_POSITION_OFFSET); return g.done()
 
 def trim_material(color, grm):
     g = Graph('M_SeekerDrapeTrim'); c, o = g.sample(color, ST.SAMPLERTYPE_COLOR), g.sample(grm, ST.SAMPLERTYPE_MASKS); g.out((c, 'RGB'), MP.MP_BASE_COLOR); g.out((o, 'G'), MP.MP_ROUGHNESS); g.out((o, 'B'), MP.MP_METALLIC)
@@ -94,7 +97,10 @@ def verify(name, a, manny, found, slots):
     # Imported bounds may be padded, so only gross errors of scale or axis are refused.
     if missing or far > 0.05 or turned > 1e-4 or sorted(found) != sorted(slots) or not 120 < top < 230: raise RuntimeError(name + ' does not match Manny. See the OUTFIT line above.')
 
-pattern = texture('T_Drape_Pattern', 'TC_BC7', 'TEXTUREGROUP_CHARACTER_SPECULAR'); weave = texture('T_Drape_Cloth', 'TC_MASKS', 'TEXTUREGROUP_CHARACTER_SPECULAR'); normal = texture('T_Drape_Normal', 'TC_NORMALMAP', 'TEXTUREGROUP_CHARACTER_NORMAL_MAP')
-color = texture('T_DrapeTrim_Color', 'TC_DEFAULT', 'TEXTUREGROUP_CHARACTER', True); grm = texture('T_DrapeTrim_GRM', 'TC_MASKS', 'TEXTUREGROUP_CHARACTER_SPECULAR')
-mesh('SKM_SeekerDrape', {'M_SeekerDrape': cloth_material(pattern, weave, normal), 'M_SeekerDrapeTrim': trim_material(color, grm)})
-unreal.log('OUTFIT IMPORT OK')
+if os.environ.get('OUTFIT_CLOTH_ONLY'): # a change of the cloth's material alone leaves the mesh and the sheets as they are
+    cloth_material(*[unreal.load_asset(f'{ROOT}/{n}') for n in ('T_Drape_Pattern', 'T_Drape_Cloth', 'T_Drape_Normal')]); unreal.log('OUTFIT CLOTH OK')
+else:
+    pattern = texture('T_Drape_Pattern', 'TC_BC7', 'TEXTUREGROUP_CHARACTER_SPECULAR'); weave = texture('T_Drape_Cloth', 'TC_MASKS', 'TEXTUREGROUP_CHARACTER_SPECULAR'); normal = texture('T_Drape_Normal', 'TC_NORMALMAP', 'TEXTUREGROUP_CHARACTER_NORMAL_MAP')
+    color = texture('T_DrapeTrim_Color', 'TC_DEFAULT', 'TEXTUREGROUP_CHARACTER', True); grm = texture('T_DrapeTrim_GRM', 'TC_MASKS', 'TEXTUREGROUP_CHARACTER_SPECULAR')
+    mesh('SKM_SeekerDrape', {'M_SeekerDrape': cloth_material(pattern, weave, normal), 'M_SeekerDrapeTrim': trim_material(color, grm)})
+    unreal.log('OUTFIT IMPORT OK')
