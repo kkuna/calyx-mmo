@@ -68,11 +68,12 @@ Settled on 1 January 2027, all as recommended.
 - **The Seeker keeps its model and skeleton and gets recorded motion:** the owner found the character stiff on 2 January 2027. The cause is that nearly all motion is made by code over one jog clip. Locomotion comes from Epic's Game Animation Sample, which the owner created with the Launcher at `C:\Users\kunic\Documents\Unreal Projects\GameAnimationSample`. Weapon motion comes from Epic's free Paragon kits, animations only, starting with Sparrow for the bow. Server timing and all gameplay numbers stay. (Owner and Claude.)
 - **Fab's "Allow use with AI: No" mark does not stop us using a listing:** the owner decided on 2 January 2027 that the mark is about training AI on the content, and that working with the assets through AI assistants is fine. Fab's own listing data calls the field `aiTrainingForbidden`. Of the listings in use, the Game Animation Sample and Burned-out Cars carry it. Nothing of ours trains on any asset. (Owner.)
 - **Combat animations are built out for all five weapons,** after the bow, from Epic's free Paragon kits, animations only: the owner approved the downloads on 2 January 2027. (Owner.)
+- **No climbing and no pull-ups:** the owner asked for vaulting, climbing and sliding on 2 January 2027, then decided the same day against a ledge pull-up as well as free climbing. Ledges are reached only by stairs, ramps and jumps, so a machine can always reach a player. (Owner.)
 - **Tempering small pieces:** a temper never charges for a level that adds nothing. One press goes to the next level that improves a stat, at the summed price. Power is unchanged. (Decided by Claude while the owner was away; say so to change it.)
 
 ## In progress
 
-Two helpers are working: real movement for the Seeker (the owner's three faults first, then the bow), and the new moves (slide, vault, pull-up). The Fab trial for the roads is done and waits for the owner's verdict on the look. Each line below is marked **(now)** further down.
+Two helpers are working: real movement for the Seeker (the owner's three faults first, then the bow), and the new moves (slide and vault). The Fab trial for the roads is done and waits for the owner's verdict on the look. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. Bull valve commissions, choose-after-you-see retuning and the temper rule are done and committed. Save format 6
 2. **World stage 2:** done and committed
@@ -358,13 +359,11 @@ The game lagged at 2560×1440 on Epic. Measured cause: the graphics card is the 
     - [ ] Each gets a measured case in `check_stride.py`
   - [ ] **(now)** Phase 2, the Hunter Bow from Paragon: Sparrow's animations, converted to our skeleton and fitted to the weapon's timing
   - [ ] Then the other four, approved by the owner: Arc-Spear (Feng Mao or Wukong), Shock-Maul (Kwang or Greystone), Pulse Staff (Gideon or Phase), Mender's Staff (The Fey). One weapon at a time, each committed and packaged so the owner can try it
-- [ ] **(now)** New moves the owner asked for on 2 January 2027: slide, vault and pull-up. Design by Claude; the numbers are starting points. The record will be `unreal/design/traversal-moves.md`
+- [ ] **(now)** New moves the owner asked for on 2 January 2027: slide and vault. Design by Claude; the numbers are starting points. The record will be `unreal/design/traversal-moves.md`
   - [ ] **Slide:** sprint, then Left Ctrl (can be rebound). It starts at the speed she has and never adds speed on the flat: about 1.2 s and 6 m. Downhill it is faster and longer, up to 1100 cm/s. It cannot start on a climb steeper than 10 degrees. Jump, dodge or an attack ends it; a jump keeps the speed. She is low enough to pass under things 1.1 m high. No protection from damage: the dodge stays the defensive move
-  - [ ] **Vault:** Jump toward a low obstacle (40 to 120 cm high, up to 120 cm deep) takes her over it at speed
-  - [ ] **Pull-up:** Jump at a ledge 120 to 230 cm up, from the ground or in the air, pulls her onto it. This is what "climbing" means here. No free climbing of cliffs, so the valley's edges hold
+  - [ ] **Vault:** Jump toward a low obstacle (40 to 120 cm high, up to 120 cm deep) takes her over it at speed. It only goes over, to ground at about the same height, never up onto something
   - [ ] Only on the solid world, never on machines, players or the valley's invisible walls. The server decides; friends see the same move
   - [ ] `check_traversal.py`: each move, each refusal, two players, and 100 ms of lag
-  - [ ] Report wanted: can a player on a ledge now shoot machines that cannot reach them?
 
 From a checklist of rendering terms the owner shared on 1 January 2027. Most of it is already in the [craft standards](05-craft-visuals-and-game-feel.md) or comes with Unreal. These are the parts the game doesn't have yet. None is urgent.
 
