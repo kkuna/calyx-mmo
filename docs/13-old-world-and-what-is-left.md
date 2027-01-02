@@ -41,6 +41,8 @@ The Old World ended long ago, and the restoring machines have been growing fores
 
 Do not make it tidy, and do not make it recent. No skeletons at the wheel, no fresh wreckage. This is archaeology with machines grazing in it.
 
+**Sealed places are the exception.** Where air, water and roots never got in, such as a bunker, a vault or a deep basement, the Old World is well preserved: paint, glass, paper, working lights. The owner asked for this on 2 January 2027. It makes going underground feel like a find, so keep it rare above ground.
+
 ## Each region's Old World
 
 | Region | What stood here | Remnants to build |
@@ -85,12 +87,13 @@ The town's layout, positions and walking routes do not change. This is a change 
 
 - **Large structures** (bridges, piers, building shells, road pieces) are made by Blender script, as the overpass is, so sizes and collision are exact and parts repeat.
 - **Surfaces**: concrete, asphalt, rust and painted metal from the free Megascans surfaces on Fab, through the [local art route](../art/README.md#art-that-is-not-in-git). The game must still look right without them.
-- **Vehicles and one-off wrecks**: one complete model each from Tripo (a saloon shell, a van, a bus, a truck cab, a tractor), cleaned in Blender, with two or three decay states from one mesh. Original designs, no real makes.
+- **Fab first.** Search the free catalogue for ruins, road pieces, wrecks and clutter before making anything, and let the owner pick. Most packs show a world abandoned for decades, so expect to strip glass and paint and add rust and plants.
+- **Vehicles and one-off wrecks**, where Fab has nothing that fits: one complete model each from Tripo (a saloon shell, a van, a bus, a truck cab, a tractor), cleaned in Blender, with two or three decay states from one mesh. Original designs, no real makes.
 - **Clutter**: drums, tyres, cones, pallets, cable reels, signs. Check Fab for a free set first, then script or Tripo.
 
 ## Order of work
 
-This is the next iteration after the first two landmarks. Each step ends with something to look at in the game.
+This is the next iteration after the first two landmarks. Each step ends with something to look at in the game. The owner agreed the order on 2 January 2027 and chose steps 1 and 2, roads and wrecks, as the first pass, with Fab's free catalogue searched first and the owner picking from a shortlist.
 
 1. **A kit of Old-World pieces** from the overpass: concrete pier, slab and wall panel, guard rail, lamp post, sign, kerb, road crust, rubble. One material set. Everything after draws on it.
 2. **The road bed** along the High road and the western road, with the first three car shells.

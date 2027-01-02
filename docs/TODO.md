@@ -59,6 +59,11 @@ Settled on 1 January 2027, all as recommended.
 - **The Old World is a ruined modern civilization, and it must show:** concrete, asphalt, steel, cars. The owner said on 2 January 2027 that the Broken Overpass fits the theme and the town does not. The overpass is the reference piece; the stone aqueduct and timber-only Sunreach are restyled in the next iteration, on the same footprints. See [The Old World and what is left of it](13-old-world-and-what-is-left.md). (Owner; the plan is Claude's.)
 - **Medieval Village sample dropped:** its buildings do not fit the Old-World direction, so nothing is taken from it. (Claude, 2 January 2027.)
 - **The next iteration is planned with the owner, not before:** when the parallel-runs and landmarks helpers have reported, stop and plan the Old-World restyle together. No builder starts on it until then. (Owner, 2 January 2027.)
+- **Restyle plan, agreed with the owner on 2 January 2027:**
+  - **Age:** outdoors the Old World is centuries old and swallowed by forest. Sealed places (bunkers, vaults, underground) are well preserved.
+  - **Sunreach:** rebuilt in place on the dish's ruined ground station. Layout and routes stay.
+  - **Art:** Fab first. Claude searches the free catalogue and shows a shortlist with pictures; nothing is downloaded until the owner picks. Gaps are filled by scripted pieces and Tripo.
+  - **First pass:** roads and wrecks. Old asphalt, kerbs, guard rails, signs and the first car shells along the High road and the western road, and the overpass's rails and lamps put right. The aqueduct, the dish and Sunreach follow in later passes.
 - **Tempering small pieces:** a temper never charges for a level that adds nothing. One press goes to the next level that improves a stat, at the summed price. Power is unchanged. (Decided by Claude while the owner was away; say so to change it.)
 
 ## In progress
