@@ -72,7 +72,7 @@ Settled on 1 January 2027, all as recommended.
 
 ## In progress
 
-One helper is working: real movement for the Seeker. The Fab trial for the roads is done and waits for the owner's verdict on the look. Each line below is marked **(now)** further down.
+Two helpers are working: real movement for the Seeker (the owner's three faults first, then the bow), and the new moves (slide, vault, pull-up). The Fab trial for the roads is done and waits for the owner's verdict on the look. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. Bull valve commissions, choose-after-you-see retuning and the temper rule are done and committed. Save format 6
 2. **World stage 2:** done and committed
@@ -351,8 +351,20 @@ The game lagged at 2560×1440 on Epic. Measured cause: the graphics card is the 
   - [x] Measured: worst planted-foot wander 1.3 cm before and 1.4 after; town frame 9.25 to 9.27 ms before and 9.27 to 9.33 after; posing one Seeker 0.11 ms typical. Twenty Seekers worked out at about 2.2 ms of processor time a frame, not run
   - [ ] Open from phase 1: a foot jumps 9.9 cm in one frame when a shield strafe turns into a step back (7.0 before); 5.3 cm slide when stopping after a dodge; landings crouch deeply even at a run; the shoulder cape flips up stiffly in a sprint; `check_roles.py` and the staffs in hand not yet run with the new movement; twenty Seekers not actually run
   - [ ] `check_combat.py --render` fails now and then with "Aegis Dome failed to deploy": 2 of 5 runs with the clips, 1 of 2 without, so the clips are not the cause. Cause unknown
+  - [ ] **(now)** Faults the owner found playing the 03:15 build on 2 January 2027, fixed before the bow goes on:
+    - [ ] "going back is completely broken": moving backward
+    - [ ] The jump looks too high, and after landing the body keeps stepping as if it walks. The capsule's jump is about 117 cm; the builder measures picture against capsule before the height is changed
+    - [ ] The hands flail in the sprint
+    - [ ] Each gets a measured case in `check_stride.py`
   - [ ] **(now)** Phase 2, the Hunter Bow from Paragon: Sparrow's animations, converted to our skeleton and fitted to the weapon's timing
   - [ ] Then the other four, approved by the owner: Arc-Spear (Feng Mao or Wukong), Shock-Maul (Kwang or Greystone), Pulse Staff (Gideon or Phase), Mender's Staff (The Fey). One weapon at a time, each committed and packaged so the owner can try it
+- [ ] **(now)** New moves the owner asked for on 2 January 2027: slide, vault and pull-up. Design by Claude; the numbers are starting points. The record will be `unreal/design/traversal-moves.md`
+  - [ ] **Slide:** sprint, then Left Ctrl (can be rebound). It starts at the speed she has and never adds speed on the flat: about 1.2 s and 6 m. Downhill it is faster and longer, up to 1100 cm/s. It cannot start on a climb steeper than 10 degrees. Jump, dodge or an attack ends it; a jump keeps the speed. She is low enough to pass under things 1.1 m high. No protection from damage: the dodge stays the defensive move
+  - [ ] **Vault:** Jump toward a low obstacle (40 to 120 cm high, up to 120 cm deep) takes her over it at speed
+  - [ ] **Pull-up:** Jump at a ledge 120 to 230 cm up, from the ground or in the air, pulls her onto it. This is what "climbing" means here. No free climbing of cliffs, so the valley's edges hold
+  - [ ] Only on the solid world, never on machines, players or the valley's invisible walls. The server decides; friends see the same move
+  - [ ] `check_traversal.py`: each move, each refusal, two players, and 100 ms of lag
+  - [ ] Report wanted: can a player on a ledge now shoot machines that cannot reach them?
 
 From a checklist of rendering terms the owner shared on 1 January 2027. Most of it is already in the [craft standards](05-craft-visuals-and-game-feel.md) or comes with Unreal. These are the parts the game doesn't have yet. None is urgent.
 
