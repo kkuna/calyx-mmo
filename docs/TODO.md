@@ -63,7 +63,7 @@ Settled on 1 January 2027, all as recommended.
 
 ## In progress
 
-One helper is working: the first two landmarks, going into the game. Parallel Unreal runs are done. Each line below is marked **(now)** further down.
+No helper is working. The next step is to plan the Old-World restyle with the owner; see "Decided". Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. Bull valve commissions, choose-after-you-see retuning and the temper rule are done and committed. Save format 6
 2. **World stage 2:** done and committed
@@ -215,7 +215,14 @@ One helper is working: the first two landmarks, going into the game. Parallel Un
   - [ ] The same double colour conversion is still in the ground of Redrock, Frostveil and the Crater (`M_ValleyGround`, `M_ScanValley`). Fix it, and remove the Reach's compensation, when those regions are planted
   - [ ] Grass looks silvery against the low sun and its clumps are darker than the turf; one soft change of ground tone shows where the first region ends; the waterfall is a flat white sheet
   - [ ] The 20-player check needs more time for the Scrap-Hound's new health; a 48-second run ends before it dies
-  - [ ] **(now)** Landmarks are still plain blocks and now stand out more than anything else. The Broken Overpass and the Aqueduct Gate are being built from Blender scripts, like the aqueduct by Sunreach. The waterfall follows if time allows, then the dish
+  - [x] The first two landmarks are real structures, built from Blender scripts ([how](../unreal/design/landmarks.md)). Placement in `3633b0e`, notes and frame times in `65795b7`, 2 January 2027
+    - [x] Broken Overpass: a 50 m concrete deck 10 m above the High road, a fallen span as the ramp, rails, lamps, a sign, ivy and rubble. It comes into view at about 119 m on the High road and 136 m on the Meadow path
+    - [x] Aqueduct Gate: two piers 20.2 m apart with a broken arch, Sunreach's cloths, marker poles, a cairn and wrecks. It reads from 200 m down the East road. Its stone look is provisional and is rebuilt in concrete on the same footprint
+    - [x] Checks: rules 165 of 165, navigation 35 of 35 after a new bake, 9 landmark routes walked, 16 roads, population render, links. Frame times, one round at 2560x1440 (Epic / default, ms): town 9.5 / 6.0, overpass 8.2 / 5.0, gate 7.9 / 5.1
+    - [ ] Looks to fix: tall grass hides the foot of the overpass ramp; a plain stand-in pier shows behind the gate; the overpass's rails and lamp posts read as striped orange and green and as bamboo, not as rusted steel (Claude, from the pictures)
+    - [ ] Not measured or tried: a second frame-time round, the view from the deck, 20 players at either site, a full fight among the piers, the look on a PC without the scanned art. The wardrobe road and west checks and the connected route ran before the gate's marker poles moved 50 cm
+    - [ ] Two `check_wardrobe.py` runs started in the same second chose the same results folder and one crashed. Add the process number to the folder name
+    - [ ] The waterfall, the dish, the lake and the hill are still plain shapes. The dish belongs to the Old-World restyle
   - [ ] **Next iteration: the Old-World restyle**, in the order set in [document 13](13-old-world-and-what-is-left.md#order-of-work). Footprints, routes and placements stay
     - [ ] A kit of Old-World pieces taken from the overpass: pier, slab, wall panel, guard rail, lamp post, sign, kerb, road crust, rubble
     - [ ] The old road bed along the High road and the western road, with the first three car shells (Tripo, one model each)
