@@ -121,6 +121,7 @@ struct FCase
 	TFunction<void(ACalyxCharacter&)> Act;
 	TFunction<FString(const FSeen&, ACalyxCharacter&)> Judge; // empty when it is right
 	float Watch = 3;
+	bool bClose = false; // the camera, when it makes pictures
 	bool bVault = false; // the jump key in front of something, not the slide key
 };
 
@@ -138,6 +139,7 @@ struct FState
 	bool bEnded = false, bActed = false;
 	FString Film;  // the folder for pictures
 	TWeakObjectPtr<ACameraActor> Camera;
+	TWeakObjectPtr<AActor> Machine; // a live one to run at
 	int32 Shot = 0;
 	float ShotAt = 0;
 };
@@ -152,6 +154,15 @@ void AddBox(FState& S, const FVector& Middle, const FVector& Half, const float T
 	A->SetRootComponent(Box);
 	Box->RegisterComponent();
 	A->SetActorLocationAndRotation(Middle, FRotator(0, Turn, 0));
+	if (!S.Film.IsEmpty())
+	{
+		UStaticMeshComponent* Seen = NewObject<UStaticMeshComponent>(A);
+		Seen->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
+		Seen->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Seen->SetupAttachment(Box);
+		Seen->SetRelativeScale3D(Half / 50);
+		Seen->RegisterComponent();
+	}
 	S.Props.Add(A);
 }
 
@@ -315,6 +326,20 @@ void Plan(FState& S)
 	Refused(TEXT("vault 140 cm high, refused"), InLane(500, FVector(30, 200, 70)));
 	Refused(TEXT("vault 30 cm high, refused"), InLane(500, FVector(30, 200, 15)));
 	Refused(TEXT("vault a machine, refused"), InLane(500, FVector(30, 200, 45), 0, TEXT("MachineOfTheCheck")));
+	const auto Alive = [&S](UClass* Kind)
+	{
+		return [&S, Kind](ACalyxCharacter& Me, float& Heading)
+		{
+			if (!InLane()(Me, Heading)) return false;
+			FActorSpawnParameters Params;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			const FVector2D At = Lane[0] + FVector2D(FRotator(0, Heading, 0).Vector()) * 700;
+			S.Machine = S.Level->SpawnActor<AActor>(Kind, FVector(At, Valley::Ground(At)), FRotator(0, Heading + 90, 0), Params);
+			S.Props.Add(S.Machine);
+			return S.Machine.IsValid();
+		};
+	};
+	Refused(TEXT("vault a live Scrap-Hound, refused"), Alive(AScrapHound::StaticClass())); // a Bellow-Bull goes home to its yard at once
 	Refused(TEXT("vault something named like the valley's wall, refused"), InLane(500, FVector(30, 200, 45), 0, TEXT("ValleyWallOfTheCheck")));
 	Refused(TEXT("vault the valley's real wall, refused"), [&S](ACalyxCharacter& Me, float& Heading)
 	{
@@ -352,7 +377,7 @@ void Plan(FState& S)
 	Refused(TEXT("vault out of the valley, refused"), Behind(600, FVector(20, 200, 400), TEXT("ValleyWallOfTheCheck")));
 }
 
-/** Ten pictures a second from the side, then again from in front. The script lays them in strips. */
+/** Ten pictures a second from the side, then again from in front, and of the hand on a real stone from near by. The script lays them in strips. */
 void Picture(FState& S, ACalyxController& PC, const ACalyxCharacter& Me, const float Dt)
 {
 	if (!S.Camera.IsValid())
@@ -363,12 +388,14 @@ void Picture(FState& S, ACalyxController& PC, const ACalyxCharacter& Me, const f
 		PC.SetViewTarget(S.Camera.Get());
 		if (AHUD* Hud = PC.GetHUD()) Hud->bShowHUD = false;
 	}
-	const FVector Feet = Me.GetActorLocation() - FVector(0, 0, Me.GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	FVector Feet = Me.GetActorLocation() - FVector(0, 0, Me.GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	if (S.Phase == 3) Feet.Z = FMath::Min(Feet.Z, S.From.Z - 92); // over a stone the picture stays down
 	const FVector Middle = Feet + Me.GetVelocity() * Dt + FVector(0, 0, 80);
-	const FVector From = Middle + FRotator(0, S.Heading + (S.Item % 2 ? 40.f : -90.f), 0).Vector() * 520.f + FVector(0, 0, 40);
+	FVector From = Middle + FRotator(0, S.Heading + (S.Item % 2 ? 40.f : -90.f), 0).Vector() * 640.f + FVector(0, 0, 40);
+	if (S.Cases[S.Item].bClose) From = Middle + FRotator(0, S.Heading - 50.f, 0).Vector() * 230.f + FVector(0, 0, 190); // over the grass, on to her hand
 	S.Camera->SetActorLocationAndRotation(From, (Middle - From).Rotation());
 	if (S.Phase != 3 || S.Clock < S.ShotAt || S.Shot >= 14 || FScreenshotRequest::IsScreenshotRequested()) return;
-	S.ShotAt = S.Clock + 0.1f;
+	S.ShotAt = S.Clock + (S.Cases[S.Item].bVault ? 0.06f : 0.1f);
 	FScreenshotRequest::RequestScreenshot(S.Film / FString::Printf(TEXT("%02d_%02d.png"), S.Item, S.Shot++), false, false);
 }
 
@@ -378,6 +405,7 @@ void Alone(FState& S, ACalyxController& PC, ACalyxCharacter& Me, const float Dt)
 	{
 		for (TWeakObjectPtr<AActor>& A : S.Props) if (A.IsValid()) A->Destroy();
 		S.Props.Reset();
+		S.Machine = nullptr;
 		if (++S.Item >= S.Cases.Num())
 		{
 			S.bEnded = true;
@@ -408,7 +436,19 @@ void Alone(FState& S, ACalyxController& PC, ACalyxCharacter& Me, const float Dt)
 	if (S.Phase == 2)
 	{
 		if (S.Clock < C.RunUp) return;
-		if (C.bVault && S.Clock < 3 && FVector2D::Distance(S.Start, FVector2D(Me.GetActorLocation())) < S.Front - 38 - 60) return;
+		if (S.Machine.IsValid())
+		{
+			// Close enough that a stone in the machine's place would be vaulted.
+			FHitResult Hit;
+			FCollisionObjectQueryParams Bodies(ECC_Pawn);
+			Bodies.AddObjectTypesToQuery(ECC_WorldDynamic);
+			const FVector Eye = Me.GetActorLocation() - FVector(0, 0, 12);
+			const bool bNear = S.Level->SweepSingleByObjectType(Hit, Eye, Eye + Ahead * 130, FQuat::Identity, Bodies, FCollisionShape::MakeCapsule(12, 44), FCollisionQueryParams(NAME_None, false, &Me)) && Hit.GetActor() == S.Machine.Get();
+			if (!bNear && S.Clock < 3) return;
+			if (bNear) { UE_LOG(LogCalyx, Display, TEXT("TRAVERSAL %s alive, %.0f cm ahead of her middle"), *S.Machine->GetClass()->GetName(), Hit.Distance); }
+			else { ++S.Bad; UE_LOG(LogCalyx, Error, TEXT("TRAVERSAL she never got near the machine")); }
+		}
+		else if (C.bVault && S.Clock < 3 && FVector2D::Distance(S.Start, FVector2D(Me.GetActorLocation())) < S.Front - 38 - 60) return;
 		S.Seen.SpeedAt = S.Seen.Top = Speed;
 		S.Seen.StaminaAt = Me.Combat->Stamina01();
 		S.From = Me.GetActorLocation();
@@ -603,14 +643,15 @@ void Step(ACalyxController& PC, ACalyxCharacter& Player, const float Dt)
 			for (const FCase& C : S.Cases)
 			{
 				const FString Name = C.Name;
-				if (Name == TEXT("flat") || Name == TEXT("down a steep hill") || Name == TEXT("jump out") || Name.StartsWith(TEXT("vault, "))) { Twice.Add(C); Twice.Add(C); }
+				if (Name == TEXT("flat") || Name == TEXT("down a steep hill") || Name == TEXT("jump out") || Name.StartsWith(TEXT("vault a block")) || Name.StartsWith(TEXT("vault, "))) { Twice.Add(C); Twice.Add(C); }
+				if (Name.StartsWith(TEXT("vault a block"))) { Twice.Add_GetRef(C).bClose = true; Twice.Add_GetRef(C).bClose = true; }
 			}
 			S.Cases = MoveTemp(Twice);
 		}
 	}
 	if (FAssetCompilingManager::Get().GetNumRemainingAssets() > 0) return;
 	S.Settled += Dt;
-	ClearMachines(*Player.GetWorld());
+	if (!S.Machine.IsValid()) ClearMachines(*Player.GetWorld());
 	if (S.Settled < (S.Film.IsEmpty() ? 1.5f : 6.f)) return;
 	Alone(S, PC, Player, Dt);
 	if (!S.Film.IsEmpty() && !S.bEnded) Picture(S, PC, Player, Dt);

@@ -1,5 +1,9 @@
 #include "CalyxTraversalPose.h"
 #include "TwoBoneIK.h"
+#include "Calyx.h"
+#include "Animation/AnimSequence.h"
+#include "Misc/PackageName.h"
+#include "UObject/StrongObjectPtr.h"
 
 namespace CalyxTraversalPose
 {
@@ -67,6 +71,193 @@ struct FBody
 	FCompactPose& Pose;
 	TArray<FTransform, TInlineAllocator<160>> At, Bind;
 };
+
+// ---- the recorded clips. The seconds come from what scripts/move_import.py prints
+enum { Into, On, Up, Across, Clips };
+const TCHAR* const Names[Clips] = { TEXT("Slide_FootOut_Into_Lfoot"), TEXT("Slide_FootOut_Loop"), TEXT("Slide_FootOut_Out_Moving_Run"), TEXT("Traversal_Hurdle_1_0_run_F_Lfoot") };
+constexpr float DropFrom = 0.7f, Dropped = 1.05f;  // she lets herself fall, and is down
+constexpr float RiseFrom = 0.25f, Risen = 0.75f;   // up again, and the run takes over
+constexpr float LeapFrom = 0.53f, AtNear = 0.742f, AtFar = 0.838f, LandAt = 1.03f; // off the ground, over the near edge, over the far one, down
+constexpr double ClipHigh = 100, ClipDeep = 50;    // the obstacle that was jumped over there
+
+TAutoConsoleVariable<int32> CVarClips(TEXT("calyx.MoveClips"), 1, TEXT("Slide and vault with the recorded clips if they are installed. 0 is the poses made in code."));
+TStrongObjectPtr<UAnimSequence> Loaded[Clips];
+
+void Preload()
+{
+	static bool bAsked = false;
+	if (bAsked || IsRunningDedicatedServer() || !FApp::CanEverRender()) return;
+	bAsked = true;
+	for (int32 N = 0; N < Clips; ++N)
+	{
+		const FString Path = FString(TEXT("/Game/Hunt/LocalMotion/Moves/")) + Names[N];
+		if (!FPackageName::DoesPackageExist(Path))
+		{
+			UE_LOG(LogCalyx, Display, TEXT("Moves: the recorded slide and vault are not here, so the poses made in code stay. See scripts/move_import.py"));
+			return;
+		}
+		LoadPackageAsync(Path, FLoadPackageAsyncDelegate::CreateLambda([N](const FName&, UPackage* Package, EAsyncLoadingResult::Type)
+		{
+			Loaded[N].Reset(Package ? FindObject<UAnimSequence>(Package, Names[N]) : nullptr);
+			if (!Loaded[N]) UE_LOG(LogCalyx, Warning, TEXT("Moves: %s did not load. Run scripts/move_import.py again"), Names[N]);
+		}));
+	}
+}
+
+FQuat Mirrored(const FQuat& Q) { return FQuat(Q.X, -Q.Y, -Q.Z, Q.W); } // left for right
+}
+
+void FCalyxTraversalProxy::PreUpdate(UAnimInstance* Instance, float Dt)
+{
+	using namespace CalyxTraversalPose;
+	FCalyxAnimProxy::PreUpdate(Instance, Dt);
+	Preload();
+	bool bAll = CVarClips.GetValueOnGameThread() != 0;
+	for (const TStrongObjectPtr<UAnimSequence>& Clip : Loaded) bAll &= Clip.IsValid();
+	for (int32 N = 0; N < Clips; ++N) Recorded[N] = bAll ? Loaded[N].Get() : nullptr;
+	if (!bAll) { Now = nullptr; bRising = false; }
+}
+
+bool FCalyxTraversalProxy::Choose(const float Dt)
+{
+	using namespace CalyxTraversalPose;
+	if (!Recorded[0]) return false;
+	const bool bSlide = (In.Move == ECalyxMove::Slide || In.bLow) && !Aid.bDowned, bVault = In.Move == ECalyxMove::Vault && !Aid.bDowned;
+	const bool bBow = In.Held == ECalyxWeapon::Bow;
+	if (bVault)
+	{
+		// Where she is between the stone's edges says which moment it is, so a friend sees the hand and the stone together whatever the ping.
+		const FCalyxVault& V = In.Vault;
+		const double Whole = FVector::Dist2D(V.From, V.To), Along = FMath::Clamp((In.MeshToWorld.GetLocation() - V.From) | V.Way(), 0., FMath::Max(Whole, 1.));
+		const double Middle = (V.Near + V.Far) * 0.5, Half = FMath::Max(V.Far - V.Near, ClipDeep) * 0.5;
+		const double Near = FMath::Max(Middle - Half, 1.), Far = FMath::Clamp(Middle + Half, Near + 1, FMath::Max(Whole - 1, Near + 1));
+		At = float(Along < Near ? FMath::Lerp(double(LeapFrom), double(AtNear), Along / Near) : Along < Far ? FMath::Lerp(double(AtNear), double(AtFar), (Along - Near) / (Far - Near))
+			: FMath::Lerp(double(AtFar), double(LandAt), (Along - Far) / FMath::Max(Whole - Far, 1.)));
+		// The clip's hips go over a stone of its own height. The capsule is lifted over this one already.
+		const double Ground = FMath::Lerp(V.From.Z, V.To.Z, Along / FMath::Max(Whole, 1.)), High = V.Top - Ground, Lift = FMath::Max(In.MeshToWorld.GetLocation().Z + 2 - Ground, 0.);
+		Higher = (High - ClipHigh) * FMath::Clamp(Lift / FMath::Max(High + 6, 1.), 0., 1.) - Lift;
+		Now = Recorded[Across]; bMirror = bBow; bRising = false;
+		return true;
+	}
+	if (bSlide)
+	{
+		const bool bGoing = Now == Recorded[Into] || Now == Recorded[On];
+		if (!bGoing || bRising) { Now = Recorded[Into]; At = DropFrom; }
+		else At += Dt * (Now == Recorded[Into] && At < Dropped ? 1.3f : 1.f);
+		if (Now == Recorded[Into] && At >= Now->GetPlayLength()) { At -= Now->GetPlayLength(); Now = Recorded[On]; } // which begins as the other ends
+		if (Now == Recorded[On]) At = FMath::Fmod(At, Now->GetPlayLength());
+		Higher = 0; bMirror = !bBow; bRising = false; // the hand without the weapon is the one on the ground
+		return true;
+	}
+	if (!Now) return false;
+	if (Now == Recorded[Across]) { At += Dt; Higher = 0; return true; } // runs on while it fades
+	if (Now != Recorded[Up])
+	{
+		// Anything else she does at once has the body to itself.
+		bRising = !bAir && In.DodgeTime < 0 && In.Action == ECalAction::None && In.AttackTime < 0 && In.Velocity.Size2D() > 150;
+		if (!bRising) { At += Dt; return true; }
+		Now = Recorded[Up]; At = RiseFrom;
+		return true;
+	}
+	At += Dt * FMath::Clamp(float(In.Velocity.Size2D()) / 300.f, 1.f, 1.8f);
+	bRising &= At < Risen && !bAir && In.DodgeTime < 0 && In.Action == ECalAction::None && In.AttackTime < 0;
+	return true;
+}
+
+void FCalyxTraversalProxy::Play(FPoseContext& Output, const float Weight)
+{
+	using namespace CalyxTraversalPose;
+	FPoseContext Seen(Output);
+	Seen.ResetToRefPose();
+	FAnimationPoseData Data(Seen);
+	Now->GetAnimationPose(Data, FAnimExtractContext(FMath::Clamp(double(At), 0., Now->GetPlayLength() - 1e-3), false, {}, false));
+	const FBone Root(0);
+	const double Raised = Seen.Pose[Root].GetLocation().Z; // the clip's own root goes over the stone, and along, which here is the capsule's work
+	Seen.Pose[Root] = Seen.Pose.GetBoneContainer().GetRefPoseTransform(Root);
+	Seen.Pose.NormalizeRotations();
+
+	FBody R(Output.Pose), C(Seen.Pose);
+	const int32 Count = Output.Pose.GetNumBones();
+	const FBone Pelvis = R.Find(TEXT("pelvis"));
+	const FBone Arm[2][3] = { { R.Find(TEXT("upperarm_l")), R.Find(TEXT("lowerarm_l")), R.Find(TEXT("hand_l")) }, { R.Find(TEXT("upperarm_r")), R.Find(TEXT("lowerarm_r")), R.Find(TEXT("hand_r")) } };
+	const FBone Collar[2] = { R.Find(TEXT("clavicle_l")), R.Find(TEXT("clavicle_r")) }, Grip[2] = { R.Find(TEXT("ik_hand_l")), R.Find(TEXT("ik_hand_r")) };
+	if (!Pelvis.IsValid() || !Arm[0][2].IsValid() || !Arm[1][2].IsValid()) return;
+	if (Pair.Num() != Count)
+	{
+		const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+		const FReferenceSkeleton& Known = Bones.GetReferenceSkeleton();
+		Pair.SetNumUninitialized(Count);
+		Kept.SetNumZeroed(Count);
+		for (const FBone I : Output.Pose.ForEachBoneIndex())
+		{
+			const int32 N = I.GetInt();
+			const FBone P = Output.Pose.GetParentBoneIndex(I);
+			Kept[N] = (P.IsValid() ? Kept[P.GetInt()] : 0) | (I == Collar[0] ? 1 : 0) | (I == Collar[1] ? 2 : 0) | (I == Arm[0][2] ? 4 : 0) | (I == Arm[1][2] ? 8 : 0);
+			FString Name = Known.GetBoneName(Bones.MakeMeshPoseIndex(I).GetInt()).ToString();
+			const bool bLeft = Name.EndsWith(TEXT("_l")), bRight = Name.EndsWith(TEXT("_r"));
+			if (bLeft || bRight) Name = Name.LeftChop(1) + (bLeft ? TEXT("r") : TEXT("l"));
+			const FBone Same = R.Find(*Name);
+			Pair[N] = Same.IsValid() ? Same.GetInt() : N;
+		}
+	}
+
+	// The clip in mesh space, and the other way round where the weapon is in the hand it leans on.
+	TArray<FQuat, TInlineAllocator<160>> Way;
+	Way.SetNumUninitialized(Count);
+	for (int32 N = 0; N < Count; ++N)
+	{
+		const int32 From = bMirror ? Pair[N] : N;
+		const FQuat Turned = C.Way(FBone(From)) * C.BindWay(FBone(From)).Inverse();
+		Way[N] = (bMirror ? Mirrored(Turned) : Turned) * C.BindWay(FBone(N));
+	}
+	FVector Hip = C.Where(Pelvis) + FVector(0, 0, Raised + Higher);
+	if (bMirror) Hip.X = -Hip.X;
+
+	FTransform Held[2];
+	for (int32 S = 0; S < 2; ++S) if (Grip[S].IsValid()) Held[S] = R.At[Grip[S].GetInt()].GetRelativeTransform(R.At[Arm[S][2].GetInt()]);
+	// The weapon stays in its hand. Over a stone the arm that carries it goes on as in the run. In a slide it rests in front of her as recorded,
+	// and only the hand still points the weapon where the run does. The swing of a running arm would wave it about.
+	const int32 Free = In.Held == ECalyxWeapon::Bow ? 1 : 0;
+	const bool bOverStone = Now == Recorded[Across];
+	const uint8 Keep = uint8((Free ? 1 : 2) * (bOverStone ? 1 : 4));
+	const FQuat Pointed = R.Way(Arm[1 - Free][2]);
+	const FQuat Ground = Pitch(Slope.X) * Roll(Bank.X);
+	R.Place(Pelvis, FMath::Lerp(R.Where(Pelvis), Ground.RotateVector(Hip), double(Weight)));
+	R.Turn(Pelvis, FQuat::Slerp(R.Way(Pelvis), Ground * Way[Pelvis.GetInt()], Weight));
+	TArray<uint8, TInlineAllocator<160>> Below;
+	Below.SetNumZeroed(Count);
+	for (int32 N = Pelvis.GetInt() + 1; N < Count; ++N)
+	{
+		const int32 P = Output.Pose.GetParentBoneIndex(FBone(N)).GetInt();
+		Below[N] = P == Pelvis.GetInt() || (P > 0 && Below[P]);
+		if (!Below[N] || (Kept[N] & Keep)) continue;
+		FTransform& Local = Output.Pose[FBone(N)];
+		Local.SetRotation(FQuat::Slerp(Local.GetRotation(), (Way[P].Inverse() * Way[N]).GetNormalized(), Weight).GetNormalized());
+	}
+	R.Solve(0);
+	if (!bOverStone) R.Turn(Arm[1 - Free][2], FQuat::Slerp(R.Way(Arm[1 - Free][2]), Ground * Pitch(8) * Pointed, Weight));
+
+	if (bOverStone && In.Move == ECalyxMove::Vault)
+	{
+		// The palm on the stone that is really there.
+		const FCalyxVault& V = In.Vault;
+		const FVector Stone = V.From + V.Way() * (V.Near + FMath::Min(18., (V.Far - V.Near) * 0.5));
+		FVector Goal = In.MeshToWorld.InverseTransformPosition(FVector(Stone.X, Stone.Y, V.Top + 6));
+		Goal.X += Free ? -32 : 32;
+		const float W = Weight * FMath::SmoothStep(-52.f, -30.f, float(Goal.Y)) * (1 - FMath::SmoothStep(50.f, 72.f, float(Goal.Y)));
+		if (W > 0.001f)
+		{
+			const FVector Palm = FMath::Lerp(R.Where(Arm[Free][2]), Goal, double(W)), Elbow = R.Where(Arm[Free][1]) + FVector(Free ? -10 : 10, -10, 0);
+			R.Limb(Arm[Free][0], Arm[Free][1], Arm[Free][2], Palm, Elbow, R.Way(Arm[Free][2]));
+		}
+	}
+	for (int32 S = 0; S < 2; ++S)
+	{
+		if (!Grip[S].IsValid()) continue;
+		const FTransform To = Held[S] * R.At[Arm[S][2].GetInt()];
+		R.Place(Grip[S], To.GetLocation());
+		R.Turn(Grip[S], To.GetRotation());
+	}
 }
 
 FTraversalPose FCalyxTraversalProxy::Slide() const
@@ -99,14 +290,14 @@ FTraversalPose FCalyxTraversalProxy::Over() const
 	const float T = V.Seconds > 0 ? FMath::Clamp(In.MoveTime / V.Seconds, 0.f, 1.f) : 1.f;
 	const float Up = FMath::Sin(UE_PI * T), Through = FMath::SmoothStep(0.25f, 0.8f, T);
 	const float Out = In.Held == ECalyxWeapon::Bow ? -1.f : 1.f;
-	P.Hip = FVector(-7 * Out * Up, 4, 90 - 32 * Up);
+	P.Hip = FVector(-7 * Out * Up, 4, 90 - 57 * Up); // the capsule is lifted over the stone already, so this is how low she keeps over it
 	P.HipTurn = 16 * Out * Up; P.HipPitch = FMath::Lerp(-20.f, 14.f, Through) * Up;
 	P.Turn = 8 * Out * Up; P.Lean = -36 * Up * (1 - 0.5f * Through);
 	P.HeadPitch = -4 * Up;
 	const int32 Front = Out > 0 ? 1 : 0, Back = 1 - Front;
-	P.Foot[Front] = FVector(-14 * Out, FMath::Lerp(10.f, 46.f, Through), 9 + 26 * Up); P.FootPitch[Front] = 12 * Up;
+	P.Foot[Front] = FVector(-14 * Out, FMath::Lerp(10.f, 46.f, Through), 9 + 5 * Up); P.FootPitch[Front] = 12 * Up;
 	P.Knee[Front] = FVector(-10 * Out, 40, 30);
-	P.Foot[Back] = FVector(-2 * Out, FMath::Lerp(-34.f, 22.f, Through), 11 + 30 * Up); P.FootPitch[Back] = -34 * Up;
+	P.Foot[Back] = FVector(-2 * Out, FMath::Lerp(-34.f, 22.f, Through), 11 + 9 * Up); P.FootPitch[Back] = -34 * Up;
 	P.Knee[Back] = FVector(4 * Out, 44, 14);
 	const FVector On = V.From + V.Way() * (V.Near + 18);
 	P.Free = In.MeshToWorld.InverseTransformPosition(FVector(On.X, On.Y, V.Top + 5)) + FVector(24 * Out, 0, 0);
@@ -175,15 +366,18 @@ bool FCalyxTraversalProxy::Evaluate(FPoseContext& Output)
 	const bool bSlide = In.Move == ECalyxMove::Slide && !Aid.bDowned;
 	const bool bVault = In.Move == ECalyxMove::Vault && !Aid.bDowned;
 	if (bSlide || bVault) bOver = bVault;
-	const bool bWanted = bSlide || In.bLow || (bVault && In.MoveTime < 0.8f * In.Vault.Seconds); // and back into the run as she lands
+	const bool bClip = Choose(Dt);
+	const bool bWanted = bSlide || In.bLow || bRising || (bVault && (bClip || In.MoveTime < 0.8f * In.Vault.Seconds)); // and back into the run as she lands
 	// Down quickly, up a little slower. Held down by a ceiling she creeps on in the same pose.
 	Share.Step(bWanted ? 1.f : 0.f, bWanted ? 24.f : 15.f, Dt);
-	if (Share.X < 0.003f && !bWanted) { Share = Slope = Bank = FSpring(); return true; }
+	if (Share.X < 0.003f && !bWanted) { Share = Slope = Bank = FSpring(); Now = nullptr; return true; }
 	const float Travel = In.Velocity.Size2D() > 50 ? float(In.Velocity.Rotation().Yaw) : LastTravel;
 	const float Turned = Dt > 1e-4f && Share.X > 0.2f ? FRotator::NormalizeAxis(Travel - LastTravel) / Dt : 0.f;
 	LastTravel = Travel;
 	Slope.Step(FMath::Clamp(In.Climb, -35.f, 20.f), 14.f, Dt);
 	Bank.Step(FMath::Clamp(Turned * 0.25f, -10.f, 10.f), 10.f, Dt);
-	Lay(Output.Pose, bOver ? Over() : Slide(), FMath::SmoothStep(0.f, 1.f, FMath::Clamp(Share.X, 0.f, 1.f)));
+	const float Weight = FMath::SmoothStep(0.f, 1.f, FMath::Clamp(Share.X, 0.f, 1.f));
+	if (bClip) Play(Output, Weight);
+	else Lay(Output.Pose, bOver ? Over() : Slide(), Weight);
 	return true;
 }

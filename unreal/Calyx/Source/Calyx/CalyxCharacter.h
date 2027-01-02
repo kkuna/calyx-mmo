@@ -146,7 +146,7 @@ struct FCalyxPoseInput
 	float Charge = 0.f;
 	bool bCharging = false;
 	float ActionPace = 1.f;
-	ECalyxMove Move = ECalyxMove::None; // slide, vault or pull-up, and the seconds since it began
+	ECalyxMove Move = ECalyxMove::None; // slide or vault, and the seconds since it began
 	float MoveTime = -1.f;
 	FCalyxVault Vault;                  // the one she is in, or the last
 	float Climb = 0.f;                  // degrees of the ground along the way she slides

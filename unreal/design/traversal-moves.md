@@ -48,17 +48,25 @@ The vault needs no bit of its own. The jump key is in every move already, and bo
 | --- | --- |
 | `CalyxTraversalMoves.{h,cpp}` | The numbers in `CalyxSlide` and `CalyxVault`, the rules and the movement |
 | `CalyxCharacter.{h,cpp}` | The saved move, the correction and the calls that end a slide |
-| `CalyxTraversalPose.{h,cpp}` | The pose: a layer over the run, in an anim instance of its own. Made in code, without a clip |
+| `CalyxTraversalPose.{h,cpp}` | The pose: a layer over the run, in an anim instance of its own. Plays the recorded clips, or the poses made in code |
+| `scripts/move_import.py` | Brings the clips |
 | `CalyxTraversalCheck.{h,cpp}`, `CalyxTraversalTests.cpp` | The checks |
 
 For the pose the character shows `Move`, `MoveTime`, `Vault`, `Climb` and `bLow` in `FCalyxPoseInput`. A friend's screen has them from the replicated movement mode. Only the path of a vault is sent beside it, once, so the hand finds the stone.
+
+## The recorded clips
+
+Four clips of Epic's Game Animation Sample, which [Git does not hold](../../art/README.md#captured-movement). Without them, or with `calyx.MoveClips 0`, she takes the poses made in code, and everything else stays the same. Only the picture changes: nobody is ever moved by a clip.
+
+- **Slide:** letting herself fall, lying, and up again into the run. The recorded slider leans on the right hand, which is where the weapon is, so the clip is turned left for right unless she holds the bow. The other hand rests in front of her and keeps the weapon pointing ahead. A jump, a dodge or an attack skips the getting up.
+- **Vault:** the clip jumps a hurdle 100 cm high and 50 cm deep. Her place between the edges of the real stone picks the moment of the clip, so a friend sees hand and stone together whatever the ping. The hips go up or down by the difference in height, and the free hand is put on the stone's real top.
 
 ## Checking
 
 `python scripts/check_traversal.py` takes about a minute and draws nothing.
 
-- **Alone** (`--alone`): on the flat, down a gentle and a steep hill, up one, without a sprint, out by jump, key, dodge and attack, into a wall, under a beam and off an edge. Then a vault over a block of the Reach and two boxes, and refusals: too deep, too high, too low, a machine, an invisible wall, one behind the obstacle, and higher ground behind it.
+- **Alone** (`--alone`): on the flat, down a gentle and a steep hill, up one, without a sprint, out by jump, key, dodge and attack, into a wall, under a beam and off an edge. Then a vault over a block of the Reach and two boxes, and refusals: too deep, too high, too low, a live Scrap-Hound, an invisible wall, one behind the obstacle, and higher ground behind it.
 - **With a friend** (`--peers`): a server, the owner and a friend with 100 ms ping. Five slides and a vault, compared on all three. The server also corrects one check in ten although nothing is wrong, because making the moves again must lead to the same place.
-- **Pictures** (`--film`): strips of each move from the side and from in front.
+- **Pictures** (`--film`): strips of each move from the side and from in front, with the obstacles drawn, and the hand on a real block from near by. They show whichever poses are installed.
 
 `Calyx.Traversal.SlideRules` tests the numbers without a world.
