@@ -535,7 +535,7 @@ void FCalyxAnimProxy::SampleKit(FPoseContext& Output)
 	if (bStart) { KitShare.X = bBlow && !Move ? 0.01f : 1.f; KitPlayer.OnString = 1; }
 	const bool bString = bLoad || At < 1;
 	KitPlayer.OnString = bString ? FMath::Min(KitPlayer.OnString + Dt * 9, 1.f) : FMath::Max(KitPlayer.OnString - Dt * 40, 0.f); // fingers open at once
-	const float Exact = bLoad ? FMath::SmoothStep(0.2f, 0.7f, Draw) : Move->bAimed ? 1 - FMath::SmoothStep(1.7f, 2.7f, At) : 0.f;
+	const float Exact = bLoad ? 1.f : Move->bAimed ? 1 - FMath::SmoothStep(1.7f, 2.7f, At) : 0.f;
 	KitPlayer.Aimed += (Exact - KitPlayer.Aimed) * (1 - FMath::Exp(-Dt * 25));
 
 	FPoseContext One(Output);

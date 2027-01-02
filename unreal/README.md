@@ -168,6 +168,7 @@ To allow one or three at a time, put `{"slots": 3}` in `cache/run-slots.json`, o
 | `python.exe scripts/check_party.py --grouped` | Three party members test invitations, privacy, a reconnect and the founder leaving. The leader and observer share a process with separate worlds. Omit `--grouped` for one process per player. |
 | `python.exe scripts/check_combat.py --render` | Two players against the shared automaton. Omit `--render` for a headless check |
 | `python.exe scripts/check_stride.py` | Rapid lateral reversals, foot movement and frame times. `--film` makes strips of pictures instead, `--made` uses the [movement without the captured clips](design/movement.md#captured-clips) |
+| `python.exe scripts/check_fight.py HunterBow` | Photograph every attack of one weapon and measure hands, feet and aim. `--made` uses the drawn poses instead of the [recorded clips](design/battle-pose.md#recorded-clips), `--front` films from ahead of her |
 | `python.exe scripts/check_return.py` | A guest reconnects mid-hunt, keeps their outfit and gets one reward |
 | `python.exe scripts/machine_data.py --check` | Machine and part definitions match the native tables |
 | `python.exe scripts/placement_data.py --check` | The table of where machines live matches [Placements.json](Calyx/Config/Placements.json). Run it without `--check` after an edit. See [the machines of the valley](design/population.md). |

@@ -22,7 +22,7 @@ SLIDE = 3.0  # cm a planted foot may wander
 
 def load(out):
     with open(out / "fight.csv", newline="") as f:
-        return [{k: v if k == "scene" else float(v) for k, v in r.items()} for r in csv.DictReader(f)]
+        return [{k: v if k == "scene" else float(v) for k, v in r.items()} for r in csv.DictReader(f) if r["scene"] != "warm"]
 
 
 def measure(rows):

@@ -232,7 +232,7 @@ void FBattleLayer::Step(const FCalyxPoseInput& In, bool bBow, float Dt)
 	// ---- what is held between blows: the shield up, or an arrow on the string
 	CalyxBattle::Ease(Guard, GuardV, !bBow && bHeld && !bBroken ? FMath::Clamp(In.Guard, 0.f, 1.f) : 0.f, 30.f, Dt);
 	const float Ready = bDrawing ? 1.f : bHeld && bKit && !bBroken ? FMath::Max(In.Aim, bBow ? 0.f : In.Guard) : 0.f;
-	CalyxBattle::Ease(Hold, HoldV, FMath::Clamp(Ready, 0.f, 1.f), bDrawing || (!bBow && In.Guard > 0) ? 30.f : 14.f, Dt);
+	CalyxBattle::Ease(Hold, HoldV, FMath::Clamp(Ready, 0.f, 1.f), bDrawing ? 21.f : !bBow && In.Guard > 0 ? 30.f : 14.f, Dt);
 	if (Hold < 0.002f && Ready <= 0) Hold = HoldV = 0;
 	if (Guard < 0.002f && In.Guard <= 0) Guard = GuardV = 0;
 	const CalyxBattle::FKey& A = bBow ? CalyxBattle::BowNocked : CalyxBattle::SpearReady;

@@ -18,6 +18,7 @@
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "CalyxPreferences.h"
 #include "GameFramework/HUD.h"
 #include "GameFramework/PlayerController.h"
 #include "Misc/CommandLine.h"
@@ -52,7 +53,7 @@ namespace
 		{
 			Add(TEXT("draw"), 2.4f).Primary = { { 0.1f, 1.3f } };
 			Add(TEXT("taps"), 2.4f).Primary = { { 0.1f, 0.2f }, { 0.75f, 0.85f }, { 1.4f, 1.5f } };
-			{ FScene& S = Add(TEXT("strafe"), 2.4f); S.Primary = { { 0.1f, 1.3f } }; S.Move = { 0, 1 }; }
+			{ FScene& S = Add(TEXT("strafe"), 2.4f); S.Primary = { { 0.1f, 1.3f } }; S.Move = { 0, -1 }; }
 			{ FScene& S = Add(TEXT("retreat"), 2.4f); S.Primary = { { 0.1f, 1.3f } }; S.Move = { -1, 0 }; }
 			{ FScene& S = Add(TEXT("up"), 2.4f); S.Primary = { { 0.1f, 1.3f } }; S.Pitch = 38; }
 			{ FScene& S = Add(TEXT("down"), 2.4f); S.Primary = { { 0.1f, 1.3f } }; S.Pitch = -32; }
@@ -61,13 +62,14 @@ namespace
 		else
 		{
 			Add(TEXT("primary"), 3.0f).Primary = { { 0.1f, 2.4f } };
-			{ FScene& S = Add(TEXT("strafe"), 2.4f); S.Primary = { { 0.1f, 1.9f } }; S.Move = { 0, 1 }; }
+			{ FScene& S = Add(TEXT("strafe"), 2.4f); S.Primary = { { 0.1f, 1.9f } }; S.Move = { 0, -1 }; }
 			{ FScene& S = Add(TEXT("advance"), 2.4f); S.Primary = { { 0.1f, 1.9f } }; S.Move = { 1, 0 }; }
 			{ FScene& S = Add(TEXT("up"), 1.8f); S.Primary = { { 0.1f, 0.2f } }; S.Pitch = 30; }
 			Add(TEXT("heavy"), 2.8f).Secondary = { { 0.1f, 1.4f } };
 		}
 		for (int32 N = 0; N < 4; ++N) { static const TCHAR* Names[] = { TEXT("skill1"), TEXT("skill2"), TEXT("skill3"), TEXT("skill4") }; FScene& S = Add(Names[N], 2.6f); S.Skill = N; }
-		{ FScene& S = Add(TEXT("dodge"), 1.6f); S.Primary = { { 0.1f, 0.4f } }; S.DodgeAt = 0.55f; S.Move = { 0, 1 }; }
+		{ FScene& S = Add(TEXT("dodge"), 1.6f); S.Primary = { { 0.1f, 0.4f } }; S.DodgeAt = 0.55f; S.Move = { 0, -1 }; }
+		{ const FScene First = Out[0]; Out.Insert(First, 0); Out[0].Name = TEXT("warm"); } // the first blow of a run waits for things to load, so it is played once before it counts
 		return Out;
 	}
 	constexpr int32 Shots = 12;
@@ -108,6 +110,13 @@ namespace
 			const FVector2D Flat(-850, 250); // the flat lane of the movement check
 			Me.GetCharacterMovement()->StopMovementImmediately();
 			Me.SetActorLocationAndRotation(FVector(Flat, ReachTraversal::SurfaceZ(Flat) + 92.0), FRotator(0, Yaw, 0), false, nullptr, ETeleportType::TeleportPhysics);
+		}
+
+		/** The real key, because the controller puts aiming and guarding back to what the mouse says in every frame. */
+		void Second(APlayerController& PC, bool bDown)
+		{
+			bSecondary = bDown;
+			PC.InputKey(FInputKeyEventArgs::CreateSimulated(CalyxPrefs::Get(PC.GetWorld()).Key(ECalBind::Aim), bDown ? IE_Pressed : IE_Released, bDown ? 1.f : 0.f));
 		}
 
 		bool Tick(float Dt)
@@ -155,7 +164,7 @@ namespace
 			Write(*Me, S);
 			auto Held = [this](const TArray<FVector2f>& Keys) { for (const FVector2f& K : Keys) if (T >= K.X && T < K.Y) return true; return false; };
 			if (Held(S.Primary) != bPrimary) { bPrimary = !bPrimary; bPrimary ? Me->Combat->PrimaryPressed() : Me->Combat->PrimaryReleased(); }
-			if (Held(S.Secondary) != bSecondary) { bSecondary = !bSecondary; Me->Combat->Guard(bSecondary); Me->SetAiming(bSecondary); }
+			if (Held(S.Secondary) != bSecondary) Second(*PC, !bSecondary);
 			if (S.Skill >= 0 && !bSkill && T >= S.SkillAt) { bSkill = true; Me->Combat->SkillPressed(S.Skill); }
 			const FVector Way = FRotator(0, Yaw, 0).RotateVector(FVector(S.Move.X, S.Move.Y, 0));
 			if (!Way.IsNearlyZero()) Me->AddMovementInput(Way, 1.f);
@@ -165,7 +174,7 @@ namespace
 			T += Dt;
 			if (T < S.Seconds || FScreenshotRequest::IsScreenshotRequested()) return true;
 			if (bPrimary) Me->Combat->PrimaryReleased();
-			if (bSecondary) { Me->Combat->Guard(false); Me->SetAiming(false); }
+			if (bSecondary) Second(*PC, false);
 			bRun = false;
 			Rest = 0;
 			Put(*Me);

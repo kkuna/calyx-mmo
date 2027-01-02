@@ -10,7 +10,24 @@ The full spear and bow kit (docs/04 Part 3), drawn over the walk, jog, footing a
 - After an action ends the layer plays its own follow-through (0.35 to 0.6 s). A new action, or a new draw, takes over from wherever the body is. Dodge, swap and cancel drop an action in about 0.08 s, and a raised guard or drawn bow eases down over about 0.3 s.
 - At weight 0 the layer changes nothing. `-CalyxPilot` sends no Action, Guard or bDrawing, so the motion probe keeps its old two-handed pose. The first use of any of them retires that grip for the character, because the left arm now carries a shield.
 
+## Recorded clips
+
+A weapon can play recorded motion instead of the drawn poses. We take it from Epic's free Paragon characters: the motion only, never the character, its materials, effects or sounds. `scripts/kit_import.py` retargets the clips and writes an index, `DA_Kit_<weapon>`, that says which clip plays for which action. Git ignores both, so a weapon without its kit keeps the poses below. Code: `CalyxKit.h/.cpp` loads and plays the clips, `SampleKit` in `CalyxAnim.cpp` lays them over the movement.
+
+- **The server's timing rules.** Each action has a few keys: a phase (0 press, 1 the blow lands, 2 recovery begins, 3 the action ends, 4 the follow-through is over) and the second of the clip that belongs there. The clip is stretched or trimmed between them. Retuning a weapon retimes its clips.
+- **Standing, the whole body comes from the clip.** On the move the legs keep running, and each part of the back is nearer to the clip than the one below.
+- **Clips hand over without a cut.** A new clip starts from wherever the last one left the body (`CalyxInertia.h`).
+- `calyx.Kits 0` shows the drawn poses. `check_fight.py <weapon>` photographs every attack and measures the hands, the feet and the aim. Add `--made` for the same with the drawn poses.
+
+| Weapon | Recorded from | Clips |
+|---|---|---|
+| Hunter Bow | Sparrow | Drawing follows the real draw. Arrow, Fire Arrow, Frost Shot, Tearblast Arrow and Volley each have a release of their own |
+
+**The bow.** Sparrow's bow sits differently in the hand, so the bow hand is turned until ours points exactly at the aim from the moment it is up, and the string hand is moved onto our string. She shoots Volley steeply into the air. Our arrows do not fly that steeply, so the bow is lifted 20 degrees at most. Raising the bow takes about 0.2 s. The shortest shot leaves 0.3 s after the press.
+
 ## The actions
+
+These are the drawn poses, used where no recorded clip plays.
 
 | Action | Body |
 |---|---|
