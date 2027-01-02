@@ -12,6 +12,12 @@ Last updated: 1 January 2027
   - [ ] Is ten Bellow-Bulls an evening about right? A commission costs 30 valves, which is 1.5 to 3 evenings at that rate
   - [ ] Is a large single temper price acceptable? One press can now cover several levels: 264 shards for an Uncommon Reed Crown at level 20, 726 at the extreme
 - [x] **Epic accounts: nothing wrong with them.** On 1 January 2027 the owner signed in again through the editor and compared account IDs. The editor and the website are on the same account. The editor's library search is broken: it lists one of the owner's 15 items however it is asked. Downloads may go ahead for listings the owner has confirmed on the website. The record is in [art/README.md](../art/README.md#scanned-ground-and-rocks)
+- [ ] **(now)** **Make Fab dependable, as the owner asked on 2 January 2027**, so its models can be used for the Old-World restyle. What the editor's own Fab code says (`Engine/Plugins/Fab/Source/FabToolset`):
+  - [x] A free listing installs straight from a catalogue search without being in the library. Only a limited-time-free listing must be added to the library on the website first
+  - [x] The library list is "eventually consistent": an item added on the website can take a while to appear. That fits what we saw on 1 January (1 of 15)
+  - [x] A complete project cannot be installed by the editor's tools at all. It needs the Epic Games Launcher
+  - [ ] Ask the library again now that a day has passed, and record how many of the 15 it shows
+  - [ ] With the owner: choose what to look for on Fab for the restyle, then search, shortlist and trial it
 - [ ] **Retire the research repository.** Safe to do now. Its nine documents are in `docs/research/background` and nothing in this repository links to the old one. Archive or delete `kkuna/mmorpg-research` on GitHub and remove the local folder
 
 ## Decided
@@ -51,6 +57,7 @@ Settled on 1 January 2027, all as recommended.
 - **Landmarks are modelled by script, not bought or generated:** large structures need exact size, collision and reusable parts, so the overpass and the gate are made in Blender scripts in the style of the existing aqueduct. Tripo stays for creatures, gear and one-off props. (Claude, 2 January 2027.)
 - **The Old World is a ruined modern civilization, and it must show:** concrete, asphalt, steel, cars. The owner said on 2 January 2027 that the Broken Overpass fits the theme and the town does not. The overpass is the reference piece; the stone aqueduct and timber-only Sunreach are restyled in the next iteration, on the same footprints. See [The Old World and what is left of it](13-old-world-and-what-is-left.md). (Owner; the plan is Claude's.)
 - **Medieval Village sample dropped:** its buildings do not fit the Old-World direction, so nothing is taken from it. (Claude, 2 January 2027.)
+- **The next iteration is planned with the owner, not before:** when the parallel-runs and landmarks helpers have reported, stop and plan the Old-World restyle together. No builder starts on it until then. (Owner, 2 January 2027.)
 - **Tempering small pieces:** a temper never charges for a level that adds nothing. One press goes to the next level that improves a stat, at the summed price. Power is unchanged. (Decided by Claude while the owner was away; say so to change it.)
 
 ## In progress
