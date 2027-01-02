@@ -48,8 +48,8 @@ def material(key, dust=False):
     dye = N('VertexColor', layer_name='dye'); sep = N('SeparateColor'); link(dye.outputs['Color'], sep.inputs[0]); r, g, b = sep.outputs; a = dye.outputs['Alpha']
     geo = N('NewGeometry'); nrm = N('SeparateXYZ'); link(geo.outputs['Normal'], nrm.inputs[0]); noise = N('TexNoise'); noise.inputs['Scale'].default_value = .22; noise.inputs['Detail'].default_value = 6; link(geo.outputs['Position'], noise.inputs['Vector']); cloud = math_('MULTIPLY_ADD', noise.outputs[0], 2.2, -.6, True)
     def bump(folder, name): n = N('NormalMap'); link(tex(folder, name, True).outputs[0], n.inputs['Color']); link(n.outputs[0], s.inputs['Normal'])
-    if key in ('stone', 'rock', 'concrete', 'asphalt'):
-        folder, name = ('reach', 'T_ReachStone') if key in ('stone', 'rock') else ('landmarks', 'T_Landmark' + key.capitalize()); d = tex(folder, name + '_D'); bump(folder, name + '_N'); c = d.outputs[0]
+    if key in ('stone', 'gate', 'rock', 'concrete', 'asphalt'):
+        folder, name = ('reach', 'T_ReachStone') if key in ('stone', 'gate', 'rock') else ('landmarks', 'T_Landmark' + key.capitalize()); d = tex(folder, name + '_D'); bump(folder, name + '_N'); c = d.outputs[0]
         tone = math_('MULTIPLY_ADD', b, .7, .62); tone = math_('MULTIPLY', tone, math_('MULTIPLY_ADD', cloud, .3, .82)); gray = N('CombineColor'); [link(tone, gray.inputs[i]) for i in range(3)]; c = mixc(c, gray.outputs[0], 1., 'MULTIPLY')
         if key == 'concrete': c = mixc(c, (.20, .085, .035), math_('MULTIPLY', a, .62))
         if key == 'asphalt': c = mixc(c, (.52, .50, .43), math_('MULTIPLY', math_('MULTIPLY_ADD', math_('SUBTRACT', math_('MULTIPLY_ADD', cloud, .9, a), 1.), 4., .5, True), math_('MULTIPLY', math_('SUBTRACT', 1., d.outputs[1]), math_('MULTIPLY', a, .8))))

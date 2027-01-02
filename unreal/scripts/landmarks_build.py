@@ -3,8 +3,8 @@
 blender --background --factory-startup --python-exit-code 1 --python scripts/landmarks_build.py -- [tex overpass gate table] [draft]
 
 Without names it does all of it. The first three do not depend on each other, so they can run side by side, each with its own name; then table. Output: assets/landmarks/mesh/*.reach, assets/landmarks/tex/*.png, and the table of what stands where,
-Calyx/Source/Calyx/LandmarkTable.inl. With `draft` the table goes to assets/landmarks/work only. landmarks_preview.py draws the result,
-landmarks_import.py brings it into Unreal. See design/landmarks.md.
+Calyx/Source/Calyx/LandmarkTable.inl, and where no tree may grow, in ReachPlanting.inl. With `draft` the table goes to assets/landmarks/work only. landmarks_preview.py draws the result,
+landmarks_import.py brings it into Unreal and CalyxLandmarks.cpp puts it there. See design/landmarks.md.
 
 Each landmark has one frame: X along its own direction, Y to the right of that, Z up from the ground at its spot. All in centimetres.
 What is drawn and what is solid come from the same calls below, so they cannot drift apart.
@@ -155,7 +155,7 @@ MAST = (-4350, -980)
 CHUNKS = dict(A=(195, 125), B=(125, 95))
 def debris():
     for n, (a, b) in CHUNKS.items():  # broken pieces of the deck. Origin in the middle of the slab
-        m, k = R.Mesh(), Kit(ord(n)); cast(m, (a, b, 19), seed=ord(n), res=22, torn=(a * .3, a * .36), moss=.8, chip=20, stain=.15); bars(k, a * .78, [-b * .8 + b * 1.6 * i / 6 for i in range(7)], 2, 1, (30, 80)); bars(k, -a * .8, [-b * .7 + b * 1.4 * i / 5 for i in range(6)], -6, -1, (25, 70)); k.into(m); R.occlusion(m, 18, 110); m.save('SM_OverpassSlab' + n)
+        m, k = R.Mesh(), Kit(ord(n)); cast(m, (a, b, 19), seed=ord(n), res=22, torn=(a * .3, a * .36), moss=.52, chip=20, stain=.15); bars(k, a * .78, [-b * .8 + b * 1.6 * i / 6 for i in range(7)], 2, 1, (30, 80)); bars(k, -a * .8, [-b * .7 + b * 1.4 * i / 5 for i in range(6)], -6, -1, (25, 70)); k.into(m); R.occlusion(m, 18, 110); m.save('SM_OverpassSlab' + n)
     m, k = R.Mesh(), Kit(9); cast(m, (210, 24, 58), (0, 0, 9), seed=61, torn=(95, 120), res=24, moss=.7, stain=.2); cast(m, (210, 35, 9), (0, 0, -56), seed=61, torn=(95, 120), res=24, moss=.5, stain=.3); bars(k, 130, (-18, 0, 18), -54, 1, (60, 140)); bars(k, -140, (-18, 0, 18), -54, -1, (50, 110)); k.into(m); R.occlusion(m, 18, 110); m.save('SM_OverpassGirder')
     m, k = R.Mesh(), Kit(10); g = np.random.default_rng(62)  # a heap, biggest pieces lowest
     for i in range(38):
@@ -264,7 +264,8 @@ def overpass(build):
     # ---- no trees through the deck, round the break, or between the fighting floor and the roads
     for x in np.arange(-4200, 4300, 600): S.free(x, 0, 950)
     for x, y, d in ((-4950, 60, 900), (-5600, 700, 700), (-6150, 40, 800), (6150, 0, 800), (4700, 300, 900), (*MAST, 500), (-3150, -870, 1500), (-2900, 1300, 900)): S.free(x, y, d)
-    for at in ((-5200, -9200), (-8200, 2200)): S.look(*at, (-4480, -1000, 3010), (-2600, 0, 1060), (-1200, 0, 1060), (0, 0, 1060), (1100, 0, 1060))  # both 170 m away. From farther off the land itself hides the deck
+    # the deck comes into view where the land first lets it: 138 m off on the High road, 136 m off on the Meadow path. Then it stays there
+    for at in ((-10700, -300), (-12610, -893), (-14501, -1541), (-16738, -2648), (-22932, 6055), (-23714, 4779), (-24153, 2842), (-24019, 349)): S.look(*at, (-2400, 0, 1060), (-1200, 0, 1060), (0, 0, 1060), (1100, 0, 1060))
 
 # ---------------------------------------------------------------- the gate
 PLANE, SPAN, TIER = 550., 1010., 1700.                     # how far past its spot it stands, half the way through, and the height of the lower arches
@@ -311,7 +312,7 @@ def gate(build):
     for x, y in POLES: z = float(S.under(x, y)); S.post(x, y, z - 20, z + 560, 13)
     x, y = CAIRN; z = float(S.under(x, y)); S.post(x, y, z - 60, z + 150, 62); x, y, yaw = WRECK; S.box((x, y, float(S.under(x, y)) + 55), (150, 62, 62), yaw)
     # ---- green on the Reach's side only: this is where the water stopped
-    face = PLANE - 245
+    face = PLANE - 245; g = np.random.default_rng(8)  # its own draw, so the plants stay put whether or not the stones were cut in the same run
     for s in (-1, 1):
         for y in np.arange(1060, 5300, 310):
             if g.random() < .2: continue
@@ -331,7 +332,7 @@ def gate(build):
         for x, y, d in ((PLANE, 1400, 900), (PLANE, 2700, 800), (PLANE, 4000, 700), (-500, 1500, 1000), (-1700, 1500, 1000), (-3000, 1350, 900), (-4300, 1250, 800), (-5600, 1100, 700)): S.free(x, side * y, d)
     for at in ((-3200, -7200), (-8400, -2800)): S.look(*at, (PLANE, -1150, 1690), (PLANE, -2100, 2450), (PLANE, 1500, 1690), (PLANE, 2500, 2450))  # from 340 m and 380 m away
 
-POLES = ((-1350, -560), (-1350, 560)); CAIRN = (-1530, -800); WRECK = (1420, 560, 35)
+POLES = ((-1400, -560), (-1400, 560)); CAIRN = (-1530, -800); WRECK = (1420, 560, 35)
 def shell(k, c, rot, size, span=(200, 110), tint=(.86, .84, .78), thick=1.3):
     """A bent plate off a machine: a piece of a stretched ball with a lip."""
     R0, T0 = k.R, k.T; k.R, k.T = rot, c; rows = []
@@ -358,7 +359,7 @@ def camp():
         wide = 78 * (1 - r / 10.5); n = max(1, round(wide / 15)); h = g.uniform(8, 11)
         for i in range(n): a = 2 * math.pi * (i + .5 * (r % 2)) / n; d = wide * (.62 if n > 1 else 0); q = (wide * (.52 if n > 1 else .9), wide * (.40 if n > 1 else .7), h * g.uniform(.85, 1.05)); H.append((R.CORNER * 2 - 1) * q @ np.array(turn(math.degrees(a) + 90 + g.uniform(-14, 14), g.uniform(-4, 4), g.uniform(-4, 4))) + (x0 + math.cos(a) * d, y0 + math.sin(a) * d, z + h)); tones.append(g.normal(.55, .12))
         z += 2 * h - 1.5
-    R.blocks(m, H, 4, tones, lambda P: np.full(P.shape[:2], .35), g, jitter=1.6, chip=.4); k.put(); k.pole('warm', (x0, y0, z - 30), (x0 + 6, y0 - 4, z + 74), 2.4, 1.8, 7, dim(WHITE, .85)); T.banner(k, (x0 + 5, y0 - 2, z + 70), 190, 24, 46, RED, (), CREAM); shell(k, (x0 - 74, y0 + 16, z - 128), turn(170, 62, 10), (34, 30, 42), (150, 100))
+    R.blocks(m, H, 4, tones, lambda P: np.full(P.shape[:2], .35), g, 'gate', jitter=1.6, chip=.4); k.put(); k.pole('warm', (x0, y0, z - 30), (x0 + 6, y0 - 4, z + 74), 2.4, 1.8, 7, dim(WHITE, .85)); T.banner(k, (x0 + 5, y0 - 2, z + 70), 190, 24, 46, RED, (), CREAM); shell(k, (x0 - 74, y0 + 16, z - 128), turn(170, 62, 10), (34, 30, 42), (150, 100))
     def heap(x, y, yaw, big):  # what the guards did to somebody else's machine, or somebody to theirs
         z = k.under(x, y); q = turn(yaw); at = lambda a, b, c: (x + q[0][0] * a + q[1][0] * b, y + q[0][1] * a + q[1][1] * b, z + c)
         shell(k, at(0, 0, 12 * big), turn(yaw, -12, 18), (92 * big, 46 * big, 40 * big), (210, 120)); shell(k, at(88 * big, 40 * big, 4), turn(yaw + 70, 20, -60), (48 * big, 34 * big, 26 * big), (170, 110), (.78, .44, .20)); shell(k, at(-96 * big, -38 * big, 3), turn(yaw - 40, -8, 74), (52 * big, 30 * big, 24 * big), (160, 120))
@@ -373,13 +374,21 @@ def table(draft):
     json.dump(dict(sites=[dict(name=s.name, at=list(s.at), yaw=s.yaw, base=s.base, show=s.show, solid=s.solid, clear=s.clear, looks=s.looks) for s in (OVER, GATE)]), open(os.path.join(WORK, 'layout.json'), 'w'))
     o = ['// Written by scripts/landmarks_build.py. Edit the script, not the numbers. Centimetres and degrees in each landmark\'s own frame.', 'const TCHAR* const Meshes[] = {'] + ['\tTEXT("%s"),' % n for n in names] + ['};']
     for s in (OVER, GATE):
-        o += ['// mesh, X, Y, Z, pitch, yaw, roll, scale', 'const FPiece %sPieces[] = {' % s.name] + ['\t{ %d, %s },' % (names.index(r[0]), ', '.join(f(v) + ('.f' if '.' not in f(v) else 'f') for v in r[1:])) for r in s.show] + ['};', '// shape, X, Y, Z, pitch, yaw, roll, half size, step up, stops the camera', 'const FBlock %sBlocks[] = {' % s.name]
-        o += ['\t{ EReachShape::%s, %s, %s, %s },' % (dict(box='Box', post='Trunk', hull='Hull')[r[0]], ', '.join(f(v) + ('.f' if '.' not in f(v) else 'f') for v in r[1:10]), *('true' if b else 'false' for b in r[10:])) for r in s.solid] + ['};', '// X, Y, radius kept free of trees', 'const FVector3f %sClear[] = {' % s.name] + ['\t{ %s },' % ', '.join(f(v) + ('.f' if '.' not in f(v) else 'f') for v in r) for r in s.clear] + ['};', '// a place on a road, and a point of the landmark to be seen from there', 'const FLook %sLooks[] = {' % s.name] + ['\t{ %s },' % ', '.join(f(v) + ('.f' if '.' not in f(v) else 'f') for v in r) for r in s.looks] + ['};']
+        o += ['// where its frame stands: X, Y, yaw', 'const FVector %sSpot(%.3f, %.3f, %.6f);' % (s.name, *s.at, s.yaw), '// mesh, X, Y, Z, pitch, yaw, roll, scale', 'const FPiece %sPieces[] = {' % s.name] + ['\t{ %d, %s },' % (names.index(r[0]), ', '.join(f(v) + ('.f' if '.' not in f(v) else 'f') for v in r[1:])) for r in s.show] + ['};', '// shape, X, Y, Z, pitch, yaw, roll, half size, step up, stops the camera', 'const FBlock %sBlocks[] = {' % s.name]
+        o += ['\t{ EReachShape::%s, %s, %s, %s },' % (dict(box='Box', post='Trunk', hull='Hull')[r[0]], ', '.join(f(v) + ('.f' if '.' not in f(v) else 'f') for v in r[1:10]), *('true' if b else 'false' for b in r[10:])) for r in s.solid] + ['};']
     open(os.path.join(WORK, 'LandmarkTable.inl') if draft else TABLE, 'w', encoding='utf-8', newline='\n').write('\n'.join(o) + '\n'); print('table: ' + ', '.join('%s %d drawn, %d solid' % (s.name, len(s.show), len(s.solid)) for s in (OVER, GATE)))
+
+def trees():
+    """Tells the planting rules, in the world's own centimetres, where the landmarks want no tree."""
+    path = os.path.join(ROOT, 'Calyx', 'Source', 'Calyx', 'ReachPlanting.inl'); text = open(path, encoding='utf-8').read(); a, b = '\t// >>> landmarks, written by scripts/landmarks_build.py\n', '\t// <<< landmarks\n'; assert text.count(a) == text.count(b) == 2
+    world = lambda s, x, y, z=None: [*(s.at + s.X * x + s.Y * y)] + ([] if z is None else [s.base + z]); row = lambda v: '{ %s }' % ', '.join('%d' % round(x) for x in v)
+    lists = ([row(world(s, x, y) + [q]) for s in (OVER, GATE) for x, y, q in s.clear], [row(world(s, *l[:3]) + world(s, *l[3:])) for s in (OVER, GATE) for l in s.looks]); out = text.split(a); done = out[0]
+    for rows, rest in zip(lists, out[1:]): done += a + ''.join('\t' + ', '.join(rows[i:i + 4]) + ',\n' for i in range(0, len(rows), 4)) + b + rest.split(b, 1)[1]
+    open(path, 'w', encoding='utf-8', newline='\n').write(done); print('trees: %d circles, %d views' % tuple(map(len, lists)))
 
 if __name__ == '__main__':
     args = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []; draft = 'draft' in args; args = [a for a in args if a != 'draft'] or ['tex', 'overpass', 'gate', 'table']
     if 'tex' in args: tex()
     overpass('overpass' in args); gate('gate' in args)
-    if 'table' in args: table(draft)
+    if 'table' in args: table(draft); draft or trees()
     print('LANDMARKS BUILD COMPLETE', *args, '%.0fs' % (time.time() - R.T0))
