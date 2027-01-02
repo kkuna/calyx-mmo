@@ -74,7 +74,7 @@ Settled on 1 January 2027, all as recommended.
 
 ## In progress
 
-One helper is working: casting films for the Arc-Spear. Recorded movement, the recorded bow, the slide and the vault are done. The other four weapons are back on their drawn poses and need a new approach, planned with the owner; the next package takes the four kits out. The Fab trial for the roads is done and waits for the owner's verdict on the look. Each line below is marked **(now)** further down.
+One helper is working: casting films for the Arc-Spear. Recorded movement, the recorded bow, the slide and the vault are done. The other four weapons are back on their drawn poses and need a new approach, planned with the owner; the 12:17 build has them that way. The Fab trial for the roads is done and waits for the owner's verdict on the look. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. Bull valve commissions, choose-after-you-see retuning and the temper rule are done and committed. Save format 6
 2. **World stage 2:** done and committed
@@ -348,7 +348,6 @@ The game lagged at 2560×1440 on Epic. Measured cause: the graphics card is the 
 ### Look polish
 
 - [ ] **(now)** Real movement for the Seeker, started 2 January 2027: recorded locomotion and the recorded bow are done. The owner rejected the recorded spear, maul and staffs the same day (see Decided), so those four are open again
-  - [ ] Package without the four kits, once the owner's game is closed
   - [ ] **(now)** Casting films for the Arc-Spear: two to four candidates on our Seeker with spear and shield, each clip as recorded (no mirroring, clamping or stretching), beside today's drawn poses. Candidates: Mega Spear Animation Pack, a free sword-and-shield sample, Paragon's shield fighters (Terra, Greystone, Steel). Films go to `unreal/results/casting/spear/`. The owner picks
   - [ ] Build the owner's pick into the spear, moving hit times to the clips where needed
   - [ ] Then the same for the Shock-Maul, the Pulse Staff and the Mender's Staff
@@ -411,6 +410,7 @@ From a checklist of rendering terms the owner shared on 1 January 2027. Most of 
 - [x] New playable build, packaged on 1 January 2027 at 22:31 from `4ed6363` and verified (272 staged files, 165 network samples). It has the town board, gear looks, valley, frame-limit row, commissions, populated Reach, level rule, combat pacing, debug menu, machine tuning, scanned ground and the planted Reach. Not in it: the shorter grass round the West Depot machines
 - [x] Packaged again on 2 January 2027 at 00:03 from `89e9a54`, verified (272 staged files, 148 network samples). It adds the West Depot grass fix, the plant model repair and the far tree version
 - [x] Packaged again on 2 January 2027 at 01:23 from `3633b0e`, verified (272 staged files, 138 network samples). It adds the Broken Overpass and the Aqueduct Gate as real structures, the stronger machines' reconnect check and the run-sharing scripts. The gate's stone look is provisional; see [document 13](13-old-world-and-what-is-left.md)
+- [x] Packaged again on 2 January 2027 at 12:17 from `06a5eb2`, verified (736 staged files, 156 network samples). Only the bow's kit is staged; the spear, the maul and both staffs fight with the drawn poses again
 - [x] Packaged again on 2 January 2027 at 06:30 from `ee71539`, verified (756 staged files, 162 network samples). It adds the recorded Mender's Staff and the hanging cape; all five weapon kits are staged
 - [x] Packaged again on 2 January 2027 at 06:01 from `ac0ae3d`, verified (752 staged files, 158 network samples). It adds the recorded Pulse Staff and the straighter slam
 - [x] Packaged again on 2 January 2027 at 05:47 from `41ca3fc`, verified (747 staged files, 152 network samples). It adds the recorded Shock-Maul and Arc Slam landing in front
