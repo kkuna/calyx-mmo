@@ -76,7 +76,7 @@ Settled on 1 January 2027, all as recommended.
 
 ## In progress
 
-One helper is working: the Mega Spear clips built into the Arc-Spear, and a bigger shield. Recorded movement, the recorded bow, the slide and the vault are done. The other four weapons are back on their drawn poses and need a new approach, planned with the owner; the 12:17 build has them that way. The Fab trial for the roads is done and waits for the owner's verdict on the look. Each line below is marked **(now)** further down.
+Three helpers are working: the Mega Spear clips built into the Arc-Spear with a bigger shield; research for the interface redesign; pictures of today's screens. Recorded movement, the recorded bow, the slide and the vault are done. The other four weapons are back on their drawn poses and need a new approach, planned with the owner; the 12:17 build has them that way. The Fab trial for the roads is done and waits for the owner's verdict on the look. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. Bull valve commissions, choose-after-you-see retuning and the temper rule are done and committed. Save format 6
 2. **World stage 2:** done and committed
@@ -346,6 +346,15 @@ The game lagged at 2560×1440 on Epic. Measured cause: the graphics card is the 
   - [x] Village pieces for Sunreach and the Medieval Village comparison: dropped on 2 January 2027. Sunreach is rebuilt on Old-World ruins instead; see [document 13](13-old-world-and-what-is-left.md#settlements)
   - [ ] Forest Strip (tree lines along roads and water) and Sandstorm FX (Redrock dust) are in the owner's library and not yet downloaded or looked at
 - [ ] Later Fab batches: red sandstone cliffs and canyon ground for Redrock, snow and ice for Frostveil, volcanic rock for the Crater, concrete frames and pipes for the ruins and Foundry
+
+### Interface redesign
+
+The owner asked on 2 January 2027 to redesign the menus and most interface elements, in three steps, with the rework planned together after the review.
+
+- [ ] **(now)** Research on menus, the screen during play and interface feel in MMORPGs and RPGs, done on the web by a Gemini Helium agent as the owner asked. Report: `docs/research/ui-and-menus.md`
+- [ ] **(now)** Pictures of every screen the game has today, with what is weak in each: `unreal/results/ui-now/index.html`
+- [ ] Four or five HTML pages, each a different concept for the new interface, showing the same key screens (the screen during play, bag and character with equipping, map and journal, a vendor or forge, the menu). Original designs, not a copy of another game's interface
+- [ ] With the owner: review the concepts, choose a direction, plan the rework
 
 ### Look polish
 
