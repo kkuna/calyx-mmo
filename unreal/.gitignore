@@ -7,6 +7,8 @@
 /Calyx/Content/Developers/
 # Local marketplace imports. Optional dressing is cooked only on machines with the pack.
 /Calyx/Content/Hunt/LocalFab/
+# Movement clips from Epic's Game Animation Sample. scripts/motion_import.py makes them.
+/Calyx/Content/Hunt/LocalMotion/
 /Calyx/Content/Collections/
 /Calyx/Plugins/*/Intermediate/
 /Calyx/Plugins/*/Binaries/

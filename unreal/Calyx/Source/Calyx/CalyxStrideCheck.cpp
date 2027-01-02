@@ -18,7 +18,7 @@
 
 namespace CalyxStride
 {
-enum class EPad : uint8 { Steady, Weave, Circle, Corners };
+enum class EPad : uint8 { Steady, Weave, Circle, Corners, About };
 enum class EAct : uint8 { None, Jump, Dodge };
 enum class EView : uint8 { Play, Front, Side, Quarter };
 
@@ -29,6 +29,7 @@ struct FPart
 	int8 F = 0, R = 0;           // W and S, D and A
 	bool bWalk = false, bSprint = false, bGuard = false;
 	bool bTurn = false;          // swing the view to the far end of the lane
+	float Aside = 0;             // or this many degrees past it
 	EPad Keys = EPad::Steady;
 	float Each = 0;              // seconds each way
 	EAct Act = EAct::None;
@@ -36,6 +37,8 @@ struct FPart
 	const TCHAR* Photo = nullptr;
 	float PhotoAt = 0;
 	EView View = EView::Play;
+	int32 Shots = 1;             // a strip of pictures instead of one
+	float Gap = 0;
 };
 
 // Flat ground with nothing solid on it, out of reach of the hound and the training automaton.
@@ -79,8 +82,32 @@ const FPart Parts[] = {
 constexpr int32 Measured = 22; // the parts before the pictures
 static_assert(UE_ARRAY_COUNT(Parts) == Measured + 9);
 
+// -CalyxStrideFilm plays this instead, with strips of pictures from a fixed side. scripts/check_stride.py --film lays them side by side.
+const FPart Film[] = {
+	{ .Name = TEXT("idle"), .Seconds = 1.4f, .bTurn = true },
+	{ .Name = TEXT("walk"), .Seconds = 2.6f, .F = 1, .bWalk = true, .Photo = TEXT("walk"), .PhotoAt = 1.3f, .View = EView::Side, .Shots = 8, .Gap = 0.14f },
+	{ .Name = TEXT("rest1"), .Seconds = 1.0f, .bTurn = true, .View = EView::Side },
+	{ .Name = TEXT("start"), .Seconds = 1.0f, .F = 1, .Photo = TEXT("start"), .PhotoAt = 0.03f, .View = EView::Side, .Shots = 8, .Gap = 0.07f },
+	{ .Name = TEXT("stop"), .Seconds = 1.2f, .Photo = TEXT("stop"), .PhotoAt = 0.03f, .View = EView::Side, .Shots = 8, .Gap = 0.08f },
+	{ .Name = TEXT("rest2"), .Seconds = 1.0f, .bTurn = true, .View = EView::Side },
+	{ .Name = TEXT("jog"), .Seconds = 1.75f, .F = 1, .Photo = TEXT("jog"), .PhotoAt = 0.75f, .View = EView::Side, .Shots = 8, .Gap = 0.08f },
+	{ .Name = TEXT("rest3"), .Seconds = 1.1f, .bTurn = true, .View = EView::Side },
+	{ .Name = TEXT("sprint"), .Seconds = 1.55f, .F = 1, .bSprint = true, .Photo = TEXT("sprint"), .PhotoAt = 0.6f, .View = EView::Side, .Shots = 8, .Gap = 0.07f },
+	{ .Name = TEXT("rest4"), .Seconds = 1.1f, .bTurn = true, .View = EView::Side },
+	{ .Name = TEXT("pivot"), .Seconds = 1.65f, .F = 1, .Keys = EPad::About, .Each = 0.75f, .Photo = TEXT("pivot"), .PhotoAt = 0.75f, .View = EView::Side, .Shots = 8, .Gap = 0.07f },
+	{ .Name = TEXT("rest5"), .Seconds = 1.2f, .bTurn = true, .Aside = -90, .View = EView::Side },
+	{ .Name = TEXT("strafe"), .Seconds = 1.75f, .R = 1, .bGuard = true, .Photo = TEXT("strafe"), .PhotoAt = 0.7f, .View = EView::Front, .Shots = 8, .Gap = 0.09f },
+	{ .Name = TEXT("strafe_back"), .Seconds = 1.75f, .R = -1, .bGuard = true, .Photo = TEXT("strafe_left"), .PhotoAt = 0.7f, .View = EView::Front, .Shots = 8, .Gap = 0.09f },
+	{ .Name = TEXT("rest6"), .Seconds = 1.0f, .bTurn = true, .View = EView::Side },
+	{ .Name = TEXT("jump"), .Seconds = 1.7f, .F = 1, .Act = EAct::Jump, .ActAt = 0.4f, .Photo = TEXT("jump"), .PhotoAt = 0.42f, .View = EView::Side, .Shots = 9, .Gap = 0.13f },
+	{ .Name = TEXT("rest7"), .Seconds = 1.0f, .View = EView::Side },
+};
+bool Filming() { static const bool bFilm = FParse::Param(FCommandLine::Get(), TEXT("CalyxStrideFilm")); return bFilm; }
+TConstArrayView<FPart> List() { return Filming() ? MakeArrayView(Film) : MakeArrayView(Parts); }
+int32 Counted() { return Filming() ? List().Num() : Measured; } // how many parts are written down
+
 const TCHAR* Header = TEXT("part,t,part_t,dt,x,y,z,vx,vy,yaw,view,falling,dodging,sprinting,guard,phase,move,")
-	TEXT("lx,ly,lz,llock,rx,ry,rz,rlock,laz,raz,px,py,pz,hx,hy,hz,hips_yaw,chest_yaw,chest_fwd,chest_side,head_yaw,lknee,rknee,stale,game_ms,render_ms,gpu_ms\n");
+	TEXT("lx,ly,lz,llock,rx,ry,rz,rlock,laz,raz,px,py,pz,hx,hy,hz,hips_yaw,chest_yaw,chest_fwd,chest_side,head_yaw,lknee,rknee,stale,game_ms,render_ms,gpu_ms,clip,clip_t,clip_pace,warp\n");
 
 /** Angle from an actor-relative direction, positive to the right. */
 float Bearing(const FVector& Direction, float ActorYaw) { return FRotator::NormalizeAxis(Direction.Rotation().Yaw - ActorYaw); }
@@ -93,7 +120,7 @@ void FCalyxStrideCheck::Save()
 	FString Text = CalyxStride::Header;
 	for (int32 Row = 0; Columns > 0 && Row + Columns <= Data.Num(); Row += Columns)
 	{
-		Text += CalyxStride::Parts[FMath::RoundToInt(Data[Row])].Name;
+		Text += CalyxStride::List()[FMath::RoundToInt(Data[Row])].Name;
 		for (int32 C = 1; C < Columns; ++C) Text += FString::Printf(TEXT(",%.4f"), Data[Row + C]);
 		Text += TEXT("\n");
 	}
@@ -106,7 +133,7 @@ void FCalyxStrideCheck::Finish(bool bPassed, const FString& Detail)
 	bEnded = true;
 	Save();
 	UE_LOG(LogCalyx, Display, TEXT("STRIDE %s part=%s rows=%d %s"), bPassed ? TEXT("PASS") : TEXT("FAIL"),
-		Stage < UE_ARRAY_COUNT(CalyxStride::Parts) ? CalyxStride::Parts[Stage].Name : TEXT("end"), Columns ? Data.Num() / Columns : 0, *Detail);
+		Stage < CalyxStride::List().Num() ? CalyxStride::List()[Stage].Name : TEXT("end"), Columns ? Data.Num() / Columns : 0, *Detail);
 	FPlatformMisc::RequestExit(false);
 }
 
@@ -131,7 +158,8 @@ void FCalyxStrideCheck::Sample(const ACalyxController& PC, const ACalyxCharacter
 		FMath::RadiansToDegrees(FMath::Atan2(Spine | Ahead, Spine.Z)), FMath::RadiansToDegrees(FMath::Atan2(Spine | Side, Spine.Z)),
 		CalyxStride::Bearing(M->GetSocketTransform(TEXT("head")).GetUnitAxis(EAxis::Y), Yaw), Bend(LH, LK, LA), Bend(RH, RK, RA),
 		FVector::Dist(Player.PoseInput.MeshToWorld.GetLocation(), Player.GetMesh()->GetComponentLocation()),
-		FPlatformTime::ToMilliseconds(GGameThreadTime), FPlatformTime::ToMilliseconds(GRenderThreadTime), FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()) };
+		FPlatformTime::ToMilliseconds(GGameThreadTime), FPlatformTime::ToMilliseconds(GRenderThreadTime), FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()),
+		double(Q.Clip), Q.ClipTime, Q.ClipPace, Q.Warp };
 	Columns = UE_ARRAY_COUNT(Row);
 	for (const double X : Row) Data.Add(float(X));
 }
@@ -139,16 +167,17 @@ void FCalyxStrideCheck::Sample(const ACalyxController& PC, const ACalyxCharacter
 void FCalyxStrideCheck::Drive(ACalyxController& PC, ACalyxCharacter& Player, float Dt)
 {
 	using namespace CalyxStride;
-	const FPart& Part = Parts[Stage];
+	const FPart& Part = List()[Stage];
 	if (!bEntered)
 	{
 		bEntered = true;
-		bActed = bShot = false;
+		bActed = false;
+		Shot = 0;
 		if (Part.bTurn)
 		{
 			const FVector2D Here(Player.GetActorLocation());
 			const FVector2D To = Lane[FVector2D::DistSquared(Here, Lane[0]) > FVector2D::DistSquared(Here, Lane[1]) ? 0 : 1] - Here;
-			WantYaw = FMath::RadiansToDegrees(FMath::Atan2(To.Y, To.X));
+			WantYaw = FMath::RadiansToDegrees(FMath::Atan2(To.Y, To.X)) + Part.Aside;
 		}
 	}
 	if (Part.Keys == EPad::Circle) { ViewYaw += 360.f * FMath::Min(Dt, Part.Seconds - Time) / Part.Seconds; WantYaw = ViewYaw; }
@@ -157,6 +186,7 @@ void FCalyxStrideCheck::Drive(ACalyxController& PC, ACalyxCharacter& Player, flo
 
 	int32 F = Part.F, R = Part.R;
 	if (Part.Keys == EPad::Weave) R = int32(Time / Part.Each) % 2 ? 1 : -1; // A first
+	if (Part.Keys == EPad::About && Time >= Part.Each) F = -F;
 	if (Part.Keys == EPad::Corners)
 	{
 		static const int32 Square[4][2] = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } };
@@ -185,7 +215,7 @@ void FCalyxStrideCheck::Drive(ACalyxController& PC, ACalyxCharacter& Player, flo
 void FCalyxStrideCheck::Picture(ACalyxController& PC, const ACalyxCharacter& Player, float Dt)
 {
 	using namespace CalyxStride;
-	const FPart& Part = Parts[Stage];
+	const FPart& Part = List()[Stage];
 	if (Part.View != EView::Play)
 	{
 		if (!Camera.IsValid())
@@ -205,10 +235,11 @@ void FCalyxStrideCheck::Picture(ACalyxController& PC, const ACalyxCharacter& Pla
 		const FVector From = Centre + FRotator(0, Front + Round, 0).Vector() * 560.f + FVector(0, 0, 18);
 		Camera->SetActorLocationAndRotation(From, (Centre - From).Rotation());
 	}
-	if (Part.Photo && !bShot && Time >= Part.PhotoAt)
+	if (Part.Photo && Shot < Part.Shots && Time >= Part.PhotoAt + Shot * Part.Gap && !FScreenshotRequest::IsScreenshotRequested())
 	{
-		bShot = true;
-		FScreenshotRequest::RequestScreenshot(Directory / (FString(Part.Photo) + TEXT(".png")), false, false);
+		const FString Name = Part.Shots > 1 ? FString::Printf(TEXT("%s_%d.png"), Part.Photo, Shot) : FString(Part.Photo) + TEXT(".png");
+		++Shot;
+		FScreenshotRequest::RequestScreenshot(Directory / Name, false, false);
 	}
 }
 
@@ -235,18 +266,18 @@ void FCalyxStrideCheck::Step(ACalyxController& PC, ACalyxCharacter& Player, floa
 		Data.Reserve(44 * 240 * 30);
 		bReady = true;
 	}
-	else if (LastStage >= 0 && LastStage < Measured && !bSaved)
+	else if (LastStage >= 0 && LastStage < Counted() && !bSaved)
 	{
 		if (!Body.IsValid()) return Finish(false, TEXT("the Seeker's body went away"));
 		Sample(PC, Player);
 	}
-	if (Stage < UE_ARRAY_COUNT(Parts) && Time >= Parts[Stage].Seconds)
+	if (Stage < List().Num() && Time >= List()[Stage].Seconds)
 	{
 		Time = 0;
 		bEntered = false;
-		if (++Stage == Measured) Save();
+		if (++Stage == Counted()) Save();
 	}
-	if (Stage >= UE_ARRAY_COUNT(Parts))
+	if (Stage >= List().Num())
 	{
 		if (!FScreenshotRequest::IsScreenshotRequested()) Finish(true, TEXT("movement and pictures"));
 		return;
@@ -259,7 +290,7 @@ void FCalyxStrideCheck::Step(ACalyxController& PC, ACalyxCharacter& Player, floa
 	if (Blocked > 0.35f) return Finish(false, FString::Printf(TEXT("blocked at %s"), *At.ToCompactString()));
 
 	Drive(PC, Player, Dt);
-	if (Stage >= Measured) Picture(PC, Player, Dt);
+	if (Filming() || Stage >= Measured) Picture(PC, Player, Dt);
 	LastStage = Stage;
 	LastTime = Time;
 	LastDt = Dt;

@@ -2,6 +2,8 @@
 
 python scripts/check_stride.py                     run it, about a minute after loading
 python scripts/check_stride.py --read <directory>  measure an earlier stride.csv again, starts nothing
+python scripts/check_stride.py --film              strips of pictures from a fixed side instead: walk, start, stop, jog, sprint, pivot, strafe, jump
+Add --made to either run to see the movement made in code, which is what plays without the captured clips.
 
 Every row describes one finished frame: feet, body and capsule together. The pictures come from a second pass, so they
 cannot touch the numbers. Writes summary.json beside stride.csv. Hard faults fail the run, the rest is listed for a person to judge.
@@ -14,6 +16,7 @@ import time
 from pathlib import Path
 
 SHOTS = ("jog_play", "idle_front", "walk_side", "jog_quarter", "sprint_side", "reverse_front", "dodge_quarter")
+FILM = dict(walk=8, start=8, stop=8, jog=8, sprint=8, pivot=8, strafe=8, strafe_left=8, jump=9)
 HITCH = 0.034          # seconds. A longer frame, and the one after it, is left out of every motion number
 MOVING = ("walk", "jog", "sprint", "reverse_slow", "reverse_fast", "guard_strafe", "guard_back", "circle", "corners")
 # Hard limits. Each means something is plainly broken, not merely unattractive.
@@ -32,6 +35,15 @@ BEFORE = dict(
     guard_back=(3.4, 0.2, 0), guard_stop=(2.2, 0.5, 23.1), circle=(4.7, 1.7, 2.7), corners=(9.3, 6.4, 6.9),
     corner_stop=(2.6, 1.2, 16.4), run_jump=(7.7, 6.0, 0), land_stop=(2.8, 6.9, 4.7), dodge_run=(7.6, 5.7, 0),
     dodge_stop=(6.7, 2.7, 4.5), sidestep=(6.7, 5.9, 0), rest=(3.4, 0.8, 3.9),
+)
+
+# The same for the captured clips, from stride-20270102-031021, the run in which they were accepted. A real leg swings faster than the older,
+# smoother one, most of all where a strafe turns into a step back, so a foot's largest jump is higher. JUMP holds for both.
+CAPTURED = dict(
+    walk=(3.2, 1.1, 0), jog=(4.4, 1.3, 0), jog_stop=(5.1, 1.5, 0), sprint=(6.8, 2.3, 0), sprint_stop=(4.1, 1.5, 0),
+    reverse_slow=(9.7, 2.6, 0), reverse_fast=(7.7, 4.0, 0), reverse_stop=(3.5, 2.0, 0), guard_strafe=(5.2, 4.8, 0), guard_back=(9.9, 1.0, 0),
+    guard_stop=(3.6, 1.4, 0), circle=(7.1, 2.2, 0), corners=(9.0, 3.9, 0), corner_stop=(3.8, 1.7, 0), run_jump=(7.0, 2.4, 0),
+    land_stop=(4.4, 1.6, 0), dodge_run=(6.6, 1.8, 0), dodge_stop=(5.3, 2.0, 5.3), sidestep=(6.3, 3.4, 0), rest=(2.8, 0.8, 0),
 )
 
 
@@ -197,7 +209,7 @@ def measure(rows):
     stale = max(r["stale"] for r in rows)
     if stale > MAX_STALE:
         look.append(f"the pose input was gathered {stale:.1f} cm from where the body ended the frame, so check the tick order")
-    for name, (foot, twist, skid) in BEFORE.items():
+    for name, (foot, twist, skid) in (CAPTURED if any(r.get("clip", -1) >= 0 for r in rows) else BEFORE).items():
         p = parts.get(name)
         if not p:
             continue
@@ -267,24 +279,45 @@ def report(out):
     return s["faults"]
 
 
-def run():
+def strips(out):
+    """Lay the pictures of each part side by side, left to right in time."""
+    from PIL import Image
+    missing = []
+    for name, count in FILM.items():
+        files = [out / f"{name}_{i}.png" for i in range(count)]
+        missing += [f"{f.name} is missing" for f in files if not f.is_file()]
+        shots = [Image.open(f).convert("RGB") for f in files if f.is_file()]
+        if not shots:
+            continue
+        w, h = shots[0].size
+        half = round(h * .33)
+        cells = [s.crop((w // 2 - half, 0, w // 2 + half, h)).resize((round(half * 1.1), round(h * .55))) for s in shots]
+        sheet = Image.new("RGB", (sum(c.width for c in cells), cells[0].height))
+        for i, c in enumerate(cells):
+            sheet.paste(c, (i * c.width, 0))
+        sheet.save(out / f"strip_{name}.png")
+    return missing
+
+
+def run(film=False, made=False):
     from local_runtime import LocalRuntime, ROOT
-    out = ROOT / "results" / time.strftime("stride-%Y%m%d-%H%M%S")
+    out = ROOT / "results" / (time.strftime("stride-%Y%m%d-%H%M%S") + ("-film" if film else "") + ("-made" if made else ""))
     out.mkdir(parents=True, exist_ok=False)
     print("Report:", out, flush=True)
     with LocalRuntime(out, quiet=True, drawn=1, plain=0) as rt:
         game = rt.start("stride", [
             "/Game/Calyx/Clearing", "-game", "-RenderOffscreen", "-windowed", "-ForceRes",
-            "-ResX=1920", "-ResY=1080", "-notracethreading", "-CalyxStrideCheck=" + str(out),
-            "-ExecCmds=t.MaxFPS 60,t.IdleWhenNotForeground 0",
+            *(("-ResX=1280", "-ResY=720", "-CalyxStrideFilm") if film else ("-ResX=1920", "-ResY=1080")),
+            "-notracethreading", "-CalyxStrideCheck=" + str(out),
+            "-ExecCmds=t.MaxFPS 60,t.IdleWhenNotForeground 0" + (",calyx.Motion 0" if made else ""),
         ], render=True)
         rt.until(lambda: game.poll() is not None, 240, f"Check {out / 'stride.log'}")
     log = out / "stride.log"
     lines = log.read_text(encoding="utf-8", errors="replace").splitlines() if log.is_file() else []
-    print("\n".join(s for s in lines if "STRIDE " in s))
-    faults = report(out)
+    print("\n".join(s for s in lines if "STRIDE " in s or "Motion: " in s))
+    faults = [] if film else report(out)
     faults += [s for s in lines if "LogCalyx: Error:" in s or "Ensure condition failed" in s or "Fatal error" in s][:3]
-    faults += [f"{n}.png is missing" for n in SHOTS if not (out / (n + ".png")).is_file()]
+    faults += strips(out) if film else [f"{n}.png is missing" for n in SHOTS if not (out / (n + ".png")).is_file()]
     if game.returncode or not any("STRIDE PASS" in s for s in lines):
         faults.insert(0, f"the run did not finish, exit code {game.returncode}")
     if faults:
@@ -295,8 +328,10 @@ def run():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--read", type=Path, help="measure an earlier result again")
-    chosen = parser.parse_args().read
-    if chosen is None:
-        run()
-    elif report(chosen):
+    parser.add_argument("--film", action="store_true", help="strips of pictures instead of numbers")
+    parser.add_argument("--made", action="store_true", help="the movement made in code instead of the captured clips")
+    chosen = parser.parse_args()
+    if chosen.read is None:
+        run(chosen.film, chosen.made)
+    elif report(chosen.read):
         raise SystemExit(1)

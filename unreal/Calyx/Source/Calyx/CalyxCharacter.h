@@ -93,6 +93,8 @@ struct FCalyxPoseReport
 	float Phase = 0, MoveWeight = 0, Twist = 0, Lean = 0;
 	float StrikeEvaluated = -1;
 	bool bLeftPlanted = false, bRightPlanted = false;
+	int32 Clip = -1; // the captured clip that plays, if any, and how it is fitted to the speed
+	float ClipTime = 0, ClipPace = 1, Warp = 0;
 };
 
 /** Authoritative, owner-only result of a single hit. Several can arrive on the same frame. */

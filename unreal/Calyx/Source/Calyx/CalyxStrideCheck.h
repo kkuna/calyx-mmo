@@ -30,6 +30,7 @@ private:
 	int32 Stage = 0, LastStage = -1, Columns = 0;
 	float Time = 0, LastDt = 0, LastTime = 0, Clock = 0, Settled = 0, Waited = 0, Blocked = 0;
 	float ViewYaw = 0, WantYaw = 0;
-	bool bReady = false, bEntered = false, bActed = false, bShot = false, bSaved = false, bEnded = false;
+	int32 Shot = 0;
+	bool bReady = false, bEntered = false, bActed = false, bSaved = false, bEnded = false;
 };
 #endif

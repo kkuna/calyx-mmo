@@ -48,6 +48,7 @@ Every set below is free, and each contributor claims it on their own Fab account
 | Workshop props | [Free Medieval Environment Props Collection](https://www.fab.com/listings/e1ca7a68-3914-4756-aa15-b7133167b45c) by Adman | `unreal/cache/fab-inspect/SourceArt/medievalassetpack.zip` | From `unreal`: `python.exe scripts/local_runtime.py workshop_props.py` | Crates, sacks, barrels and a lantern [west of the Reach](../unreal/design/west-reach.md) |
 | Reach ground and rocks | Six by Quixel Megascans: [Forest Floor](https://www.fab.com/listings/dae56d09-862c-4f77-9e72-a41281c49633), [Uncut Grass](https://www.fab.com/listings/69f0e5f2-0fce-43f5-b737-b3d18de2eb62), [Forest Path](https://www.fab.com/listings/6614ed94-d322-48eb-aa7c-658c2d7db47e), [Pebble Ground](https://www.fab.com/listings/46b12aaf-9ea8-4246-af71-56512059a77d), [Mossy Forest Boulder](https://www.fab.com/listings/8cf6b5fa-fc74-4e00-aa37-8cb239bf9782), [Nordic Forest Cliff Large](https://www.fab.com/listings/3a67a52f-0d3c-4f84-aa60-67b771062e0a) | First add each listing to the library of the Epic account your editor is signed in to. Then download them to `unreal/cache/fab-world/`, as the six zips [named below](#scanned-ground-and-rocks). Do not unpack them | From `unreal`: `python.exe scripts/local_runtime.py fab_world_import.py` | Meadow, forest floor, road, creek bed, boulders and the cliffs in the banks. See [the scanned ground](../unreal/design/scanned-ground.md) |
 | Roads and wrecks | 19 listings: 18 by Quixel Megascans and Burned-out Cars by Renafox. [The list](#roads-and-wrecks) | `unreal/cache/fab-inspect/SourceArt/road/`, as zips | From `unreal`: `blender -b --factory-startup --python-exit-code 1 --python scripts/fab_road_prep.py`, then `python.exe scripts/local_runtime.py fab_road_import.py` | [The old road](../unreal/design/old-road.md) under the Broken Overpass: asphalt, guard rail, barriers, car shells and scrap |
+| Captured movement | [Game Animation Sample](https://www.fab.com/listings/880e319a-a59e-4ed2-b268-b32dac7fa016) by Epic Games | Anywhere, as the Unreal project Fab creates. Write its folder into `unreal/cache/motion-sample.txt`, or set `CALYX_MOTION_SAMPLE` | From `unreal`: `python.exe scripts/motion_import.py`, after building the editor | [How the Seeker walks, runs, turns, stops and jumps](../unreal/design/movement.md#captured-clips) |
 
 ### Workshop prop check
 
@@ -92,6 +93,14 @@ Add each listing to your own library first, then save its file to `unreal/cache/
 - **The path is wood chips and litter up close.** On its own it looks like garden mulch. Cobbles showing through in patches fixed that.
 - **A surface scan on a steep slope looks wrong** when it is stretched to hide repeats, because the chips grow to the size of a hand. Steep ground keeps our own stone.
 
+
+### Captured movement
+
+Epic's [Game Animation Sample](https://www.fab.com/listings/880e319a-a59e-4ed2-b268-b32dac7fa016), free on Fab under its standard licence. We used the owner's copy of the UE 5.9 project on 2 January 2027. Add the sample to your own library and create the project, for example in `C:\Users\<you>\Documents\Unreal Projects\GameAnimationSample`.
+
+- **What we take:** 363 movement clips (`M_Neutral_*`). None of its characters, code, blueprints or sounds.
+- **What we change:** the clips are retargeted to the template's mannequin and lose their notifies and curves. The script only reads the sample. It works in `unreal/cache/motion-import` and writes to `Calyx/Content/Hunt/LocalMotion`, 340 MB, which Git ignores. It takes about two minutes.
+- **Open question: the page says "Allow use with AI: No".** AI agents wrote the import and the code that plays the clips. Epic's staff [answered on the forum](https://forums.unrealengine.com/t/noai-content-inputs-or-training-inputs/2838630) that the licence forbids such content in datasets, in developing generative AI and as training input, and that tools which only work on or arrange existing content are not meant. The same question about [coding assistants and this very sample](https://forums.unrealengine.com/t/using-noai-fab-content-game-animation-sample-mutable-sample-with-an-ai-coding-assistant-during-game-development/2887463) had no answer on 2 January 2027. The owner decides. The game plays without the clips.
 
 ### Roads and wrecks
 

@@ -2,11 +2,37 @@
 
 How the Seeker walks, runs, leans and dodges. [Feet on uneven ground](footing.md) adds slopes, steps and the walk.
 
-All of it lives in `CalyxAnim.{h,cpp}`. Epic's jog clips supply the leg cycle, and code shapes the rest. The Seeker and its mantle copy the driver's bones, so they inherit every change.
+There are two ways she moves. With the [captured clips](#captured-clips) installed, a motion-captured actor supplies the whole body. Without them, Epic's template jog supplies the leg cycle and code shapes the rest. The log names the one in use (`Motion: ...`), and `calyx.Motion 0` switches to the older one. Dodge, foot locks, hands and weapon poses lie on top of both.
+
+It lives in `CalyxAnim.{h,cpp}` and `CalyxMotion.{h,cpp}`. The Seeker and its mantle copy the driver's bones, so they inherit every change.
 
 **Measuring foot slide.** Sample the bones after the pose is finished (for example `TG_PostUpdateWork`). In `TG_PrePhysics` you read last frame's bones under this frame's position, and a perfectly still foot appears to slide.
 
+## Captured clips
+
+363 clips from Epic's Game Animation Sample, plus the template's stance behind a raised weapon: standing and shifting weight, walk, run and sprint, starts, stops, pivots, corners, turns on the spot, jumps, falls and landings. They are not in Git. [How to get them](../../art/README.md#captured-movement).
+
+- **Choosing.** One clip plays at a time. Ten times a second, and at once when a key changes, `UCalyxMotionSet::Search` compares every second frame of every suitable clip with the moment: where the feet are and how they move, how fast the hips go, and where the body will be and face in 0.2, 0.4 and 0.6 s. The closest frame plays next. The old swing dies away over about a tenth of a second instead of two clips being mixed.
+- **Fitting.** The capsule reaches full speed in 0.15 s, which no actor does. So the clip plays at 0.8 to 1.35 times its rate, the steps stretch by 0.6 to 1.3, the legs turn up to 48 degrees under the chest, and the visible body may trail the capsule by up to 14 cm. The clips never move the capsule. Speeds and the dodge are what they were.
+- **Standing.** When the view turns her, the feet stay until they are 40 degrees behind. Then a turning clip brings them round.
+- **Lean.** Captured starts and landings bow up to 70 degrees, which reads badly from behind. Past 32 degrees (16 with a weapon up), 60% of the rest is given back.
+- **Friends.** Every client chooses for itself from the replicated velocity, heading and wish. Nothing new is sent, and two players may see a different foot forward. The server never loads the clips.
+- **Loading.** In the background from the first map on. Until they are there, the older movement plays.
+
+`motion_import.py` corrects one thing on the way: the engine's retargeter lengthened the path of the root by 3% and left the feet behind, 40 cm after two seconds of running.
+
+| Measured by `check_stride.py` | Older movement | Captured clips |
+| --- | --- | --- |
+| Planted foot wanders, worst | 1.3 cm | 1.4 cm |
+| Foot slides near the floor, worst | 0 cm | 5.3 cm, stopping after a dodge. 0 elsewhere |
+| Chest half way round after the opposite key | 0.10 s | 0.15 s. The limit is 0.16 |
+| Foot leaves its path in one frame, worst | 7.0 cm | 9.9 cm, from a strafe into a step back with the shield up |
+
+`check_stride.py --film` lays pictures of each movement side by side, and `--made` does either run with the older movement.
+
 ## Pose layers, in order
+
+Points 1 and 2 describe the older movement. With the clips, the legs, arms and torso come from the actor, and only a third of the lean is added.
 
 1. **Stride.** Step length and rate both follow speed. At 735 cm/s the stride is 1.12 times the jog's, at about 1.9 strides a second. There is no sprint clip, so the sprint is a stretched jog with forward lean, higher knees, shoulder counter-turn and a larger bent-elbow arm drive.
 2. **Torso.** Hips lean first, the chest follows late and swings slightly past, and the arms trail both. Lean is kept in world space, so a fast turn does not smear it. Upper ribs twist more than the lower back.

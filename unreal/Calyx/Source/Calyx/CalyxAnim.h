@@ -5,6 +5,7 @@
 #include "CalyxBattlePose.h"
 #include "CalyxCharacter.h"
 #include "CalyxFooting.h"
+#include "CalyxMotion.h"
 #include "CalyxRescuePose.h"
 #include "CalyxRolePose.h"
 #include "CalyxAnim.generated.h"
@@ -62,6 +63,7 @@ struct FCalyxAnimProxy : public FAnimInstanceProxy
 	const FClipMarkers* WalkMarks = nullptr;
 	const UAnimSequence* Idle = nullptr;
 	const UAnimSequence* IdleArmed = nullptr;
+	const UCalyxMotionSet* Motion = nullptr; // the captured clips. Without them everything below works as it did before
 
 protected:
 	void UpdateHeading(float Dt);
@@ -70,6 +72,7 @@ protected:
 	void UpdateRise(FFootLock& F, const FVector2D& XY, float Contact, float Dt);
 	void UpdateDodge(float Dt);
 	void SampleLocomotion(FPoseContext& Output);
+	void SampleMotion(FPoseContext& Output);
 	void Shape(FCompactPose& Pose);
 	void Fill(FCompactPose& Pose) const;
 	float Step = 0;
@@ -103,6 +106,11 @@ protected:
 	float Fighting = 0;           // the strongest of the three
 	FRescueLayer Rescue;          // kneeling, over everything else. See rescue-pose.md
 	uint8 Build = 1;              // 0 slight, 1 as sculpted, 2 broad. Girth only, see Fill
+	FCalMotionPlayer Player;      // plays the captured clips. See movement.md
+	FVector Trail = FVector::ZeroVector;  // how far the visible body is from its capsule, world space
+	FVector SeenBall[2] = {}, SeenSpeed[2] = {}; // where the feet of the last pose were in the body's frame, and their speed there
+	float FallSpeed = 0;
+	uint32 Seed = 0;
 	bool bMoved = false, bWasAir = false; // moved: first pose, teleport or large correction
 };
 

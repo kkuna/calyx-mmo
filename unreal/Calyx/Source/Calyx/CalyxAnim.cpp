@@ -17,6 +17,7 @@ static TAutoConsoleVariable<int32> CVarGrip(TEXT("calyx.Grip"), 1, TEXT("Close t
 static TAutoConsoleVariable<int32> CVarHeading(TEXT("calyx.Heading"), 1, TEXT("Ease the visible body into turns. The capsule is never changed."));
 static TAutoConsoleVariable<int32> CVarWalk(TEXT("calyx.Walk"), 1, TEXT("Use the walk clips at a steady low speed."));
 
+static TAutoConsoleVariable<int32> CVarMotion(TEXT("calyx.Motion"), 1, TEXT("Play the captured movement clips if they are installed. 0 is the older movement."));
 static TAutoConsoleVariable<int32> CVarRescue(TEXT("calyx.Rescue"), 1, TEXT("Kneel when downed and when helping a downed friend."));
 
 static constexpr float DodgeSeconds = 0.43f, DodgeLand = 0.28f; // the leading foot comes down at DodgeLand
@@ -63,6 +64,9 @@ void FCalyxAnimProxy::PreUpdate(UAnimInstance* Instance, float Dt)
 	if (const ACalyxCharacter* C = Cast<ACalyxCharacter>(Instance->GetOwningActor()))
 	{
 		In = C->PoseInput;
+		const UCalyxMotionSet* Set = CVarMotion.GetValueOnGameThread() != 0 ? UCalyxMotionSet::Get() : nullptr;
+		if (Set != Motion) { Motion = Set; Player.Reset(); Trail = FVector::ZeroVector; }
+		Seed = C->GetUniqueID();
 		Build = C->Outfit ? C->Outfit->Build() : 1;
 		// The mesh may be posed before or after the character ticks. Read these together so they always describe the same moment.
 		In.MeshToWorld = Instance->GetSkelMeshComponent()->GetComponentTransform();
@@ -126,6 +130,7 @@ void FCalyxAnimProxy::UpdateDodge(float Dt)
 	// Sideways, the near foot reaches. Forwards or back, use whichever foot is due to land next.
 	const FVector D = In.MeshToWorld.InverseTransformVectorNoScale(DodgeDir);
 	if (FMath::Abs(D.X) > 0.35) { if (T >= 0 && T < 0.06f) LeadFoot = D.X > 0 ? 0 : 1; }
+	else if (bNew && Motion) LeadFoot = ((SeenSpeed[0] - SeenSpeed[1]) | D) > 0 ? 0 : 1; // the one that swings
 	else if (bNew) LeadFoot = FMath::Frac(Phase + 0.1f) >= 0.5f ? 0 : 1;
 	// Springs, not curves, so a dodge that is cancelled or repeated never snaps. Lean in, then sit back against the landing.
 	const float Tip = T < 0 ? 0.f : T < 0.2f ? 1.5f : T < 0.38f ? -0.6f : 0.f;
@@ -241,6 +246,7 @@ void FCalyxAnimProxy::SampleLocomotion(FPoseContext& Output)
 	Fighting = FMath::Max3(Fight[0].Weight, Fight[1].Weight, Role.Weight);
 	UpdateGait(Dt);
 	UpdateTerrain(Dt);
+	if (Motion) return SampleMotion(Output);
 	const float Dodging = FMath::Clamp(DodgeLeg.X, 0.f, 1.f);
 	const bool bSprint = In.bSprinting && In.DodgeTime < 0 && FMath::Max(In.Aim, Fighting) < 0.5f;
 	Sprint.Step(bSprint ? FMath::Max(FMath::Clamp((Speed - 560.f) / 150.f, 0.f, 1.f), In.bWish ? 0.3f : 0.f) : 0.f, 9.f, Dt);
@@ -363,6 +369,59 @@ void FCalyxAnimProxy::SampleLocomotion(FPoseContext& Output)
 	Report.MoveWeight = MoveWeight;
 }
 
+/** The same with captured clips: one at a time, chosen by CalyxMotion, already leaning, turning and swinging its arms by itself. */
+void FCalyxAnimProxy::SampleMotion(FPoseContext& Output)
+{
+	const float Dt = Step, Speed = In.Velocity.Size2D(), Raised = FMath::Max(In.Aim, Fighting);
+	const float Dodging = FMath::Clamp(DodgeLeg.X, 0.f, 1.f);
+	const bool bSprint = In.bSprinting && In.DodgeTime < 0 && Raised < 0.5f;
+	Sprint.Step(bSprint ? FMath::Clamp((Speed - 560.f) / 150.f, 0.f, 1.f) : 0.f, 9.f, Dt);
+	auto Flat = [this](const FVector& World) { const FVector V = In.MeshToWorld.InverseTransformVectorNoScale(FVector(World.X, World.Y, 0)); return FVector2f((float)V.X, (float)V.Y); };
+
+	FCalMotionAsk Ask;
+	Ask.Dt = Dt;
+	Ask.Speed = Flat(In.Velocity);
+	Ask.bWish = In.bWish;
+	if (In.bWish)
+	{
+		// Busy hands slow the feet, and only the speed itself tells that for everybody. A speed that holds is the one that is wanted.
+		const bool bSteady = Speed > 60.f && Dt > 1e-4f && (In.Velocity - LastVelocity).Size2D() < 900.f * Dt;
+		Ask.Want = Flat(FRotator(0, In.WishYaw, 0).Vector() * (bSteady ? Speed : bSprint ? 735.f : 550.f));
+	}
+	else if (bMoved || Speed > 25.f && Dt > 1e-4f && In.Velocity.Size2D() > LastVelocity.Size2D() - 300.f * Dt) Ask.Want = Ask.Speed; // pushed by something else
+	Ask.TurnTo = In.bWish && Raised < 0.5f ? FRotator::NormalizeAxis(In.WishYaw - In.ActorYaw) : 0.f;
+	Ask.BodyYaw = In.ActorYaw;
+	Ask.bUp = Raised > 0.5f;
+	Ask.bAir = bAir;
+	Ask.bJump = In.Velocity.Z > 150.;
+	if (bAir) FallSpeed = (float)FMath::Max(-In.Velocity.Z, 0.);
+	Ask.FallSpeed = FallSpeed;
+	Ask.bHold = LastDodge >= 0 && LastDodge < 0.24f;
+	Ask.bFresh = (LastDodge >= 0 && LastDodge < DodgeSeconds) || bWasAir != bAir;
+	for (int32 S = 0; S < 2; ++S) { Ask.Foot[S] = SeenBall[S]; Ask.FootSpeed[S] = SeenSpeed[S] + FVector(Ask.Speed.X, Ask.Speed.Y, 0); }
+	Ask.Seed = Seed;
+	Player.Step(*Motion, Ask);
+	Player.Sample(*Motion, Output, Dt);
+
+	if (Speed > 15.f) StrideDir = FVector(Ask.Speed.X / Speed, Ask.Speed.Y / Speed, 0);
+	StrideScale = Player.Stride;
+	MoveEase.Step(FMath::Max(FMath::Clamp(Speed / 110.f, 0.f, 1.f), Dodging), 28.f, Dt);
+	MoveWeight = FMath::Clamp(MoveEase.X, 0.f, 1.f);
+	PivotTime = 0;
+	// The capsule is at full speed or at rest within a seventh of a second. The body may fall a hand's breadth behind it, or run on a little.
+	const FVector2f Ahead = FVector2f(Player.Travel) - Ask.Speed;
+	const bool bFree = !bMoved && !bAir && Dodging < 0.05f && LastDodge < 0;
+	if (bFree) Trail += In.MeshToWorld.TransformVectorNoScale(FVector(Ahead.X, Ahead.Y, 0)) * Dt;
+	Trail *= FMath::Exp(-(bFree ? 7.f : 16.f) * Dt);
+	Trail = Trail.GetClampedToMaxSize2D(14.) * (bMoved ? 0.f : 1.f);
+	Output.Pose.NormalizeRotations();
+	Report.MoveWeight = MoveWeight;
+	Report.Clip = Player.Clip;
+	Report.ClipTime = Player.Time;
+	Report.ClipPace = Player.Pace;
+	Report.Warp = Player.Warp;
+}
+
 /** Local pose plus its component-space copy, kept in step while bones are edited. */
 struct FRig
 {
@@ -446,6 +505,17 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 	const FCompactPoseBoneIndex Grip[2] = { R.Find(TEXT("ik_hand_l")), R.Find(TEXT("ik_hand_r")) };
 	if (!Pelvis.IsValid() || !Chest.IsValid() || !Head.IsValid() || !Leg[1][3].IsValid() || !Arm[1][2].IsValid()) return;
 
+	const float Made = Motion ? 0.f : 1.f; // how much of the older, drawn movement goes on top of the clips
+	if (Motion && FMath::Abs(Player.Warp) > 0.05f)
+	{
+		// The legs face where they travel, or where they still stand, and the back turns the chest forward again.
+		FTransform P = R.At(Pelvis);
+		P = P * FTransform(Yaw(Player.Warp));
+		R.Set(Pelvis, P);
+		R.Solve(Pelvis.GetInt() + 1);
+		static const float Back[5] = { 0.16f, 0.2f, 0.22f, 0.22f, 0.2f };
+		for (int32 N = 0; N < 5; ++N) R.Turn(Spine[N], Yaw(-Player.Warp * Back[N]));
+	}
 	if (bFirst) { LastVelocity = In.Velocity; LastYaw = CapsuleYaw; LastBody = In.MeshToWorld.GetLocation(); bFirst = false; }
 	const bool bTorso = CVarTorso.GetValueOnAnyThread() != 0;
 	const float Raised = FMath::Max(In.Aim, Fighting), Loose = 1 - Raised, Dodging = FMath::Clamp(DodgeLeg.X, 0.f, 1.f), Run = FMath::Clamp(Sprint.X, 0.f, 1.f);
@@ -457,7 +527,7 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 	// Measured acceleration drives the lean. Remote players get it too, no extra data sent.
 	FVector Accel = Dt > 1e-4f ? (In.Velocity - LastVelocity) / (Dt * 3800.f) : FVector::ZeroVector;
 	LastVelocity = In.Velocity;
-	Accel = Accel.GetClampedToMaxSize2D(1.2f) * (LastDodge >= 0 ? 0.3f : 1.f); // the dodge brings its own lean
+	Accel = Accel.GetClampedToMaxSize2D(1.2f) * (LastDodge >= 0 ? 0.3f : 1.f) * (Motion ? 0.35f : 1.f); // the dodge brings its own lean, and so do the captured clips
 	LeanX.Step(Accel.X, 21.f, Dt);
 	LeanY.Step(Accel.Y, 21.f, Dt);
 	// The hips go first. The upper spine follows late and swings a little past, and the arms trail behind both.
@@ -480,7 +550,7 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 	if (FMath::Abs(Turned) > 0.5f) TurnSide = FMath::Sign(Turned);
 	const float Lead = FMath::Abs(ToWish) > 110.f ? FMath::Abs(ToWish) * TurnSide : ToWish;
 	const float MostLead = FMath::Lerp(36.f, 22.f, FMath::Clamp(Restless.X, 0.f, 1.f));
-	Twist.Step(FMath::Clamp(Lead * 0.5f, -MostLead, MostLead), 24.f, Dt); // quick enough that the chest goes before the hips
+	Twist.Step(FMath::Clamp(Lead * (Motion ? 0.42f : 0.5f), -MostLead, MostLead), 24.f, Dt); // quick enough that the chest goes before the hips
 	const float LookSide = FRotator::NormalizeAxis(In.ViewYaw - In.ActorYaw);
 	const float LookFade = 1 - FMath::SmoothStep(80.f, 130.f, FMath::Abs(LookSide));
 	HeadYaw.Step(FMath::Clamp(LookSide, -60.f, 60.f) * LookFade * 0.55f * Loose, 10.f, Dt);
@@ -540,14 +610,15 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 		Side = T < 0.6f ? Thrust / 42.f : 0.f;
 	}
 	const float Amount = Lean.Size();
+	if (Motion) Report.Phase = FMath::Frac(FMath::Asin(FMath::Clamp((float)((Ball[1] - Ball[0]) | StrideDir) / 75.f, -1.f, 1.f)) / (2 * UE_PI) + 1.f);
 	const float Swing = FMath::Sin(2 * UE_PI * Report.Phase) * MoveWeight * (1 - Dodging); // +1 when the left arm is furthest forward
-	const float Shoulders = Swing * (3.f + 7.f * Run) * Loose;
+	const float Shoulders = Swing * (3.f + 7.f * Run) * Loose * Made;
 	if (bTorso)
 	{
 		FTransform P = R.At(Pelvis);
-		const float Bounce = -1.5f * Run * FMath::Cos(4 * UE_PI * Report.Phase); // lowest as each foot takes the weight
+		const float Bounce = -1.5f * Run * Made * FMath::Cos(4 * UE_PI * Report.Phase); // lowest as each foot takes the weight
 		P.AddToTranslation(Lean * 7.f + Fwd * Side * 11.f - Up * (FMath::Abs(Side) * 5.f + Amount * 2.5f + Crouched * 20.f - Bounce));
-		P.SetRotation(Yaw(-Shoulders * 0.4f) * Pitch(-3.f * Run) * Tilt(Lean, 13.f * 0.45f) * P.GetRotation());
+		P.SetRotation(Yaw(-Shoulders * 0.4f) * Pitch(-3.f * Run * Made) * Tilt(Lean, 13.f * 0.45f) * P.GetRotation());
 		if (Fighting > 0)
 		{
 			// Blows start in the hips. On the move the legs keep more of the say.
@@ -601,16 +672,16 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 	const float Uneven = FMath::Min(FMath::Max(FMath::Abs(Feet[0].Rise), FMath::Abs(Feet[1].Rise)) * 0.6f, 16.f);
 
 	// Legs: a planted foot keeps its ball and its heading in the world. In the air it catches up with the clip.
-	const bool bStill = MoveWeight < 0.25f || Stand > 0.5f, bPivot = PivotTime > 0;
+	const bool bStill = (Motion ? Player.Resting() : MoveWeight < 0.25f) || Stand > 0.5f, bPivot = PivotTime > 0;
 	const bool bLeap = LastDodge >= 0.07f && LastDodge < DodgeLand - 0.02f;
 	const float BodyYaw = In.MeshToWorld.Rotator().Yaw, Speed = In.Velocity.Size2D();
 	const float MaxDrop = (bPivot ? 16.f : 4.f) + Uneven + 6.f * Fighting + 6.f * Stand;
-	const bool bStopping = !In.bWish && LastDodge < 0 && Speed < 320.f;
+	const bool bStopping = !Motion && !In.bWish && LastDodge < 0 && Speed < 320.f;
 	LastBody = In.MeshToWorld.GetLocation();
 	bWasAir = bAir;
 	// Step out ahead of the body when it is being slowed down.
 	const float Braking = Speed > 60.f && LastDodge < 0 ? FMath::Clamp(-(In.Velocity.X * LeanX.X + In.Velocity.Y * LeanY.X) / Speed, 0., 1.) : 0.;
-	const FVector Ahead = Speed > 1.f ? In.Velocity / Speed * (Braking * FMath::Min(Speed * Speed / 8800.f * 0.6f, 22.f)) : FVector::ZeroVector;
+	const FVector Ahead = Speed > 1.f && !Motion ? In.Velocity / Speed * (Braking * FMath::Min(Speed * Speed / 8800.f * 0.6f, 22.f)) : FVector::ZeroVector;
 	float LegLength[2], NeedDrop = 0;
 	FVector AnkleGoal[2];
 	FQuat AnkleRot[2];
@@ -626,7 +697,7 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 		const float Until = FMath::Lerp(FMath::Lerp(0.15f, 0.11f, FMath::SmoothStep(560.f, 720.f, Speed)), 0.24f, Gait);
 		// Coming to a stop, a foot that is down stays down wherever the stride has got to. Otherwise the blend to standing drags both along the ground.
 		const bool bStopped = bStopping && (F.bLocked || (Ball[S].Z < 2 && F.Pace < 400.f));
-		const bool bPlant = bMayPlant && (bStill || bStopped || (P > FMath::Lerp(-0.115f, -0.22f, Gait) && P < Until));
+		const bool bPlant = bMayPlant && (bStill || (Motion && Player.Down(S) && (F.bLocked || Ball[S].Z < 6)) || bStopped || (!Motion && P > FMath::Lerp(-0.115f, -0.22f, Gait) && P < Until));
 		const FVector World = In.MeshToWorld.TransformPosition(Ball[S]);
 		F.SinceRelease += Dt;
 		const float Off = FMath::Sqrt(F.OffX.X * F.OffX.X + F.OffY.X * F.OffY.X);
@@ -760,15 +831,27 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 	{
 		const float Aimed = In.ViewPitch * In.Aim;
 		const float Turn = Twist.X - Side * 24.f + Shoulders * 1.4f; // the extra undoes the hips
-		const float Curl = Aimed * 0.55f - (2.5f * MoveWeight * Loose + 6.f * Run + 13.f * Crouched * (1 - 0.6f * In.Aim));
+		const float Curl = Aimed * 0.55f - (2.5f * MoveWeight * Loose * Made + 6.f * Run * Made + 13.f * Crouched * (1 - 0.6f * In.Aim));
 		static const float Share[5] = { 0.12f, 0.16f, 0.2f, 0.24f, 0.28f }; // the ribs turn more than the small of the back
 		for (int32 N = 0; N < 5; ++N)
 			R.Turn(Spine[N], Yaw(Turn * Share[N]) * Pitch(Curl / 5) * Tilt(FMath::Lerp(Lean, ChestLean, N / 4.f), 13.f * 0.55f / 5));
+		if (Motion)
+		{
+			// The captured starts and landings bow deeper than is readable from behind. Give back part of what goes past a runner's lean.
+			const FVector Spire = (R.At(Chest).GetRotation() * RefMesh(Pose, Chest).GetRotation().Inverse()).RotateVector(Up);
+			const float Bow = FMath::RadiansToDegrees((float)FMath::Acos(FMath::Clamp(Spire.Z, -1., 1.))), Most = FMath::Lerp(32.f, 16.f, Raised);
+			const FVector Axis = (Spire ^ Up).GetSafeNormal();
+			if (const float Over = FMath::Max(Bow - Most, 0.f) * 0.6f * (1 - Dodging); Over > 0.01f && !Axis.IsNearlyZero())
+			{
+				for (int32 N = 0; N < 5; ++N) R.Turn(Spine[N], FQuat(Axis, FMath::DegreesToRadians(Over * Share[N])));
+				for (const FCompactPoseBoneIndex B : { Neck, Head }) R.Turn(B, FQuat(Axis, FMath::DegreesToRadians(-Over * 0.4f)));
+			}
+		}
 		// The head stays level and keeps looking where the player looks.
 		const float HeadTurn = HeadYaw.X - Twist.X * 0.25f - Shoulders + Side * 24.f;
 		const FVector HeadLean = (Lean + ChestLean) * 0.5f;
 		for (const FCompactPoseBoneIndex B : { Neck, Head })
-			R.Turn(B, Yaw(HeadTurn * 0.5f) * Tilt(HeadLean, -13.f * 0.35f) * Pitch(Aimed * 0.2f + 3.5f * Run + 6.f * Crouched * (1 - 0.6f * In.Aim)));
+			R.Turn(B, Yaw(HeadTurn * 0.5f) * Tilt(HeadLean, -13.f * 0.35f) * Pitch(Aimed * 0.2f + 3.5f * Run * Made + 6.f * Crouched * (1 - 0.6f * In.Aim)));
 
 		// Arms: a bigger, bent-elbow drive in a sprint, drag through changes of speed, and a low guard in a dodge.
 		for (int32 S = 0; S < 2; ++S)
@@ -778,14 +861,14 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 			const float Out = S ? -1.f : 1.f, Drive = Swing * Out;
 			FVector Drag = ArmDrag;
 			if (Drag.X * Out < 0) Drag.X *= 0.3f; // not through the ribs or the satchel
-			const float Spread = 2.f * Run + Dodging * (DodgeTo.X * Out > 0.3 ? 6.f : 26.f);
-			const FQuat Whole = Tilt(Drag, -14.f) * Pitch(Drive * (4.f + 20.f * Run) - 8.f * Dodging) * FQuat(Fwd, FMath::DegreesToRadians(-Out * Spread));
+			const float Spread = 2.f * Run * Made + Dodging * (DodgeTo.X * Out > 0.3 ? 6.f : 26.f);
+			const FQuat Whole = Tilt(Drag, -14.f) * Pitch(Drive * (4.f + 20.f * Run) * Made - 8.f * Dodging) * FQuat(Fwd, FMath::DegreesToRadians(-Out * Spread));
 			R.Turn(Arm[S][0], FQuat::Slerp(FQuat::Identity, Whole, Free));
 			const FVector Upper = (R.At(Arm[S][1]).GetLocation() - R.At(Arm[S][0]).GetLocation()).GetSafeNormal();
 			const FVector Lower = (R.At(Arm[S][2]).GetLocation() - R.At(Arm[S][1]).GetLocation()).GetSafeNormal();
 			FVector Hinge = Upper ^ Lower;
 			Hinge = Hinge.Size() > 0.08 ? Hinge.GetSafeNormal() : Left;
-			R.Turn(Arm[S][1], FQuat(Hinge, FMath::DegreesToRadians(Free * (Run * (16.f + 10.f * Drive) + 28.f * Dodging + 6.f * (float)ArmDrag.Size()))));
+			R.Turn(Arm[S][1], FQuat(Hinge, FMath::DegreesToRadians(Free * (Run * (16.f + 10.f * Drive) * Made + 28.f * Dodging + 6.f * (float)ArmDrag.Size()))));
 		}
 	}
 
@@ -1247,6 +1330,12 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 	Close(1, bBowHand ? Hook : Fist, Closed[1], !bBowHand);
 	Close(0, bBowHand ? Handle : Fist, Closed[0], true);
 	if (Pointing > 0) Close(0, Straight, Pointing, false, 0); // the index finger again
+	for (int32 S = 0; S < 2; ++S)
+	{
+		const FVector Is = R.At(Leg[S][3]).GetLocation();
+		SeenSpeed[S] = Dt > 1e-4f ? ((Is - SeenBall[S]) / Dt).GetClampedToMaxSize(1500.) : FVector::ZeroVector;
+		SeenBall[S] = Is;
+	}
 	Report.Twist = Twist.X;
 	Report.Lean = Amount * 13.f;
 }
@@ -1343,9 +1432,12 @@ bool FCalyxAnimProxy::Evaluate(FPoseContext& Output)
 	In.MeshToWorld.SetRotation(Ease * Capsule.GetRotation());
 	In.ActorYaw = FRotator::NormalizeAxis(CapsuleYaw + Behind);
 	SampleLocomotion(Output);
+	const FVector Off = Motion ? Trail * (1 - FMath::Clamp(Steady.X, 0.f, 1.f)) * (1 - Rescue.Legs) : FVector::ZeroVector;
+	In.MeshToWorld.AddToTranslation(Off);
 	Shape(Output.Pose);
 	FTransform& Root = Output.Pose[FCompactPoseBoneIndex(0)];
 	Root = Root * FTransform(Ease); // the component still turns with the capsule
+	Root.AddToTranslation(Capsule.InverseTransformVectorNoScale(Off));
 	Root.NormalizeRotation();
 	Fill(Output.Pose);
 	In.MeshToWorld = Capsule;
