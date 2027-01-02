@@ -73,7 +73,7 @@ Settled on 1 January 2027, all as recommended.
 
 ## In progress
 
-Two helpers are working: real movement for the Seeker (the owner's three faults are fixed; now the bow), and the new moves (slide and vault). The Fab trial for the roads is done and waits for the owner's verdict on the look. Each line below is marked **(now)** further down.
+Two helpers are working: recorded weapon animations (the bow is done; now the Arc-Spear), and the new moves (the slide is done; now the vault). The Fab trial for the roads is done and waits for the owner's verdict on the look. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. Bull valve commissions, choose-after-you-see retuning and the temper rule are done and committed. Save format 6
 2. **World stage 2:** done and committed
@@ -358,13 +358,16 @@ The game lagged at 2560×1440 on Epic. Measured cause: the graphics card is the 
     - [x] Hands in the sprint: the hand targets lay on a path 3% too long, so the arms were pulled ahead and snapped back. Largest one-frame hand jump 19 to 25 cm before, under 3 now. Checked with spear and bow; maul and staffs not checked
     - [ ] For the owner to judge in play: the capsule's jump is still 117 cm. If it still feels too high, that number is what is left to change
     - [ ] Anyone else who has the clips runs `scripts/motion_import.py` once more to get the corrected hands
-  - [ ] **(now)** Phase 2, the Hunter Bow from Paragon: Sparrow's animations, converted to our skeleton and fitted to the weapon's timing
-  - [ ] Then the other four, approved by the owner: Arc-Spear (Feng Mao or Wukong), Shock-Maul (Kwang or Greystone), Pulse Staff (Gideon or Phase), Mender's Staff (The Fey). One weapon at a time, each committed and packaged so the owner can try it
+  - [x] Phase 2, the Hunter Bow from Paragon, done 2 January 2027 (`a7999f6`, `6f401a1`): Sparrow's animations, converted to our skeleton and fitted to the weapon's timing. She raises the bow, draws to the cheek and lets go; Fire, Frost, Tearblast and Volley each have their own release; it works standing, strafing, backing away and aiming up or down. Bow at most 0.4 degrees off the aim as the arrow leaves (6.2 before); largest one-frame hand jump 18 cm (37 before). The clips are in `Content/Hunt/LocalKits/Bow`, out of Git; without them the drawn poses play
+  - [ ] Open from the bow: the recorded shots not yet looked at from a friend's screen; Sparrow's dodge and hit reactions not compared with ours; in Volley she leans back and looks up steeply for a moment
+  - [ ] **(now)** Then the other four, approved by the owner, the Arc-Spear first: Arc-Spear (Feng Mao or Wukong), Shock-Maul (Kwang or Greystone), Pulse Staff (Gideon or Phase), Mender's Staff (The Fey). One weapon at a time, each committed and packaged so the owner can try it
 - [ ] **(now)** New moves the owner asked for on 2 January 2027: slide and vault. Design by Claude; the numbers are starting points. The record will be `unreal/design/traversal-moves.md`
-  - [ ] **Slide:** sprint, then Left Ctrl (can be rebound). It starts at the speed she has and never adds speed on the flat: about 1.2 s and 6 m. Downhill it is faster and longer, up to 1100 cm/s. It cannot start on a climb steeper than 10 degrees. Jump, dodge or an attack ends it; a jump keeps the speed. She is low enough to pass under things 1.1 m high. No protection from damage: the dodge stays the defensive move
+  - [x] **Slide,** done 2 January 2027 (`08ffbaf`): sprint, then Left Ctrl (can be rebound). It starts at the speed she has and never adds speed on the flat: about 1.2 s and 6 m. Downhill it is faster and longer, up to 1100 cm/s. It cannot start on a climb steeper than 10 degrees. Jump, dodge or an attack ends it; a jump keeps the speed. She is low enough to pass under things 1.1 m high. No protection from damage: the dodge stays the defensive move
   - [ ] **Vault:** Jump toward a low obstacle (40 to 120 cm high, up to 120 cm deep) takes her over it at speed. It only goes over, to ground at about the same height, never up onto something
   - [ ] Only on the solid world, never on machines, players or the valley's invisible walls. The server decides; friends see the same move
-  - [ ] `check_traversal.py`: each move, each refusal, two players, and 100 ms of lag
+  - [x] Slide measured by `check_traversal.py --alone`, 12 of 12: 637 cm in 1.23 s on the flat, 1260 cm in 1.92 s downhill, refused on a steep climb, passes under a 1.1 m beam, a jump out works. With 100 ms of lag and forced corrections the owner's own screen moved 0.0 cm during slides and the friend saw the same slide
+  - [ ] Open from the slide: a dodge straight after a slide was shifted 107 cm and 20 cm by a forced correction; being measured whether the dodge did that before. The pose is made by code until the recorded clips come. `check_stride.py`, `check_navigation.py`, `check_landmarks.py` and `check_guests.py` not yet run with it
+  - [ ] `check_traversal.py` for the vault: the move, its refusals and two players
 
 From a checklist of rendering terms the owner shared on 1 January 2027. Most of it is already in the [craft standards](05-craft-visuals-and-game-feel.md) or comes with Unreal. These are the parts the game doesn't have yet. None is urgent.
 
@@ -389,6 +392,7 @@ From a checklist of rendering terms the owner shared on 1 January 2027. Most of 
 - [x] New playable build, packaged on 1 January 2027 at 22:31 from `4ed6363` and verified (272 staged files, 165 network samples). It has the town board, gear looks, valley, frame-limit row, commissions, populated Reach, level rule, combat pacing, debug menu, machine tuning, scanned ground and the planted Reach. Not in it: the shorter grass round the West Depot machines
 - [x] Packaged again on 2 January 2027 at 00:03 from `89e9a54`, verified (272 staged files, 148 network samples). It adds the West Depot grass fix, the plant model repair and the far tree version
 - [x] Packaged again on 2 January 2027 at 01:23 from `3633b0e`, verified (272 staged files, 138 network samples). It adds the Broken Overpass and the Aqueduct Gate as real structures, the stronger machines' reconnect check and the run-sharing scripts. The gate's stone look is provisional; see [document 13](13-old-world-and-what-is-left.md)
+- [x] Packaged again on 2 January 2027 at 04:44 from `6f401a1`, verified (732 staged files, 157 network samples). It adds the three movement fixes, the slide on Left Ctrl and the recorded Hunter Bow
 - [x] Packaged again on 2 January 2027 at 03:15, verified (724 staged files, 159 network samples, 1.8 GB). It adds the old road under the Broken Overpass and the first recorded movement for the Seeker (364 clips from the Game Animation Sample). It was built from `ca0671f` plus the animation builder's work before that was committed; the builder commits it next
 - [ ] Try F9 in the packaged game; nobody has opened the debug menu in a packaged build yet
 - [x] Let more than one Unreal run at a time, as the owner asked on 1 January 2027: two game checks at once in separate slots with their own ports and saves; builds, cooks, imports and packaging keep the machine to themselves; timed and 20-player runs ask for quiet; a run that finds no slot waits instead of failing. Designed now, switched on once tonight's two builders have finished
