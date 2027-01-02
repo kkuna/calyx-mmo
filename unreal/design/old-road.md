@@ -42,6 +42,16 @@ All use Nanite. Triangles are for one piece at full detail.
 | Doors, panels, tyres and the like | 12,594 to 30,032 | None |
 | Chunks of asphalt | 8,622 to 10,726 | None |
 
+**Frame time** from the road in front of the overpass, 2 January 2027: Shipping, 2560x1440, still view of 8 seconds, median milliseconds.
+
+| | Epic, frame / GPU | Default, frame / GPU |
+| --- | --- | --- |
+| Before the old road | 8.2 / 6.9 | 5.0 / 3.7 |
+| With the scans, two rounds | 8.5 / 7.2 and 8.1 / 7.0 | 5.1 / 3.9 and 4.9 / 3.8 |
+| With `-CalyxNoScans` | 8.3 / 7.0 | 5.1 / 3.9 |
+
+Any cost is smaller than the difference between two rounds. Other programs used over two processor cores, so the slowest frames say nothing. The views by the cars and on the deck were not measured.
+
 ## Lessons for the rest of the roads
 
 - **Keep the asphalt dark.** Dust in the colour of the dirt made the old road vanish. The gap between grey and tan is what makes it read from 30 m.
