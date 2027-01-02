@@ -73,7 +73,7 @@ Settled on 1 January 2027, all as recommended.
 
 ## In progress
 
-Two helpers are working: real movement for the Seeker (the owner's three faults first, then the bow), and the new moves (slide and vault). The Fab trial for the roads is done and waits for the owner's verdict on the look. Each line below is marked **(now)** further down.
+Two helpers are working: real movement for the Seeker (the owner's three faults are fixed; now the bow), and the new moves (slide and vault). The Fab trial for the roads is done and waits for the owner's verdict on the look. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. Bull valve commissions, choose-after-you-see retuning and the temper rule are done and committed. Save format 6
 2. **World stage 2:** done and committed
@@ -350,13 +350,14 @@ The game lagged at 2560×1440 on Epic. Measured cause: the graphics card is the 
   - [x] Phase 1, locomotion from the Game Animation Sample, done 2 January 2027 (`658d851`, `8468c5c`): 364 clips converted to our mannequin by `scripts/motion_import.py` and chosen by our own matcher in C++. Walk, jog, sprint, starts, stops, turns and landings are a person's; idle shifts weight; the chest stays on the aim while strafing. The clips stay out of Git, and without them the older movement plays and the log says so
   - [x] The Seeker's body holds up in the deepest poses: no pinched shoulders, elbows, hips or knees. No repainting needed
   - [x] Measured: worst planted-foot wander 1.3 cm before and 1.4 after; town frame 9.25 to 9.27 ms before and 9.27 to 9.33 after; posing one Seeker 0.11 ms typical. Twenty Seekers worked out at about 2.2 ms of processor time a frame, not run
-  - [ ] Open from phase 1: a foot jumps 9.9 cm in one frame when a shield strafe turns into a step back (7.0 before); 5.3 cm slide when stopping after a dodge; landings crouch deeply even at a run; the shoulder cape flips up stiffly in a sprint; `check_roles.py` and the staffs in hand not yet run with the new movement; twenty Seekers not actually run
+  - [ ] Open from phase 1: a foot jumps 9.9 cm in one frame when a shield strafe turns into a step back (7.0 before); 5.3 cm slide when stopping after a dodge; the shoulder cape flips up stiffly in a sprint; `check_roles.py` and the staffs in hand not yet run with the new movement; twenty Seekers not actually run
   - [ ] `check_combat.py --render` fails now and then with "Aegis Dome failed to deploy": 2 of 5 runs with the clips, 1 of 2 without, so the clips are not the cause. Cause unknown
-  - [ ] **(now)** Faults the owner found playing the 03:15 build on 2 January 2027, fixed before the bow goes on:
-    - [ ] "going back is completely broken": moving backward
-    - [ ] The jump looks too high, and after landing the body keeps stepping as if it walks. The capsule's jump is about 117 cm; the builder measures picture against capsule before the height is changed
-    - [ ] The hands flail in the sprint
-    - [ ] Each gets a measured case in `check_stride.py`
+  - [x] Faults the owner found playing the 03:15 build on 2 January 2027, fixed the same day (`d273376`). Stills are in `unreal/results/motion-phase1/faults_*`, and `check_stride.py` now measures each
+    - [x] "going back is completely broken": on an about-turn the turning side was chosen anew every frame, so she stuck and ran backward. Chest against the way she runs, forward then back: 164 degrees before, 9 now
+    - [x] The jump: the running jump played a clip for stepping off a ledge, and the standing one squatted in the air. The hips rose 99 and 118 cm, now 88 and 92. After a standing jump she took 6 steps on the spot over 1.7 s; now 1 step, at rest after 0.3 s. The landing crouch is shallower
+    - [x] Hands in the sprint: the hand targets lay on a path 3% too long, so the arms were pulled ahead and snapped back. Largest one-frame hand jump 19 to 25 cm before, under 3 now. Checked with spear and bow; maul and staffs not checked
+    - [ ] For the owner to judge in play: the capsule's jump is still 117 cm. If it still feels too high, that number is what is left to change
+    - [ ] Anyone else who has the clips runs `scripts/motion_import.py` once more to get the corrected hands
   - [ ] **(now)** Phase 2, the Hunter Bow from Paragon: Sparrow's animations, converted to our skeleton and fitted to the weapon's timing
   - [ ] Then the other four, approved by the owner: Arc-Spear (Feng Mao or Wukong), Shock-Maul (Kwang or Greystone), Pulse Staff (Gideon or Phase), Mender's Staff (The Fey). One weapon at a time, each committed and packaged so the owner can try it
 - [ ] **(now)** New moves the owner asked for on 2 January 2027: slide and vault. Design by Claude; the numbers are starting points. The record will be `unreal/design/traversal-moves.md`
