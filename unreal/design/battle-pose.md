@@ -17,13 +17,16 @@ A weapon can play recorded motion instead of the drawn poses. We take it from Ep
 - **The server's timing rules.** Each action has a few keys: a phase (0 press, 1 the blow lands, 2 recovery begins, 3 the action ends, 4 the follow-through is over) and the second of the clip that belongs there. The clip is stretched or trimmed between them. Retuning a weapon retimes its clips.
 - **Standing, the whole body comes from the clip.** On the move the legs keep running, and each part of the back is nearer to the clip than the one below.
 - **Clips hand over without a cut.** A new clip starts from wherever the last one left the body (`CalyxInertia.h`).
-- `calyx.Kits 0` shows the drawn poses. `check_fight.py <weapon>` photographs every attack and measures the hands, the feet and the aim. Add `--made` for the same with the drawn poses.
+- `calyx.Kits 0` shows the drawn poses. `check_fight.py <weapon>` photographs every attack and measures the hands, the feet and the aim. `check_look_peers.py --fighting` shows the same attacks from a friend's screen. Add `--made` for the same with the drawn poses.
 
 | Weapon | Recorded from | Clips |
 |---|---|---|
 | Hunter Bow | Sparrow | Drawing follows the real draw. Arrow, Fire Arrow, Frost Shot, Tearblast Arrow and Volley each have a release of their own |
+| Arc-Spear | Feng Mao | The three strikes of the combo and Arc Slam. Guard, Shock Lunge, Pulse Taunt and Aegis Dome keep the drawn poses: they are shield moves, and he carries no shield |
 
 **The bow.** Sparrow's bow sits differently in the hand, so the bow hand is turned until ours points exactly at the aim from the moment it is up, and the string hand is moved onto our string. She shoots Volley steeply into the air. Our arrows do not fly that steeply, so the bow is lifted 20 degrees at most. Raising the bow takes about 0.2 s. The shortest shot leaves 0.3 s after the press.
+
+**The spear.** Feng Mao swings a glaive, so the combo is now three wide two-handed sweeps and Arc Slam is a chop over the head. What the server hits has not changed. His hands slide along the shaft and change places, and his glaive is not as long as our spear. The import therefore writes down, 60 times a second, where his shaft points and how far along it each hand sits. The game lays our spear on that line and puts both hands back on it, shifted so that they stay on the shaft. The shield stays on the left forearm. An action without a clip fades to the drawn stance and back.
 
 ## The actions
 

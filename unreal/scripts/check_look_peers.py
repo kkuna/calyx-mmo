@@ -3,6 +3,7 @@
 python scripts/check_look_peers.py                             the Arc-Spear and the Hunter Bow
 python scripts/check_look_peers.py --pair ShockMaul,HunterBow  another two: one in her hand, one on her back
 python scripts/check_look_peers.py --moving                     instead: does a friend see her run, turn about and stop with feet that hold?
+python scripts/check_look_peers.py --fighting                   instead: every attack of the first weapon of the pair, as a friend sees it, in sheet.png
 
 The server first writes a Seeker with both weapons, a visor and a cuirass of each quality into a new isolated save, then hosts it. The owner
 enters in epic pieces. Only then does the friend join, which makes the first scene a late join. The owner then puts on the mantle and the rare,
@@ -25,11 +26,11 @@ SIZE = (1280, 720)
 WEAPONS = ("ArcSpear", "HunterBow", "ShockMaul", "PulseStaff", "MenderStaff")
 
 
-def run(pair, moving=False):
-    out = ROOT / "results" / (time.strftime("lookpeers-%Y%m%d-%H%M%S") + ("-moving" if moving else ""))
+def run(pair, moving=False, fighting=False):
+    out = ROOT / "results" / (time.strftime("lookpeers-%Y%m%d-%H%M%S") + ("-moving" if moving else "-fighting" if fighting else ""))
     out.mkdir(parents=True, exist_ok=False)
     print("Report:", out, flush=True)
-    common = ["-notracethreading", "-CalyxProfiles", "-CalyxLocalGuests", "-CalyxLookPeerPair=" + "+".join(pair), f"-CalyxProfileTest=look{time.strftime('%Y%m%d%H%M%S')}{os.getpid()}", *(["-CalyxLookPeerMove"] if moving else [])]
+    common = ["-notracethreading", "-CalyxProfiles", "-CalyxLocalGuests", "-CalyxLookPeerPair=" + "+".join(pair), f"-CalyxProfileTest=look{time.strftime('%Y%m%d%H%M%S')}{os.getpid()}", *(["-CalyxLookPeerMove"] if moving else ["-CalyxLookPeerFight"] if fighting else [])]
     logs = {name: out / f"{name}.log" for name in ("server", "owner", "friend")}
     with LocalRuntime(out) as rt:
         _wait_port_free(rt.port)
@@ -54,7 +55,18 @@ def run(pair, moving=False):
         faults.append("the friend did not see every scene")
     if moving and len(list(out.glob("moving_*.png"))) < 24:
         faults.append("pictures of the run are missing")
-    for scene in () if moving else SCENES:
+    if fighting:
+        from PIL import Image
+        files = sorted(out.glob("fight_*.png"))
+        if len(files) < 72:
+            faults.append("pictures of the fight are missing")
+        sheet = Image.new("RGB", (240 * 12, 270 * ((len(files) + 11) // 12 or 1)))
+        for i, f in enumerate(files):
+            s = Image.open(f).convert("RGB")
+            sheet.paste(s.crop((SIZE[0] // 2 - 320, 0, SIZE[0] // 2 + 320, 720)).resize((240, 270)), (i % 12 * 240, i // 12 * 270))
+            f.unlink()
+        sheet.save(out / "sheet.png")
+    for scene in () if moving or fighting else SCENES:
         for side in ("back", "front"):
             path = out / f"friend_{scene}_{side}.png"
             head = path.read_bytes()[:24] if path.is_file() else b""
@@ -63,15 +75,16 @@ def run(pair, moving=False):
     _verify_loopback_only_endpoints(out)
     if faults:
         raise SystemExit("Looks differ between players:\n  " + "\n  ".join(faults) + f"\nSee {out}")
-    print("A friend sees her move:" if moving else "A friend sees every look:", out)
+    print("A friend sees her move:" if moving else "A friend sees her fight:" if fighting else "A friend sees every look:", out)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--pair", default="ArcSpear,HunterBow", help="two different weapons, separated by a comma: " + ", ".join(WEAPONS))
     parser.add_argument("--moving", action="store_true", help="watch her run instead of her clothes")
+    parser.add_argument("--fighting", action="store_true", help="watch every attack of the first weapon")
     o = parser.parse_args()
     chosen = o.pair.split(",")
     if len(set(chosen)) != 2 or any(w not in WEAPONS for w in chosen):
         raise SystemExit("Name two different weapons of " + ", ".join(WEAPONS))
-    run(chosen, o.moving)
+    run(chosen, o.moving, o.fighting)

@@ -24,6 +24,20 @@ struct FCalKitMove
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kit") TArray<FVector2D> Keys;
 };
 
+/** Where the recorded weapon was through one clip, sixty times a second. In the frame of the recorded body, like its bones. */
+USTRUCT(BlueprintType)
+struct FCalKitShaft
+{
+	GENERATED_BODY()
+	/** X runs up the shaft to the end that strikes, Z is the striking edge turned round. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kit") TArray<FQuat> Turn;
+	/** How far up the shaft each hand is, counted from the butt in cm, and 1 while it holds on. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kit") TArray<double> Right;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kit") TArray<double> Left;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kit") TArray<double> OnRight;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kit") TArray<double> OnLeft;
+};
+
 /**
  * Recorded fighting motion for one weapon. scripts/kit_import.py makes it and Git ignores it: without it the weapon keeps the drawn poses
  * of CalyxBattlePose.cpp and CalyxRolePose.cpp. The server never reads any of this. See design/battle-pose.md.
@@ -42,6 +56,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kit") FVector GripForward = FVector::ForwardVector;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kit") FVector GripUp = FVector::UpVector;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kit") FVector Nock = FVector::ZeroVector;
+	/** For everything with a shaft: one for each clip, and how long the recorded weapon was. Its actions are the only ones with a clip, and between blows she keeps her own stance. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kit") TArray<FCalKitShaft> Shafts;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kit") double ShaftLength = 0;
 
 	bool IsReady() const;
 	const FCalKitMove* Find(ECalAction Action) const;
@@ -59,6 +76,8 @@ struct FCalKitPose
 	float Aimed = 0;    // how exactly the weapon has to follow the aim
 	float OnString = 0; // the right hand belongs to the string
 	FVector Wrist[2] = {}, Elbow[2] = {};
+	FQuat Shaft = FQuat::Identity;  // as in FCalKitShaft
+	float Along[2] = {}, On[2] = {}; // left, right
 	FQuat Hand[2] = { FQuat::Identity, FQuat::Identity }, Head = FQuat::Identity;
 };
 
@@ -67,6 +86,8 @@ struct FCalKitPlayer
 {
 	/** Puts the pose of this second of the clip into Output. A new clip starts from wherever the last one left the body. */
 	void Sample(const UCalyxKit& Kit, int32 Clip, float Time, FPoseContext& Output, float Dt);
+	/** The weapon at the same moment. Call it right after Sample. */
+	void Hold(const UCalyxKit& Kit, FCalKitPose& Out, float Dt);
 	void Reset() { *this = FCalKitPlayer(); }
 
 	float OnString = 0, Aimed = 0;
@@ -75,4 +96,8 @@ private:
 	FCalInertia Inertia;
 	int32 Last = INDEX_NONE;
 	float LastTime = 0;
+	bool bChanged = false;
+	// What the weapon still has of the clip before.
+	FQuat WasShaft = FQuat::Identity, OffShaft = FQuat::Identity;
+	float Was[4] = {}, Off[4] = {}, Since = 1;
 };

@@ -143,7 +143,8 @@ namespace
 				for (const FScene& S : List) Names.Add(S.Name);
 				UE_LOG(LogCalyx, Display, TEXT("FIGHT scenes %s shots %d"), *FString::Join(Names, TEXT(",")), Shots);
 			}
-			if (FAssetCompilingManager::Get().GetNumRemainingAssets() > 0) return true;
+			// Between scenes only. An effect's first use compiles shaders while the game runs on, and a pause here would cut those frames out of the record.
+			if (!bRun && FAssetCompilingManager::Get().GetNumRemainingAssets() > 0) return true;
 			const FVector Focus = Me->GetActorLocation() + FVector(0, 0, 6) + Me->GetVelocity() * Dt;
 			const FVector Eye = Focus + FRotator(0, Yaw + From, 0).Vector() * 620.f + FVector(0, 0, 40);
 			Camera->SetActorLocationAndRotation(Eye, (Focus - Eye).Rotation());

@@ -363,7 +363,7 @@ void FRoleLayer::Begin(const FCalyxPoseInput& In, float At)
 	Cut = 1;
 }
 
-void FRoleLayer::Blow(float T, FRolePose& Out) const
+void FRoleLayer::Path(float T, FRolePose& Out) const
 {
 	using namespace CalyxRole;
 	Sample(MoveOf(Act), Tracks[Track], T, Out);
@@ -381,6 +381,15 @@ void FRoleLayer::Blow(float T, FRolePose& Out) const
 		Out.V[FRolePose::SPitch] += 65 * Over;
 		Out.V[FRolePose::Lean] -= 5 * Over;
 	}
+}
+
+float FRoleLayer::Phase() const
+{
+	const FCalMove& M = CalyxWeapons::Get(Act);
+	if (Age < M.WindupSec) return Age / M.WindupSec;
+	if (Age < M.RecoveryStartSec) return 1 + (Age - M.WindupSec) / FMath::Max(M.RecoveryStartSec - M.WindupSec, 1e-3f);
+	if (Age < M.DurationSec) return 2 + (Age - M.RecoveryStartSec) / FMath::Max(M.DurationSec - M.RecoveryStartSec, 1e-3f);
+	return FMath::Min(3 + (Age - M.DurationSec) / FMath::Max(CalyxRole::Tracks[Track].Through, 0.05f), 4.f);
 }
 
 void FRoleLayer::Step(const FCalyxPoseInput& In, float Dt)
@@ -417,7 +426,7 @@ void FRoleLayer::Step(const FCalyxPoseInput& In, float Dt)
 	{
 		const FTrack& K = Tracks[Track];
 		FromTime += Dt;
-		Blow(Age, Out);
+		Path(Age, Out);
 		const float Remains = 1 - FMath::SmoothStep(When(Move, K, K.Release), When(Move, K, 4), Age);
 		const float Fade = 1 - FMath::SmoothStep(0.f, FMath::Clamp(Move.WindupSec * 0.6f, 0.06f, 0.1f), FromTime);
 		Clip = FMath::Clamp(Remains + FromWeight * Fade, 0.f, 1.f) * FMath::SmoothStep(0.f, 1.f, Cut);
@@ -455,6 +464,7 @@ void FRoleLayer::Step(const FCalyxPoseInput& In, float Dt)
 	const float HoldPart = FMath::Clamp(Hold, 0.f, 1.f) * (1 - Clip) * Away;
 	Clip *= Away;
 	Weight = HoldPart + Clip;
+	Blow = Weight > 0 ? Clip / Weight : 0.f;
 	if (Weight <= 0) { Weight = 0; Load = LoadV = Mend = MendV = 0; Speed = FRolePose(); return; }
 
 	const FRoleKey& Calm = Kind == ECalyxWeapon::Maul ? MaulReady : Kind == ECalyxWeapon::Pulse ? PulseReady : MenderReady;

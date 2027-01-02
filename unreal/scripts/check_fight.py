@@ -38,9 +38,13 @@ def measure(rows):
                 if off > jump:
                     jump, where = off, f"{dict(wl='left hand', wr='right hand', h='head', p='hips')[hand]} at {b['t']:.2f}"
         for foot in "lr":
-            start = None
+            start, last, settled = None, None, 0
             for r in part:
-                if not r[foot + "lock"]:
+                gone = last and math.hypot(r[foot + "x"] - last[foot + "x"], r[foot + "y"] - last[foot + "y"]) > 100  # through a rift
+                if gone:
+                    settled = r["t"] + .1
+                last = r
+                if not r[foot + "lock"] or r["t"] < settled:
                     start = None
                 elif start is None:
                     start = r

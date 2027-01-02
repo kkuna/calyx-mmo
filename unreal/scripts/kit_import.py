@@ -40,6 +40,16 @@ KITS = {
             Tear=dict(clip="R_Ability_Slow_Fire", loads=True, keys=[(1, 0.02), (2, 0.12), (3, 0.38), (4, 0.75)]),
             Volley=dict(clip="Q_Ability", aimed=False, keys=[(0, 0.0), (0.55, 0.16), (1, 0.217), (2, 0.37), (3, 0.60), (4, 0.95)]),
         )),
+    # Both hands on a long glaive. The shield moves (Lunge, Taunt, Dome and the guard) have no counterpart and keep their drawn poses.
+    "Spear": dict(
+        listing="Paragon: Feng Mao, https://www.fab.com/listings/af344d79-eca6-4b6c-aae9-87c617a27ba1",
+        folder="ParagonFengMao/Characters/Heroes/FengMao", mesh="FengMao_GDC", shaft=dict(foot="weapon_butt_03", tip="weapon_bladeA_05", edge="weapon_bladeE_01"),
+        moves=dict(
+            Thrust1=dict(clip="Primary_A", keys=[(0, 0.0), (1, 0.215), (2, 0.27), (3, 0.48), (4, 0.80)]),
+            Thrust2=dict(clip="Primary_B", keys=[(0, 0.0), (0.5, 0.035), (1, 0.105), (2, 0.16), (3, 0.40), (4, 0.70)]),
+            Thrust3=dict(clip="Primary_C", keys=[(0, 0.0), (0.65, 0.05), (1, 0.115), (2, 0.17), (3, 0.50), (4, 0.95)]),
+            Slam=dict(clip="Melee_B_Fast", keys=[(0, 0.09), (1, 0.283), (2, 0.34), (3, 0.47), (4, 0.60)]),
+        )),
 }
 
 
@@ -61,7 +71,7 @@ def inside():
     theirs = tools.create_asset("IK_Target", rigs, unreal.IKRigDefinition, unreal.IKRigDefinitionFactory())
     retargeter = tools.create_asset("RTG", rigs, unreal.IKRetargeter, unreal.IKRetargetFactory())
     unreal.IKRetargetBatchOperation.auto_generate_retarget_assets(source, target, ours, theirs, retargeter)
-    wanted = sorted({kit["load"], *([kit["hold"]] if "hold" in kit else []), *(m["clip"] for m in kit["moves"].values())})
+    wanted = sorted({*([kit["load"]] if "load" in kit else []), *([kit["hold"]] if "hold" in kit else []), *(m["clip"] for m in kit["moves"].values())})
     found = {str(a.asset_name): a for a in registry.get_assets_by_path(source_path + "/Animations", True)}
     missing = [w for w in wanted if w not in found]
     if missing:
@@ -101,6 +111,27 @@ def inside():
         facts["load_at"] = [next((t for t, b in zip(steps, back) if b >= 16 + (full - 16) * d / 10 - 0.05), length) for d in range(11)]
     else:
         facts["load_at"] = [0.0] * 11
+    if "shaft" in kit:
+        # Where the recorded weapon points and where the hands are on it, sixty times a second.
+        names, facts["shafts"] = kit["shaft"], {}
+        for name, (before, _) in pairs.items():
+            rows = dict(turn=[], right=[], left=[], on_right=[], on_left=[])
+            for n in range(int(before.get_play_length() * 60) + 1):
+                at = n / 60
+                foot, tip, edge = (bone(0, name, at, names[k]).translation for k in ("foot", "tip", "edge"))
+                up = (tip - foot).normal()
+                side = (edge - foot) - up * (edge - foot).dot(up)
+                rows["turn"].append(list(unreal.MathLibrary.make_rot_from_xz(up, side * -1).quaternion().to_tuple()))
+                for hand in ("right", "left"):
+                    out = bone(0, name, at, "hand_" + hand[0]).translation - foot
+                    far = (out - up * out.dot(up)).length()
+                    rows[hand].append(out.dot(up))
+                    rows["on_" + hand].append(min(max((34 - far) / 14, 0), 1))
+            for key in ("on_right", "on_left"): # a hand lets go and takes hold over a few pictures
+                was = rows[key]
+                rows[key] = [sum(was[max(n - 3, 0):n + 4]) / len(was[max(n - 3, 0):n + 4]) for n in range(len(was))]
+            facts["shafts"][name] = rows
+            facts["shaft_length"] = (tip - foot).length()
     for _, clip in pairs.values():
         for track in unreal.AnimationLibrary.get_animation_notify_track_names(clip):
             unreal.AnimationLibrary.remove_animation_notify_track(clip, track)
@@ -124,7 +155,7 @@ def index():
         factory = unreal.DataAssetFactory()
         factory.set_editor_property("data_asset_class", unreal.CalyxKit)
         asset = unreal.AssetToolsHelpers.get_asset_tools().create_asset(name, path, unreal.CalyxKit, factory)
-    used = [kit["load"], *dict.fromkeys(m["clip"] for m in kit["moves"].values())]
+    used = [*([kit["load"]] if "load" in kit else []), *dict.fromkeys(m["clip"] for m in kit["moves"].values())]
     clips = [unreal.load_asset(f"{path}/Clips/{c}") for c in used]
     if not all(isinstance(c, unreal.AnimSequence) for c in clips):
         raise RuntimeError("A clip is missing. Run the whole import")
@@ -135,6 +166,16 @@ def index():
                                keys=[unreal.Vector2D(*k) for k in m["keys"]]).items():
             row.set_editor_property(key, value)
         moves.append(row)
+    if "shafts" in facts:
+        shafts = []
+        for name in used:
+            row = unreal.CalKitShaft()
+            row.set_editor_property("turn", [unreal.Quat(*q) for q in facts["shafts"][name]["turn"]])
+            for key in ("right", "left", "on_right", "on_left"):
+                row.set_editor_property(key, facts["shafts"][name][key])
+            shafts.append(row)
+        asset.set_editor_property("shafts", shafts)
+        asset.set_editor_property("shaft_length", facts["shaft_length"])
     for key, value in dict(clips=clips, moves=moves, load=0, load_at=facts["load_at"], **{k: unreal.Vector(*facts[k]) for k in ("grip_forward", "grip_up", "nock") if k in facts}).items():
         asset.set_editor_property(key, value)
     if not library.save_loaded_asset(asset, False):

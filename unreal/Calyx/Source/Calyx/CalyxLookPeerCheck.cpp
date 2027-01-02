@@ -9,6 +9,7 @@
 #if WITH_EDITOR && !UE_BUILD_SHIPPING
 
 #include "CalyxCharacter.h"
+#include "CalyxCombatComponent.h"
 #include "CalyxGear.h"
 #include "CalyxGearLooks.h"
 #include "CalyxProfileComponent.h"
@@ -168,6 +169,8 @@ namespace
 				if (*It != Me && It->Profile && It->Profile->Worn().bActive) Friend = *It; // what a Seeker wears is public, the rest of the profile is not
 			static const bool bMove = FParse::Param(FCommandLine::Get(), TEXT("CalyxLookPeerMove"));
 			if (bMove) return bOwner ? Run(*Me, Friend != nullptr, Now) : Follow(*PC, *Me, Friend, Now);
+			static const bool bFight = FParse::Param(FCommandLine::Get(), TEXT("CalyxLookPeerFight"));
+			if (bFight) return bOwner ? Fight(*PC, *Me, Friend != nullptr, Now) : Admire(*PC, *Me, Friend, Now);
 			return bOwner ? Change(Profile, Friend != nullptr, Now) : Watch(*PC, *Me, Friend, Now);
 		}
 
@@ -237,6 +240,54 @@ namespace
 		FVector LastAt = FVector::ZeroVector;
 		int32 Plants = 0, Jumps = 0;
 		double Drift = 0;
+
+		// ---- Or one fights the air with every attack of the weapon in her hand, and the other takes a picture of it all ----
+		bool Fight(APlayerController& PC, ACalyxCharacter& Me, bool bFriend, double Now)
+		{
+			if (!bToldReady) { bToldReady = true; UE_LOG(LogCalyx, Display, TEXT("LOOKPEER DRESSED")); }
+			if (!bFriend) { Until = Now + 9; return true; } // the friend's textures and shaders
+			PC.SetControlRotation(FRotator(-3, 0, 0));
+			const double T = Now - Until;
+			if (T < 0) return true;
+			const int32 Turn = int32(T / 2.5);
+			const double At = T - Turn * 2.5;
+			if (Turn >= 6) return End(true, TEXT("owner fought"));
+			const bool bHold = Turn < 2 && At < 1.1;
+			if (bHold != bHeld) { bHeld = bHold; bHold ? Me.Combat->PrimaryPressed() : Me.Combat->PrimaryReleased(); }
+			if (Turn == 1) Me.AddMovementInput(FVector(0, -1, 0)); // the second time on the move
+			if (Turn >= 2 && Asked < Turn) { Asked = Turn; Me.Combat->SkillPressed(Turn - 2); }
+			return true;
+		}
+		bool Admire(APlayerController& PC, ACalyxCharacter& Me, ACalyxCharacter* Friend, double Now)
+		{
+			if (!Friend) return Now - Started > 75 ? End(false, TEXT("nobody else was seen in 75 seconds")) : true;
+			if (Scene < 0)
+			{
+				Scene = 0;
+				Camera = PC.GetWorld()->SpawnActor<ACameraActor>();
+				Camera->GetCameraComponent()->bConstrainAspectRatio = false;
+				Camera->GetCameraComponent()->SetFieldOfView(38.f);
+				PC.SetViewTarget(Camera.Get());
+				Me.SetActorHiddenInGame(true);
+				if (AHUD* Hud = PC.GetHUD()) Hud->bShowHUD = false;
+			}
+			const FVector At = Friend->GetActorLocation() + Friend->GetVelocity() * FApp::GetDeltaTime() + FVector(30, 0, 10), From = At + FVector(260, 480, 40);
+			Camera->SetActorLocationAndRotation(From, (At - From).Rotation());
+			const FCalyxPoseInput& P = Friend->PoseInput;
+			if (P.Action != ECalAction::None) Seen.Add(int32(P.Action));
+			if (Shot == 0 && !P.bDrawing && P.Action == ECalAction::None) return Now - Started < 120 ? true : End(false, TEXT("the other one never fought"));
+			if (Shot < 72 && Now > NextAsk && !FScreenshotRequest::IsScreenshotRequested())
+			{
+				NextAsk = FMath::Max(NextAsk + 0.2, Now + 0.1);
+				FScreenshotRequest::RequestScreenshot(Folder / FString::Printf(TEXT("fight_%02d.png"), Shot++), false, false);
+			}
+			if (Shot < 72 || FScreenshotRequest::IsScreenshotRequested()) return true;
+			UE_LOG(LogCalyx, Display, TEXT("LOOKPEER ACTIONS %d kinds, a Seeker of this level has no fourth skill yet"), Seen.Num());
+			return End(Seen.Num() >= 4, TEXT("friend watched the fight"));
+		}
+		bool bHeld = false;
+		int32 Asked = 0;
+		TSet<int32> Seen;
 
 		// ---- The one who changes clothes ----
 		bool Change(UCalyxProfileComponent& Profile, bool bFriend, double Now)

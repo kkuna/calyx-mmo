@@ -36,17 +36,22 @@ struct FRoleLayer
 {
 	void Step(const FCalyxPoseInput& In, float Dt);
 
+	ECalyxWeapon Weapon() const { return Kind; }
 	static bool Draws(ECalyxWeapon Weapon) { return Weapon == ECalyxWeapon::Maul || Weapon == ECalyxWeapon::Pulse || Weapon == ECalyxWeapon::Mender; }
 	/** How she carries it between fights. Only the arm channels are used. */
 	static const FRolePose& Carry(ECalyxWeapon Weapon);
 
 	FRolePose Pose;
 	float Weight = 0; // 0 leaves the walk, jog or idle as it is, with the weapon carried
+	float Blow = 0;   // how much of Weight is an action and its follow-through
+	ECalAction Doing() const { return Act; }
+	/** Where the action is, as in FBattleLayer. */
+	float Phase() const;
 	float Turned = 0; // degrees the whole drawn body is ahead of its capsule, in a whirlwind
 
 private:
 	void Begin(const FCalyxPoseInput& In, float At);
-	void Blow(float T, FRolePose& Out) const;
+	void Path(float T, FRolePose& Out) const;
 
 	ECalyxWeapon Kind = ECalyxWeapon::Maul; // the weapon the numbers below belong to
 	ECalAction Act = ECalAction::None, FedAct = ECalAction::None;

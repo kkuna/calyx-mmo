@@ -69,7 +69,7 @@ struct FCalyxAnimProxy : public FAnimInstanceProxy
 	const FClipMarkers* WalkMarks = nullptr;
 	const UAnimSequence* Idle = nullptr;
 	const UAnimSequence* IdleArmed = nullptr;
-	const UCalyxKit* Kits[2] = {};           // recorded fighting for the spear and the bow, as Fight
+	const UCalyxKit* Kits[3] = {};           // recorded fighting for the spear and the bow, as Fight, and for the weapon of Role
 	const UCalyxMotionSet* Motion = nullptr; // the captured clips. Without them everything below works as it did before
 
 protected:
@@ -115,6 +115,9 @@ protected:
 	FCalKitPose Kit;
 	FSpring KitShare;             // 1 while a recorded clip plays for what she does, 0 for the drawn poses
 	int32 KitOf = 1;
+	const UCalyxKit* KitSet = nullptr;
+	int32 KitClip = 0;            // the last clip and second of a weapon with a shaft
+	float KitTime = 0;
 	float KitBreath = 0;
 	FRoleLayer Role;              // the maul and the two staffs. See role-pose.md
 	float Fighting = 0;           // the strongest of the three
