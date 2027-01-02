@@ -110,6 +110,7 @@ Epic's Paragon characters, free on Fab under its standard licence. We installed 
 
 - **What we take:** the animations of the actions named in `unreal/scripts/kit_import.py`, retargeted to the template's mannequin. Another game's characters stay out of ours: no model, material, effect, sound or code of theirs is used. The import needs the skeleton and the mesh it belongs to, and leaves both in its scratch project, `unreal/cache/kit-import`.
 - **Where it goes:** `Calyx/Content/Hunt/LocalKits/<weapon>`, which Git ignores. The bow takes 3 MB, the spear 2 MB, the maul 3 MB, each staff 2 MB.
+- **Only the bow is in use.** The owner played all five on 2 January 2027 and liked only the bow. The spear, the maul and both staffs fight with the drawn poses again until better clips are chosen. Import the bow kit alone; if you have the other four in `LocalKits`, move them out. The game uses whichever kits it finds there.
 
 ### Roads and wrecks
 
