@@ -1,6 +1,6 @@
-# Slide
+# Slide and vault
 
-What the Seeker can do with her body beyond walking, jumping and the dodge. The owner asked for it on 2 January 2027.
+What the Seeker can do with her body beyond walking, jumping and the dodge. The owner asked for both on 2 January 2027.
 
 ## Slide
 
@@ -18,31 +18,47 @@ What the Seeker can do with her body beyond walking, jumping and the dodge. The 
 | Height | 104 cm instead of 184. Under a low ceiling she stays down and creeps on at 200 cm/s until there is room |
 | Costs | Nothing, and no sprint stamina meanwhile. She can be hit, and a hit does not end it |
 
-The owner decided against climbing and pull-ups on 2 January 2027, so ledges are reached only by stairs, ramps and jumps.
-
 A press up to 0.18 s too early still counts, for instance just before landing. A step of more than 20 cm is a wall while she slides.
+
+## Vault
+
+**Jump while moving towards a low obstacle.** She puts a hand on it and goes over without losing her speed. Anywhere else the key is the normal jump. She never vaults by herself.
+
+| Rule | Value |
+| --- | --- |
+| Starts | On the ground, at 150 cm/s or more, no more than 40° off square, and with free hands. An arrow on the string or a charge means a jump |
+| Within | 80 cm of it, or 0.2 s before she gets there if that is further. At a sprint that is 147 cm |
+| Obstacle | 40 to 120 cm high and at most 120 cm deep |
+| Far side | Walkable ground within 50 cm of the height she started from, with room to pass and to stand. It is a way across, never a way up |
+| What counts | The stones, blocks, landmarks and ground of the Reach. Not machines, players, the workshop or the invisible walls |
+| Takes | 0.5 to 0.7 s, and she leaves with the speed she came with. She lands 0.5 s further on at that speed. Where that is not free she lands right behind the obstacle, and crosses it more slowly |
+| Costs | Nothing. She can be hit, and a hit does not stop it. Attacks and skills wait until she lands |
+
+The owner decided against climbing and pull-ups on 2 January 2027, so ledges are reached only by stairs, ramps and jumps.
 
 ## How it works
 
-A slide is a custom movement mode of `UCalyxMovement`, so the engine already sends it with every move, corrects it and shows it to friends. One free bit of each move carries the wish to slide. The owner and the server then make the same move from the same rules, and nothing waits for the network. Every count runs in the time moved, not on a clock. Walking, steps, edges and walls are the engine's own, and only the speed is ours.
+Each is a custom movement mode of `UCalyxMovement`, so the engine already sends it with every move, corrects it and shows it to friends. One free bit of each move carries the wish to slide. The owner and the server then make the same move from the same rules, and nothing waits for the network. Every count runs in the time moved, not on a clock. Walking, steps, edges and walls are the engine's own, and only the speed is ours.
 
 The server decides for itself whether a slide may begin. Word of the sprint and of an attack travels apart from the moves, so there it allows for a delay of up to 0.4 s, and it insists on the speed.
 
+The vault needs no bit of its own. The jump key is in every move already, and both sides look at the same stones with the same test. Her place then depends only on the time moved since. The path was checked before she left the ground, so it runs without collision. If a correction starts a vault the owner never made, she drops and the next one carries her over.
+
 | File | What |
 | --- | --- |
-| `CalyxTraversalMoves.{h,cpp}` | The numbers in `CalyxSlide`, the rules and the movement |
+| `CalyxTraversalMoves.{h,cpp}` | The numbers in `CalyxSlide` and `CalyxVault`, the rules and the movement |
 | `CalyxCharacter.{h,cpp}` | The saved move, the correction and the calls that end a slide |
 | `CalyxTraversalPose.{h,cpp}` | The pose: a layer over the run, in an anim instance of its own. Made in code, without a clip |
 | `CalyxTraversalCheck.{h,cpp}`, `CalyxTraversalTests.cpp` | The checks |
 
-For the pose the character shows `Move`, `MoveTime`, `Climb` and `bLow` in `FCalyxPoseInput`. They come from the replicated movement mode, so a friend's screen needs nothing more.
+For the pose the character shows `Move`, `MoveTime`, `Vault`, `Climb` and `bLow` in `FCalyxPoseInput`. A friend's screen has them from the replicated movement mode. Only the path of a vault is sent beside it, once, so the hand finds the stone.
 
 ## Checking
 
 `python scripts/check_traversal.py` takes about a minute and draws nothing.
 
-- **Alone** (`--alone`): on the flat, down a gentle and a steep hill, up one, without a sprint, out by jump, key, dodge and attack, into a wall, under a beam and off an edge.
-- **With a friend** (`--peers`): a server, the owner and a friend with 100 ms ping. Five slides, compared on all three. The server also corrects one check in ten although nothing is wrong, because making the moves again must lead to the same place.
+- **Alone** (`--alone`): on the flat, down a gentle and a steep hill, up one, without a sprint, out by jump, key, dodge and attack, into a wall, under a beam and off an edge. Then a vault over a block of the Reach and two boxes, and refusals: too deep, too high, too low, a machine, an invisible wall, one behind the obstacle, and higher ground behind it.
+- **With a friend** (`--peers`): a server, the owner and a friend with 100 ms ping. Five slides and a vault, compared on all three. The server also corrects one check in ten although nothing is wrong, because making the moves again must lead to the same place.
 - **Pictures** (`--film`): strips of each move from the side and from in front.
 
 `Calyx.Traversal.SlideRules` tests the numbers without a world.

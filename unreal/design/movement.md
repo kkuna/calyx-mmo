@@ -1,6 +1,6 @@
 # Character movement and pose
 
-How the Seeker walks, runs, leans and dodges. [Feet on uneven ground](footing.md) adds slopes, steps and the walk. The slide has [a note of its own](traversal-moves.md).
+How the Seeker walks, runs, leans and dodges. [Feet on uneven ground](footing.md) adds slopes, steps and the walk. The slide and the vault have [a note of its own](traversal-moves.md).
 
 There are two ways she moves. With the [captured clips](#captured-clips) installed, a motion-captured actor supplies the whole body. Without them, Epic's template jog supplies the leg cycle and code shapes the rest. The log names the one in use (`Motion: ...`), and `calyx.Motion 0` switches to the older one. Dodge, foot locks, hands and weapon poses lie on top of both.
 

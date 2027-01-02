@@ -69,7 +69,7 @@ struct FBody
 };
 }
 
-FTraversalPose FCalyxTraversalProxy::Slide(const float Dt)
+FTraversalPose FCalyxTraversalProxy::Slide() const
 {
 	// Down on the left hip, the right foot ahead, the left leg folded under it, leaning back on the hand without the weapon.
 	FTraversalPose P;
@@ -88,6 +88,29 @@ FTraversalPose FCalyxTraversalProxy::Slide(const float Dt)
 	P.Knee[Back] = FVector(40 * Out, 18, 16);
 	P.Free = FVector(44 * Out, -42, 9 + 0.8f * Jolt);
 	P.Hand = 1;
+	return P;
+}
+
+FTraversalPose FCalyxTraversalProxy::Over() const
+{
+	// The free hand goes down on the obstacle, the hips rise past it, and both legs are drawn up and swung through on the other side.
+	FTraversalPose P;
+	const FCalyxVault& V = In.Vault;
+	const float T = V.Seconds > 0 ? FMath::Clamp(In.MoveTime / V.Seconds, 0.f, 1.f) : 1.f;
+	const float Up = FMath::Sin(UE_PI * T), Through = FMath::SmoothStep(0.25f, 0.8f, T);
+	const float Out = In.Held == ECalyxWeapon::Bow ? -1.f : 1.f;
+	P.Hip = FVector(-7 * Out * Up, 4, 90 - 32 * Up);
+	P.HipTurn = 16 * Out * Up; P.HipPitch = FMath::Lerp(-20.f, 14.f, Through) * Up;
+	P.Turn = 8 * Out * Up; P.Lean = -36 * Up * (1 - 0.5f * Through);
+	P.HeadPitch = -4 * Up;
+	const int32 Front = Out > 0 ? 1 : 0, Back = 1 - Front;
+	P.Foot[Front] = FVector(-14 * Out, FMath::Lerp(10.f, 46.f, Through), 9 + 26 * Up); P.FootPitch[Front] = 12 * Up;
+	P.Knee[Front] = FVector(-10 * Out, 40, 30);
+	P.Foot[Back] = FVector(-2 * Out, FMath::Lerp(-34.f, 22.f, Through), 11 + 30 * Up); P.FootPitch[Back] = -34 * Up;
+	P.Knee[Back] = FVector(4 * Out, 44, 14);
+	const FVector On = V.From + V.Way() * (V.Near + 18);
+	P.Free = In.MeshToWorld.InverseTransformPosition(FVector(On.X, On.Y, V.Top + 5)) + FVector(24 * Out, 0, 0);
+	P.Hand = FMath::SmoothStep(-50.f, -28.f, float(P.Free.Y)) * (1 - FMath::SmoothStep(55.f, 78.f, float(P.Free.Y)));
 	return P;
 }
 
@@ -150,14 +173,17 @@ bool FCalyxTraversalProxy::Evaluate(FPoseContext& Output)
 	const float Dt = Step; // the pose below uses it up
 	FCalyxAnimProxy::Evaluate(Output);
 	const bool bSlide = In.Move == ECalyxMove::Slide && !Aid.bDowned;
+	const bool bVault = In.Move == ECalyxMove::Vault && !Aid.bDowned;
+	if (bSlide || bVault) bOver = bVault;
+	const bool bWanted = bSlide || In.bLow || (bVault && In.MoveTime < 0.8f * In.Vault.Seconds); // and back into the run as she lands
 	// Down quickly, up a little slower. Held down by a ceiling she creeps on in the same pose.
-	Share.Step(bSlide || In.bLow ? 1.f : 0.f, bSlide ? 24.f : 15.f, Dt);
-	if (Share.X < 0.003f && !bSlide && !In.bLow) { Share = Slope = Bank = FSpring(); return true; }
+	Share.Step(bWanted ? 1.f : 0.f, bWanted ? 24.f : 15.f, Dt);
+	if (Share.X < 0.003f && !bWanted) { Share = Slope = Bank = FSpring(); return true; }
 	const float Travel = In.Velocity.Size2D() > 50 ? float(In.Velocity.Rotation().Yaw) : LastTravel;
 	const float Turned = Dt > 1e-4f && Share.X > 0.2f ? FRotator::NormalizeAxis(Travel - LastTravel) / Dt : 0.f;
 	LastTravel = Travel;
 	Slope.Step(FMath::Clamp(In.Climb, -35.f, 20.f), 14.f, Dt);
 	Bank.Step(FMath::Clamp(Turned * 0.25f, -10.f, 10.f), 10.f, Dt);
-	Lay(Output.Pose, Slide(Dt), FMath::SmoothStep(0.f, 1.f, FMath::Clamp(Share.X, 0.f, 1.f)));
+	Lay(Output.Pose, bOver ? Over() : Slide(), FMath::SmoothStep(0.f, 1.f, FMath::Clamp(Share.X, 0.f, 1.f)));
 	return true;
 }

@@ -70,6 +70,10 @@ public:
 	void DropSlide();
 	/** Out of the slide and up, for a jump. False when there is no room to stand. */
 	bool RiseFromSlide();
+	bool IsVaulting() const { return Special() == ECalyxMove::Vault; }
+	/** Over the low obstacle in front, if there is one that fits. Both the owner and the server ask when the jump key goes down. */
+	bool StartVault();
+	virtual void OnTeleported() override;
 	/** Degrees the ground climbs along a direction, between two distances from her middle. */
 	float ClimbAlong(const FVector& Direction, float Behind, float Ahead) const;
 
@@ -83,6 +87,7 @@ public:
 
 	/** What a saved move has to remember of these moves, for when the server corrects one. */
 	FCalyxMoveEnd MoveEnd() const;
+	const FCalyxVault& CurrentVault() const { return Vault; }
 	void PrepareCorrection(const class FNetworkPredictionData_Client_Character& ClientData, uint8 ServerMovementMode);
 
 	/** The owner's wish to be sliding, sent with every move. */
@@ -98,6 +103,10 @@ private:
 	bool CanKeepSlide() const;
 	void SlideVelocity(float DeltaTime);
 	void StandUp();
+	bool FindVault(FCalyxVault& Out) const;
+	void PhysVault(float DeltaTime, int32 Iterations);
+	FCalyxVault Vault;
+	float VaultAge = 0;
 	double SpecialBegan = -1000, SprintedAt = -1000, KeptSlideUntil = -1000;
 	FVector Shown = FVector::ZeroVector;
 	ECalyxMove ShownMove = ECalyxMove::None;
@@ -139,6 +148,7 @@ struct FCalyxPoseInput
 	float ActionPace = 1.f;
 	ECalyxMove Move = ECalyxMove::None; // slide, vault or pull-up, and the seconds since it began
 	float MoveTime = -1.f;
+	FCalyxVault Vault;                  // the one she is in, or the last
 	float Climb = 0.f;                  // degrees of the ground along the way she slides
 	bool bLow = false;                  // the low capsule: in a slide, or kept down by a ceiling after one
 };
@@ -260,6 +270,7 @@ public:
 	UPROPERTY(ReplicatedUsing = OnRep_Attack) FCalyxAttack LastAttack;
 	/** Input heading for other players: 0 = no input, otherwise 1 + yaw in 254 steps. Lets the torso lead turns remotely too. */
 	UPROPERTY(Replicated) uint8 WishHeading = 0;
+	UPROPERTY(Replicated) FCalyxVault SeenVault; // for the pose on a friend's screen
 	UPROPERTY(Replicated) uint8 Seat = 0;
 	// Authority-only hunt key. A signed-in local character keeps its rights across seat changes.
 	FString HuntGuestId() const;

@@ -61,7 +61,7 @@ UCalyxMovement::UCalyxMovement()
 
 FRotator UCalyxMovement::ComputeOrientToMovementRotation(const FRotator& Current, float Dt, FRotator& Delta) const
 {
-	if (IsSliding() && !Velocity.IsNearlyZero()) return FRotator(0, Velocity.Rotation().Yaw, 0);
+	if (Special() != ECalyxMove::None && !Velocity.IsNearlyZero(1)) return FRotator(0, Velocity.Rotation().Yaw, 0);
 	const FRotator Want = Super::ComputeOrientToMovementRotation(Current, Dt, Delta);
 	const float Turn = FRotator::NormalizeAxis(Want.Yaw - Current.Yaw);
 	if (FMath::Abs(Turn) < 150.f || !CharacterOwner) return Want;
@@ -183,6 +183,7 @@ void UCalyxMovement::PrepareCorrection(const FNetworkPredictionData_Client_Chara
 	const FCalyxMoveEnd Mine = Acked ? Acked->End : MoveEnd();
 	const bool bAgreed = Mine.Special == Theirs;
 	Restore = Mine;
+	if (!bAgreed) Restore.Vault = FCalyxVault(); // one that only the server made has no path here. She falls, and the next correction brings her over
 	Restore.SinceSlide = bAgreed || Mine.Special != ECalyxMove::Slide ? Mine.SinceSlide : 0.f;
 	const bool bLow = Theirs == ECalyxMove::Slide || (bAgreed && Mine.bLow);
 	if (bLow == IsCrouching()) return;
@@ -323,6 +324,7 @@ void ACalyxCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutL
 	DOREPLIFETIME(ACalyxCharacter, Weapon);
 	DOREPLIFETIME(ACalyxCharacter, FireField);
 	DOREPLIFETIME(ACalyxCharacter, Seat);
+	DOREPLIFETIME_CONDITION(ACalyxCharacter, SeenVault, COND_SkipOwner);
 	DOREPLIFETIME_CONDITION(ACalyxCharacter, bSprinting, COND_SkipOwner);
 	DOREPLIFETIME_CONDITION(ACalyxCharacter, DodgeSerial, COND_SkipOwner);
 	DOREPLIFETIME_CONDITION(ACalyxCharacter, bAiming, COND_SkipOwner);
@@ -471,6 +473,7 @@ void ACalyxCharacter::CheckJumpInput(float DeltaTime)
 {
 	// Every change of movement lets go of the jump key, and standing up is one.
 	if (bPressedJump && Move()->IsSliding()) bPressedJump = Move()->RiseFromSlide();
+	if (bPressedJump && Move()->StartVault()) { bPressedJump = true; return; } // the server has to hear of the key
 	Super::CheckJumpInput(DeltaTime);
 }
 
@@ -897,6 +900,7 @@ void ACalyxCharacter::Tick(float Dt)
 	P.Move = Move()->Special();
 	P.MoveTime = P.Move == ECalyxMove::None ? -1.f : float(GetWorld()->GetTimeSeconds() - Move()->SpecialSince());
 	P.bLow = IsCrouched();
+	P.Vault = GetLocalRole() == ROLE_SimulatedProxy ? SeenVault : Move()->CurrentVault();
 	P.Climb = P.bLow ? Move()->ClimbAlong(GetActorForwardVector(), 45, 45) : 0.f;
 	P.AttackTime = Now - AttackStart < 0.9f ? Now - AttackStart : -1.f;
 	P.SwapTime = Now - SwapStart < CalyxWeapons::Timing().SwapDurationSec ? Now - SwapStart : -1.f;

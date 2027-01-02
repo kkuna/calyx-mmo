@@ -16,8 +16,8 @@ struct FTraversalPose
 };
 
 /**
- * The Seeker's pose with the slide on top. It is a class of its own so that the pose underneath needs to know nothing about it:
- * the run goes on below, and she is back in step when a slide ends. Plain poses made here, no clips. See traversal-moves.md.
+ * The Seeker's pose with the slide and the vault on top. It is a class of its own so that the pose underneath needs to know nothing about it:
+ * the run goes on below, and she is back in step when a move ends. Plain poses made here, no clips. See traversal-moves.md.
  */
 struct FCalyxTraversalProxy : public FCalyxAnimProxy
 {
@@ -25,11 +25,13 @@ struct FCalyxTraversalProxy : public FCalyxAnimProxy
 	virtual bool Evaluate(FPoseContext& Output) override;
 
 private:
-	FTraversalPose Slide(float Dt);
+	FTraversalPose Slide() const;
+	FTraversalPose Over() const;
 	void Lay(FCompactPose& Pose, const FTraversalPose& Goal, float Weight) const;
 
 	FSpring Share, Slope, Bank;
 	float LastTravel = 0;
+	bool bOver = false; // the last move was a vault
 };
 
 UCLASS(Transient, NotBlueprintable)

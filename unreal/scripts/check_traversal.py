@@ -1,4 +1,4 @@
-"""The Seeker's own moves: does the slide keep its rules, and does everybody see the same one?
+"""The Seeker's own moves: do the slide and the vault keep their rules, and does everybody see the same one?
 
     python scripts/check_traversal.py            both parts at once, about a minute
     python scripts/check_traversal.py --alone    only the rules, without a server
@@ -6,7 +6,7 @@
     python scripts/check_traversal.py --peers    only the server, the owner and a friend, with 100 ms ping
 
 Nothing is drawn. CalyxTraversalCheck.cpp plays the parts and says what it saw. Alone, she slides on the flat, down and up hills, out of a jump,
-a dodge and an attack, into a wall, under a beam and off an edge. With a friend, the server, the owner and the friend each write down where each
+a dodge and an attack, into a wall, under a beam and off an edge, and vaults a block in the Reach. With a friend, the server, the owner and the friend each write down where each
 slide began and ended, and this script compares them. Logs go to results/traversal-<time>.
 """
 import argparse
@@ -17,9 +17,10 @@ from local_runtime import LocalRuntime, ROOT
 
 LAG = 50  # ms each way
 SHAKEN = 0.1  # the share of moves the server corrects although nothing is wrong, to see that making them again changes nothing
-TURNS = 5
+TURNS = 6
 JUMP_TURN = 3
 CORRECTION_CM = 5
+FRAME_CM = 13  # one frame at a sprint. A forced correction now and then costs that much, without a slide too. Once in a run is let through
 APART_CM = 8
 
 
@@ -29,7 +30,7 @@ def text(path):
 
 def compare(out):
     """What the three saw, as faults. Prints the numbers."""
-    faults, began, rest, low = [], {}, {}, {}
+    faults, began, rest, low, slips = [], {}, {}, {}, []
     logs = {who: text(out / f"{who}.log") for who in ("server", "owner", "friend")}
     for who, log in logs.items():
         began[who], rest[who], low[who] = {}, {}, {}
@@ -55,13 +56,17 @@ def compare(out):
         print(f"turn {turn}: owner corrected {count} times, which moved her {cm:.1f} cm at most. Where she came to rest: owner {same['owner']:.1f} cm and friend "
               f"{same['friend']:.1f} cm from the server. The friend saw her capsule at {low['friend'].get(turn)}, from {apart(began['server'][turn][1:], began['friend'][turn][1:]):.0f} cm off"
               + (f". A correction in the dodge after it moved her {dodge:.0f} cm" if dodge > CORRECTION_CM else ""))
-        if cm > CORRECTION_CM:
+        if CORRECTION_CM < cm <= FRAME_CM:
+            slips.append(turn)
+        elif cm > CORRECTION_CM:
             faults.append(f"turn {turn}: the owner was moved {cm} cm")
         faults += [f"turn {turn}: {who} ends {d:.1f} cm from the server" for who, d in same.items() if d > APART_CM]
         if len({began[who][turn][0] for who in logs}) > 1:
             faults.append(f"turn {turn}: not the same move")
         if low["friend"].get(turn) != low["server"].get(turn):
             faults.append(f"turn {turn}: the friend did not see the low capsule")
+    if len(slips) > 1:
+        faults.append(f"turns {slips}: the owner was moved by a frame")
     if not sum(n for n, *_ in corrected.values()):
         faults.append("no correction arrived at all, so this said nothing about them")
     return faults

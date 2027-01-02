@@ -21,6 +21,7 @@
 #include "Misc/CoreDelegates.h"
 #include "Misc/Parse.h"
 #include "ReachMachine.h"
+#include "ReachTraversal.h"
 #include "ScrapHound.h"
 #include "UnrealClient.h"
 
@@ -107,7 +108,7 @@ struct FSeen
 {
 	bool bSlid = false, bFell = false, bLowOnly = true, bStillLow = false;
 	float SpeedAt = 0, Top = 0, EndSpeed = 0, After1 = 0, Distance = 0, Seconds = 0, Half = 0, HalfAfter = 0, StaminaAt = 0, StaminaEnd = 0, LowFor = 0;
-	float SpeedNow = 0, Beyond = 0;
+	float Beyond = 0, Rise = 0, Highest = 0;
 };
 
 struct FCase
@@ -120,6 +121,7 @@ struct FCase
 	TFunction<void(ACalyxCharacter&)> Act;
 	TFunction<FString(const FSeen&, ACalyxCharacter&)> Judge; // empty when it is right
 	float Watch = 3;
+	bool bVault = false; // the jump key in front of something, not the slide key
 };
 
 struct FState
@@ -129,6 +131,8 @@ struct FState
 	TArray<TWeakObjectPtr<AActor>> Props;
 	FSeen Seen, Flat;
 	FVector From = FVector::ZeroVector;
+	FVector2D Start = FVector2D::ZeroVector;
+	float Front = 0; // from where she starts to what she vaults
 	float Settled = 0, Clock = 0, Since = -1, Ended = -1, Heading = 0;
 	int32 Item = -1, Phase = 0, Good = 0, Bad = 0;
 	bool bEnded = false, bActed = false;
@@ -139,10 +143,10 @@ struct FState
 };
 FState& State() { static FState S; return S; }
 
-void AddBox(FState& S, const FVector& Middle, const FVector& Half, const float Turn)
+void AddBox(FState& S, const FVector& Middle, const FVector& Half, const float Turn, const TCHAR* Name = TEXT("ReachSolidOfTheCheck"))
 {
 	AActor* A = S.Level->SpawnActor<AActor>();
-	UBoxComponent* Box = NewObject<UBoxComponent>(A);
+	UBoxComponent* Box = NewObject<UBoxComponent>(A, Name);
 	Box->InitBoxExtent(Half);
 	Box->SetCollisionProfileName(TEXT("BlockAll"));
 	A->SetRootComponent(Box);
@@ -151,8 +155,41 @@ void AddBox(FState& S, const FVector& Middle, const FVector& Half, const float T
 	S.Props.Add(A);
 }
 
+/** A block that lies in the Reach, met square to one of its sides, with level ground before and behind. */
+bool FindBlock(const UWorld& World, FVector2D& From, float& Heading, FString& Name)
+{
+	const TArray<FReachSolid> Solids = ReachSolids();
+	for (int32 I = 0; I < Solids.Num(); ++I)
+	{
+		const FReachSolid& B = Solids[I];
+		if (B.Shape != EReachShape::Box || B.At.GetRotation().GetUpVector().Z < 0.995) continue;
+		const FVector2D Middle(B.At.GetLocation());
+		double Before = 0, Behind = 0, Top = 0;
+		if (!Floor(World, Middle, Top)) continue;
+		for (int32 Side = 0; Side < 4; ++Side)
+		{
+			const FVector2D Way(B.At.GetRotation().RotateVector(Side < 2 ? FVector(Side ? 1 : -1, 0, 0) : FVector(0, Side == 2 ? 1 : -1, 0)).GetSafeNormal2D());
+			const double Half = Side < 2 ? B.Half.X : B.Half.Y;
+			if (Half > 58 || !Floor(World, Middle - Way * (Half + 60), Before) || !Floor(World, Middle + Way * (Half + 60), Behind)) continue;
+			if (Top - Before < 45 || Top - Before > 115 || FMath::Abs(Before - Behind) > 40) continue;
+			bool bOpen = true;
+			for (double At = Half + 60; bOpen && At < Half + 400; At += 60)
+			{
+				double Z = 0;
+				bOpen = Floor(World, Middle - Way * At, Z) && FMath::Abs(Z - Before) < 60 && !World.OverlapAnyTestByObjectType(FVector(Middle - Way * At, Z + 110), FQuat::Identity, FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionShape::MakeCapsule(45, 80));
+			}
+			if (!bOpen) continue;
+			From = Middle - Way * (Half + 340);
+			Heading = FMath::RadiansToDegrees(FMath::Atan2(Way.Y, Way.X));
+			Name = FString::Printf(TEXT("ReachSolid%d"), I);
+			return true;
+		}
+	}
+	return false;
+}
+
 /** In the flat lane, with something built a distance ahead of where she starts. */
-TFunction<bool(ACalyxCharacter&, float&)> InLane(const float Ahead = 0, const FVector& Half = FVector::ZeroVector, const float Bottom = 0)
+TFunction<bool(ACalyxCharacter&, float&)> InLane(const float Ahead = 0, const FVector& Half = FVector::ZeroVector, const float Bottom = 0, const TCHAR* Name = TEXT("ReachSolidOfTheCheck"))
 {
 	return [=](ACalyxCharacter& Me, float& Heading)
 	{
@@ -160,8 +197,9 @@ TFunction<bool(ACalyxCharacter&, float&)> InLane(const float Ahead = 0, const FV
 		if (!Put(Me, Lane[0], Heading)) return false;
 		if (Half.X > 0)
 		{
+			State().Front = Ahead - Half.X;
 			const FVector2D At = Lane[0] + FVector2D(FRotator(0, Heading, 0).Vector()) * Ahead;
-			AddBox(State(), FVector(At, Valley::Ground(At) + Bottom + Half.Z), Half, Heading);
+			AddBox(State(), FVector(At, Valley::Ground(At) + Bottom + Half.Z), Half, Heading, Name);
 		}
 		return true;
 	};
@@ -235,6 +273,83 @@ void Plan(FState& S)
 	{
 		return Want(A.bSlid && A.bFell, TEXT("she did not fall")) + Want(A.EndSpeed > 480 && FMath::Abs(A.Beyond - A.EndSpeed) < 25, TEXT("it lost the speed"));
 	}, 0.4f });
+
+	// ---- over a low obstacle. Boxes here are named like the real ones, or she would refuse them for that alone
+	const auto Over = [&C](const TCHAR* Name, TFunction<bool(ACalyxCharacter&, float&)> Place, const bool bSprint, const float Least)
+	{
+		FCase& V = C.Add_GetRef({ Name, MoveTemp(Place), bSprint, 0.f, -1, nullptr, [Least](const FSeen& A, ACalyxCharacter&)
+		{
+			return Want(A.bSlid, TEXT("no vault")) + Want(!A.bFell, TEXT("she fell")) + Want(A.Seconds > 0.45f && A.Seconds < 0.72f, TEXT("time")) + Want(A.Distance > Least, TEXT("not across"))
+				+ Want(FMath::Abs(A.Beyond - A.SpeedAt) < 60, TEXT("not at her speed")) + Want(FMath::Abs(A.Rise) < CalyxVault::Level + 10, TEXT("not on the level"));
+		}, 0.25f });
+		V.bVault = true;
+	};
+	const auto Refused = [&C](const TCHAR* Name, TFunction<bool(ACalyxCharacter&, float&)> Place)
+	{
+		FCase& V = C.Add_GetRef({ Name, MoveTemp(Place), false, 0.f, -1, nullptr, [](const FSeen& A, ACalyxCharacter&)
+		{
+			return Want(!A.bSlid, TEXT("she vaulted")) + Want(A.bFell, TEXT("nor did she jump"));
+		}, 0.5f });
+		V.bVault = true;
+	};
+	Over(TEXT("vault a block of the Reach"), [&S](ACalyxCharacter& Me, float& Heading)
+	{
+		FVector2D At;
+		FString Name;
+		if (!FindBlock(*S.Level, At, Heading, Name)) return false;
+		S.Front = 340;
+		UE_LOG(LogCalyx, Display, TEXT("TRAVERSAL block %s, from %s"), *Name, *At.ToString());
+		return Put(Me, At, Heading);
+	}, false, 150);
+	Over(TEXT("vault, jogging"), InLane(500, FVector(30, 200, 45)), false, 150);
+	Over(TEXT("vault, sprinting"), InLane(700, FVector(50, 200, 55)), true, 340);
+	Over(TEXT("vault, sprinting, with a wall not far behind"), [&S](ACalyxCharacter& Me, float& Heading)
+	{
+		if (!InLane(700, FVector(50, 200, 55))(Me, Heading)) return false;
+		const FVector2D At = Lane[0] + FVector2D(FRotator(0, Heading, 0).Vector()) * 920;
+		AddBox(S, FVector(At, Valley::Ground(At) + 200), FVector(20, 200, 200), Heading);
+		S.Front = 650;
+		return true;
+	}, true, 200);
+	Refused(TEXT("vault 150 cm deep, refused"), InLane(500, FVector(75, 200, 45)));
+	Refused(TEXT("vault 140 cm high, refused"), InLane(500, FVector(30, 200, 70)));
+	Refused(TEXT("vault 30 cm high, refused"), InLane(500, FVector(30, 200, 15)));
+	Refused(TEXT("vault a machine, refused"), InLane(500, FVector(30, 200, 45), 0, TEXT("MachineOfTheCheck")));
+	Refused(TEXT("vault something named like the valley's wall, refused"), InLane(500, FVector(30, 200, 45), 0, TEXT("ValleyWallOfTheCheck")));
+	Refused(TEXT("vault the valley's real wall, refused"), [&S](ACalyxCharacter& Me, float& Heading)
+	{
+		// The wall stops her capsule where nothing is to be seen. A length of it with fairly level ground in front.
+		for (const Valley::FWall& W : Valley::Walls())
+		{
+			const FVector2D Middle = (W.A + W.B) * 0.5;
+			FVector2D Out = (W.B - W.A).GetSafeNormal().GetRotated(90);
+			if (Valley::Contains(Middle + Out * 200)) Out = -Out;
+			double Near = 0, Away = 0;
+			const FVector2D From = Middle - Out * 540;
+			if (!Valley::Contains(From) || !Floor(*S.Level, From, Away) || !Floor(*S.Level, Middle - Out * 100, Near) || FMath::Abs(Near - Away) > 60) continue;
+			FHitResult Hit;
+			const FVector Up(0, 0, 120);
+			if (!S.Level->SweepSingleByObjectType(Hit, FVector(From, Away) + Up, FVector(Middle, Near) + Up, FQuat::Identity, FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionShape::MakeSphere(45))) continue;
+			if (!Hit.GetComponent()->GetName().StartsWith(TEXT("ValleyWall")) || Hit.Distance < 380) continue;
+			S.Front = Hit.Distance + 45;
+			Heading = FMath::RadiansToDegrees(FMath::Atan2(Out.Y, Out.X));
+			UE_LOG(LogCalyx, Display, TEXT("TRAVERSAL wall %s"), *Hit.GetComponent()->GetName());
+			return Put(Me, From, Heading);
+		}
+		return false;
+	});
+	const auto Behind = [&S](const float Ahead, const FVector& Half, const TCHAR* Name)
+	{
+		return [&S, Ahead, Half, Name](ACalyxCharacter& Me, float& Heading)
+		{
+			if (!InLane(500, FVector(30, 200, 45))(Me, Heading)) return false;
+			const FVector2D At = Lane[0] + FVector2D(FRotator(0, Heading, 0).Vector()) * Ahead;
+			AddBox(S, FVector(At, Valley::Ground(At) + Half.Z), Half, Heading, Name);
+			return true;
+		};
+	};
+	Refused(TEXT("vault on to something higher, refused"), Behind(680, FVector(150, 200, 35), TEXT("ReachSolidOfTheCheck")));
+	Refused(TEXT("vault out of the valley, refused"), Behind(600, FVector(20, 200, 400), TEXT("ValleyWallOfTheCheck")));
 }
 
 /** Ten pictures a second from the side, then again from in front. The script lays them in strips. */
@@ -285,7 +400,7 @@ void Alone(FState& S, ACalyxController& PC, ACalyxCharacter& Me, const float Dt)
 	const FCase& C = S.Cases[S.Item];
 	const UCalyxMovement& Move = *Me.Move();
 	S.Clock += Dt;
-	if (S.Phase == 1) { if (S.Clock > 0.9f) { S.Phase = 2; S.Clock = 0; } return; } // landed, and rested from the last one
+	if (S.Phase == 1) { if (S.Clock > 0.9f) { S.Phase = 2; S.Clock = 0; S.Start = FVector2D(Me.GetActorLocation()); } return; } // landed, and rested from the last one
 	const FVector Ahead = FRotator(0, S.Heading, 0).Vector();
 	Me.AddMovementInput(Ahead, 1);
 	Me.SetSprinting(C.bSprint);
@@ -293,19 +408,21 @@ void Alone(FState& S, ACalyxController& PC, ACalyxCharacter& Me, const float Dt)
 	if (S.Phase == 2)
 	{
 		if (S.Clock < C.RunUp) return;
+		if (C.bVault && S.Clock < 3 && FVector2D::Distance(S.Start, FVector2D(Me.GetActorLocation())) < S.Front - 38 - 60) return;
 		S.Seen.SpeedAt = S.Seen.Top = Speed;
 		S.Seen.StaminaAt = Me.Combat->Stamina01();
 		S.From = Me.GetActorLocation();
 		const auto Under = [](const FVector& At) { return Valley::Ground(FVector2D(At)); };
 		UE_LOG(LogCalyx, Display, TEXT("TRAVERSAL at %s, feet %.0f above the map, which climbs %.0f cm over the next metre. She sees %.0f degrees ahead and %.0f under her"), *S.From.ToCompactString(),
 			S.From.Z - Half - Under(S.From), Under(S.From + Ahead * 100) - Under(S.From), Move.ClimbAlong(Ahead, 0, 100), Move.ClimbAlong(Ahead, 45, 45));
-		Me.Move()->PressSlide();
+		if (C.bVault) Me.Jump(); else Me.Move()->PressSlide();
 		S.Phase = 3; S.Clock = 0;
 		return;
 	}
 	FSeen& A = S.Seen;
 	A.bFell |= Me.GetCharacterMovement()->IsFalling();
-	if (Move.IsSliding())
+	A.Highest = FMath::Max(A.Highest, float(Me.GetActorLocation().Z - S.From.Z));
+	if (C.bVault ? Move.IsVaulting() : Move.IsSliding())
 	{
 		if (!A.bSlid) { A.bSlid = true; A.Half = Half; }
 		S.Since = S.Clock;
@@ -320,10 +437,11 @@ void Alone(FState& S, ACalyxController& PC, ACalyxCharacter& Me, const float Dt)
 	if (Half < 91) { A.bStillLow |= S.Clock - S.Ended > 0.1f; if (S.Clock < C.Watch + 3) return; }
 	if (S.Clock - S.Ended < (C.Watch < 1 ? C.Watch : 0.35f)) return;
 	A.HalfAfter = Half;
+	A.Rise = float(Me.GetActorLocation().Z - S.From.Z);
 	const FString Wrong = C.Judge(A, Me);
 	++(Wrong.IsEmpty() ? S.Good : S.Bad);
-	UE_LOG(LogCalyx, Display, TEXT("TRAVERSAL case=\"%s\" %s slid=%d %.0f cm in %.2f s, %.0f cm/s at first, %.0f at 0.9 s, %.0f at most, %.0f at the end, %.0f just after, half height %.0f then %.0f%s%s"), C.Name,
-		Wrong.IsEmpty() ? TEXT("good") : TEXT("BAD"), A.bSlid, A.Distance, A.Seconds, A.SpeedAt, A.After1, A.Top, A.EndSpeed, A.Beyond, A.Half, A.HalfAfter, Wrong.IsEmpty() ? TEXT("") : TEXT(": "), *Wrong);
+	UE_LOG(LogCalyx, Display, TEXT("TRAVERSAL case=\"%s\" %s slid=%d %.0f cm in %.2f s, %.0f cm/s at first, %.0f at 0.9 s, %.0f at most, %.0f at the end, %.0f just after, half height %.0f then %.0f, %.0f cm up at most and %.0f at the end%s%s"), C.Name,
+		Wrong.IsEmpty() ? TEXT("good") : TEXT("BAD"), A.bSlid, A.Distance, A.Seconds, A.SpeedAt, A.After1, A.Top, A.EndSpeed, A.Beyond, A.Half, A.HalfAfter, A.Highest, A.Rise, Wrong.IsEmpty() ? TEXT("") : TEXT(": "), *Wrong);
 	S.Phase = 0;
 }
 
@@ -339,7 +457,9 @@ struct FPeer
 	float Shift = 0;
 	bool bActed = false, bEnded = false, bPlaced = false, bFell = false;
 };
-constexpr int32 Turns = 5; // plain, plain, out with a jump, out with a dodge, plain
+constexpr int32 Turns = 6; // plain, plain, out with a jump, out with a dodge, plain, and a vault back over a box
+
+constexpr float BoxAhead = 600;
 
 /** Everybody writes the same lines about the same Seeker, and the script lays them side by side. */
 void Note(FPeer& P, const TCHAR* Who, const ACalyxCharacter& Her, const float Dt)
@@ -359,6 +479,11 @@ void Note(FPeer& P, const TCHAR* Who, const ACalyxCharacter& Her, const float Dt
 	if (P.Still < 0.5f) return;
 	UE_LOG(LogCalyx, Display, TEXT("TRAVERSAL %s turn=%d rest=%.1f,%.1f,%.1f jumped=%d"), Who, P.Turn, At.X, At.Y, At.Z, P.bFell);
 	P.Still = -1;
+	if (P.Turn != Turns - 1) return;
+	// Everybody builds the same box in the same place, as with the stones of the Reach.
+	State().Level = Her.GetWorld();
+	const FVector2D Way = (Lane[0] - Lane[1]).GetSafeNormal(), Box = Lane[1] + Way * BoxAhead;
+	AddBox(State(), FVector(Box, Valley::Ground(Box) + 45), FVector(30, 200, 45), Yaw(Lane[1], Lane[0]));
 }
 
 ACalyxCharacter* Other(const ACalyxCharacter& Me)
@@ -387,10 +512,10 @@ void Owner(FPeer& P, FPeer& Seen, ACalyxController& PC, ACalyxCharacter& Me, con
 	{
 		Me.AddMovementInput(FRotator(0, Yaw(At, To), 0).Vector(), 1);
 		Me.SetSprinting(true);
-		if (P.Clock < 0.45f) return;
+		const bool bVault = P.Turn == Turns - 1;
+		if (bVault ? FVector2D::Distance(At, Lane[1]) < BoxAhead - 30 - 38 - 70 && P.Clock < 3 : P.Clock < 0.45f) return;
 		Move.Corrections = 0; Move.LargestCorrection = Move.LargestShift = 0;
-		static const bool bPlain = FParse::Param(FCommandLine::Get(), TEXT("CalyxPlainDodge")); // to compare with a dodge that no slide came before
-		if (!bPlain) Move.PressSlide();
+		if (bVault) Me.Jump(); else Move.PressSlide();
 		P.Phase = 2; P.Clock = 0; P.bActed = false;
 		return;
 	}
@@ -403,7 +528,7 @@ void Owner(FPeer& P, FPeer& Seen, ACalyxController& PC, ACalyxCharacter& Me, con
 			if (P.Turn == 2) Me.Jump();
 			if (P.Turn == 3) Me.Dodge(FRotator(0, Heading, 0).Vector());
 		}
-		if (Move.IsSliding() || P.Clock < 0.2f) return;
+		if (Move.Special() != ECalyxMove::None || P.Clock < 0.2f) return;
 		Me.SetSprinting(false);
 		if (P.Clock < 2.3f) return;
 		UE_LOG(LogCalyx, Display, TEXT("TRAVERSAL owner turn=%d corrections=%d shift=%.1f dodge=%.1f"), P.Turn + 1, Move.Corrections, P.Turn == 3 ? P.Shift : Move.LargestShift, P.Turn == 3 ? Move.LargestShift : 0.f);

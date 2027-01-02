@@ -41,7 +41,7 @@ Keep Escape and the desktop window-switching shortcuts available. On focus loss 
 | `1` `2` `3` `4` | The four skills of the weapon in hand |
 | `Q` | **Swap weapon** (primary ↔ secondary, 0.5 s) |
 | `5` | Use a Healing Salve from a saved inventory. Additional consumables are planned. |
-| `E` | Jump |
+| `E` | Jump. Running at something low, **vault** over it ([rules](../unreal/design/traversal-moves.md#vault)) |
 | `F` | Interact with the nearest person, board, resource, wreck, relay or passage. Guests can also use F to toggle a claimed mantle. Saved Seekers equip it from their inventory. |
 | `C` or `I` | Open the saved equipment sheet. Use `Tab` inside it to switch between Gear & Pack, Armory and Appearance. Edit your pair at the Sunreach loom outside combat. |
 | `B` | Open the Workshop. Choose a recipe with the arrow keys. Press `Enter` at Nell’s forge to make one. |

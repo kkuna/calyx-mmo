@@ -3426,7 +3426,7 @@ FCalyxCombatContext UCalyxCombatComponent::BuildContext() const
 		Ctx.PrimaryWeapon = PrimaryWeapon();
 		Ctx.SecondaryWeapon = SecondaryWeapon();
 		Ctx.bCanAct = OwnerChar->CanAct() && CalyxCombatStats::AllowsPlay(OwnerChar);
-		Ctx.bDodging = OwnerChar->IsDodging();
+		Ctx.bDodging = OwnerChar->IsDodging() || OwnerChar->Move()->IsVaulting(); // busy hands, for both
 		Ctx.OwnerLocation = OwnerChar->GetActorLocation();
 
 		const FCalGearStats GearStats = CalyxCombatStats::StatsFor(OwnerChar, Ctx.Weapon);
