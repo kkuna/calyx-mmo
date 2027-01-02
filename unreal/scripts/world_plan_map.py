@@ -63,7 +63,7 @@ PLACES = [
     (520, -205, "Sunk Street", "town2", "w"), (560, -290, "Relay 2", "relay", "w"), (640, -50, "Foundry", "fight", "n"),
     (725, -310, "Raider Yard", "fight", "s"), (800, -165, "Forge-Vault Alpha", "vault", "n"),
     (-75, 425, "Snowshed Camp", "town2", "n"), (-60, 570, "Relay 3", "relay", "w"), (150, 520, "Frozen Channel", "fight", "s"),
-    (305, 600, "Cradle Bunker 09", "vault", "n"), (450, 545, "Storm Crossing", "fight", "s"),
+    (305, 600, "Bunker 09", "vault", "n"), (450, 545, "Storm Crossing", "fight", "s"),
     (655, 545, "Relay 4", "relay", "w"), (755, 555, "Transmitter", "boss", "n"),
 ]
 

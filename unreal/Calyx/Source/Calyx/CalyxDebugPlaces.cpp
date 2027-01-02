@@ -28,7 +28,7 @@ TConstArrayView<FCalDebugPlace> CalyxDebugPlaces()
 		{ TEXT("world.snowshed"), Frostveil, TEXT("Snowshed Camp"), -75, 425, Bare },
 		{ TEXT("world.relay-3"), Frostveil, TEXT("Relay 3"), -60, 570, Bare },
 		{ TEXT("world.channel"), Frostveil, TEXT("Frozen Channel"), 150, 520, Bare },
-		{ TEXT("world.bunker-09"), Frostveil, TEXT("Cradle Bunker 09"), 305, 600, Bare },
+		{ TEXT("world.bunker-09"), Frostveil, TEXT("Bunker 09"), 305, 600, Bare },
 		{ TEXT("world.storm"), Frostveil, TEXT("Storm Crossing"), 450, 545, Bare },
 		{ TEXT("world.relay-4"), Crater, TEXT("Relay 4"), 655, 545, Bare },
 		{ TEXT("world.transmitter"), Crater, TEXT("Transmitter"), 755, 555, Bare },

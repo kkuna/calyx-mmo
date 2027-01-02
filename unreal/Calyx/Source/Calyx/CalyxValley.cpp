@@ -250,7 +250,7 @@ TArray<FMark> MakeMarks()
 		for (const auto& F : Floes) S.Stand(Box, F[0], F[1], FVector(F[2], F[2] * .6, F[3]), Ice, (float)F[0] * 3);
 	}
 	{
-		FSite S(Out, 305, 600, .35, 1); // Cradle Bunker 09: a low slab with a lit door
+		FSite S(Out, 305, 600, .35, 1); // Bunker 09: a low slab with a lit door
 		S.Stand(Box, 24, 0, FVector(20, 32, 8), Steel);
 		S.Hang(Box, 13.8, 0, 3.5, FVector(.6, 7, 7), Teal);
 	}

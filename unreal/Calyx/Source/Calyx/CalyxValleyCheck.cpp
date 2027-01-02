@@ -29,8 +29,8 @@ const TArray<FTrip>& Trips()
 {
 	static const TArray<FTrip> All = {
 		{ TEXT("east"), true, { { TEXT("East road"), TEXT("Sunk Street") }, { TEXT("Foundry road"), TEXT("Foundry") }, { TEXT("Vault cut"), TEXT("Forge-Vault Alpha") }, { TEXT("-Raider loop"), TEXT("Sunk Street again") } } },
-		{ TEXT("north"), true, { { TEXT("Freight road"), TEXT("West Depot") }, { TEXT("High road"), TEXT("Snowshed Camp") }, { TEXT("Ice road"), TEXT("Cradle Bunker 09") }, { TEXT("Storm crossing"), TEXT("Relay 4") }, { TEXT("Crater floor"), TEXT("Transmitter") } } },
-		{ TEXT("titan"), false, { { TEXT("Titan walk"), TEXT("Cradle Bunker 09") } } },
+		{ TEXT("north"), true, { { TEXT("Freight road"), TEXT("West Depot") }, { TEXT("High road"), TEXT("Snowshed Camp") }, { TEXT("Ice road"), TEXT("Bunker 09") }, { TEXT("Storm crossing"), TEXT("Relay 4") }, { TEXT("Crater floor"), TEXT("Transmitter") } } },
+		{ TEXT("titan"), false, { { TEXT("Titan walk"), TEXT("Bunker 09") } } },
 		{ TEXT("meadow"), true, { { TEXT("Meadow path"), TEXT("Broken Overpass") } } },
 		{ TEXT("ridge"), true, { { TEXT("Ridge path"), TEXT("West Depot") } } },
 		{ TEXT("lake"), true, { { TEXT("Lake path"), TEXT("East road") } } },
