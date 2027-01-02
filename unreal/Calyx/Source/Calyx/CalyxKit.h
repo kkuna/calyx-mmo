@@ -16,6 +16,8 @@ struct FCalKitMove
 	/** An ECalAction by its number. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kit") int32 Action = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kit") int32 Clip = 0;
+	/** The way back, for a blow that is struck from both sides. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kit") bool bOther = false;
 	/** Until the blow lands the load clip plays, driven by the draw. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kit") bool bLoads = false;
 	/** At the moment of the blow the weapon points exactly where the player aims. */
@@ -61,7 +63,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kit") double ShaftLength = 0;
 
 	bool IsReady() const;
-	const FCalKitMove* Find(ECalAction Action) const;
+	const FCalKitMove* Find(ECalAction Action, bool bOther = false) const;
 	/** Start reading whatever is installed from the disk, in the background. */
 	static void Preload();
 	/** The kit for this weapon, or null without the art, on a server, when nothing is drawn and until it has loaded. Never waits. Game thread. */

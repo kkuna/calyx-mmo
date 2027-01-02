@@ -23,10 +23,15 @@ A weapon can play recorded motion instead of the drawn poses. We take it from Ep
 |---|---|---|
 | Hunter Bow | Sparrow | Drawing follows the real draw. Arrow, Fire Arrow, Frost Shot, Tearblast Arrow and Volley each have a release of their own |
 | Arc-Spear | Feng Mao | The three strikes of the combo and Arc Slam. Guard, Shock Lunge, Pulse Taunt and Aegis Dome keep the drawn poses: they are shield moves, and he carries no shield |
+| Shock-Maul | Kwang, and Feng Mao's slam | The swing and its way back, Rending Cleave and its way back. Maul Smash and Breaker Leap borrow the slam. Charging, Whirlwind Surge and Overdrive keep the drawn poses |
 
 **The bow.** Sparrow's bow sits differently in the hand, so the bow hand is turned until ours points exactly at the aim from the moment it is up, and the string hand is moved onto our string. She shoots Volley steeply into the air. Our arrows do not fly that steeply, so the bow is lifted 20 degrees at most. Raising the bow takes about 0.2 s. The shortest shot leaves 0.3 s after the press.
 
-**The spear.** Feng Mao swings a glaive, so the combo is now three wide two-handed sweeps and Arc Slam is a chop over the head. What the server hits has not changed. His hands slide along the shaft and change places, and his glaive is not as long as our spear. The import therefore writes down, 60 times a second, where his shaft points and how far along it each hand sits. The game lays our spear on that line and puts both hands back on it, shifted so that they stay on the shaft. The shield stays on the left forearm. An action without a clip fades to the drawn stance and back.
+**The spear.** Feng Mao swings a glaive, so the combo is now three wide two-handed sweeps. Arc Slam comes straight over the head, and the blade stays in the ground ahead of her until she gets up. What the server hits has not changed. His hands slide along the shaft and change places, and his glaive is not as long as our spear. The import therefore writes down, 60 times a second, where his shaft points and how far along it each hand sits. The game lays our spear on that line and puts both hands back on it, shifted so that they stay on the shaft. The shield stays on the left forearm. An action without a clip fades to the drawn stance and back.
+
+**The slam.** Feng Mao drops into it from high in the air and folds until his hips are at his heels. The import keeps the hips between 62 and 92 cm (`hips`), solves the legs again so that the feet stay where they were, and points the shaft lower by as much as the hands rise.
+
+**The maul.** Kwang's upper hand on the great sword is his right one. Hers on the maul is the left. The import swaps left and right in his clips (`mirror`), so her hands need not change places before every blow. A swing starts from the side her weight is on, as with the drawn poses: `back` names the clip for the way back. `of` takes a clip from the character of another weapon.
 
 ## The actions
 

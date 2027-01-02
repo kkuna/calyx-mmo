@@ -28,6 +28,9 @@ ACTIONS = ("None Thrust1 Thrust2 Thrust3 Lunge Taunt Slam Dome Arrow Fire Frost 
 
 # keys: a phase of our action and the second of the clip that belongs there. 0 press, 1 the blow lands, 2 recovery begins, 3 the action ends,
 # 4 the follow-through is over. The seconds of our phases come from Config/Weapons.json, so the clip always lands on the server's moment.
+# back: the clip for the second way of a blow that has two. mirror: left and right change places, for someone who holds it the other way round.
+# of: the clip comes from the character of another kit. hips: the least and the greatest height of the hips in cm,
+# for a clip that leaps or folds where she should not. Her feet stay where they were.
 # loads: until the blow lands the load clip plays, driven by the draw. aimed: at the blow the weapon points exactly where the player looks.
 KITS = {
     "Bow": dict(
@@ -48,48 +51,145 @@ KITS = {
             Thrust1=dict(clip="Primary_A", keys=[(0, 0.0), (1, 0.215), (2, 0.27), (3, 0.48), (4, 0.80)]),
             Thrust2=dict(clip="Primary_B", keys=[(0, 0.0), (0.5, 0.035), (1, 0.105), (2, 0.16), (3, 0.40), (4, 0.70)]),
             Thrust3=dict(clip="Primary_C", keys=[(0, 0.0), (0.65, 0.05), (1, 0.115), (2, 0.17), (3, 0.50), (4, 0.95)]),
-            Slam=dict(clip="Melee_B_Fast", keys=[(0, 0.09), (1, 0.283), (2, 0.34), (3, 0.47), (4, 0.60)]),
+            Slam=dict(clip="Ultimate", hips=(62, 92), keys=[(0, 0.72), (0.35, 0.85), (1, 0.955), (1.7, 1.12), (3, 1.18), (4, 1.20)]),
+        )),
+    # A great sword, its blade up the Z of the weapon bone and its leading edge along Y. His right hand is the upper one and hers is the left.
+    "Maul": dict(
+        listing="Paragon: Kwang, https://www.fab.com/listings/f4c67e92-b976-4b5b-ab9f-4c25b010f6f3",
+        folder="ParagonKwang/Characters/Heroes/Kwang", mesh="Kwang_GDC", mirror=True, shaft=dict(bone="weapon_r", below=25, length=150),
+        moves=dict(
+            MaulSwing=dict(clip="PrimaryAttack_C_Slow", keys=[(0, 0.0), (0.7, 0.115), (1, 0.19), (2, 0.27), (3, 0.50), (4, 0.95)],
+                           back=dict(clip="PrimaryAttack_B_Slow", keys=[(0, 0.03), (0.7, 0.12), (1, 0.195), (2, 0.27), (3, 0.50), (4, 0.95)])),
+            MaulSmash=dict(of="Spear", clip="Ultimate", hips=(62, 92), keys=[(0, 0.80), (1, 0.955), (1.7, 1.11), (3, 1.18), (4, 1.20)]),
+            Cleave=dict(clip="PrimaryAttack_A_Slow", keys=[(0, 0.04), (1, 0.197), (2, 0.27), (3, 0.47), (4, 0.90)],
+                        back=dict(clip="PrimaryAttack_D_Slow", keys=[(0, 0.08), (1, 0.205), (2, 0.29), (3, 0.50), (4, 0.95)])),
+            Leap=dict(of="Spear", clip="Ultimate", hips=(62, 92), keys=[(0, 0.45), (0.7, 0.84), (1, 0.99), (1.7, 1.11), (3, 1.18), (4, 1.20)]),
         )),
 }
+
+
+def rows_of(kit):
+    """Every clip of the kit with its action, and whether it is the way back."""
+    return [(action, m, back) for action, whole in kit["moves"].items() for m, back in ((whole, False), (whole.get("back"), True)) if m]
+
+
+def reworked(clip, mesh, mirror, hips):
+    """Left and right change places in a clip for the mannequin, whose bones stand the same on both sides at rest.
+    The hips stay between two heights, and the legs follow. Gives back how far each picture was lifted."""
+    poses, space = unreal.AnimPoseExtensions, unreal.AnimPoseSpaces
+    options = unreal.AnimPoseEvaluationOptions()
+    options.set_editor_property("optional_skeletal_mesh", mesh)
+    count = unreal.AnimationLibrary.get_num_keys(clip)
+    shots = [poses.get_anim_pose_at_frame(clip, n, options) for n in range(count)]
+    names = [str(n) for n in poses.get_bone_names(shots[0])]
+    swap = {"_l": "_r", "_r": "_l"} if mirror else {}
+    other = {n: n[:-2] + swap[n[-2:]] if n[-2:] in swap and n[:-2] + swap[n[-2:]] in names else n for n in names}
+    rest = {n: poses.get_ref_bone_pose(shots[0], n, space.WORLD) for n in names}
+
+    def flip(q):
+        return unreal.Quat(q.x, -q.y, -q.z, q.w) if mirror else q
+
+    def place(v, up):
+        return unreal.Vector(-v.x if mirror else v.x, v.y, v.z + up)
+
+    def between(a, b):
+        return unreal.MathLibrary.quat_find_between_vectors(a, b)
+    low, high = hips or (-1e9, 1e9)
+    lifts = [min(max(z, low), high) - z for z in (poses.get_bone_pose(shot, "pelvis", space.WORLD).translation.z for shot in shots)]
+    parent = {n: next((str(b) for b in unreal.AnimationLibrary.find_bone_path_to_root(clip, n) if str(b) != n and str(b) in names), None) for n in names}
+    keys = {n: ([], [], []) for n in names}
+    leg = {} # the part of a leg that carries each bone
+    for n in names:
+        leg[n] = n if n[:-2] in ("thigh", "calf", "foot", "ik_foot") else leg.get(parent[n])
+    for shot, lift in zip(shots, lifts):
+        world, put_at = {n: poses.get_bone_pose(shot, n, space.WORLD) for n in names}, {}
+        for n in names: # parents come first
+            from_, at = world[other[n]], rest[n]
+            turn = unreal.MathLibrary.multiply_quat_quat(flip(unreal.MathLibrary.multiply_quat_quat(from_.rotation, rest[other[n]].rotation.inversed())), at.rotation)
+            put = unreal.Transform()
+            put.translation, part = place(from_.translation, lift if parent[n] else 0), leg[n]
+            if lift > 0 and part:
+                was = place(from_.translation, 0)
+                if "foot" in part:
+                    put.translation = was
+                else:
+                    side = part[-2:]
+                    hip, knee, foot = (place(world[other[b + side]].translation, 0) for b in ("thigh", "calf", "foot"))
+                    top = hip + unreal.Vector(0, 0, lift)
+                    a, b, way = (knee - hip).length(), (foot - knee).length(), foot - top
+                    far = min(way.length(), (a + b) * 0.995)
+                    way = way.normal()
+                    out = (knee - hip) - way * (knee - hip).dot(way)
+                    along = (a * a + far * far - b * b) / (2 * far)
+                    bent = top + way * along + out.normal() * max(a * a - along * along, 0) ** 0.5
+                    old, new, swing = (hip, top, between(knee - hip, bent - top)) if part.startswith("thigh") else (knee, bent, between(foot - knee, foot - bent))
+                    put.translation = new + swing.rotate_vector(was - old)
+                    turn = unreal.MathLibrary.multiply_quat_quat(swing, turn)
+            put.rotation = turn.normalized()
+            put.scale3d = from_.scale3d
+            put_at[n] = put
+            here = put.make_relative(put_at[parent[n]]) if parent[n] else put
+            for key, value in zip(keys[n], (here.translation, here.rotation, here.scale3d)):
+                key.append(value)
+    controller = clip.get_editor_property("controller")
+    for n in names:
+        if not controller.set_bone_track_keys(n, *keys[n], False):
+            controller.add_bone_curve(n, False)
+            controller.set_bone_track_keys(n, *keys[n], False)
+    for n in range(0, count, 5):
+        now = poses.get_anim_pose_at_frame(clip, n, options)
+        for bone in ("hand_l", "hand_r", "foot_l", "head"):
+            a, b = poses.get_bone_pose(now, bone, space.WORLD).translation, poses.get_bone_pose(shots[n], other[bone], space.WORLD).translation
+            off = (a - place(b, min(lifts[n], 0) if bone == "foot_l" else lifts[n])).length()
+            if off > 0.5:
+                raise RuntimeError(f"{clip.get_name()}: {bone} is {off:.1f} cm from its place at frame {n}")
+    return lifts
 
 
 def inside():
     """In the scratch project's editor: retarget, clean, measure where the recorded weapon sat in the hands, save."""
     weapon = os.environ["CALYX_KIT"]
     kit, target_path = KITS[weapon], TARGET.format(weapon)
-    source_path = "/Game/" + kit["folder"]
     registry = unreal.AssetRegistryHelpers.get_asset_registry()
     registry.scan_paths_synchronous(["/Game"], True)
-    source, target = unreal.load_asset(f"{source_path}/Meshes/{kit['mesh']}"), unreal.load_asset(MANNY)
-    if not (source and target):
-        raise RuntimeError("The meshes did not load")
+    target = unreal.load_asset(MANNY)
     library, tools, rigs = unreal.EditorAssetLibrary, unreal.AssetToolsHelpers.get_asset_tools(), f"/Game/Rigs/{weapon}"
     for path in (rigs, target_path):
         if library.does_directory_exist(path):
             library.delete_directory(path)
-    ours = tools.create_asset("IK_Source", rigs, unreal.IKRigDefinition, unreal.IKRigDefinitionFactory())
-    theirs = tools.create_asset("IK_Target", rigs, unreal.IKRigDefinition, unreal.IKRigDefinitionFactory())
-    retargeter = tools.create_asset("RTG", rigs, unreal.IKRetargeter, unreal.IKRetargetFactory())
-    unreal.IKRetargetBatchOperation.auto_generate_retarget_assets(source, target, ours, theirs, retargeter)
-    wanted = sorted({*([kit["load"]] if "load" in kit else []), *([kit["hold"]] if "hold" in kit else []), *(m["clip"] for m in kit["moves"].values())})
-    found = {str(a.asset_name): a for a in registry.get_assets_by_path(source_path + "/Animations", True)}
-    missing = [w for w in wanted if w not in found]
-    if missing:
-        raise RuntimeError("Not in the pack: " + ", ".join(missing))
-    batch = unreal.IKRetargetBatchOperationInputs()
-    for key, value in dict(assets_to_retarget=[found[w] for w in wanted], source_mesh=source, target_mesh=target, ik_retarget_asset=retargeter,
-                           target_path=target_path, include_referenced_assets=False, overwrite_existing_files=True).items():
-        batch.set_editor_property(key, value)
-    pairs = {}
-    for result in unreal.IKRetargetBatchOperation.run_batch_retarget_with_results(batch):
-        before = result.get_editor_property("source_asset")
-        if result.get_editor_property("status") != unreal.IKRetargetBatchAssetStatus.RETARGETED:
-            raise RuntimeError(f"{before.asset_name}: {result.get_editor_property('reason')}")
-        pairs[str(before.asset_name)] = (before.get_asset(), result.get_editor_property("retargeted_asset").get_asset())
+    moves_of = {}
+    for _, m, _ in rows_of(kit):
+        moves_of.setdefault(m.get("of", weapon), {})[m["clip"]] = m
+    pairs, meshes = {}, {}
+    for pack, moves in moves_of.items():
+        kind, source_path = KITS[pack], "/Game/" + KITS[pack]["folder"]
+        source = unreal.load_asset(f"{source_path}/Meshes/{kind['mesh']}")
+        if not (source and target):
+            raise RuntimeError("The meshes did not load")
+        ours = tools.create_asset("IK_Source_" + pack, rigs, unreal.IKRigDefinition, unreal.IKRigDefinitionFactory())
+        theirs = tools.create_asset("IK_Target_" + pack, rigs, unreal.IKRigDefinition, unreal.IKRigDefinitionFactory())
+        retargeter = tools.create_asset("RTG_" + pack, rigs, unreal.IKRetargeter, unreal.IKRetargetFactory())
+        unreal.IKRetargetBatchOperation.auto_generate_retarget_assets(source, target, ours, theirs, retargeter)
+        wanted = sorted({*([kit[k] for k in ("load", "hold") if k in kit and pack == weapon]), *moves})
+        found = {str(a.asset_name): a for a in registry.get_assets_by_path(source_path + "/Animations", True)}
+        missing = [w for w in wanted if w not in found]
+        if missing:
+            raise RuntimeError("Not in the pack: " + ", ".join(missing))
+        batch = unreal.IKRetargetBatchOperationInputs()
+        for key, value in dict(assets_to_retarget=[found[w] for w in wanted], source_mesh=source, target_mesh=target, ik_retarget_asset=retargeter,
+                               target_path=target_path, include_referenced_assets=False, overwrite_existing_files=True).items():
+            batch.set_editor_property(key, value)
+        for result in unreal.IKRetargetBatchOperation.run_batch_retarget_with_results(batch):
+            before = result.get_editor_property("source_asset")
+            if result.get_editor_property("status") != unreal.IKRetargetBatchAssetStatus.RETARGETED:
+                raise RuntimeError(f"{before.asset_name}: {result.get_editor_property('reason')}")
+            name = str(before.asset_name)
+            pairs[name] = (before.get_asset(), result.get_editor_property("retargeted_asset").get_asset())
+            meshes[name] = (source, target, pack)
 
     def bone(which, clip, second, name):
         options = unreal.AnimPoseEvaluationOptions()
-        options.set_editor_property("optional_skeletal_mesh", (source, target)[which])
+        options.set_editor_property("optional_skeletal_mesh", meshes[clip][which])
         return unreal.AnimPoseExtensions.get_bone_pose(unreal.AnimPoseExtensions.get_anim_pose_at_time(pairs[clip][which], second, options), name, unreal.AnimPoseSpaces.WORLD)
 
     def into(hand, vector):
@@ -111,28 +211,51 @@ def inside():
         facts["load_at"] = [next((t for t, b in zip(steps, back) if b >= 16 + (full - 16) * d / 10 - 0.05), length) for d in range(11)]
     else:
         facts["load_at"] = [0.0] * 11
+    lifts = {}
+    for name, (_, clip) in pairs.items():
+        hips = moves_of[meshes[name][2]].get(name, {}).get("hips")
+        if kit.get("mirror") or hips:
+            lifts[name] = reworked(clip, target, kit.get("mirror", False), hips)
     if "shaft" in kit:
         # Where the recorded weapon points and where the hands are on it, sixty times a second.
-        names, facts["shafts"] = kit["shaft"], {}
+        facts["shafts"], lengths = {}, {}
         for name, (before, _) in pairs.items():
+            names = KITS[meshes[name][2]]["shaft"]
             rows = dict(turn=[], right=[], left=[], on_right=[], on_left=[])
             for n in range(int(before.get_play_length() * 60) + 1):
                 at = n / 60
-                foot, tip, edge = (bone(0, name, at, names[k]).translation for k in ("foot", "tip", "edge"))
+                if "bone" in names:
+                    held = bone(0, name, at, names["bone"])
+                    blade, lead = (held.rotation.rotate_vector(unreal.Vector(*v)) for v in ((0, 0, 1), (0, 1, 0)))
+                    foot = held.translation - blade * names["below"]
+                    tip, edge = foot + blade * names["length"], foot + lead
+                else:
+                    foot, tip, edge = (bone(0, name, at, names[k]).translation for k in ("foot", "tip", "edge"))
                 up = (tip - foot).normal()
                 side = (edge - foot) - up * (edge - foot).dot(up)
+                if kit.get("mirror"):
+                    up, side = (unreal.Vector(-v.x, v.y, v.z) for v in (up, side))
+                if name in lifts: # lifted hands point it lower, so that the head still comes down to the ground
+                    spot = at / before.get_play_length() * (len(lifts[name]) - 1)
+                    near, next_ = (max(lifts[name][min(int(spot) + k, len(lifts[name]) - 1)], 0) for k in (0, 1))
+                    up = (up - unreal.Vector(0, 0, (near + (next_ - near) * (spot % 1)) / 140)).normal()
+                    side = side - up * side.dot(up)
                 rows["turn"].append(list(unreal.MathLibrary.make_rot_from_xz(up, side * -1).quaternion().to_tuple()))
+                along = (tip - foot).normal()
                 for hand in ("right", "left"):
-                    out = bone(0, name, at, "hand_" + hand[0]).translation - foot
-                    far = (out - up * out.dot(up)).length()
-                    rows[hand].append(out.dot(up))
+                    out = bone(0, name, at, "hand_" + (hand[0] if not kit.get("mirror") else dict(right="l", left="r")[hand])).translation - foot
+                    far = (out - along * out.dot(along)).length()
+                    rows[hand].append(out.dot(along))
                     rows["on_" + hand].append(min(max((34 - far) / 14, 0), 1))
             for key in ("on_right", "on_left"): # a hand lets go and takes hold over a few pictures
                 was = rows[key]
                 rows[key] = [sum(was[max(n - 3, 0):n + 4]) / len(was[max(n - 3, 0):n + 4]) for n in range(len(was))]
-            facts["shafts"][name] = rows
-            facts["shaft_length"] = (tip - foot).length()
-    for _, clip in pairs.values():
+            facts["shafts"][name], lengths[name] = rows, (tip - foot).length()
+        facts["shaft_length"] = next(lengths[n] for n in lengths if meshes[n][2] == weapon)
+        for name, rows in facts["shafts"].items(): # a borrowed weapon is as long as this one
+            for hand in ("right", "left"):
+                rows[hand] = [a * facts["shaft_length"] / lengths[name] for a in rows[hand]]
+    for name, (_, clip) in pairs.items():
         for track in unreal.AnimationLibrary.get_animation_notify_track_names(clip):
             unreal.AnimationLibrary.remove_animation_notify_track(clip, track)
         unreal.AnimationLibrary.remove_all_curve_data(clip)
@@ -155,14 +278,14 @@ def index():
         factory = unreal.DataAssetFactory()
         factory.set_editor_property("data_asset_class", unreal.CalyxKit)
         asset = unreal.AssetToolsHelpers.get_asset_tools().create_asset(name, path, unreal.CalyxKit, factory)
-    used = [*([kit["load"]] if "load" in kit else []), *dict.fromkeys(m["clip"] for m in kit["moves"].values())]
+    used = [*([kit["load"]] if "load" in kit else []), *dict.fromkeys(m["clip"] for _, m, _ in rows_of(kit))]
     clips = [unreal.load_asset(f"{path}/Clips/{c}") for c in used]
     if not all(isinstance(c, unreal.AnimSequence) for c in clips):
         raise RuntimeError("A clip is missing. Run the whole import")
     moves = []
-    for action, m in kit["moves"].items():
+    for action, m, back in rows_of(kit):
         row = unreal.CalKitMove()
-        for key, value in dict(action=ACTIONS.index(action), clip=used.index(m["clip"]), loads=m.get("loads", False), aimed=m.get("aimed", True),
+        for key, value in dict(action=ACTIONS.index(action), clip=used.index(m["clip"]), other=back, loads=m.get("loads", False), aimed=m.get("aimed", True),
                                keys=[unreal.Vector2D(*k) for k in m["keys"]]).items():
             row.set_editor_property(key, value)
         moves.append(row)
@@ -193,18 +316,20 @@ def outside(weapon, only_index):
     os.environ.update(CALYX_KIT=weapon, CALYX_KIT_FACTS=str(facts))
     if not only_index:
         note = CACHE / "kits.txt"
-        source = Path(os.environ.get("CALYX_KITS") or (note.read_text(encoding="utf-8-sig").strip().strip('"') if note.is_file() else CACHE / "fab-inspect/Content")) / kit["folder"]
-        if not (source / "Animations").is_dir():
-            raise SystemExit(f"{source} has no Animations. Add {kit['listing']} to a project with the editor's Fab window, and name that project's Content "
-                             f"folder in CALYX_KITS or {note}.\nThe game plays without it, with its drawn poses.")
 
         def copy(a, b):
             if not b.is_file() or b.stat().st_size != a.stat().st_size:
                 b.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(a, b)
-        for part in ("Animations", "Meshes"):
-            for file in (source / part).rglob("*.uasset"):
-                copy(file, content / kit["folder"] / file.relative_to(source))
+        for pack in dict.fromkeys([weapon, *(m["of"] for _, m, _ in rows_of(kit) if "of" in m)]):
+            kind = KITS[pack]
+            source = Path(os.environ.get("CALYX_KITS") or (note.read_text(encoding="utf-8-sig").strip().strip('"') if note.is_file() else CACHE / "fab-inspect/Content")) / kind["folder"]
+            if not (source / "Animations").is_dir():
+                raise SystemExit(f"{source} has no Animations. Add {kind['listing']} to a project with the editor's Fab window, and name that project's Content "
+                                 f"folder in CALYX_KITS or {note}.\nThe game plays without it, with its drawn poses.")
+            for part in ("Animations", "Meshes"):
+                for file in (source / part).rglob("*.uasset"):
+                    copy(file, content / kind["folder"] / file.relative_to(source))
         for file in (ROOT / "Calyx/Content/Characters/Mannequins/Meshes").glob("*.uasset"):
             copy(file, content / "Characters/Mannequins/Meshes" / file.name)
         (project / "KitImport.uproject").write_text(json.dumps({

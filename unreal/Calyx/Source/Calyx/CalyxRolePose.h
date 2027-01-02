@@ -47,6 +47,8 @@ struct FRoleLayer
 	ECalAction Doing() const { return Act; }
 	/** Where the action is, as in FBattleLayer. */
 	float Phase() const;
+	/** She strikes the second way of a blow that has two. */
+	bool Back() const { return bOther; }
 	float Turned = 0; // degrees the whole drawn body is ahead of its capsule, in a whirlwind
 
 private:

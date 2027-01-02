@@ -22,9 +22,10 @@ bool UCalyxKit::IsReady() const
 	return true;
 }
 
-const FCalKitMove* UCalyxKit::Find(ECalAction Action) const
+const FCalKitMove* UCalyxKit::Find(ECalAction Action, bool bOther) const
 {
-	return Moves.FindByPredicate([Action](const FCalKitMove& M) { return M.Action == (int32)Action; });
+	const FCalKitMove* Move = Moves.FindByPredicate([Action, bOther](const FCalKitMove& M) { return M.Action == (int32)Action && M.bOther == bOther; });
+	return Move || !bOther ? Move : Find(Action);
 }
 
 void UCalyxKit::Preload()

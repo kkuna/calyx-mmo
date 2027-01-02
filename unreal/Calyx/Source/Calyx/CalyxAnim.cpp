@@ -523,7 +523,7 @@ void FCalyxAnimProxy::SampleKit(FPoseContext& Output)
 	// What she does, as a second of a clip.
 	const float Draw = FMath::Clamp(In.Draw, 0.f, 1.f), At = F.Phase;
 	const bool bBlow = F.Doing != ECalAction::None && F.Blow > 0.5f;
-	const FCalKitMove* Move = bBlow ? Set->Find(F.Doing) : nullptr;
+	const FCalKitMove* Move = bBlow ? Set->Find(F.Doing, K == 2 && Role.Back()) : nullptr;
 	const bool bShaft = Set->Shafts.Num() > 0, bLoad = !bShaft && (!Move || (Move->bLoads && At < 1));
 	const int32 Tenth = FMath::Min(FMath::FloorToInt(Draw * 10), 9);
 	int32 Clip = Set->Load;
