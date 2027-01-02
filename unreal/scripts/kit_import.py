@@ -13,6 +13,7 @@ A weapon without its kit keeps its drawn poses. See design/battle-pose.md.
 """
 from pathlib import Path
 import json
+import math
 import os
 import sys
 
@@ -34,7 +35,7 @@ ACTIONS = ("None Thrust1 Thrust2 Thrust3 Lunge Taunt Slam Dome Arrow Fire Frost 
 # lifted, the back straightens by this many degrees as well.
 # points: for someone with empty hands. Our weapon is in the right one, and this says where its head looks: the second of the clip, degrees to
 # the right, degrees up. Over 90 leans back over the shoulder.
-# upper: her hips and legs keep the drawn stance.
+# upper: her hips and legs keep the drawn stance. bend: her back leans forward by no more than about this many degrees.
 # loads: until the blow lands the load clip plays, driven by the draw. aimed: at the blow the weapon points exactly where the player looks.
 KITS = {
     "Bow": dict(
@@ -85,6 +86,22 @@ KITS = {
             Nova=dict(clip="Cosmic_Rift", hips=(84, 96), upright=18, keys=[(0, 0.44), (1, 0.66), (2, 0.72), (3, 0.90), (4, 1.10)],
                       points=[(0.44, 0, 95), (0.54, 0, 118), (0.60, 0, 70), (0.66, 0, -22), (0.74, 0, -4), (0.90, 0, 5), (1.10, 5, 30)]),
         )),
+    # She floats, so her legs dangle and only her upper body is used (upper), and she leans further than anyone who stands (bend). Heal Beam is held and keeps its drawn pose.
+    "Mender": dict(
+        listing="Paragon: The Fey, https://www.fab.com/listings/9afbcde6-4a14-4018-95c3-2f3a2e1da858",
+        folder="ParagonFey/Characters/Heroes/Fey", mesh="Fey_GDC", upper=True, bend=22, shaft=dict(held=78, length=150),
+        moves=dict(
+            MenderBolt=dict(clip="Ability_LMB_A_Medium", keys=[(0, 0.0), (0.6, 0.09), (1, 0.19), (2, 0.28), (3, 0.60), (4, 0.95)],
+                            points=[(0, 0, 70), (0.09, 0, 80), (0.19, 0, 34), (0.33, -5, 40), (0.62, 5, 60), (0.95, 5, 65)],
+                            back=dict(clip="Cast", keys=[(0, 0.03), (0.6, 0.11), (1, 0.20), (2, 0.28), (3, 0.60), (4, 0.90)],
+                                      points=[(0, 20, 72), (0.11, 30, 58), (0.20, 0, 34), (0.33, -8, 44), (0.60, 0, 60), (0.90, 5, 66)])),
+            Circle=dict(clip="Ability_RMB", keys=[(0, 0.08), (1, 0.25), (2, 0.31), (3, 0.38), (4, 0.46)],
+                        points=[(0.08, 0, 50), (0.17, 0, 60), (0.25, 0, 86), (0.46, 0, 84)]),
+            Purge=dict(clip="Cast", keys=[(0, 0.08), (1, 0.21), (2, 0.30), (3, 0.50), (4, 0.75)],
+                       points=[(0.08, 0, 60), (0.21, 0, 82), (0.33, 0, 88), (0.75, 0, 75)]),
+            Mark=dict(clip="Ability_LMB_A_Medium", keys=[(0, 0.17), (1, 0.24), (2, 0.31), (3, 0.55), (4, 0.95)]),
+            Beacon=dict(clip="Ability_RMB", keys=[(0, 0.08), (1, 0.27), (2, 0.36), (3, 0.44), (4, 0.50)]),
+        )),
 }
 
 
@@ -93,7 +110,7 @@ def rows_of(kit):
     return [(action, m, back) for action, whole in kit["moves"].items() for m, back in ((whole, False), (whole.get("back"), True)) if m]
 
 
-def reworked(clip, mesh, mirror, hips, upright):
+def reworked(clip, mesh, mirror, hips, upright, bend=0):
     """Left and right change places in a clip for the mannequin, whose bones stand the same on both sides at rest.
     The hips stay between two heights, and the legs follow. Gives back how far the hands rose in each picture."""
     poses, space = unreal.AnimPoseExtensions, unreal.AnimPoseSpaces
@@ -126,14 +143,20 @@ def reworked(clip, mesh, mirror, hips, upright):
         trunk[n] = n == "spine_01" or trunk.get(parent[n], False)
     wanted, rises = [], []
     for shot, lift in zip(shots, lifts):
-        world, put_at = {n: poses.get_bone_pose(shot, n, space.WORLD) for n in names}, {}
+        world, put_at, back = {n: poses.get_bone_pose(shot, n, space.WORLD) for n in names}, {}, 0
+        if lift > 0 and upright: # all of it by the time the hips are 15 cm up
+            back = upright * min(lift / 15, 1)
+        elif bend:
+            spine = world["neck_01"].translation - world["pelvis"].translation
+            leans = math.degrees(math.atan2(spine.y, spine.z))
+            back = leans - bend * math.tanh(leans / bend) if leans > 0 else 0
         for n in names: # parents come first
             from_, at = world[other[n]], rest[n]
             turn = unreal.MathLibrary.multiply_quat_quat(flip(unreal.MathLibrary.multiply_quat_quat(from_.rotation, rest[other[n]].rotation.inversed())), at.rotation)
             put = unreal.Transform()
             put.translation, part = place(from_.translation, lift if parent[n] else 0), leg[n]
-            if lift > 0 and upright and trunk[n]: # all of it by the time the hips are 15 cm up
-                lean = unreal.MathLibrary.quat_make_from_euler(unreal.Vector(-upright * min(lift / 15, 1), 0, 0))
+            if back and trunk[n]:
+                lean = unreal.MathLibrary.quat_make_from_euler(unreal.Vector(-back, 0, 0))
                 base = place(world[other["spine_01"]].translation, lift)
                 put.translation = base + lean.rotate_vector(put.translation - base)
                 turn = unreal.MathLibrary.multiply_quat_quat(lean, turn)
@@ -245,8 +268,8 @@ def inside():
     lifts = {}
     for name, (_, clip) in pairs.items():
         move = moves_of[meshes[name][2]].get(name, {})
-        if kit.get("mirror") or "hips" in move:
-            lifts[name] = reworked(clip, target, kit.get("mirror", False), move.get("hips"), move.get("upright", 0))
+        if kit.get("mirror") or kit.get("bend") or "hips" in move:
+            lifts[name] = reworked(clip, target, kit.get("mirror", False), move.get("hips"), move.get("upright", 0), kit.get("bend", 0))
     if "shaft" in kit:
         # Where the recorded weapon points and where the hands are on it, sixty times a second.
         facts["shafts"], lengths = {}, {}
