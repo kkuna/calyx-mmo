@@ -166,10 +166,78 @@ namespace
 			ACalyxCharacter* Friend = nullptr;
 			for (TActorIterator<ACalyxCharacter> It(World); It; ++It)
 				if (*It != Me && It->Profile && It->Profile->Worn().bActive) Friend = *It; // what a Seeker wears is public, the rest of the profile is not
+			static const bool bMove = FParse::Param(FCommandLine::Get(), TEXT("CalyxLookPeerMove"));
+			if (bMove) return bOwner ? Run(*Me, Friend != nullptr, Now) : Follow(*PC, *Me, Friend, Now);
 			return bOwner ? Change(Profile, Friend != nullptr, Now) : Watch(*PC, *Me, Friend, Now);
 		}
 
 	private:
+		// ---- Instead of clothes: one runs, stops and turns about, the other watches the feet ----
+		bool Run(ACalyxCharacter& Me, bool bFriend, double Now)
+		{
+			if (!bToldReady) { bToldReady = true; UE_LOG(LogCalyx, Display, TEXT("LOOKPEER DRESSED")); }
+			if (!bFriend) { Until = Now; return true; }
+			if (Now - Until > 24) return End(true, TEXT("owner ran"));
+			const double Round = FMath::Fmod(Now - Until, 4.); // there, straight back, stand
+			const float Way = Round < 1.1 ? 1.f : Round < 2.2 ? -1.f : 0.f;
+			if (Way != 0) Me.AddMovementInput(FVector(0, Way, 0));
+			return true;
+		}
+		bool Follow(APlayerController& PC, ACalyxCharacter& Me, ACalyxCharacter* Friend, double Now)
+		{
+			if (!Friend) return Now - Started > 75 ? End(false, TEXT("nobody else was seen in 75 seconds")) : true;
+			if (Scene < 0)
+			{
+				Scene = 0;
+				Camera = PC.GetWorld()->SpawnActor<ACameraActor>();
+				Camera->GetCameraComponent()->bConstrainAspectRatio = false;
+				Camera->GetCameraComponent()->SetFieldOfView(38.f);
+				PC.SetViewTarget(Camera.Get());
+				Me.SetActorHiddenInGame(true);
+				if (AHUD* Hud = PC.GetHUD()) Hud->bShowHUD = false;
+				Until = Now + 8;
+			}
+			// The feet come from the last finished frame, and so does the report.
+			// After a stall of the PC or the network the whole Seeker is put somewhere else. That is no slide, but it is counted.
+			TInlineComponentArray<USkeletalMeshComponent*> Meshes(Friend);
+			const double Step = FVector::Dist2D(Friend->GetMesh()->GetComponentLocation(), LastAt);
+			LastAt = Friend->GetMesh()->GetComponentLocation();
+			if (Step > 60 && Now > Until)
+			{
+				++Jumps;
+				UE_LOG(LogCalyx, Display, TEXT("LOOKPEER JUMP the Seeker moved %.0f cm in a frame of %.0f ms, after picture %d"), Step, FApp::GetDeltaTime() * 1000, Shot);
+				bWasDown[0] = bWasDown[1] = false;
+			}
+			for (const USkeletalMeshComponent* M : Meshes)
+				if (M->GetFName() == TEXT("SeekerBody") && Now > Until && Step <= 60)
+					for (int32 S = 0; S < 2; ++S)
+					{
+						const FVector Ball = M->GetSocketLocation(S ? TEXT("ball_r") : TEXT("ball_l"));
+						const bool bDown = S ? Friend->PoseReport.bRightPlanted : Friend->PoseReport.bLeftPlanted;
+						if (bDown && !bWasDown[S]) { Planted[S] = Ball; ++Plants; }
+						else if (bDown) Drift = FMath::Max(Drift, FVector::Dist2D(Ball, Planted[S]));
+						bWasDown[S] = bDown;
+					}
+			const FVector At = Friend->GetActorLocation() + Friend->GetVelocity() * FApp::GetDeltaTime(), From = At + FVector(560, 0, 18);
+			Camera->SetActorLocationAndRotation(From, (At - From).Rotation());
+			if (Now < Until) return true;
+			const bool bRuns = Friend->GetVelocity().Size2D() > 300;
+			if (Shot == 0 && !bRuns) return true; // begin with a run
+			if (Shot < 24 && Now > NextAsk && !FScreenshotRequest::IsScreenshotRequested())
+			{
+				NextAsk = Now + 0.1;
+				FScreenshotRequest::RequestScreenshot(Folder / FString::Printf(TEXT("moving_%02d.png"), Shot++), false, false);
+			}
+			if (Now - Until < 12) return true;
+			UE_LOG(LogCalyx, Display, TEXT("LOOKPEER FEET %d plants, the worst wandered %.1f cm, %d jumps of the whole Seeker, clip %d"), Plants, Drift, Jumps, Friend->PoseReport.Clip);
+			return End(Plants > 10 && Drift < 6, TEXT("friend watched the feet"));
+		}
+		FVector Planted[2];
+		bool bWasDown[2] = {};
+		FVector LastAt = FVector::ZeroVector;
+		int32 Plants = 0, Jumps = 0;
+		double Drift = 0;
+
 		// ---- The one who changes clothes ----
 		bool Change(UCalyxProfileComponent& Profile, bool bFriend, double Now)
 		{

@@ -2,6 +2,7 @@
 
 python scripts/check_look_peers.py                             the Arc-Spear and the Hunter Bow
 python scripts/check_look_peers.py --pair ShockMaul,HunterBow  another two: one in her hand, one on her back
+python scripts/check_look_peers.py --moving                     instead: does a friend see her run, turn about and stop with feet that hold?
 
 The server first writes a Seeker with both weapons, a visor and a cuirass of each quality into a new isolated save, then hosts it. The owner
 enters in epic pieces. Only then does the friend join, which makes the first scene a late join. The owner then puts on the mantle and the rare,
@@ -24,11 +25,11 @@ SIZE = (1280, 720)
 WEAPONS = ("ArcSpear", "HunterBow", "ShockMaul", "PulseStaff", "MenderStaff")
 
 
-def run(pair):
-    out = ROOT / "results" / time.strftime("lookpeers-%Y%m%d-%H%M%S")
+def run(pair, moving=False):
+    out = ROOT / "results" / (time.strftime("lookpeers-%Y%m%d-%H%M%S") + ("-moving" if moving else ""))
     out.mkdir(parents=True, exist_ok=False)
     print("Report:", out, flush=True)
-    common = ["-notracethreading", "-CalyxProfiles", "-CalyxLocalGuests", "-CalyxLookPeerPair=" + "+".join(pair), f"-CalyxProfileTest=look{time.strftime('%Y%m%d%H%M%S')}{os.getpid()}"]
+    common = ["-notracethreading", "-CalyxProfiles", "-CalyxLocalGuests", "-CalyxLookPeerPair=" + "+".join(pair), f"-CalyxProfileTest=look{time.strftime('%Y%m%d%H%M%S')}{os.getpid()}", *(["-CalyxLookPeerMove"] if moving else [])]
     logs = {name: out / f"{name}.log" for name in ("server", "owner", "friend")}
     with LocalRuntime(out) as rt:
         _wait_port_free(rt.port)
@@ -51,7 +52,9 @@ def run(pair):
         faults += [f"{name}: {s}" for s in lines if "LOOKPEER FAIL" in s or "LogCalyx: Error:" in s or "Ensure condition failed" in s or "Fatal error" in s][:3]
     if "LOOKPEER PASS" not in _read_text(logs["friend"]):
         faults.append("the friend did not see every scene")
-    for scene in SCENES:
+    if moving and len(list(out.glob("moving_*.png"))) < 24:
+        faults.append("pictures of the run are missing")
+    for scene in () if moving else SCENES:
         for side in ("back", "front"):
             path = out / f"friend_{scene}_{side}.png"
             head = path.read_bytes()[:24] if path.is_file() else b""
@@ -60,13 +63,15 @@ def run(pair):
     _verify_loopback_only_endpoints(out)
     if faults:
         raise SystemExit("Looks differ between players:\n  " + "\n  ".join(faults) + f"\nSee {out}")
-    print("A friend sees every look:", out)
+    print("A friend sees her move:" if moving else "A friend sees every look:", out)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--pair", default="ArcSpear,HunterBow", help="two different weapons, separated by a comma: " + ", ".join(WEAPONS))
-    chosen = parser.parse_args().pair.split(",")
+    parser.add_argument("--moving", action="store_true", help="watch her run instead of her clothes")
+    o = parser.parse_args()
+    chosen = o.pair.split(",")
     if len(set(chosen)) != 2 or any(w not in WEAPONS for w in chosen):
         raise SystemExit("Name two different weapons of " + ", ".join(WEAPONS))
-    run(chosen)
+    run(chosen, o.moving)

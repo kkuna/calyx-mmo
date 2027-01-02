@@ -44,8 +44,13 @@ struct FFootLock
 	FVector2D LastXY = FVector2D::ZeroVector;
 };
 
+#if WITH_EDITOR
+/** What posing one Seeker has cost since the last call: middle, 95th percentile and number of poses, in microseconds. For check_stride.py. */
+FVector CalyxPoseCost();
+#endif
+
 /**
- * Hand-written pose: eight-way walk and jog clips on one shared stride, then lean, torso lead, dodge, feet fitted to the ground and hands on the weapon.
+ * Hand-written pose: captured clips, or without them eight-way walk and jog clips on one shared stride. Then lean, torso lead, dodge, feet fitted to the ground and hands on the weapon.
  * Runs on the animation worker threads for every visible character.
  */
 struct FCalyxAnimProxy : public FAnimInstanceProxy
@@ -110,6 +115,7 @@ protected:
 	FVector Trail = FVector::ZeroVector;  // how far the visible body is from its capsule, world space
 	FVector SeenBall[2] = {}, SeenSpeed[2] = {}; // where the feet of the last pose were in the body's frame, and their speed there
 	float FallSpeed = 0;
+	bool bSeeker = false; // a player, not one of the townspeople
 	uint32 Seed = 0;
 	bool bMoved = false, bWasAir = false; // moved: first pose, teleport or large correction
 };

@@ -67,6 +67,7 @@ void FCalyxAnimProxy::PreUpdate(UAnimInstance* Instance, float Dt)
 		const UCalyxMotionSet* Set = CVarMotion.GetValueOnGameThread() != 0 ? UCalyxMotionSet::Get() : nullptr;
 		if (Set != Motion) { Motion = Set; Player.Reset(); Trail = FVector::ZeroVector; }
 		Seed = C->GetUniqueID();
+		bSeeker = true;
 		Build = C->Outfit ? C->Outfit->Build() : 1;
 		// The mesh may be posed before or after the character ticks. Read these together so they always describe the same moment.
 		In.MeshToWorld = Instance->GetSkelMeshComponent()->GetComponentTransform();
@@ -1420,8 +1421,33 @@ void FCalyxAnimProxy::Fill(FCompactPose& Pose) const
 	}
 }
 
+#if WITH_EDITOR
+static FCriticalSection PoseCostLock;
+static TArray<float> PoseCosts;
+FVector CalyxPoseCost()
+{
+	FScopeLock Lock(&PoseCostLock);
+	PoseCosts.Sort();
+	const int32 N = PoseCosts.Num();
+	const FVector Out = N ? FVector(PoseCosts[N / 2], PoseCosts[N * 95 / 100], N) : FVector::ZeroVector;
+	PoseCosts.Reset();
+	return Out;
+}
+#endif
+
 bool FCalyxAnimProxy::Evaluate(FPoseContext& Output)
 {
+#if WITH_EDITOR
+	static const bool bMeasured = FString(FCommandLine::Get()).Contains(TEXT("CalyxStrideCheck="));
+	const bool bCost = bMeasured && bSeeker;
+	const uint64 Began = bCost ? FPlatformTime::Cycles64() : 0;
+	ON_SCOPE_EXIT
+	{
+		if (!bCost) return;
+		FScopeLock Lock(&PoseCostLock);
+		PoseCosts.Add(float(FPlatformTime::ToMilliseconds64(FPlatformTime::Cycles64() - Began) * 1000));
+	};
+#endif
 	Role.Step(In, Step);
 	UpdateHeading(Step);
 	const FTransform Capsule = In.MeshToWorld;

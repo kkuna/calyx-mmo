@@ -27,6 +27,12 @@ It lives in `CalyxAnim.{h,cpp}` and `CalyxMotion.{h,cpp}`. The Seeker and its ma
 | Foot slides near the floor, worst | 0 cm | 5.3 cm, stopping after a dodge. 0 elsewhere |
 | Chest half way round after the opposite key | 0.10 s | 0.15 s. The limit is 0.16 |
 | Foot leaves its path in one frame, worst | 7.0 cm | 9.9 cm, from a strafe into a step back with the shield up |
+| Posing one Seeker, middle and 95th percentile | 0.11 and 0.17 ms | 0.11 and 0.36 ms, the second when it looks for the next clip |
+| Frame in town, Shipping at 2560 x 1440 | 9.25 to 9.27 ms | 9.27 to 9.33 ms |
+
+Twenty Seekers therefore cost about 2.2 ms of processor time a frame, spread over the worker threads. That is worked out from one Seeker in the editor build, not measured with twenty.
+
+On a friend's screen the planted feet wander 1.4 cm at most (`check_look_peers.py --moving`).
 
 `check_stride.py --film` lays pictures of each movement side by side, and `--made` does either run with the older movement.
 

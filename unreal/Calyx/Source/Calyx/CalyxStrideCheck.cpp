@@ -3,6 +3,7 @@
 #if WITH_EDITOR
 #include "AssetCompilingManager.h"
 #include "Calyx.h"
+#include "CalyxAnim.h"
 #include "CalyxCharacter.h"
 #include "CalyxCombatComponent.h"
 #include "CalyxWorld.h"
@@ -134,6 +135,8 @@ void FCalyxStrideCheck::Finish(bool bPassed, const FString& Detail)
 	Save();
 	UE_LOG(LogCalyx, Display, TEXT("STRIDE %s part=%s rows=%d %s"), bPassed ? TEXT("PASS") : TEXT("FAIL"),
 		Stage < CalyxStride::List().Num() ? CalyxStride::List()[Stage].Name : TEXT("end"), Columns ? Data.Num() / Columns : 0, *Detail);
+	const FVector Cost = CalyxPoseCost();
+	UE_LOG(LogCalyx, Display, TEXT("STRIDE COST one Seeker's pose takes %.0f us in the middle and %.0f us at the 95th percentile, over %.0f poses"), Cost.X, Cost.Y, Cost.Z);
 	FPlatformMisc::RequestExit(false);
 }
 
