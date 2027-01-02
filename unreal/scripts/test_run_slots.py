@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -219,6 +220,25 @@ class SlotTests(unittest.TestCase):
         code = run_slots.run_alone("again", [sys.executable, "-c", "raise SystemExit(6)"], builds_editor=True, folder=self.folder)
         self.assertEqual(6, code)
         self.assertIsNone(run_slots.unfinished_build(self.folder))
+
+    def test_a_note_somebody_is_reading_never_fails_a_job(self):
+        for how, lock in (({"alone": True}, "door"), ({}, "slot-1")):
+            note = self.folder / f"{lock}.json"
+            job = self.turn("the job", **how)
+            job.take()
+            with note.open():  # Windows lets nobody delete or replace it now
+                job.release()
+            self.assertTrue(note.exists())
+            self.assertFalse(any(part.taken() for part in (job.door, *job.slots.values())))
+            # A short look only holds it up, and the next holder writes over a note that stayed.
+            reader = note.open()
+            closing = threading.Timer(.15, reader.close)
+            closing.start()
+            job.take()
+            self.assertEqual(job.token, json.loads(note.read_text())["token"])
+            job.release()
+            closing.join()
+            self.assertFalse(note.exists())
 
     def test_a_batch_file_in_a_folder_with_spaces_gets_its_arguments_and_gives_its_code_back(self):
         # How build.ps1 reaches Build.bat under Program Files.

@@ -109,6 +109,17 @@ def used_by(pid):
     return commit, ram
 
 
+def remove(path):
+    """Delete a small file that another script may be reading just now. Windows refuses for that moment. False: it is still there."""
+    for _ in range(40):
+        try:
+            Path(path).unlink(missing_ok=True)
+            return True
+        except PermissionError:
+            time.sleep(.02)
+    return False
+
+
 class FileLock:
     """One byte of an open file, locked. Windows lets go of it when the process ends."""
 
@@ -210,7 +221,7 @@ class Turn:
                 return os.replace(scratch, path)
             except PermissionError:  # somebody is reading it
                 time.sleep(.02)
-        scratch.unlink(missing_ok=True)
+        remove(scratch)  # the note is only for messages, so the run goes on without it
 
     def _read(self, lock):
         for _ in range(3):
@@ -342,12 +353,13 @@ class Turn:
         return self
 
     def _let_go(self):
+        # A note that stays behind does no harm, see the top. A lock that did would stop everybody.
         if self.slot and not self.alone:
-            self.slots[self.slot].path.with_suffix(".json").unlink(missing_ok=True)
+            remove(self.slots[self.slot].path.with_suffix(".json"))
         for lock in self.slots.values():
             lock.drop()
         if self.door.file and self.alone:
-            self.door.path.with_suffix(".json").unlink(missing_ok=True)
+            remove(self.door.path.with_suffix(".json"))
         self.door.drop()
         self.slot = None
 
@@ -369,8 +381,10 @@ UNFINISHED = "build-unfinished"
 
 def unfinished_build(folder=LOCKS):
     """A build of the editor was killed part way, so the files it writes may be half of one and half of another."""
-    path = Path(folder) / UNFINISHED
-    return path.read_text(encoding="utf-8") if path.is_file() else None
+    try:
+        return (Path(folder) / UNFINISHED).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
 
 
 def run_alone(what, command, *, builds_editor=False, folder=LOCKS, wait=None):
@@ -389,7 +403,8 @@ def run_alone(what, command, *, builds_editor=False, folder=LOCKS, wait=None):
                 continue
         job.close(spare=True)
         if builds_editor:  # It ended by itself. After a compile error the files of the last good build are still whole.
-            mark.unlink(missing_ok=True)
+            if not remove(mark):
+                print(f"Delete {mark} by hand. The build ended, but another program has that file open.", flush=True)
         return code
 
 
