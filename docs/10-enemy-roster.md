@@ -120,7 +120,7 @@ Redrock is where fights stop being in front of you. The Raiders are also the che
 | **Veil Lynx**, white | 14–15 | The Ice road, under the Titan | The same hunter, harder to see against snow | Mantle panel |
 | **Elite Raider outposts** | 13–16 | The passes | Larger squads with two beacon carriers | Raider buckle |
 | **Storm-Gull** · new | 15–16 | Storm Crossing | Can you bring it down? It circles out of reach and plunges. Sever a grounding reel with arrows or staff bolts and it must land to recharge, which is when the spear and maul get their turn | Grounding reel |
-| **Sentinel Prime** · new boss, 5 players | 17 | Cradle Bunker 09 | A military guard machine that fights from fixed posts and makes the group move between cover | Sentinel core (town upgrade) |
+| **Sentinel Prime** · new boss, 5 players | 17 | Bunker 09 | A military guard machine that fights from fixed posts and makes the group move between cover | Sentinel core (town upgrade) |
 
 ### Signal Crater · levels 17–20
 

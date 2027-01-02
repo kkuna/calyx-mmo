@@ -14,11 +14,11 @@ This is the vision for the finished game. Today the Emerald Reach and Sunreach a
    Never drab brown-gray apocalypse. Sunlight, turquoise water, emerald pines, terracotta canyons, snow-capped ridges, and glowing wildflowers growing right over rusted bridges, tilted vine-draped skyscrapers, and colossal half-buried war-machine skeletons.
 2. **Above-Ground Primal Sunshine ↔ Underground Geometric Sci-Fi:**  
    - **Open World:** Warm frontier wood, woven cloth, campfires, sunlit vistas, and living nature.
-   - **Dungeons (*Forge-Vaults* & *Cradle Bunkers*):** Step through a glowing triangular blast door into sleek obsidian-metal halls illuminated by cyan/gold holographic conduits where machines are forged.
+   - **Dungeons (*Forge-Vaults* & *Old-World bunkers*):** Step through a glowing triangular blast door into sleek obsidian-metal halls lit by cyan and gold conduits where machines are made. A sealed Old-World bunker is the opposite: concrete, steel doors and rooms left as they were.
 3. **Tribal Craft Meets Salvaged Tech:**  
    Gear combines braided leather, cloth, and carved timber with gleaming white/gold/cyan machine plating, lenses, and power coils.
 4. **Ecological Machines, Not Random Monsters:**  
-   The wilds are inhabited by animal-inspired **Terraforming Machines** originally built to clean the air, water, and soil. Something corrupted their directives — giving every hunt, vault raid, and world boss a real mystery to uncover.
+   The wilds are inhabited by animal-like **machines that tend the land**: they sow, prune, clear water and mend river banks. Each one has a job you can watch it do. Nobody alive knows who made them or why, and the game does not need to say.
 5. **Built for 1–20 Friends (Never Empty, Never Overwhelming):**  
    One compact, tightly connected **Level 1–20** valley where a solo Tuesday evening (quests, gathering, crafting) and a 10–20 friend Friday raid night both feel alive and meaningful.
 
@@ -26,12 +26,14 @@ This is the vision for the finished game. Today the Emerald Reach and Sunreach a
 
 ## 2. World Premise & Lore Hook
 
-Centuries ago, humanity built a planetary restoration network — **Calyx** (from Greek *kálux*, "protective husk / cradle of a bloom") — a constellation of autonomous AI sub-systems and animal-like terraforming machines tasked with sheltering and healing a collapsed biosphere. The system worked: forests returned, rivers cleared, and new human frontier communities grew inside the overgrown skeletons of the Old World.
+The old world is gone. Machines tend what grew over it, and nobody alive knows why. Their makers' mark is one word, **Calyx** (from Greek *kálux*, the husk around a bud), so that is what people call them. Forests came back, rivers cleared, and small frontier communities grew inside the overgrown skeletons of the Old World.
+
+That is the whole backstory, on purpose. The owner settled it on 2 January 2027: an earlier version, with an AI network built to heal a dead planet and bunker recordings that explain it all, followed *Horizon* too closely. The story we tell is small and about people: who switched the Signal on, and why. See [the draft](06-story-and-quests-draft.md).
 
 For generations, humans and machines existed in an uneasy truce: Seekers hunted stragglers for salvage, while grazing herds ignored settlements.
 
 **Then the Signal woke up.**  
-A rhythmic crimson-and-cyan pulse began radiating from **The Signal Crater** in the valley's northeast. Terraforming machines grew hostile, underground **Forge-Vaults** began printing heavily armed hunter-killer variants, and rival scavenger **Raider** bands started worshipping or weaponizing the corrupted tech.
+A rhythmic crimson-and-cyan pulse began radiating from **The Signal Crater** in the valley's northeast. Machines that used to ignore people began to attack them, underground **Forge-Vaults** began turning out armed machines nobody had seen before, and rival scavenger **Raider** bands learned to use the Signal for ambushes.
 
 Your 20 friends are **Seekers of Sunreach** — a frontier settlement pushing out into the valley to restore dormant **Relay Towers**, upgrade the town, clear corrupted Forge-Vaults, and uncover what is broadcasting from the Crater.
 
@@ -49,7 +51,7 @@ flowchart TB
     Z2["Zone 2 (Lv 6–12): Redrock Ruins<br/>Terracotta canyons + sunken skyscrapers<br/>Relay Tower 2"]
     D1["Dungeon 1 (3–5p): Forge-Vault Alpha<br/>Sleek geometric machine factory"]
     Z3["Zone 3 (Lv 12–17): Frostveil Ridge<br/>Alpine snow peaks + frozen Titan husk<br/>Relay Tower 3"]
-    D2["Dungeon 2 (5p): Cradle Bunker 09<br/>Old-World command center & lore holograms"]
+    D2["Dungeon 2 (5p): Bunker 09<br/>Sealed Old-World military post"]
     Z4["Zone 4 (Lv 17–20): The Signal Crater<br/>Corrupted alien-tech epicenter<br/>Relay Tower 4"]
     RAID["Endgame Raid / World Boss (8–20p)<br/>Apex Corrupted Titan"]
 
@@ -70,7 +72,7 @@ Sunreach has two gates, Nell's forge, the loom, the Lodge, a bunkhouse, a well, 
 | Town Tier | Unlock Milestone (Group Contribution) | Visible World Changes & Unlocks |
 | :---: | :--- | :--- |
 | **Tier 2 — Outpost** | Restore Relay 1 & 2 + turn in Forge-Vault Alpha Core + salvage | Upgraded **Relic-Forge** recipes (Tier 2 Mod Coils), **Apothecary Tent**, **Sparring Arena Ring**, shared Guild Vault. |
-| **Tier 3 — Bastion** | Restore Relay 3 & 4 + Cradle Bunker 09 Core + salvage | Powered Old-World dish glowing softly at dusk, **Master Relic-Forge** recipes (Tier 3 Coils), Raid Preparation Banquet Table, a larger Guild Vault. Travel between Relays is not a town reward: each Relay opens its own travel point when a player tunes it. |
+| **Tier 3 — Bastion** | Restore Relay 3 & 4 + Bunker 09 Core + salvage | Powered Old-World dish glowing softly at dusk, **Master Relic-Forge** recipes (Tier 3 Coils), Raid Preparation Banquet Table, a larger Guild Vault. Travel between Relays is not a town reward: each Relay opens its own travel point when a player tunes it. |
 
 ---
 
@@ -89,7 +91,7 @@ Sunreach has two gates, Nell's forge, the loom, the Lodge, a bunkhouse, a well, 
 #### Zone 3 (Lv 12–17) — Frostveil Ridge
 - **Palette & Vibe:** Crisp alpine snowfields, dark slate cliffs, frozen waterfalls — crowned by the **silhouette of a colossal ancient war-machine husk** draped across the mountain ridge (visible from everywhere in the valley!).
 - Icebreakers patrol the frozen channels. Storm-Gulls circle overhead. Corrupted Sowers and elite Raider outposts guard the passes.
-- **Dungeon 2 — Cradle Bunker 09 (5 players):** A buried Old-World command facility beneath the snow. Clean white-and-cyan laboratories, holographic lore logs revealing the origin of the Signal, security turret gauntlets, and the **Sentinel Prime** boss.
+- **Dungeon 2 — Bunker 09 (5 players):** A buried Old-World military post beneath the snow. It was sealed, so it is well preserved: paint on the walls, glass in the doors, paper on the desks, lights that still come on. A display shows which pylons carry the Signal's order. Security turret gauntlets, and the **Sentinel Prime** boss.
 
 #### Zone 4 (Lv 17–20) — The Signal Crater
 - **Palette & Vibe:** High-contrast scorched obsidian rock threaded with glowing crimson corruption veins and luminous cyan Old-World conduits; swirling atmospheric dust and pulsing beacon beams.

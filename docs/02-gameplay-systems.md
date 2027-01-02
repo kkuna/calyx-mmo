@@ -158,7 +158,7 @@ The [job catalogue](../unreal/Calyx/Config/Jobs.json) has six jobs: four from Ne
 **Wider campaign plan**
 
 1. **Main Story Arc (6 Acts, Lv 1–20):**  
-   Guides players naturally from Sunreach → Emerald Reach → Redrock Ruins → Forge-Vault Alpha → Frostveil Ridge → Cradle Bunker 09 → Signal Crater, uncovering the mystery of Calyx and the Signal through NPC dialogue and discoverable Old-World holographic audio/text logs.
+   Guides players naturally from Sunreach → Emerald Reach → Redrock Ruins → Forge-Vault Alpha → Frostveil Ridge → Bunker 09 → Signal Crater, finding out who switched the Signal on and why, through what people say and what the group sees. Where the machines came from stays unexplained.
 2. **Hunter's Lodge Bounty Board (Repeatable):**  
    Refreshes rotating solo and group contracts (*"Blow up 3 fuel cartridges"*, *"Hunt a Veil Lynx"*, *"Salvage 10 mirror lenses"*) that pay shards and XP.
 3. **Relay Towers (4 Valley Landmarks):**  

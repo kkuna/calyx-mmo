@@ -151,14 +151,14 @@ flowchart LR
   - **Opt-In Town Duels & Sunreach Sparring Ring** · Add 1v1 and 2v2 friendly PvP inside the Sparring Ring stopping at 1 HP with automatic full heal.
 - **Playable Exit Gate** · Form a 3–5 friend party, enter Forge-Vault Alpha (`F`) while another player stays active outside in Redrock Ruins, defeat the Forge-Warden, loot the Forge-Vault Alpha Core, return to Sunreach to earn the real Tier 2 town upgrade, and complete a Sparring Ring duel.
 
-### Part 13 — Zones 3 & 4, Cradle Bunker 09 & The 8–20 Player Apex Titan Raid
+### Part 13 — Zones 3 & 4, Bunker 09 & The 8–20 Player Apex Titan Raid
 - **Status** · Planned.
 - **Goal** · Complete the Level 1–20 solo-or-shared story arc, earn Sunreach Tier 3 from Relays 3–4 and Bunker 09, and add Aegis-Zero as the optional Epic raid encounter.
 - **Scope**
-  - **Zone 3 (*Frostveil Ridge*, Lv 12–17)** · Build the alpine snowfields, frozen Titan ridge silhouette, *Icebreakers*, *Storm-Gulls*, Relay Tower 3, and **Acts IV–V** of the Main Story (retaining proposal status on [06-story-and-quests-draft.md](06-story-and-quests-draft.md) until approved). Add **Dungeon 2 — Cradle Bunker 09 (5p)** with Old-World lore holograms and the **Sentinel Prime** boss dropping the **Cradle Bunker 09 Core** while keeping story clues readable outside for solo players.
-  - **Zone 4 (*The Signal Crater*, Lv 17–20) and Tier 3 Unlock** · Build the scorched obsidian crater, Relay Tower 4, and **Act VI** culminating in a **solo-or-shared transmitter finale** that late starters can also clear independently. Turning in Relays 3–4, the Cradle Bunker 09 Core, and salvage unlocks **Sunreach Tier 3** ahead of the raid.
+  - **Zone 3 (*Frostveil Ridge*, Lv 12–17)** · Build the alpine snowfields, frozen Titan ridge silhouette, *Icebreakers*, *Storm-Gulls*, Relay Tower 3, and **Acts IV–V** of the Main Story (retaining proposal status on [06-story-and-quests-draft.md](06-story-and-quests-draft.md) until approved). Add **Dungeon 2 — Bunker 09 (5p)** with its military display and the **Sentinel Prime** boss dropping the **Bunker 09 Core** while keeping story clues readable outside for solo players.
+  - **Zone 4 (*The Signal Crater*, Lv 17–20) and Tier 3 Unlock** · Build the scorched obsidian crater, Relay Tower 4, and **Act VI** culminating in a **solo-or-shared transmitter finale** that late starters can also clear independently. Turning in Relays 3–4, the Bunker 09 Core, and salvage unlocks **Sunreach Tier 3** ahead of the raid.
   - **Optional Endgame Raid — Aegis-Zero (8–20p)** · Build **Aegis-Zero, the Apex Titan** as a separate optional group encounter with breakable pylons, laser sweeps, group soak rings, and Epic loot rewards.
-- **Playable Exit Gate** · Complete the Level 1–20 main story arc solo and with a late-starting friend without entering a raid, earn Sunreach Tier 3 from Relays 3–4 and Cradle Bunker 09, and separately clear the optional 8–20 player Aegis-Zero raid for Epic rewards.
+- **Playable Exit Gate** · Complete the Level 1–20 main story arc solo and with a late-starting friend without entering a raid, earn Sunreach Tier 3 from Relays 3–4 and Bunker 09, and separately clear the optional 8–20 player Aegis-Zero raid for Epic rewards.
 
 ### Part 14 — Audio/Feel Polish, 20-Client Soak Test & Production Server Launch
 - **Status** · Planned.

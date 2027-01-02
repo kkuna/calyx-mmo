@@ -35,7 +35,7 @@ Walked in the game on the rough ground, from the middle of Sunreach along the ro
 | Snowshed Camp | 706 m | 2:09 |
 | Foundry | 820 m | 2:29 |
 | Forge-Vault Alpha | 1,017 m | 3:05 |
-| Cradle Bunker 09 | 1,144 m | 3:28 |
+| Bunker 09 | 1,144 m | 3:28 |
 | Relay 4 | 1,519 m through Frostveil | 4:37 |
 | Transmitter | 1,625 m through Frostveil | 4:56 |
 

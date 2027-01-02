@@ -28,7 +28,7 @@ Seeker work is always a layer on top. A roof is a car bonnet and a road sign bef
 
 ## What centuries do
 
-The Old World ended long ago, and the restoring machines have been growing forest over it ever since. So:
+The Old World ended long ago, and the machines have been growing forest over it ever since. So:
 
 - **Concrete lasts.** It cracks, spalls at the edges and shows its steel bars where it broke. It is the bone of every ruin.
 - **Steel goes brown and thin.** Thick beams and rails survive. Sheet metal is lace. Anything painted is down to flakes.

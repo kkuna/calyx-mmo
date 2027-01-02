@@ -64,6 +64,7 @@ Settled on 1 January 2027, all as recommended.
   - **Sunreach:** rebuilt in place on the dish's ruined ground station. Layout and routes stay.
   - **Art:** Fab first. Claude searches the free catalogue and shows a shortlist with pictures; nothing is downloaded until the owner picks. Gaps are filled by scripted pieces and Tripo.
   - **First pass:** roads and wrecks. Old asphalt, kerbs, guard rails, signs and the first car shells along the High road and the western road, and the overpass's rails and lamps put right. The aqueduct, the dish and Sunreach follow in later passes.
+- **The backstory is kept simple, on purpose:** the old world is gone, machines tend what grew over it, and nobody alive knows why. The earlier premise (an AI network built to heal a dead planet, and bunker recordings that explain it) followed *Horizon* too closely and is removed. Three replacement twists were looked at and dropped: one was close to *ARC Raiders* (its people who left for orbit), and the owner found the others too complicated. The story stays small: Mara, the transmitter, bringing the crews home. "Cradle Bunker 09" is now "Bunker 09". (Owner and Claude, 2 January 2027.)
 - **Tempering small pieces:** a temper never charges for a level that adds nothing. One press goes to the next level that improves a stat, at the summed price. Power is unchanged. (Decided by Claude while the owner was away; say so to change it.)
 
 ## In progress
@@ -267,7 +268,7 @@ No helper is working. The next step is to plan the Old-World restyle with the ow
 - [ ] Corrupted tier, Icebreaker and Storm-Gull (roster step F)
 - [ ] Sentinel Prime, Apex tier and the Walker (roster step G)
 - [ ] World stage 6: the Signal Crater and the finale
-- [ ] Cradle Bunker 09
+- [ ] Bunker 09
 - [ ] Aegis-Zero raid for 8–20 players
 
 **Part 14 — Polish, soak test and launch.** Planned.
