@@ -69,7 +69,7 @@ Settled on 1 January 2027, all as recommended.
 
 ## In progress
 
-No helper is working. The next step is to plan the Old-World restyle with the owner; see "Decided". Each line below is marked **(now)** further down.
+One helper is working: the Fab trial for the Old-World roads and wrecks. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. Bull valve commissions, choose-after-you-see retuning and the temper rule are done and committed. Save format 6
 2. **World stage 2:** done and committed
@@ -230,6 +230,7 @@ No helper is working. The next step is to plan the Old-World restyle with the ow
     - [ ] Two `check_wardrobe.py` runs started in the same second chose the same results folder and one crashed. Add the process number to the folder name
     - [ ] The waterfall, the dish, the lake and the hill are still plain shapes. The dish belongs to the Old-World restyle
   - [ ] **Next iteration: the Old-World restyle**, in the order set in [document 13](13-old-world-and-what-is-left.md#order-of-work). Footprints, routes and placements stay
+    - [ ] **(now)** Fab trial for the first pass, started 2 January 2027. The owner picked 29 free listings from a shortlist of about 700 found: road surfaces, cracks and lane lines, guard rails, barriers and signs, loose scrap car parts, and one pack of modern burned-out car bodies. The Megascans whole car bodies were left out because their 1940s-50s shapes do not fit. The trial downloads them, inspects them and dresses one 120 to 150 m stretch of the High road at the Broken Overpass. "Cradle Bunker 09" is renamed in code with the same build
     - [ ] A kit of Old-World pieces taken from the overpass: pier, slab, wall panel, guard rail, lamp post, sign, kerb, road crust, rubble
     - [ ] The old road bed along the High road and the western road, with the first three car shells (Tripo, one model each)
     - [ ] The aqueduct by Sunreach and the Aqueduct Gate rebuilt in concrete on the same footprints
