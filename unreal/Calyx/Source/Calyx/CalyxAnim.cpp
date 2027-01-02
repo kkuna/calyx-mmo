@@ -1685,6 +1685,9 @@ bool FCalyxAnimProxy::Evaluate(FPoseContext& Output)
 	const FVector Off = Motion ? Trail * (1 - FMath::Clamp(Steady.X, 0.f, 1.f)) * (1 - Rescue.Legs) : FVector::ZeroVector;
 	In.MeshToWorld.AddToTranslation(Off);
 	Shape(Output.Pose);
+#if !UE_BUILD_SHIPPING
+	if (bSeeker) Trial.Lay(Output, CalyxTrial::Now, Step);
+#endif
 	FTransform& Root = Output.Pose[FCompactPoseBoneIndex(0)];
 	Root = Root * FTransform(Ease); // the component still turns with the capsule
 	Root.AddToTranslation(Capsule.InverseTransformVectorNoScale(Off));

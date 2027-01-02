@@ -39,6 +39,21 @@ A weapon can play recorded motion instead of the drawn poses. We take it from Ep
 
 **The mender's staff.** The Fey floats, so her legs dangle. Only her upper body is used (`upper`), on the legs and hips of the drawn stance. She also leans further than anyone could who stands, so the import holds her back to about 22 degrees (`bend`). Her somersaults had to go, because without the flight they fold the Seeker double.
 
+## Choosing clips from film
+
+New clips are chosen by watching, before anything is built into the game. Get the listings under [Clips on trial](../../art/README.md#clips-on-trial), build the editor, then from `unreal`:
+
+1. `python.exe scripts/trial_clips.py Mega Terra` retargets the sets named and measures each clip 60 times a second: the limbs against the recorded ones, the weapon in the right hand, the shield on the left, and the way she goes.
+2. `python.exe scripts/trial_film.py all-Mega --sheet 0.1` films every clip of one set from her side, with contact sheets.
+3. Describe a candidate in `scripts/trial_sets.py`: which clip, from which second to which, and when.
+4. `python.exe scripts/trial_film.py a-mega-spear --sheet 0.1` films it. `reference` films what the game does today. The films go to `results/casting/spear`, 1280 x 720 at 60 pictures a second.
+
+Every film has the same order, place, light and camera. Clips play at the speed they were recorded. Standing, the whole body comes from the clip. On the move her own legs run at the pace the game allows during an attack, and the upper body comes from the clip. Combat takes no part in a candidate, so the lightning, the pulse and the dome appear in the reference only.
+
+**Spear and shield follow the recorded ones.** The spear points where the recorded weapon pointed, and the shield faces where the recorded shield faced. The game itself takes the back of her left hand as the shield's face, which turns Terra's guard to the sky. Building in a shield clip therefore needs the recorded direction too, as `CalyxTrial.cpp` has it.
+
+Move her with `ETeleportType::None` while a clip plays. A teleport in every frame wipes the motion the picture is built from, and she smears.
+
 ## The actions
 
 These are the drawn poses, used where no recorded clip plays.

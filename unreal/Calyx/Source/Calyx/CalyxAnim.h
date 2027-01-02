@@ -9,6 +9,7 @@
 #include "CalyxMotion.h"
 #include "CalyxRescuePose.h"
 #include "CalyxRolePose.h"
+#include "CalyxTrial.h"
 #include "CalyxAnim.generated.h"
 
 class UAnimSequence;
@@ -122,6 +123,9 @@ protected:
 	FRoleLayer Role;              // the maul and the two staffs. See role-pose.md
 	float Fighting = 0;           // the strongest of the three
 	FRescueLayer Rescue;          // kneeling, over everything else. See rescue-pose.md
+#if !UE_BUILD_SHIPPING
+	FCalTrialPlayer Trial;        // clips on trial, in a film and nowhere else
+#endif
 	uint8 Build = 1;              // 0 slight, 1 as sculpted, 2 broad. Girth only, see Fill
 	FCalMotionPlayer Player;      // plays the captured clips. See movement.md
 	FVector Trail = FVector::ZeroVector;  // how far the visible body is from its capsule, world space

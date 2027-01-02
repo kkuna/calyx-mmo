@@ -13,6 +13,7 @@
 #include "CalyxBattleFx.h"
 #include "Calyx.h"
 #include "CalyxTraversalPose.h"
+#include "CalyxTrial.h"
 #include "CalyxWorld.h"
 #include "HuntPlayerComponent.h"
 #include "HuntSoundComponent.h"
@@ -853,7 +854,11 @@ void ACalyxCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 void ACalyxCharacter::UpdateFacing()
 {
 	const bool bFaceView = bAiming || Combat->IsDrawing() || Combat->IsSecondaryCharging()
-		|| Combat->Action() != ECalAction::None || (bPracticePilot && GetWorld()->GetTimeSeconds() - AttackStart < 0.6f);
+		|| Combat->Action() != ECalAction::None || (bPracticePilot && GetWorld()->GetTimeSeconds() - AttackStart < 0.6f)
+#if !UE_BUILD_SHIPPING
+		|| CalyxTrial::Now.bUp
+#endif
+		;
 	GetCharacterMovement()->bOrientRotationToMovement = !bFaceView;
 	GetCharacterMovement()->bUseControllerDesiredRotation = bFaceView;
 }
@@ -941,7 +946,11 @@ void ACalyxCharacter::Tick(float Dt)
 	BattleFx->PresentKits(Dt, *this, bTip ? &Tip : nullptr);
 	// The shield also opens for the short beats in which the spear kit uses it.
 	const bool bShowShield = Combat->IsGuarding() || P.Action == ECalAction::Taunt ||
-		P.Action == ECalAction::Lunge || P.Action == ECalAction::Dome;
+		P.Action == ECalAction::Lunge || P.Action == ECalAction::Dome
+#if !UE_BUILD_SHIPPING
+		|| CalyxTrial::Now.bShield
+#endif
+		;
 	Armory->Present(Dt, P.Held != ECalyxWeapon::Spear, bShowShield, Combat->Charge01(),
 		Combat->ShieldTimeLeft() / CalyxWeapons::Get(ECalAction::Taunt).ShieldSec, P.SwapTime);
 }

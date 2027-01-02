@@ -50,6 +50,7 @@ Every set below is free, and each contributor claims it on their own Fab account
 | Roads and wrecks | 19 listings: 18 by Quixel Megascans and Burned-out Cars by Renafox. [The list](#roads-and-wrecks) | `unreal/cache/fab-inspect/SourceArt/road/`, as zips | From `unreal`: `blender -b --factory-startup --python-exit-code 1 --python scripts/fab_road_prep.py`, then `python.exe scripts/local_runtime.py fab_road_import.py` | [The old road](../unreal/design/old-road.md) under the Broken Overpass: asphalt, guard rail, barriers, car shells and scrap |
 | Captured movement | [Game Animation Sample](https://www.fab.com/listings/880e319a-a59e-4ed2-b268-b32dac7fa016) by Epic Games | Anywhere, as the Unreal project Fab creates. Write its folder into `unreal/cache/motion-sample.txt`, or set `CALYX_MOTION_SAMPLE` | From `unreal`: `python.exe scripts/motion_import.py`, after building the editor. Then `python.exe scripts/move_import.py` for the slide and the vault | [How the Seeker walks, runs, turns, stops and jumps](../unreal/design/movement.md#captured-clips), [slides and vaults](../unreal/design/traversal-moves.md#the-recorded-clips) |
 | Recorded fighting | By Epic Games: [Paragon: Sparrow](https://www.fab.com/listings/7d76ddf0-d9ce-4d00-939e-d72793534d01) for the Hunter Bow, [Paragon: Feng Mao](https://www.fab.com/listings/af344d79-eca6-4b6c-aae9-87c617a27ba1) for the Arc-Spear, [Paragon: Kwang](https://www.fab.com/listings/f4c67e92-b976-4b5b-ab9f-4c25b010f6f3) for the Shock-Maul, which also uses a clip of Feng Mao, [Paragon: Gideon](https://www.fab.com/listings/51935254-f70f-400a-8ca5-91a3e1b83e3b) for the Pulse Staff, [Paragon: The Fey](https://www.fab.com/listings/9afbcde6-4a14-4018-95c3-2f3a2e1da858) for the Mender's Staff | Any Unreal project, with the editor's Fab window. Write that project's `Content` folder into `unreal/cache/kits.txt`, or set `CALYX_KITS` | From `unreal`: `python.exe scripts/kit_import.py Bow`, then the same with `Spear`, `Maul`, `Pulse` and `Mender`, after building the editor | [How she fights](../unreal/design/battle-pose.md#recorded-clips) |
+| Clips on trial for the Arc-Spear | The five under [Clips on trial](#clips-on-trial) | `unreal/cache/fab-inspect/Content`, with the editor's Fab window | From `unreal`: `python.exe scripts/trial_clips.py Mega Dogun Terra Greystone Steel`. Nothing enters the game | Short films to choose from |
 
 ### Workshop prop check
 
@@ -111,6 +112,23 @@ Epic's Paragon characters, free on Fab under its standard licence. We installed 
 - **What we take:** the animations of the actions named in `unreal/scripts/kit_import.py`, retargeted to the template's mannequin. Another game's characters stay out of ours: no model, material, effect, sound or code of theirs is used. The import needs the skeleton and the mesh it belongs to, and leaves both in its scratch project, `unreal/cache/kit-import`.
 - **Where it goes:** `Calyx/Content/Hunt/LocalKits/<weapon>`, which Git ignores. The bow takes 3 MB, the spear 2 MB, the maul 3 MB, each staff 2 MB.
 - **Only the bow is in use.** The owner played all five on 2 January 2027 and liked only the bow. The spear, the maul and both staffs fight with the drawn poses again until better clips are chosen. Import the bow kit alone; if you have the other four in `LocalKits`, move them out. The game uses whichever kits it finds there.
+
+### Clips on trial
+
+Five free sets, installed on 2 January 2027, so that the owner can choose the Arc-Spear's moves from film. None of them is in the game. Only the animations are used, with the skeleton and mesh they need for retargeting. They are retargeted as recorded: not mirrored, not limited and not stretched.
+
+| Listing | Creator | Licence | What it has for a spear and shield |
+| --- | --- | --- | --- |
+| [Mega Spear Animation Pack](https://www.fab.com/listings/a6f8de4a-b0a3-4b9b-8afc-bd6f1bf20bfa) | Infectedfury | Fab standard. **Only the Personal tier is free**, the Professional tier is paid. Check which one applies before a clip goes into the game | One-handed jabs, thrusts, swings and a stab into the ground. No shield moves |
+| [FREE Sword & Shield Animation Pack](https://www.fab.com/listings/6e1bc550-9e9d-45e7-a36a-a3bfd50dac85) | DOGUN | CC-BY. The game must name the work, the creator and the licence, link to both, and say that the clips were retargeted | Two combo cuts, a leap, a double cut and a held guard |
+| [Paragon: Terra](https://www.fab.com/listings/5ea6bcb6-e43e-4bbe-813f-c19d8c907565) | Epic Games | Fab standard, both tiers free | Axe sweeps, a shield guard with a thrust from behind it, a raised weapon, a kneel behind the shield |
+| [Paragon: Greystone](https://www.fab.com/listings/122fd7bf-6f12-4304-a930-cccbbacdaebc) | Epic Games | Fab standard, both tiers free | Sword cuts, a short parry, a shield raised in front |
+| [Paragon: Steel](https://www.fab.com/listings/5c0e13c1-8d00-4213-8a05-5c501c01548d) | Epic Games | Fab standard, both tiers free | A shield charge. His right hand is empty, so only shield moves fit |
+
+Looked at and not downloaded: [Warrior Combat Mocap sample](https://www.fab.com/listings/45dd962a-16ca-404b-9aaa-06c9cea93abc) has sabre, two-handed axe and bow, and no shield. [Motifect Combat Motion Pack](https://www.fab.com/listings/af87dd66-962e-4079-8e2e-6ec665818c90) has 40 general clips, as FBX only.
+
+- **Where it goes:** `unreal/cache/spear-trial`, a scratch project with a content plugin of its own. The game's `Content` never holds a trial clip, and no cook or package reads that folder. A film run mounts it for itself, and the code that does so is left out of Shipping builds.
+- **How to make the films again:** [Choosing clips from film](../unreal/design/battle-pose.md#choosing-clips-from-film).
 
 ### Roads and wrecks
 

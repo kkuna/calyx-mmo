@@ -1,5 +1,6 @@
 #include "SeekerArmoryComponent.h"
 #include "Calyx.h"
+#include "CalyxTrial.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
@@ -223,11 +224,15 @@ void USeekerArmoryComponent::PlaceShield(float Clearance)
 
 	// A guarding fist closes on an upright bar: the back of the hand is the shield's face and the thumb its top.
 	const float Up01 = FMath::Clamp(Raise.X, 0.f, 1.f);
+	FVector FaceTo = Hand.GetUnitAxis(EAxis::Y), Thumb = -Hand.GetUnitAxis(EAxis::Z);
+#if !UE_BUILD_SHIPPING
+	if (!CalyxTrial::Now.Face.IsZero()) { FaceTo = Hand.TransformVectorNoScale(CalyxTrial::Now.Face); Thumb = Hand.TransformVectorNoScale(CalyxTrial::Now.Top); } // a clip on trial: as it was recorded
+#endif
 	const FVector Ride = (Out + Along * RideLean).GetSafeNormal();
-	const FVector Face = FQuat::Slerp(FQuat::Identity, FQuat::FindBetweenNormals(Ride, Hand.GetUnitAxis(EAxis::Y)), Up01).RotateVector(Ride);
+	const FVector Face = FQuat::Slerp(FQuat::Identity, FQuat::FindBetweenNormals(Ride, FaceTo), Up01).RotateVector(Ride);
 	// Far enough out that the plate clears elbow and fist, whichever way it faces.
 	const double Slide = FMath::Lerp(RideSlide, RaisedSlide, Up01), Lean = Along | Face, Stand = FMath::Max(ReachHand * Lean, -ReachElbow * Lean) - Slide * Lean + Clearance;
-	const FVector Top = Flat(-Hand.GetUnitAxis(EAxis::Z), Face, Flat(FVector::UpVector, Face, Out)), Rest = Flat(-Along, Face, Top);
+	const FVector Top = Flat(Thumb, Face, Flat(FVector::UpVector, Face, Out)), Rest = Flat(-Along, Face, Top);
 	const double Swivel = FMath::Atan2((Rest ^ Top) | Face, Rest | Top);
 	const FTransform OnArm = Posed(Seat + Along * Slide + Face * Stand, Face, FQuat(Face, Swivel * Up01).RotateVector(Rest));
 
