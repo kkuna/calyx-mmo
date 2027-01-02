@@ -61,8 +61,27 @@ Each check says how many of both it starts. `DRAWN` and `PLAIN` in `run_slots.py
 - **While it runs,** a check stops when less than 1.1 GiB of commit or 2.5 GiB of RAM is free. The younger of two stops earlier, at 2.6 and 3.3 GiB, so the older one can finish.
 - **A check that stopped for the one beside it starts again by itself,** from the beginning and alone. Its result is the result of that second go.
 
-So what fits depends on what else is open. With a large game, a browser and a chat program open, about 13 GiB of RAM is free. That is room for three or four Unreal processes: one that draws and one or two that do not, or two that draw on their own. A server with two clients fills it, so a second check then waits. Blender rendering beside that takes another 4 GiB and leaves room for one check.
+So what fits depends on what else is open. With a large game, a browser and a chat program open, about 13 GiB of RAM is free. By these figures that is room for two or three Unreal processes: one that draws and one or two that do not, or two that draw and need no server. A server with two clients fills it, so a second check then waits. Blender rendering beside that takes another 4 GiB and leaves room for one check.
 
 ## Measured
 
-The pairs are being measured on 2 January 2027, with the owner's own programs open. The figures go here.
+On 2 January 2027, with VALORANT, a browser and Discord open the whole time. The pair was `check_gear_looks.py`, which draws, beside `check_valley.py`, which does not. Time spent waiting for a turn is left out.
+
+| | Gear looks | Valley | Both done after | Least RAM free |
+| --- | ---: | ---: | ---: | ---: |
+| One after the other | 114 s | 66 s | 180 s | 7.7 GiB |
+| Together, first time | 111 s | 75 s | 111 s | 6.3 GiB |
+| Together, second time, while an import had just ended | 174 s | 103 s | 174 s | 6.1 GiB |
+
+Both pairs passed, with the same lines in the log and the same number of pictures as on their own. Together the two used at most 10.1 GiB of commit and 6.1 GiB of RAM. The first pair saved about 70 seconds of 180. The second saved almost nothing, so count on less than half.
+
+Three more pairs had one check fail, and each showed something:
+
+- Blender took 4 GiB in the middle of one, and the younger check stopped. Since then such a check starts again by itself.
+- In two others new landmarks were in the content but their navigation was not baked yet. `check_gear_looks.py` reports that as a fault. All its pictures were there.
+
+A heavier pair does not fit. `check_forge.py` beside `check_machines.py`, six processes, started only with the RAM rule switched off. The younger one was stopped after 32 seconds and the older one passed.
+
+Also seen with real Unreal: a check waited for a build and a build for a check, a quiet run waited for two checks and then had the PC to itself, and a killed script's Unreal was gone and its slot free after 0.2 seconds.
+
+**Not measured:** a third clean pair, more than one undisturbed run of each check on its own, two checks that both draw, three slots, and a check that gave way and started again in a real run. The last one is covered only by a unit test.
