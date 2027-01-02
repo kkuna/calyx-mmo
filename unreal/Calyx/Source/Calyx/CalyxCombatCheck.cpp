@@ -624,7 +624,8 @@ void FCalyxCombatCheck::Step(UCalyxGuestSession& Session)
 					}
 					return;
 				}
-				// Deploy Aegis Dome (slot 3, 3.5s duration, 450 cm radius).
+				// Deploy Aegis Dome (slot 3, 3.5s duration, 450 cm radius). A partner who is back already leaves the slam's shared second running.
+				if (Self->Combat->CooldownLeft(ECalAction::Dome) > 0.f) return;
 				Self->Combat->SkillPressed(3);
 				ActionTime = Now;
 				SubStep = 1;
@@ -643,7 +644,7 @@ void FCalyxCombatCheck::Step(UCalyxGuestSession& Session)
 					SendChat(*State, TEXT("Inside the dome!"));
 					EnterStage(EStage::R1_WaitDomePulse, Now);
 				}
-				else if (StageElapsed > 6.0)
+				else if (Now - ActionTime > 6.0)
 				{
 					return Finish(false, FString::Printf(TEXT("Aegis Dome failed to deploy (domeLeft=%.2f)"), Self->Combat->DomeTimeLeft()));
 				}
