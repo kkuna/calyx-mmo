@@ -28,7 +28,8 @@ struct FCalMotionClip
 	GENERATED_BODY()
 	UPROPERTY() ECalMotionKind Kind = ECalMotionKind::Go;
 	UPROPERTY() bool bLoop = false;
-	UPROPERTY() bool bHeavy = false;
+	UPROPERTY() bool bHeavy = false; // a landing from high up. Of a leap: she only steps off an edge
+	UPROPERTY() bool bStays = false; // ends at rest
 	UPROPERTY() int32 First = 0;  // of its frames in Move and Down
 	UPROPERTY() int32 Count = 0;
 	UPROPERTY() float Event = 0;  // seconds: a leap leaves the ground here, a landing touches it
@@ -68,8 +69,8 @@ public:
 	static void Preload();
 
 	struct FFound { int32 Clip = INDEX_NONE; float Time = 0, Cost = 1e9f; };
-	/** The closest frame to Want among these kinds. Around: only this many seconds after each clip's event. Not: a stretch of one clip to leave out. */
-	FFound Search(const float* Want, uint32 Kinds, float Around = -1, int32 NotClip = INDEX_NONE, float NotTime = 0, bool bHeavy = false, float PathWeight = 1) const;
+	/** The closest frame to Want among these kinds. Around: only this many seconds after each clip's event. Not: a stretch of one clip to leave out. Passing: what a clip that is no loop costs extra. */
+	FFound Search(const float* Want, uint32 Kinds, float Around = -1, int32 NotClip = INDEX_NONE, float NotTime = 0, bool bHeavy = false, float PathWeight = 1, float Passing = 0, bool bStays = false) const;
 	const float* FeatureAt(int32 Clip, float Time) const;
 	int32 FrameAt(int32 Clip, float Time) const;
 	float Cost(const float* Want, const float* Is, float PathWeight = 1) const;
@@ -102,6 +103,7 @@ struct FCalMotionPlayer
 	void Reset() { *this = FCalMotionPlayer(); }
 
 	bool Resting() const { return bResting; }
+	bool Landing() const { return bLanding; }
 	bool Down(int32 Foot) const { return (Contact >> Foot) & 1; }
 
 	int32 Clip = INDEX_NONE;
@@ -115,11 +117,12 @@ private:
 	void Play(const UCalyxMotionSet& Set, int32 InClip, float InTime, float Half);
 	void Ask26(const UCalyxMotionSet& Set, const FCalMotionAsk& Ask, float* Out) const;
 
+	float Steady = 0;      // seconds of running straight on at one speed
 	float Age = 9, Since = 9, AirTime = 0, RestTime = 0, NextBreak = 9, HalfLife = 0.09f;
 	float FeetYaw = 0, WarpV = 0, PaceV = 0, StrideV = 0;
 	float WarpTo = 0;
 	FVector2f LastWant = FVector2f::ZeroVector;
 	uint8 Contact = 3;
-	bool bResting = true, bWasAir = false, bNew = false, bWasHold = false, bWasUp = false;
+	bool bResting = true, bLanding = false, bWasAir = false, bNew = false, bWasHold = false, bWasUp = false;
 	FCalInertia Inertia; // what is left of the pose before the last change
 };

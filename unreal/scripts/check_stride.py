@@ -2,7 +2,7 @@
 
 python scripts/check_stride.py                     run it, about a minute after loading
 python scripts/check_stride.py --read <directory>  measure an earlier stride.csv again, starts nothing
-python scripts/check_stride.py --film              strips of pictures from a fixed side instead: walk, start, stop, jog, sprint, pivot, strafe, jump
+python scripts/check_stride.py --film              strips of pictures from a fixed side instead: walk, start, stop, jog, sprint, pivot, strafe, jump, backward
 Add --made to either run to see the movement made in code, which is what plays without the captured clips.
 
 Every row describes one finished frame: feet, body and capsule together. The pictures come from a second pass, so they
@@ -16,7 +16,13 @@ import time
 from pathlib import Path
 
 SHOTS = ("jog_play", "idle_front", "walk_side", "jog_quarter", "sprint_side", "reverse_front", "dodge_quarter")
-FILM = dict(walk=8, start=8, stop=8, jog=8, sprint=8, pivot=8, strafe=8, strafe_left=8, jump=9)
+FILM = dict(walk=8, start=8, stop=8, jog=8, sprint=8, pivot=7, strafe=8, strafe_left=8, jump=9, back=9, aim_back=8, aim_back_left=8, aim_back_right=8,
+            jump_up=9, jump_land=9, sprint_hands=8, sprint_bow=8)
+BACK = dict(back=0, back_left=0, about=0, aim_back=180, aim_back_left=135, aim_back_right=135)  # degrees the chest should be off the way she goes
+MAX_OFF_WAY = 35       # degrees between where the chest should face when going backward and where it does. A raised weapon takes 25 by itself
+MAX_STILL_STEPS = 2    # feet put down again after a landing with no key held
+MAX_SETTLE = 0.8       # seconds after that landing until both feet rest
+MAX_HAND_JUMP = 8.0    # cm a hand may leave the line of its neighbours in one frame of a run
 HITCH = 0.034          # seconds. A longer frame, and the one after it, is left out of every motion number
 MOVING = ("walk", "jog", "sprint", "reverse_slow", "reverse_fast", "guard_strafe", "guard_back", "circle", "corners")
 # Hard limits. Each means something is plainly broken, not merely unattractive.
@@ -44,6 +50,9 @@ CAPTURED = dict(
     reverse_slow=(9.7, 2.6, 0), reverse_fast=(7.7, 4.0, 0), reverse_stop=(3.5, 2.0, 0), guard_strafe=(5.2, 4.8, 0), guard_back=(9.9, 1.0, 0),
     guard_stop=(3.6, 1.4, 0), circle=(7.1, 2.2, 0), corners=(9.0, 3.9, 0), corner_stop=(3.8, 1.7, 0), run_jump=(7.0, 2.4, 0),
     land_stop=(4.4, 1.6, 0), dodge_run=(6.6, 1.8, 0), dodge_stop=(5.3, 2.0, 5.3), sidestep=(6.3, 3.4, 0), rest=(2.8, 0.8, 0),
+    # Added on 2 January 2027 with the backward runs and the longer jumps, from stride-20270102-041305.
+    back=(5.5, 1.5, 0), back_left=(6.5, 1.5, 0), about=(5.7, 2.9, 0), aim_back=(4.9, 2.3, 0), aim_back_left=(3.6, 2.5, 0), aim_back_right=(4.3, 0.6, 0),
+    jump_still=(5.0, 1.1, 0), jump_release=(5.3, 2.1, 0), sprint_bow=(8.4, 1.8, 0),
 )
 
 
@@ -156,6 +165,83 @@ def turn_lag(rows, each=.45, name="reverse_slow"):
     return round(pct(found, .5), 3) if found else None
 
 
+def backward(rows, clean, base, name):
+    """Running backwards: does the chest keep facing the aim, or come round to the way she goes, and do the feet carry her that way?"""
+    here = [i for i, r in enumerate(rows) if r["part"] == name and (1.15 < r["part_t"] < 1.4 if name == "about" else r["part_t"] > .5) and clean[i] and clean[i - 1]]
+    if not here:
+        return None
+    way, low = [], []
+    for i in here:
+        a, b = rows[i - 1], rows[i]
+        speed = math.hypot(b["vx"], b["vy"])
+        if speed < 100:
+            continue
+        way.append(turn(b["chest_yaw"] + b["yaw"], math.degrees(math.atan2(b["vy"], b["vx"]))))
+        for s in "lr":  # a foot on the floor goes back under the body exactly as fast as the body goes on
+            if b[s + "lock"] > .5 or max(a[s + "z"], b[s + "z"]) < base[s + "z"] + 1.5:
+                step = [(b[s + c] - b[c] - a[s + c] + a[c]) / max(b["dt"], 1e-4) for c in "xy"]
+                low.append(-(step[0] * b["vx"] + step[1] * b["vy"]) / speed ** 2)
+    plants = sum(1 for i in here for s in "lr" if rows[i][s + "lock"] > .5 and rows[i - 1][s + "lock"] < .5)
+    return dict(chest_from_way=round(pct([abs(w) for w in way], .5)), foot_against_way=[round(pct(low, .05), 2), round(pct(low, .5), 2)], steps_per_s=round(plants / sum(rows[i]["dt"] for i in here), 1))
+
+
+def jump(rows, base, name):
+    """How high the hips go beside the capsule, and what the feet do once she is down and nothing is held."""
+    here = [r for r in rows if r["part"] == name]
+    air = [r for r in here if r["falling"] > .5]
+    if not air or here[-1]["falling"] > .5:
+        return None
+    ground, down = here[0]["z"], air[-1]["part_t"] + air[-1]["dt"]
+    after = [r for r in here if r["part_t"] >= down]
+    still = [r for r in after if math.hypot(r["vx"], r["vy"]) < 5]
+    steps, last = 0, {}
+    for s in "lr":  # every time a foot comes down somewhere else, with the capsule at rest
+        spot = None
+        for r in still:
+            if r[s + "lock"] > .5:
+                if spot and math.hypot(r[s + "x"] - spot[0], r[s + "y"] - spot[1]) > 4:
+                    steps += 1
+                spot = r[s + "x"], r[s + "y"]
+        moved = [b["part_t"] - down for a, b in zip(still, still[1:]) if math.dist([a[s + c] for c in "xyz"], [b[s + c] for c in "xyz"]) > 20 * b["dt"]]
+        last[s] = max(moved, default=0)
+    hips = [b["part_t"] - down for a, b in zip(still, still[1:]) if math.dist([a["p" + c] for c in "xyz"], [b["p" + c] for c in "xyz"]) > 15 * b["dt"]]
+    return dict(capsule_rise=round(max(r["z"] for r in air) - ground, 1), hips_rise=round(max(r["z"] + r["pz"] for r in air) - ground - base["pz"], 1),
+                hips_above_soles=[round(min(r["pz"] for r in air) - base["pz"], 1), round(max(r["pz"] for r in air) - base["pz"], 1)],
+                squat_after=round(min(r["pz"] for r in after) - base["pz"], 1), steps_when_still=steps, feet_at_rest_after=round(max(last.values()), 2),
+                hips_at_rest_after=round(max(hips, default=0), 2))
+
+
+def hands(rows, clean, name):
+    """Hands seen from the chest's own heading. A fist that changes its mind more often than the legs do is flailing."""
+    here = [i for i, r in enumerate(rows) if r["part"] == name and r["part_t"] > .45 and clean[i]]
+    if len(here) < 20 or "lhx" not in rows[0]:
+        return None
+    seconds = sum(rows[i]["dt"] for i in here)
+    out = dict(clips_per_s=round(sum(rows[i]["clip"] != rows[i - 1]["clip"] for i in here) / seconds, 1),
+               steps_per_s=round(sum(rows[i][s + "lock"] > .5 and rows[i - 1][s + "lock"] < .5 for i in here for s in "lr") / seconds, 1))
+    for s, side in (("l", "left"), ("r", "right")):
+        path = []  # with None where a slow frame was left out
+        for n, i in enumerate(here):
+            if n and here[n - 1] != i - 1:
+                path.append(None)
+            r, yaw = rows[i], math.radians(rows[i]["yaw"])
+            dx, dy = r[s + "hx"] - r["px"], r[s + "hy"] - r["py"]
+            path.append((dx * math.cos(yaw) + dy * math.sin(yaw), -dx * math.sin(yaw) + dy * math.cos(yaw), r[s + "hz"] - r["pz"]))
+        whole = [p for p in path if p]
+        ends, peak, way = 0, whole[0][0], 0  # turning points of the swing, fore and aft, of more than 4 cm
+        for p in whole:
+            if way >= 0 and p[0] > peak or way <= 0 and p[0] < peak:
+                peak = p[0]
+                way = way or (1 if p[0] > whole[0][0] + 4 else -1 if p[0] < whole[0][0] - 4 else 0)
+            elif abs(p[0] - peak) > 4:
+                ends, way, peak = ends + 1, -1 if p[0] < peak else 1, p[0]
+        speed = [math.dist(a, b) * 60 for a, b in zip(path, path[1:]) if a and b]
+        off = [math.dist(b, [(u + w) / 2 for u, w in zip(a, c)]) for a, b, c in zip(path, path[1:], path[2:]) if a and b and c]
+        out[side] = dict(swing=[round(max(p[n] for p in whole) - min(p[n] for p in whole)) for n in range(3)], speed_p95=round(pct(speed, .95)),
+                         per_frame=round(max(speed, default=0) / 60, 1), jump=round(max(off, default=0), 1), turns_per_s=round(ends / seconds, 1))
+    return out
+
+
 def measure(rows):
     clean = [r["dt"] < HITCH and (i == 0 or rows[i - 1]["dt"] < HITCH) for i, r in enumerate(rows)]
     held = [p for s in "lr" for p in plants(rows, clean, s)]
@@ -209,7 +295,7 @@ def measure(rows):
     stale = max(r["stale"] for r in rows)
     if stale > MAX_STALE:
         look.append(f"the pose input was gathered {stale:.1f} cm from where the body ended the frame, so check the tick order")
-    for name, (foot, twist, skid) in (CAPTURED if any(r.get("clip", -1) >= 0 for r in rows) else BEFORE).items():
+    for name, (foot, twist, skid) in (CAPTURED if len({r.get("clip", -1) for r in rows}) > 2 else BEFORE).items():
         p = parts.get(name)
         if not p:
             continue
@@ -249,13 +335,31 @@ def measure(rows):
     if {"jog", "sprint"} <= parts.keys() and parts["sprint"]["lean_forward"][1] < parts["jog"]["lean_forward"][1] + 2:
         look.append("sprint: leans no further than the jog")
 
+    extra = dict(back={n: backward(rows, clean, base, n) for n in BACK}, jump={n: jump(rows, base, n) for n in ("jump_still", "run_jump", "jump_release")},
+                 hands={n: hands(rows, clean, n) for n in ("jog", "sprint", "sprint_bow")})
+    for name, b in extra["back"].items():
+        if b and abs(b["chest_from_way"] - BACK[name]) > MAX_OFF_WAY:
+            faults.append(f"{name}: the chest faces {b['chest_from_way']} degrees from the way she runs, expected about {BACK[name]}")
+        if b and b["foot_against_way"][1] < 0.8:
+            faults.append(f"{name}: the feet do not carry her the way she goes ({b['foot_against_way'][1]} of it)")
+    for name, j in extra["jump"].items():
+        if not j:
+            continue
+        if j["hips_rise"] > j["capsule_rise"] + 2:
+            faults.append(f"{name}: the hips rise {j['hips_rise']} cm, more than the {j['capsule_rise']} cm of the jump itself")
+        if name != "run_jump" and (j["steps_when_still"] > MAX_STILL_STEPS or j["feet_at_rest_after"] > MAX_SETTLE):
+            faults.append(f"{name}: {j['steps_when_still']} steps on the spot after the landing, feet at rest after {j['feet_at_rest_after']} s")
+    for name, h in extra["hands"].items():
+        for side in ("left", "right") if h else ():
+            if h[side]["jump"] > MAX_HAND_JUMP:
+                faults.append(f"{name}: the {side} hand jumps {h[side]['jump']} cm in one frame")
     steady = [r for r in rows if r["t"] > .5]
     cost = {k: dict(p50=round(pct([r[k] for r in steady], .5), 2), p95=round(pct([r[k] for r in steady], .95), 2)) for k in ("game_ms", "render_ms", "gpu_ms")}
     cost["frame_ms"] = {n: round(pct([r["dt"] * 1000 for r in steady], p), 2) for n, p in (("p50", .5), ("p95", .95), ("p99", .99), ("max", 1))}
     left_out = clean.count(False)
     if left_out > len(rows) * .05:
         look.append(f"{left_out} of {len(rows)} frames were too slow to measure, so run it again on a quieter machine")
-    return dict(faults=faults, look=look, rows=len(rows), left_out=left_out, performance=cost, turn_lag=lag, parts=parts, spikes=jumps[:30],
+    return dict(faults=faults, look=look, rows=len(rows), left_out=left_out, performance=cost, turn_lag=lag, parts=parts, **extra, spikes=jumps[:30],
                 worst_plants=sorted(held, key=lambda p: -p["drift"])[:12])
 
 
@@ -273,6 +377,9 @@ def report(out):
     print(f"\n{'part':13}{'foot jump p95':>14}{'max':>6}{'chest jump':>11}{'chest deg/s':>12}{'skid cm':>9}{'chest from view':>17}")
     for n, p in s["parts"].items():
         print(f"{n:13}{p['foot_jump']['p95']:14}{p['foot_jump']['max']:6}{p['chest_jump']:11}{p['chest_rate']:12}{p['skid']:9}{'{:.0f} to {:.0f}'.format(*p['chest_sway']):>17}")
+    for kind in ("back", "jump", "hands"):
+        for n, v in s[kind].items():
+            print(f"{kind} {n:15}", json.dumps(v))
     print("Chest half way round after an opposite key:", s["turn_lag"], "s")
     print("Performance:", json.dumps(s["performance"]))
     print("\n".join(["Look: " + x for x in s["look"]] + ["Fault: " + x for x in s["faults"]]))

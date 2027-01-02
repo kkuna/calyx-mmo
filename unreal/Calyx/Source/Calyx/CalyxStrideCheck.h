@@ -8,7 +8,7 @@ class ACalyxCharacter;
 class USkeletalMeshComponent;
 
 /**
- * Plays a fixed 27 second movement script on the flat part of the Clearing and writes what the visible Seeker did to stride.csv.
+ * Plays a fixed 52 second movement script on the flat part of the Clearing and writes what the visible Seeker did to stride.csv.
  * A second, short pass takes the pictures, so no capture hitch can reach the numbers. Same calls as the keyboard, no teleport.
  * Run by scripts/check_stride.py with -CalyxStrideCheck=<directory>. Call Step where the keys are read, before the character moves.
  */

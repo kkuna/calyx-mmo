@@ -95,8 +95,9 @@ protected:
 	FVector StrideDir = FVector(0, 1, 0); // mesh space
 	FVector LastVelocity = FVector::ZeroVector, LastBody = FVector::ZeroVector;
 	float LastYaw = 0, TurnSide = 1;
+	double LeftGround = 0; // the height she last stood at
 	FSpring LeanX, LeanY, ChestX, ChestY, ArmX, ArmY; // world space, so a fast turn does not smear them
-	FSpring Twist, HeadYaw, Sprint, Drop;
+	FSpring Twist, HeadYaw, Sprint, Drop, SoftLand, Carry; // soft: how much of a captured landing's crouch is given back
 	FSpring DodgeX, DodgeY, DodgeLeg, Crouch;
 	FSpring KeepMove[3], KeepTurn[3]; // how far the shaft of a maul or a staff gives way to her body: the fist, and the way it points
 	ECalyxWeapon KeptFor = ECalyxWeapon::Spear;  // the weapon they belong to

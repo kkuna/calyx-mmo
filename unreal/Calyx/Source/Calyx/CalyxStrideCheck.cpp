@@ -19,8 +19,8 @@
 
 namespace CalyxStride
 {
-enum class EPad : uint8 { Steady, Weave, Circle, Corners, About };
-enum class EAct : uint8 { None, Jump, Dodge };
+enum class EPad : uint8 { Steady, Weave, Circle, Corners, About, Brief }; // Brief: the key is let go after Each seconds
+enum class EAct : uint8 { None, Jump, Dodge, Swap };
 enum class EView : uint8 { Play, Front, Side, Quarter };
 
 struct FPart
@@ -69,6 +69,28 @@ const FPart Parts[] = {
 	{ .Name = TEXT("dodge_stop"), .Seconds = 0.5f },
 	{ .Name = TEXT("sidestep"), .Seconds = 0.5f, .R = 1, .Act = EAct::Dodge },
 	{ .Name = TEXT("rest"), .Seconds = 1.0f, .bTurn = true },
+	// Backward: S with the body free to turn round, then behind a raised weapon, where she truly runs backwards.
+	{ .Name = TEXT("back_ready"), .Seconds = 1.0f, .bTurn = true, .Aside = 180 },
+	{ .Name = TEXT("back"), .Seconds = 1.4f, .F = -1 },
+	{ .Name = TEXT("back_stop"), .Seconds = 1.0f, .bTurn = true, .Aside = 135 },
+	{ .Name = TEXT("back_left"), .Seconds = 1.4f, .F = -1, .R = -1 },
+	{ .Name = TEXT("back_left_stop"), .Seconds = 1.0f, .bTurn = true },
+	{ .Name = TEXT("about"), .Seconds = 2.1f, .F = 1, .Keys = EPad::About, .Each = 0.7f },
+	{ .Name = TEXT("aim_ready"), .Seconds = 1.1f, .bGuard = true, .bTurn = true, .Aside = 180 },
+	{ .Name = TEXT("aim_back"), .Seconds = 1.4f, .F = -1, .bGuard = true },
+	{ .Name = TEXT("aim_back_stop"), .Seconds = 1.0f, .bGuard = true, .bTurn = true, .Aside = 135 },
+	{ .Name = TEXT("aim_back_left"), .Seconds = 1.4f, .F = -1, .R = -1, .bGuard = true },
+	{ .Name = TEXT("aim_left_stop"), .Seconds = 1.2f, .bGuard = true, .bTurn = true, .Aside = -135 },
+	{ .Name = TEXT("aim_back_right"), .Seconds = 1.4f, .F = -1, .R = 1, .bGuard = true },
+	{ .Name = TEXT("aim_right_stop"), .Seconds = 1.2f, .bTurn = true },
+	// A jump on the spot, and one from a run with the key let go in the air. Both end in more than a second with nothing held.
+	{ .Name = TEXT("jump_still"), .Seconds = 2.8f, .Act = EAct::Jump, .ActAt = 0.1f },
+	{ .Name = TEXT("jump_release"), .Seconds = 2.8f, .F = 1, .Keys = EPad::Brief, .Each = 0.6f, .Act = EAct::Jump, .ActAt = 0.35f },
+	// The same sprint with the bow in hand. The first has the spear in the right hand and nothing in the left.
+	{ .Name = TEXT("swap"), .Seconds = 1.4f, .bTurn = true, .Act = EAct::Swap },
+	{ .Name = TEXT("sprint_bow"), .Seconds = 1.5f, .F = 1, .bSprint = true },
+	{ .Name = TEXT("sprint_bow_stop"), .Seconds = 1.0f, .bTurn = true },
+	{ .Name = TEXT("swap_back"), .Seconds = 1.4f, .bTurn = true, .Act = EAct::Swap },
 	// Pictures only from here on.
 	{ .Name = TEXT("p_play"), .Seconds = 1.2f, .F = 1, .Photo = TEXT("jog_play"), .PhotoAt = 1.0f },
 	{ .Name = TEXT("p_idle"), .Seconds = 1.8f, .bTurn = true, .Photo = TEXT("idle_front"), .PhotoAt = 1.6f, .View = EView::Front },
@@ -80,7 +102,7 @@ const FPart Parts[] = {
 	{ .Name = TEXT("p_reverse"), .Seconds = 1.35f, .Keys = EPad::Weave, .Each = 0.45f, .Photo = TEXT("reverse_front"), .PhotoAt = 1.0f, .View = EView::Front },
 	{ .Name = TEXT("p_dodge"), .Seconds = 1.2f, .F = 1, .Act = EAct::Dodge, .ActAt = 0.4f, .Photo = TEXT("dodge_quarter"), .PhotoAt = 0.55f, .View = EView::Quarter },
 };
-constexpr int32 Measured = 22; // the parts before the pictures
+constexpr int32 Measured = 41; // the parts before the pictures
 static_assert(UE_ARRAY_COUNT(Parts) == Measured + 9);
 
 // -CalyxStrideFilm plays this instead, with strips of pictures from a fixed side. scripts/check_stride.py --film lays them side by side.
@@ -95,20 +117,34 @@ const FPart Film[] = {
 	{ .Name = TEXT("rest3"), .Seconds = 1.1f, .bTurn = true, .View = EView::Side },
 	{ .Name = TEXT("sprint"), .Seconds = 1.55f, .F = 1, .bSprint = true, .Photo = TEXT("sprint"), .PhotoAt = 0.6f, .View = EView::Side, .Shots = 8, .Gap = 0.07f },
 	{ .Name = TEXT("rest4"), .Seconds = 1.1f, .bTurn = true, .View = EView::Side },
-	{ .Name = TEXT("pivot"), .Seconds = 1.65f, .F = 1, .Keys = EPad::About, .Each = 0.75f, .Photo = TEXT("pivot"), .PhotoAt = 0.75f, .View = EView::Side, .Shots = 8, .Gap = 0.07f },
+	{ .Name = TEXT("pivot"), .Seconds = 1.5f, .F = 1, .Keys = EPad::About, .Each = 0.75f, .Photo = TEXT("pivot"), .PhotoAt = 0.75f, .View = EView::Side, .Shots = 7, .Gap = 0.07f },
 	{ .Name = TEXT("rest5"), .Seconds = 1.2f, .bTurn = true, .Aside = -90, .View = EView::Side },
 	{ .Name = TEXT("strafe"), .Seconds = 1.75f, .R = 1, .bGuard = true, .Photo = TEXT("strafe"), .PhotoAt = 0.7f, .View = EView::Front, .Shots = 8, .Gap = 0.09f },
 	{ .Name = TEXT("strafe_back"), .Seconds = 1.75f, .R = -1, .bGuard = true, .Photo = TEXT("strafe_left"), .PhotoAt = 0.7f, .View = EView::Front, .Shots = 8, .Gap = 0.09f },
 	{ .Name = TEXT("rest6"), .Seconds = 1.0f, .bTurn = true, .View = EView::Side },
 	{ .Name = TEXT("jump"), .Seconds = 1.7f, .F = 1, .Act = EAct::Jump, .ActAt = 0.4f, .Photo = TEXT("jump"), .PhotoAt = 0.42f, .View = EView::Side, .Shots = 9, .Gap = 0.13f },
-	{ .Name = TEXT("rest7"), .Seconds = 1.0f, .View = EView::Side },
+	{ .Name = TEXT("rest7"), .Seconds = 1.0f, .bTurn = true, .Aside = 180, .View = EView::Side },
+	{ .Name = TEXT("back"), .Seconds = 1.5f, .F = -1, .Photo = TEXT("back"), .PhotoAt = 0.03f, .View = EView::Side, .Shots = 9, .Gap = 0.08f },
+	{ .Name = TEXT("rest8"), .Seconds = 1.3f, .bGuard = true, .bTurn = true, .Aside = 180, .View = EView::Side },
+	{ .Name = TEXT("aim_back"), .Seconds = 1.5f, .F = -1, .bGuard = true, .Photo = TEXT("aim_back"), .PhotoAt = 0.6f, .View = EView::Side, .Shots = 8, .Gap = 0.07f },
+	{ .Name = TEXT("rest9"), .Seconds = 1.3f, .bGuard = true, .bTurn = true, .Aside = 135, .View = EView::Side },
+	{ .Name = TEXT("aim_back_left"), .Seconds = 1.5f, .F = -1, .R = -1, .bGuard = true, .Photo = TEXT("aim_back_left"), .PhotoAt = 0.6f, .View = EView::Quarter, .Shots = 8, .Gap = 0.07f },
+	{ .Name = TEXT("rest10"), .Seconds = 1.3f, .bGuard = true, .bTurn = true, .Aside = -135, .View = EView::Side },
+	{ .Name = TEXT("aim_back_right"), .Seconds = 1.5f, .F = -1, .R = 1, .bGuard = true, .Photo = TEXT("aim_back_right"), .PhotoAt = 0.6f, .View = EView::Quarter, .Shots = 8, .Gap = 0.07f },
+	{ .Name = TEXT("rest11"), .Seconds = 1.3f, .bTurn = true, .View = EView::Side },
+	{ .Name = TEXT("jump_up"), .Seconds = 1.1f, .Act = EAct::Jump, .ActAt = 0.1f, .Photo = TEXT("jump_up"), .PhotoAt = 0.06f, .View = EView::Side, .Shots = 9, .Gap = 0.12f },
+	{ .Name = TEXT("jump_land"), .Seconds = 1.6f, .Photo = TEXT("jump_land"), .PhotoAt = 0.f, .View = EView::Side, .Shots = 9, .Gap = 0.15f },
+	{ .Name = TEXT("sprint_hands"), .Seconds = 1.55f, .F = 1, .bSprint = true, .Photo = TEXT("sprint_hands"), .PhotoAt = 0.6f, .View = EView::Quarter, .Shots = 8, .Gap = 0.07f },
+	{ .Name = TEXT("rest12"), .Seconds = 1.6f, .bTurn = true, .Act = EAct::Swap, .View = EView::Side },
+	{ .Name = TEXT("sprint_bow"), .Seconds = 1.55f, .F = 1, .bSprint = true, .Photo = TEXT("sprint_bow"), .PhotoAt = 0.6f, .View = EView::Quarter, .Shots = 8, .Gap = 0.07f },
+	{ .Name = TEXT("rest13"), .Seconds = 1.0f, .View = EView::Side },
 };
 bool Filming() { static const bool bFilm = FParse::Param(FCommandLine::Get(), TEXT("CalyxStrideFilm")); return bFilm; }
 TConstArrayView<FPart> List() { return Filming() ? MakeArrayView(Film) : MakeArrayView(Parts); }
 int32 Counted() { return Filming() ? List().Num() : Measured; } // how many parts are written down
 
 const TCHAR* Header = TEXT("part,t,part_t,dt,x,y,z,vx,vy,yaw,view,falling,dodging,sprinting,guard,phase,move,")
-	TEXT("lx,ly,lz,llock,rx,ry,rz,rlock,laz,raz,px,py,pz,hx,hy,hz,hips_yaw,chest_yaw,chest_fwd,chest_side,head_yaw,lknee,rknee,stale,game_ms,render_ms,gpu_ms,clip,clip_t,clip_pace,warp\n");
+	TEXT("lx,ly,lz,llock,rx,ry,rz,rlock,laz,raz,px,py,pz,hx,hy,hz,hips_yaw,chest_yaw,chest_fwd,chest_side,head_yaw,lknee,rknee,stale,game_ms,render_ms,gpu_ms,clip,clip_t,clip_pace,warp,lhx,lhy,lhz,rhx,rhy,rhz\n");
 
 /** Angle from an actor-relative direction, positive to the right. */
 float Bearing(const FVector& Direction, float ActorYaw) { return FRotator::NormalizeAxis(Direction.Rotation().Yaw - ActorYaw); }
@@ -146,7 +182,7 @@ void FCalyxStrideCheck::Sample(const ACalyxController& PC, const ACalyxCharacter
 	const USkeletalMeshComponent* M = Body.Get();
 	auto At = [M](const TCHAR* Bone) { return M->GetSocketLocation(Bone); };
 	const FVector P = Player.GetActorLocation(), V = Player.GetVelocity(), L = At(TEXT("ball_l")), R = At(TEXT("ball_r")), LA = At(TEXT("foot_l")), RA = At(TEXT("foot_r"));
-	const FVector LH = At(TEXT("thigh_l")), RH = At(TEXT("thigh_r")), LK = At(TEXT("calf_l")), RK = At(TEXT("calf_r")), Hips = At(TEXT("pelvis")), Head = At(TEXT("head"));
+	const FVector LH = At(TEXT("thigh_l")), RH = At(TEXT("thigh_r")), LK = At(TEXT("calf_l")), RK = At(TEXT("calf_r")), Hips = At(TEXT("pelvis")), Head = At(TEXT("head")), LW = At(TEXT("hand_l")), RW = At(TEXT("hand_r"));
 	const FTransform Chest = M->GetSocketTransform(TEXT("spine_05"));
 	const float Yaw = Player.GetActorRotation().Yaw, Floor = M->GetComponentLocation().Z;
 	const FVector Ahead = FRotator(0, Yaw, 0).Vector(), Side(-Ahead.Y, Ahead.X, 0), Spine = Chest.GetUnitAxis(EAxis::X); // X runs up the spine and Y out of the breastbone
@@ -162,7 +198,8 @@ void FCalyxStrideCheck::Sample(const ACalyxController& PC, const ACalyxCharacter
 		CalyxStride::Bearing(M->GetSocketTransform(TEXT("head")).GetUnitAxis(EAxis::Y), Yaw), Bend(LH, LK, LA), Bend(RH, RK, RA),
 		FVector::Dist(Player.PoseInput.MeshToWorld.GetLocation(), Player.GetMesh()->GetComponentLocation()),
 		FPlatformTime::ToMilliseconds(GGameThreadTime), FPlatformTime::ToMilliseconds(GRenderThreadTime), FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()),
-		double(Q.Clip), Q.ClipTime, Q.ClipPace, Q.Warp };
+		double(Q.Clip), Q.ClipTime, Q.ClipPace, Q.Warp,
+		LW.X, LW.Y, LW.Z - Floor, RW.X, RW.Y, RW.Z - Floor };
 	Columns = UE_ARRAY_COUNT(Row);
 	for (const double X : Row) Data.Add(float(X));
 }
@@ -189,7 +226,8 @@ void FCalyxStrideCheck::Drive(ACalyxController& PC, ACalyxCharacter& Player, flo
 
 	int32 F = Part.F, R = Part.R;
 	if (Part.Keys == EPad::Weave) R = int32(Time / Part.Each) % 2 ? 1 : -1; // A first
-	if (Part.Keys == EPad::About && Time >= Part.Each) F = -F;
+	if (Part.Keys == EPad::About && int32(Time / Part.Each) % 2) F = -F;
+	if (Part.Keys == EPad::Brief && Time >= Part.Each) F = R = 0;
 	if (Part.Keys == EPad::Corners)
 	{
 		static const int32 Square[4][2] = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } };
@@ -206,6 +244,7 @@ void FCalyxStrideCheck::Drive(ACalyxController& PC, ACalyxCharacter& Player, flo
 	{
 		bActed = true;
 		if (Part.Act == EAct::Dodge) Player.Dodge(Move);
+		else if (Part.Act == EAct::Swap) Player.SwapWeapon();
 		else Player.Jump();
 	}
 	else if (bActed && Part.Act == EAct::Jump) Player.StopJumping();
@@ -263,10 +302,10 @@ void FCalyxStrideCheck::Step(ACalyxController& PC, ACalyxCharacter& Player, floa
 		TInlineComponentArray<USkeletalMeshComponent*> Meshes(&Player);
 		for (USkeletalMeshComponent* M : Meshes) if (M->GetFName() == TEXT("SeekerBody")) Body = M;
 		if (!Body.IsValid()) return Finish(false, TEXT("the Seeker's body is missing"));
-		for (const TCHAR* Bone : { TEXT("ball_l"), TEXT("ball_r"), TEXT("foot_l"), TEXT("foot_r"), TEXT("calf_l"), TEXT("calf_r"), TEXT("thigh_l"), TEXT("thigh_r"), TEXT("pelvis"), TEXT("spine_05"), TEXT("head") })
+		for (const TCHAR* Bone : { TEXT("ball_l"), TEXT("ball_r"), TEXT("foot_l"), TEXT("foot_r"), TEXT("calf_l"), TEXT("calf_r"), TEXT("thigh_l"), TEXT("thigh_r"), TEXT("pelvis"), TEXT("spine_05"), TEXT("head"), TEXT("hand_l"), TEXT("hand_r") })
 			if (Body->GetBoneIndex(Bone) == INDEX_NONE) return Finish(false, FString::Printf(TEXT("the Seeker has no bone %s"), Bone));
 		ViewYaw = WantYaw = PC.GetControlRotation().Yaw;
-		Data.Reserve(44 * 240 * 30);
+		Data.Reserve(50 * 240 * 55);
 		bReady = true;
 	}
 	else if (LastStage >= 0 && LastStage < Counted() && !bSaved)

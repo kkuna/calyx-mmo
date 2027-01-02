@@ -58,11 +58,14 @@ FRotator UCalyxMovement::ComputeOrientToMovementRotation(const FRotator& Current
 {
 	const FRotator Want = Super::ComputeOrientToMovementRotation(Current, Dt, Delta);
 	const float Turn = FRotator::NormalizeAxis(Want.Yaw - Current.Yaw);
-	if (FMath::Abs(Turn) < 120.f || !CharacterOwner) return Want;
+	if (FMath::Abs(Turn) < 150.f || !CharacterOwner) return Want;
 	// Near 180 degrees the short way round is a coin toss. Pick the side that faces away from the camera, on client and server alike.
-	const float ToFront = FRotator::NormalizeAxis(CharacterOwner->GetControlRotation().Yaw - Current.Yaw);
-	const float Side = FMath::Abs(ToFront) > 4.f && FMath::Abs(ToFront) < 176.f ? FMath::Sign(ToFront) : FMath::Sign(Turn);
-	return FRotator(0, Current.Yaw + Side * 100.f, 0);
+	// Both headings are counted from the camera's, so the answer stays the same all the way round. One that changes as she passes the
+	// camera's heading holds her there, running backwards.
+	const float View = CharacterOwner->GetControlRotation().Yaw, Now = FRotator::NormalizeAxis(Current.Yaw - View);
+	float To = FRotator::NormalizeAxis(Want.Yaw - View);
+	if (FMath::Abs(To) > 176.f) To = Now < -4.f ? -180.f : 180.f;
+	return FRotator(0, Current.Yaw + FMath::Sign(To - Now) * 100.f, 0);
 }
 
 void UCalyxMovement::OnClientCorrectionReceived(FNetworkPredictionData_Client_Character& ClientData, float TimeStamp, FVector NewLocation, FVector NewVelocity, FMovementBaseInterfaceData* NewBase, FName NewBaseBoneName, bool bHasBase, bool bBaseRelativePosition, uint8 ServerMovementMode, FVector ServerGravityDirection)

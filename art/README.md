@@ -100,7 +100,7 @@ Epic's [Game Animation Sample](https://www.fab.com/listings/880e319a-a59e-4ed2-b
 
 - **What we take:** 363 movement clips (`M_Neutral_*`). None of its characters, code, blueprints or sounds.
 - **What we change:** the clips are retargeted to the template's mannequin and lose their notifies and curves. The script only reads the sample. It works in `unreal/cache/motion-import` and writes to `Calyx/Content/Hunt/LocalMotion`, 340 MB, which Git ignores. It takes about two minutes.
-- **Open question: the page says "Allow use with AI: No".** AI agents wrote the import and the code that plays the clips. Epic's staff [answered on the forum](https://forums.unrealengine.com/t/noai-content-inputs-or-training-inputs/2838630) that the licence forbids such content in datasets, in developing generative AI and as training input, and that tools which only work on or arrange existing content are not meant. The same question about [coding assistants and this very sample](https://forums.unrealengine.com/t/using-noai-fab-content-game-animation-sample-mutable-sample-with-an-ai-coding-assistant-during-game-development/2887463) had no answer on 2 January 2027. The owner decides. The game plays without the clips.
+- **The page says "Allow use with AI: No".** Owner's decision, 2 January 2027: the mark is about training AI. Working with the clips through AI assistants is fine, so they stay.
 
 ### Roads and wrecks
 

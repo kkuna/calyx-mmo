@@ -72,14 +72,15 @@ float UCalyxMotionSet::Cost(const float* Want, const float* Is, float PathWeight
 	return VectorGetComponent(VectorDot4(Sum, VectorOneFloat()), 0);
 }
 
-UCalyxMotionSet::FFound UCalyxMotionSet::Search(const float* Want, uint32 Kinds, float Around, int32 NotClip, float NotTime, bool bHeavy, float PathWeight) const
+UCalyxMotionSet::FFound UCalyxMotionSet::Search(const float* Want, uint32 Kinds, float Around, int32 NotClip, float NotTime, bool bHeavy, float PathWeight, float Passing, bool bStays) const
 {
 	FFound Best;
 	for (int32 C = 0; C < Index.Num(); ++C)
 	{
 		const FCalMotionClip& Clip = Index[C];
 		if (!(Kinds & CalBit(Clip.Kind))) continue;
-		if (Around >= 0 && Clip.Kind == ECalMotionKind::Land && Clip.bHeavy != bHeavy) continue;
+		if (Around >= 0 && Clip.bHeavy != bHeavy) continue;
+		if (Around >= 0 && Clip.Kind == ECalMotionKind::Land && Clip.bStays != bStays) continue; // a landing that walks on would walk on the spot
 		// Nothing is entered so late that it is over again at once. Standing still is the exception: a stop may be joined at its end.
 		const int32 Tail = Clip.bLoop ? 0 : Clip.Kind == ECalMotionKind::Stop || Clip.Kind == ECalMotionKind::Turn ? Rate / 10 : Rate / 3;
 		int32 From = 0, To = Clip.Count - Tail;
@@ -89,7 +90,7 @@ UCalyxMotionSet::FFound UCalyxMotionSet::Search(const float* Want, uint32 Kinds,
 		{
 			const float Time = (F - Clip.First) / float(Rate);
 			if (C == NotClip && FMath::Abs(Time - NotTime) < 0.25f) continue;
-			const float Is = Cost(Want, &Features[F / Skip * Width], PathWeight);
+			const float Is = Cost(Want, &Features[F / Skip * Width], PathWeight) + (Clip.bLoop ? 0.f : Passing);
 			if (Is < Best.Cost) { Best.Cost = Is; Best.Clip = C; Best.Time = Time; }
 		}
 	}
@@ -117,7 +118,7 @@ FString UCalyxMotionSet::Measure()
 			: Name.Contains(TEXT("Stand_Turn")) ? ECalMotionKind::Turn : Name.Contains(TEXT("Loop_Fall")) ? ECalMotionKind::Fall : Name.Contains(TEXT("_Land_")) ? ECalMotionKind::Land
 			: Name.StartsWith(TEXT("Jump")) ? ECalMotionKind::Leap : Name.Contains(TEXT("_Stop_")) ? ECalMotionKind::Stop : ECalMotionKind::Go;
 		C.bLoop = Name.Contains(TEXT("_Loop")) || C.Kind == ECalMotionKind::Ready || C.Kind == ECalMotionKind::Stand;
-		C.bHeavy = Name.Contains(TEXT("Heavy"));
+		C.bHeavy = Name.Contains(TEXT("Heavy")) || Name.Contains(TEXT("_Off_"));
 		C.First = Move.Num();
 		C.Count = C.bLoop ? FMath::RoundToInt(Length * Rate) : FMath::FloorToInt(Length * Rate) + 1;
 		C.Count -= C.Count % Skip; // so that searchable frames line up over all clips
@@ -201,7 +202,8 @@ FString UCalyxMotionSet::Measure()
 		if (C.Kind == ECalMotionKind::Leap || C.Kind == ECalMotionKind::Land)
 		{
 			int32 At = 0;
-			if (C.Kind == ECalMotionKind::Leap) { for (int32 N = 0; N < C.Count; ++N) if (FMath::Min(Feet[0][N + 2].Z - Floor[0], Feet[1][N + 2].Z - Floor[1]) > 5) { At = N; break; } }
+			// The actor's capsule goes first and the feet push off after it, so the clip has to start where its root rises. Any later and she hangs in the air.
+			if (C.Kind == ECalMotionKind::Leap) { for (int32 N = 0; N < C.Count; ++N) if (FMath::Abs(Roots[N + 2].GetLocation().Z - Roots[2].GetLocation().Z) > 1) { At = N; break; } }
 			else for (int32 N = 0; N < C.Count; ++N) if (FMath::Min(Feet[0][N + 2].Z - Floor[0], Feet[1][N + 2].Z - Floor[1]) < 4) { At = N; break; }
 			C.Event = At / float(Rate);
 		}
@@ -213,6 +215,7 @@ FString UCalyxMotionSet::Measure()
 			const FVector V = Local((Roots[N + 3].GetLocation() - Roots[N + 1].GetLocation()) / (2 * Dt));
 			Move.Add(FVector3f((float)V.X, (float)V.Y, FRotator::NormalizeAxis(Roots[N + 3].Rotator().Yaw - Roots[N + 1].Rotator().Yaw) / float(2 * Dt)));
 			Down.Add(Flags[N]);
+			if (N == C.Count - 1) C.bStays = FVector2f(Move.Last().X, Move.Last().Y).Size() < 30;
 			if (N % Skip) continue;
 			for (int32 S = 0; S < 2; ++S) { const FVector P = Local(Feet[S][N + 2] - Here.GetLocation()); Raw.Append({ (float)P.X, (float)P.Y, (float)P.Z }); }
 			for (int32 S = 0; S < 2; ++S) { const FVector P = Local(Speed(Feet[S], N)); Raw.Append({ (float)P.X, (float)P.Y, (float)P.Z }); }
@@ -322,6 +325,7 @@ void FCalMotionPlayer::Step(const UCalyxMotionSet& Set, const FCalMotionAsk& Ask
 	Since += Dt;
 	auto Kind = [&]() { return Set.Index[Clip].Kind; };
 	const bool bStanding = !Ask.bWish && Speed < 25.f;
+	Steady = Ask.bWish && !Ask.bAir && !Ask.bHold && FMath::Abs(Ask.TurnTo) < 20.f && FVector2f::DistSquared(Ask.Speed, Ask.Want) < FMath::Square(60.f) ? Steady + Dt : 0.f;
 	const uint32 Rest = CalBit(Ask.bUp ? ECalMotionKind::Ready : ECalMotionKind::Stand);
 	if (Clip == INDEX_NONE)
 	{
@@ -361,7 +365,7 @@ void FCalMotionPlayer::Step(const UCalyxMotionSet& Set, const FCalMotionAsk& Ask
 		if (bLanded)
 		{
 			Ask26(Set, Ask, Want);
-			const UCalyxMotionSet::FFound F = Set.Search(Want, CalBit(ECalMotionKind::Land), 0.07f, INDEX_NONE, 0, Ask.FallSpeed > 900.f);
+			const UCalyxMotionSet::FFound F = Set.Search(Want, CalBit(ECalMotionKind::Land), 0.07f, INDEX_NONE, 0, Ask.FallSpeed > 900.f, 1, 0, !Ask.bWish);
 			Play(Set, F.Clip, F.Time, 0.045f);
 			Since = -0.12f;
 		}
@@ -405,16 +409,18 @@ void FCalMotionPlayer::Step(const UCalyxMotionSet& Set, const FCalMotionAsk& Ask
 			Since = 0;
 			RestTime = 0;
 			Ask26(Set, Ask, Want);
-			const bool bSettling = bStanding && (Kind() == ECalMotionKind::Stop || Kind() == ECalMotionKind::Land);
+			const bool bSettling = bStanding && (Kind() == ECalMotionKind::Stop || (Kind() == ECalMotionKind::Land && Set.Index[Clip].bStays));
 			if (bSettling && !bEnd && !Ask.bUp) {} // let a stop run out
 			else
 			{
 				const bool bHalt = !Ask.bWish && Ask.Want.SizeSquared() < 1.f; // the key is up: only a stop will do, whatever else runs slowly for a moment
 				const uint32 Kinds = bStanding ? Rest | CalBit(ECalMotionKind::Stop) : bHalt ? CalBit(ECalMotionKind::Stop) : CalBit(ECalMotionKind::Go);
 				const float PathWeight = Ask.bFresh ? 0.6f : 1.f; // after a dodge the feet count for more than the way
-				const UCalyxMotionSet::FFound F = Set.Search(Want, Kinds, -1, Clip, Time, false, PathWeight);
+				// Running straight on belongs to the loops. The ends of starts and turns fit as well, but each has arms of its own and is over in a second.
+				const float Passing = Steady > 0.3f ? 1.f : 0.f;
+				const UCalyxMotionSet::FFound F = Set.Search(Want, Kinds, -1, Clip, Time, false, PathWeight, Passing);
 				// Staying costs a little less than it measures, or the body would hop between clips that are nearly the same.
-				const float Now = bEnd || !(Kinds & CalBit(Kind())) ? 1e9f : Set.Cost(Want, Set.FeatureAt(Clip, Time), PathWeight);
+				const float Now = bEnd || !(Kinds & CalBit(Kind())) ? 1e9f : Set.Cost(Want, Set.FeatureAt(Clip, Time), PathWeight) + (Set.Index[Clip].bLoop ? 0.f : Passing);
 				if (F.Clip != INDEX_NONE && (F.Cost < Now * 0.72f - 0.25f) && (bMind || Age > 0.14f || bEnd)) Play(Set, F.Clip, F.Time, bMind ? 0.075f : 0.1f);
 			}
 		}
@@ -429,6 +435,7 @@ void FCalMotionPlayer::Step(const UCalyxMotionSet& Set, const FCalMotionAsk& Ask
 	const FVector3f M = Set.Move[Frame];
 	const float Made = FMath::Sqrt(M.X * M.X + M.Y * M.Y);
 	const ECalMotionKind K = Kind();
+	bLanding = K == ECalMotionKind::Land;
 	bResting = K == ECalMotionKind::Stand || K == ECalMotionKind::Ready || K == ECalMotionKind::Break;
 	float PaceTo = 1, StrideTo = 1;
 	WarpTo = 0;
@@ -443,6 +450,7 @@ void FCalMotionPlayer::Step(const UCalyxMotionSet& Set, const FCalMotionAsk& Ask
 			if (FMath::Abs(Apart) < 70.f) WarpTo = FMath::Clamp(Apart, -48.f, 48.f);
 		}
 	}
+	else if (K == ECalMotionKind::Land) PaceTo = 1.2f;
 	else if (K == ECalMotionKind::Stop) PaceTo = Speed < 60.f ? 1.25f : 1.15f;
 	if (bStanding && !Ask.bAir)
 	{

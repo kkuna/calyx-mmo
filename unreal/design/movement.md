@@ -15,11 +15,14 @@ It lives in `CalyxAnim.{h,cpp}` and `CalyxMotion.{h,cpp}`. The Seeker and its ma
 - **Choosing.** One clip plays at a time. Ten times a second, and at once when a key changes, `UCalyxMotionSet::Search` compares every second frame of every suitable clip with the moment: where the feet are and how they move, how fast the hips go, and where the body will be and face in 0.2, 0.4 and 0.6 s. The closest frame plays next. The old swing dies away over about a tenth of a second instead of two clips being mixed.
 - **Fitting.** The capsule reaches full speed in 0.15 s, which no actor does. So the clip plays at 0.8 to 1.35 times its rate, the steps stretch by 0.6 to 1.3, the legs turn up to 48 degrees under the chest, and the visible body may trail the capsule by up to 14 cm. The clips never move the capsule. Speeds and the dodge are what they were.
 - **Standing.** When the view turns her, the feet stay until they are 40 degrees behind. Then a turning clip brings them round.
+- **Turning round.** Near half a turn the body swings through the side that faces away from the camera. The side is chosen once, from both headings measured against the camera's (`UCalyxMovement::ComputeOrientToMovementRotation`). Until 2 January 2027 it was chosen anew every frame and changed as she passed the camera's heading. She then stuck there and ran backwards: every W to S, S+A and S+D.
+- **Jumping.** A leap starts where the actor's own root rises, so the legs push off while the capsule is already on its way. In the air the feet may hang up to 40 cm below it. The capsule rises 117 cm and the hips 88 to 95. A landing with no key held takes a clip that ends at rest. With a key held it runs on. 40% of the landing crouch is given back.
+- **Arms.** Running straight on belongs to the loops, because the ends of starts and turns each have arms of their own. The spear stays at the hip and the bow level at her side instead of pumping like an empty hand.
 - **Lean.** Captured starts and landings bow up to 70 degrees, which reads badly from behind. Past 32 degrees (16 with a weapon up), 60% of the rest is given back.
 - **Friends.** Every client chooses for itself from the replicated velocity, heading and wish. Nothing new is sent, and two players may see a different foot forward. The server never loads the clips.
 - **Loading.** In the background from the first map on. Until they are there, the older movement plays.
 
-`motion_import.py` corrects one thing on the way: the engine's retargeter lengthened the path of the root by 3% and left the feet behind, 40 cm after two seconds of running.
+`motion_import.py` corrects two things on the way. The engine's retargeter lengthened the path of the root by 3% and left the feet behind, 40 cm after two seconds of running. With that put right, the targets for the hands stayed on the longer path and pulled the arms up to 48 cm ahead of her, until the loop began again and they snapped back. So the arms now take their angles from the actor and have no targets. The import stops if a loop's hands do not end where they began.
 
 | Measured by `check_stride.py` | Older movement | Captured clips |
 | --- | --- | --- |
@@ -27,6 +30,10 @@ It lives in `CalyxAnim.{h,cpp}` and `CalyxMotion.{h,cpp}`. The Seeker and its ma
 | Foot slides near the floor, worst | 0 cm | 5.3 cm, stopping after a dodge. 0 elsewhere |
 | Chest half way round after the opposite key | 0.10 s | 0.15 s. The limit is 0.16 |
 | Foot leaves its path in one frame, worst | 7.0 cm | 9.9 cm, from a strafe into a step back with the shield up |
+| Chest from the way she runs, W then S | 6 degrees | 9 degrees. It was 164 |
+| Steps on the spot after a standing jump | 0 | 1, at rest after 0.3 s. It was 6, for 1.7 s |
+| Hips rise in a standing and a running jump, capsule 117 cm | 118 and 107 cm | 88 and 92 cm. It was 99 and 118 |
+| Hand leaves its path in one frame of a sprint, worst | 2.9 cm | 2.8 cm. It was 19 to 25 |
 | Posing one Seeker, middle and 95th percentile | 0.11 and 0.17 ms | 0.11 and 0.36 ms, the second when it looks for the next clip |
 | Frame in town, Shipping at 2560 x 1440 | 9.25 to 9.27 ms | 9.27 to 9.33 ms |
 

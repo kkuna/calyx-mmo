@@ -59,6 +59,22 @@ def inside():
         settings.set_editor_property("affect_ik_vertical", 0.0)
         pelvis.set_settings(settings)
 
+    # The goals of the hands stay on that longer way, so they would be dragged ahead of her, half a metre after two seconds, and the chest after
+    # them. The arms have the right angles without any goal.
+    runs = [c for c in (controller.get_op_controller(i) for i in range(controller.get_num_retarget_ops())) if isinstance(c, unreal.IKRetargetRunIKRigController)][0]
+    settings = runs.get_settings()
+    limbs = [limb.copy() for limb in settings.get_editor_property("chains")]
+    for limb in limbs:
+        limb.set_editor_property("enable_ik", str(limb.get_editor_property("target_chain_name")).endswith("Leg"))
+    settings.set_editor_property("chains", limbs)
+    runs.set_settings(settings)
+
+    def seam(clip):
+        """How far the hands are from where they began after one time round, seen from the hips."""
+        ends = [poses.get_anim_pose_at_time(clip, t, unreal.AnimPoseEvaluationOptions()) for t in (0, clip.get_play_length())]
+        at = lambda pose, bone: poses.get_bone_pose(pose, bone, unreal.AnimPoseSpaces.WORLD).translation
+        return max(((at(ends[0], hand) - at(ends[0], "pelvis")) - (at(ends[1], hand) - at(ends[1], "pelvis"))).length() for hand in ("hand_l", "hand_r"))
+
     def way(clip):
         ends = [poses.get_bone_pose(poses.get_anim_pose_at_time(clip, t, unreal.AnimPoseEvaluationOptions()), "root", unreal.AnimPoseSpaces.WORLD).translation for t in (0, clip.get_play_length())]
         return (ends[1] - ends[0]).length()
@@ -85,6 +101,8 @@ def inside():
             was, now = way(before), way(clip)
             if abs(was - now) > 1 + 0.001 * was:
                 raise RuntimeError(f"{clip.get_name()} covers {now:.0f} cm instead of {was:.0f}")
+            if "_Loop" in clip.get_name() and "Fall" not in clip.get_name() and seam(clip) > seam(before) + 2:
+                raise RuntimeError(f"{clip.get_name()}: the hands are {seam(clip):.0f} cm away from where they began after one time round")
             library = unreal.AnimationLibrary
             for track in library.get_animation_notify_track_names(clip):
                 library.remove_animation_notify_track(clip, track)

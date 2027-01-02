@@ -395,6 +395,8 @@ void FCalyxAnimProxy::SampleMotion(FPoseContext& Output)
 	}
 	else if (bMoved || Speed > 25.f && Dt > 1e-4f && In.Velocity.Size2D() > LastVelocity.Size2D() - 300.f * Dt) Ask.Want = Ask.Speed; // pushed by something else
 	Ask.TurnTo = In.bWish && Raised < 0.5f ? FRotator::NormalizeAxis(In.WishYaw - In.ActorYaw) : 0.f;
+	// Near half a turn, go by the side the capsule is already turning to.
+	if (const float Gone = FRotator::NormalizeAxis(CapsuleYaw - LastYaw); FMath::Abs(Ask.TurnTo) > 110.f && !bFirst && FMath::Abs(Gone) > 0.5f && Gone * Ask.TurnTo < 0) Ask.TurnTo += FMath::Sign(Gone) * 360.f;
 	Ask.BodyYaw = In.ActorYaw;
 	Ask.bUp = Raised > 0.5f;
 	Ask.bAir = bAir;
@@ -664,13 +666,15 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 	FVector Ball[2], Ankle[2]; // ball of the foot in mesh space, and the ankle measured from it
 	FQuat FootRot[2];
 	const FVector HipsWere = R.At(Pelvis).GetLocation();
+	if (!bAir || bMoved) LeftGround = In.MeshToWorld.GetLocation().Z;
+	const double AirRoom = bAir && Motion ? FMath::Clamp(In.MeshToWorld.GetLocation().Z - LeftGround, 0., 40.) : 0.;
 	const FVector DodgeTo = ToMesh(DodgeDir.X, DodgeDir.Y);
 	for (int32 S = 0; S < 2; ++S)
 	{
 		Ball[S] = R.At(Leg[S][3]).GetLocation();
 		Ankle[S] = R.At(Leg[S][2]).GetLocation() - Ball[S];
 		FootRot[S] = R.At(Leg[S][2]).GetRotation();
-		Ball[S].Z = FMath::Max(Ball[S].Z, 0.); // mixed clips can dip below the ground
+		Ball[S].Z = FMath::Max(Ball[S].Z, -AirRoom); // mixed clips can dip below the ground. Off the ground, a leg that pushes off or reaches down may
 		// Longer or shorter steps along the line of travel, and knees that rise to match.
 		Ball[S] += StrideDir * (((Ball[S] - HipsWere) | StrideDir) * (StrideScale - 1) * MoveWeight);
 		Ball[S].Z *= FMath::Lerp(1.f, StrideScale, 0.6f * MoveWeight);
@@ -723,6 +727,9 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 		FTransform P = R.At(Pelvis);
 		const float Bounce = -1.5f * Run * Made * FMath::Cos(4 * UE_PI * Report.Phase); // lowest as each foot takes the weight
 		P.AddToTranslation(Lean * 7.f + Fwd * Side * 11.f - Up * (FMath::Abs(Side) * 5.f + Amount * 2.5f + Crouched * 20.f - Bounce));
+		// The actor landed from higher up. Our jump is over in a second and the next step is already due.
+		SoftLand.Step(Motion && Player.Landing() ? 0.4f : 0.f, 16.f, Dt);
+		P.AddToTranslation(Up * (FMath::Clamp(SoftLand.X, 0.f, 1.f) * FMath::Max(86. - HipsWere.Z, 0.)));
 		P.SetRotation(Yaw(-Shoulders * 0.4f) * Pitch(-3.f * Run * Made) * Tilt(Lean, 13.f * 0.45f) * P.GetRotation());
 		if (Fighting > 0)
 		{
@@ -860,7 +867,8 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 		if (F.Clear.X > 0.001f)
 		{
 			const double Over = Goal.Z - F.Clear.X; // rounded, so the foot meets that height without a corner in its path
-			Goal.Z = F.Clear.X + 0.5 * (Over + FMath::Sqrt(Over * Over + FMath::Square(0.5 * F.Clear.X)));
+			const double Kept = F.Clear.X + 0.5 * (Over + FMath::Sqrt(Over * Over + FMath::Square(0.5 * F.Clear.X)));
+			Goal.Z = bAir ? FMath::Lerp(Goal.Z, Kept, FMath::Clamp(F.Clear.X / 5.f, 0.f, 1.f)) : Kept;
 		}
 		Goal.Z += F.Rise;
 		FQuat Hold = Yaw(F.Turn);
@@ -1033,13 +1041,13 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 	// Arms. Right hand: fingers -X, palm +Y, thumb +Z. Left hand mirrors every axis.
 	auto HandRotT = [](int32 S, const FVector& Thumb, const FVector& Fingers) { return S ? FRotationMatrix::MakeFromZX(Thumb, -Fingers).ToQuat() : FRotationMatrix::MakeFromZX(-Thumb, Fingers).ToQuat(); };
 	auto GripFrom = [](int32 S, const FQuat& Rot) { const float M = S ? 1.f : -1.f; return Rot.RotateVector(FVector(-8.5f * M, 3.f * M, 0)); }; // wrist to the middle of a closed fist
-	auto Reach = [&](int32 S, FVector Palm, FQuat Rot, float W)
+	auto Reach = [&](int32 S, FVector Palm, FQuat Rot, float W, const FVector& ElbowAt = FVector(-26, -14, -34))
 	{
 		if (W < 0.01f) return;
 		const FTransform Was = R.At(Arm[S][2]);
 		const FVector Goal = FMath::Lerp(Was.GetLocation(), Palm - GripFrom(S, Rot), W);
 		const FQuat End = FQuat::Slerp(Was.GetRotation(), Rot, W);
-		const FVector Elbow = R.At(Arm[S][0]).GetLocation() + FVector(S ? -26.f : 26.f, -14.f, -34.f);
+		const FVector Elbow = R.At(Arm[S][0]).GetLocation() + FVector(S ? ElbowAt.X : -ElbowAt.X, ElbowAt.Y, ElbowAt.Z);
 		R.Limb(Arm[S][0], Arm[S][1], Arm[S][2], FMath::Lerp(R.At(Arm[S][1]).GetLocation(), Elbow, W), Goal, &End);
 	};
 	auto PalmOf = [&](int32 S) { const FTransform& H = R.At(Arm[S][2]); return H.GetLocation() + GripFrom(S, H.GetRotation()); };
@@ -1098,13 +1106,14 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 	if (bSpear)
 	{
 		// Relaxed: one-handed at the hip, point forward, swinging with the arm and turning with the chest. Raised: two hands along the line of aim.
-		const FVector HipCarry = FVector(-29, 4, 92) + Bob * 0.6f + (PalmOf(1) - FVector(-24, 6, 88)) * (0.3f + 0.25f * Run);
+		// An actor's empty hand swings up to the chin in a sprint. One with a spear in it keeps to the hip.
+		const FVector HipCarry = FVector(-29, 4, 92) + Bob * 0.6f + (PalmOf(1) - FVector(-24, 6, 88)) * (Motion ? 0.24f - 0.04f * Run : 0.3f + 0.25f * Run);
 		const FVector CarryDir = Yaw(Twist.X * 0.35f + Shoulders * 0.5f).RotateVector(FVector(0.1f, 0.95f, 0.3f - 0.1f * Run - 0.18f * Dodging - 0.05f * Swing).GetSafeNormal());
 		const FVector Rear = Bob + FVector(-17, -10, 116) + AimDir * Thrust;
 		const float Both = Fight[0].bKit ? 0.f : In.Aim; // with a shield on the arm the spear stays in one hand
 		const FVector Dir = FMath::Lerp(CarryDir, AimDir, Both).GetSafeNormal();
 		const FVector Palm = FMath::Lerp(HipCarry, Rear, Both);
-		Reach(1, Palm, HandRotT(1, Dir, -Up), bTrade ? 1.f : 1 - SwapW);
+		Reach(1, Palm, HandRotT(1, Dir, -Up), bTrade ? 1.f : 1 - SwapW, FMath::Lerp(FVector(-30, -40, -16), FVector(-26, -14, -34), Motion ? (double)Both : 1.)); // behind her, never in line with the arm
 		// The front hand takes the shaft where it really is, as far along as the arm can reach.
 		const FQuat FrontRot = HandRotT(0, Dir, FVector(-0.5f, 0, 0.8f));
 		const FVector Shaft = PalmOf(1), From = Shaft - GripFrom(0, FrontRot) - R.At(Arm[0][0]).GetLocation();
@@ -1135,6 +1144,15 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 	}
 	else
 	{
+		if (Motion)
+		{
+			// The bow goes along at her side, level, instead of being pumped up and down like an empty hand.
+			const float Calm = MoveWeight * (0.45f + 0.25f * Run) * Loose * (1 - Dodging) * (1 - (bTrade ? Over : SwapW)) * (bAir ? 0.6f : 1.f);
+			const FVector Level = Yaw(Twist.X * 0.35f + Shoulders * 0.5f).RotateVector(FVector(-0.12f, 0.95f, 0.22f).GetSafeNormal());
+			Carry.Step(Calm, 14.f, Dt);
+			const FVector Side2 = Bob * 0.6f + FVector(31, 12, 90);
+			Reach(0, Side2 + (PalmOf(0) - Side2) * 0.35f, FQuat::Slerp(R.At(Arm[0][2]).GetRotation(), HandRotT(0, Level, -Up), 0.8f), FMath::Clamp(Carry.X, 0.f, 1.f), FVector(-30, -40, -16));
+		}
 		const FVector Line = Bob + FVector(-3, 0, 148);
 		const FVector Front = Line + AimDir * 60.f;
 		const float Ours = KitOf == 1 ? 1 - FMath::Clamp(KitShare.X, 0.f, 1.f) : 1.f; // a recorded clip places both arms itself
