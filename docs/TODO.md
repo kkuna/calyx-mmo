@@ -73,7 +73,7 @@ Settled on 1 January 2027, all as recommended.
 
 ## In progress
 
-Two helpers are working: recorded weapon animations (the bow is done; now the Arc-Spear), and the new moves (the slide is done; now the vault). The Fab trial for the roads is done and waits for the owner's verdict on the look. Each line below is marked **(now)** further down.
+Two helpers are working: recorded weapon animations (the bow is done; now the Arc-Spear), and the new moves (slide and vault are done; now their recorded clips). The Fab trial for the roads is done and waits for the owner's verdict on the look. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. Bull valve commissions, choose-after-you-see retuning and the temper rule are done and committed. Save format 6
 2. **World stage 2:** done and committed
@@ -359,17 +359,20 @@ The game lagged at 2560×1440 on Epic. Measured cause: the graphics card is the 
     - [ ] For the owner to judge in play: the capsule's jump is still 117 cm. If it still feels too high, that number is what is left to change
     - [ ] Anyone else who has the clips runs `scripts/motion_import.py` once more to get the corrected hands
   - [x] Phase 2, the Hunter Bow from Paragon, done 2 January 2027 (`a7999f6`, `6f401a1`): Sparrow's animations, converted to our skeleton and fitted to the weapon's timing. She raises the bow, draws to the cheek and lets go; Fire, Frost, Tearblast and Volley each have their own release; it works standing, strafing, backing away and aiming up or down. Bow at most 0.4 degrees off the aim as the arrow leaves (6.2 before); largest one-frame hand jump 18 cm (37 before). The clips are in `Content/Hunt/LocalKits/Bow`, out of Git; without them the drawn poses play
-  - [ ] Open from the bow: the recorded shots not yet looked at from a friend's screen; Sparrow's dodge and hit reactions not compared with ours; in Volley she leans back and looks up steeply for a moment
+  - [x] The recorded shots look right from a friend's screen, standing and strafing, with Fire, Frost and Tearblast. Volley not seen there
+  - [ ] Open from the bow: Sparrow's dodge and hit reactions not compared with ours; in Volley she leans back and looks up steeply for a moment
   - [ ] **(now)** Then the other four, approved by the owner, the Arc-Spear first: Arc-Spear (Feng Mao or Wukong), Shock-Maul (Kwang or Greystone), Pulse Staff (Gideon or Phase), Mender's Staff (The Fey). One weapon at a time, each committed and packaged so the owner can try it
 - [ ] **(now)** New moves the owner asked for on 2 January 2027: slide and vault. Design by Claude; the numbers are starting points. The record will be `unreal/design/traversal-moves.md`
   - [x] **Slide,** done 2 January 2027 (`08ffbaf`): sprint, then Left Ctrl (can be rebound). It starts at the speed she has and never adds speed on the flat: about 1.2 s and 6 m. Downhill it is faster and longer, up to 1100 cm/s. It cannot start on a climb steeper than 10 degrees. Jump, dodge or an attack ends it; a jump keeps the speed. She is low enough to pass under things 1.1 m high. No protection from damage: the dodge stays the defensive move
-  - [ ] **Vault:** Jump toward a low obstacle (40 to 120 cm high, up to 120 cm deep) takes her over it at speed. It only goes over, to ground at about the same height, never up onto something
+  - [x] **Vault,** done 2 January 2027 (`58a4c14`): Jump toward a low obstacle (40 to 120 cm high, up to 120 cm deep) takes her over it at speed. It only goes over, to ground at about the same height, never up onto something
   - [ ] Only on the solid world, never on machines, players or the valley's invisible walls. The server decides; friends see the same move
   - [x] Slide measured by `check_traversal.py --alone`, 12 of 12: 637 cm in 1.23 s on the flat, 1260 cm in 1.92 s downhill, refused on a steep climb, passes under a 1.1 m beam, a jump out works. With 100 ms of lag and forced corrections the owner's own screen moved 0.0 cm during slides and the friend saw the same slide
-  - [ ] Open from the slide: the pose is made by code until the recorded clips come. `check_stride.py`, `check_navigation.py`, `check_landmarks.py` and `check_guests.py` not yet run with it
+  - [ ] Open from the slide: the pose is made by code until the recorded clips come
   - [ ] **An older fault in the dodge, found by the slide's lag test on 2 January 2027:** when the server corrects her position during a dodge, she is shifted by up to 133 cm on her own screen. With 100 ms of lag and one move in ten corrected by force, 11 of 24 dodges out of a plain sprint shifted by more than 5 cm, and 7 of 12 out of a slide. She ends in the same place on every screen. Likely cause, not proven: the dodge starts from its own message and not from a move, so the server can start it a few moves early or late. Measured on today's code only; that the slide did not cause it comes from reading the change. Without forced corrections it did not show, so a player sees it only when a real correction lands in a dodge. Not started
   - [ ] Also seen about once in 20 turns under forced corrections: a one-frame shift of 12 cm at a sprint
-  - [ ] `check_traversal.py` for the vault: the move, its refusals and two players
+  - [x] Vault measured by `check_traversal.py`, 24 of 24 alone (12 for the vault): over a real block of the Reach in 0.5 s, 735 cm/s in and out at a sprint. Refused, with a normal jump instead: too deep, too high, too low, higher ground or a wall behind it, and the valley's invisible wall. Two players with 100 ms of lag passed: the owner moved 0.0 cm, the friend within 0.3 cm of the server. Navigation, landmarks, guests and stride checks passed with both moves in
+  - [ ] Changed from the design, by the builder: the reach is 80 cm or 0.2 s of travel, whichever is further; she lands as far on as her speed needs so she does not slow down; she needs 150 cm/s and to be within 40 degrees of square
+  - [ ] **(now)** Recorded clips for the slide and the vault in place of the code-made poses. Also open: her hand against a real stone not yet seen in a picture; a vault at a live machine not yet tried
 
 From a checklist of rendering terms the owner shared on 1 January 2027. Most of it is already in the [craft standards](05-craft-visuals-and-game-feel.md) or comes with Unreal. These are the parts the game doesn't have yet. None is urgent.
 
@@ -394,6 +397,7 @@ From a checklist of rendering terms the owner shared on 1 January 2027. Most of 
 - [x] New playable build, packaged on 1 January 2027 at 22:31 from `4ed6363` and verified (272 staged files, 165 network samples). It has the town board, gear looks, valley, frame-limit row, commissions, populated Reach, level rule, combat pacing, debug menu, machine tuning, scanned ground and the planted Reach. Not in it: the shorter grass round the West Depot machines
 - [x] Packaged again on 2 January 2027 at 00:03 from `89e9a54`, verified (272 staged files, 148 network samples). It adds the West Depot grass fix, the plant model repair and the far tree version
 - [x] Packaged again on 2 January 2027 at 01:23 from `3633b0e`, verified (272 staged files, 138 network samples). It adds the Broken Overpass and the Aqueduct Gate as real structures, the stronger machines' reconnect check and the run-sharing scripts. The gate's stone look is provisional; see [document 13](13-old-world-and-what-is-left.md)
+- [x] Packaged again on 2 January 2027 at 05:04 from `58a4c14`, verified (732 staged files, 155 network samples). It adds the vault on the jump key
 - [x] Packaged again on 2 January 2027 at 04:44 from `6f401a1`, verified (732 staged files, 157 network samples). It adds the three movement fixes, the slide on Left Ctrl and the recorded Hunter Bow
 - [x] Packaged again on 2 January 2027 at 03:15, verified (724 staged files, 159 network samples, 1.8 GB). It adds the old road under the Broken Overpass and the first recorded movement for the Seeker (364 clips from the Game Animation Sample). It was built from `ca0671f` plus the animation builder's work before that was committed; the builder commits it next
 - [ ] Try F9 in the packaged game; nobody has opened the debug menu in a packaged build yet
