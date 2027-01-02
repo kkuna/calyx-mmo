@@ -406,7 +406,7 @@ def status(folder=LOCKS):
         if state != "alone" and lock.taken():
             who = "kept free for the one that waits" if state == "waiting" and not turn._read(lock) else turn._who(lock)
             print(f"Slot {number}, port {port_of(number)}: {who}")
-    for text in turn._strangers(turn._others()):
+    for text in turn._strangers([turn._read(turn.door), *turn._others()]):
         print("Outside the slots:", text)
     if state != "alone" and unfinished_build(folder):
         print("Unfinished build:", unfinished_build(folder))
