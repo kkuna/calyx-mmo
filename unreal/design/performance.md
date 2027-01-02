@@ -55,6 +55,14 @@ Graphics card time in milliseconds at 2560x1440, the mean of three rounds with t
 
 Both builds are kept on the PC they were measured on: `check_perf.py --kept perfstage-before --quiet` and the same with `perfstage-after`.
 
+## What the landmarks cost
+
+The Broken Overpass and the Aqueduct Gate both stay under town, on Epic and on the default. [The numbers](landmarks.md#sizes). To repeat them:
+
+```
+python scripts/check_perf.py --build --cook --views "town;overpass;gate" --sets "epic@;def@sg.All=2,sg.ResolutionQuality=67"
+```
+
 ## What the scanned ground costs
 
 Nothing that can be measured either, on Epic or on the new default. See [the scanned ground](scanned-ground.md#what-it-costs). To repeat it: `--sets "plain@calyx.ScannedGround=0,calyx.ScannedRocks=0;scans@calyx.ScannedGround=1,calyx.ScannedRocks=1"`.

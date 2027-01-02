@@ -62,6 +62,16 @@ Looked at in the game, with the player's camera, from the roads:
 
 The gate's count is high because it reuses the aqueduct's own arches, 17 times. The largest single model is the north pier at 67,000. Everything of stone, concrete, steel and hanging cloth is Nanite. The only ordinary meshes that cast a shadow are the five saplings on the deck, against an aim of at most 250 around the player.
 
+**Frame time.** One round on 2 January 2027 with the finished landmarks: Shipping, 2560x1440, still views of 8 seconds, median milliseconds. Each site is measured from the road in front of it.
+
+| View | Epic, frame / GPU | Default, frame / GPU |
+| --- | --- | --- |
+| Sunreach town | 9.5 / 8.3 | 6.0 / 4.7 |
+| Overpass | 8.2 / 6.9 | 5.0 / 3.7 |
+| Aqueduct Gate | 7.9 / 6.7 | 5.1 / 3.8 |
+
+Both stay under town by 0.8 ms of graphics card time or more. Other programs used 2.5 processor cores, and another game may have been open in the background, so the slowest frames say nothing. Town came out within 0.5 ms of [the quiet-PC numbers](performance.md#result). A second round and the view from the deck are still to do.
+
 Solid shapes are plain boxes and upright posts from the same calls that place the models, so the two cannot drift apart. Two heaps use the existing rubble shape. Guard rails stop a Seeker and let the camera through.
 
 Cloth, rail, lamp and sign use copies of the workshop's and the relay's materials, `M_LandmarkFrame` and its neighbours. The originals may not be drawn as instances: Unreal quietly puts its grey default in their place. Run `landmarks_import.py` again after changing those.
