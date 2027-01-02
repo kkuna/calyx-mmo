@@ -2091,7 +2091,8 @@
 			{ Keys.Get(ECalBind::Walk),     TEXT("Walk")   },
 			{ Keys.Get(ECalBind::Sprint),   TEXT("Sprint") },
 			{ Keys.Get(ECalBind::Jump),     TEXT("Jump")   },
-			{ Keys.Get(ECalBind::Dodge),    TEXT("Dodge")  }
+			{ Keys.Get(ECalBind::Dodge),    TEXT("Dodge")  },
+			{ Keys.Get(ECalBind::Slide),    TEXT("Slide (sprinting)") }
 		};
 		const FRow CombatRows[] = {
 			{ Keys.Get(ECalBind::Primary),  WeaponPrimaryHelpText(Weapon)   },

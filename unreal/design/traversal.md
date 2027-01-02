@@ -1,6 +1,6 @@
 # Walking the Reach
 
-This is the first region. The ground past it is in [the whole valley](valley.md).
+This is the first region. The ground past it is in [the whole valley](valley.md), and the slide in [traversal moves](traversal-moves.md).
 
 Players can leave the hunting ground. They can wade or ford the creek, climb to the broken relay, walk through the old gate to the workshop, and climb a stack of fallen blocks to a ledge above the plunge pool. The [western route](west-reach.md) adds 84 m toward the highway depot. A 48.5 m radius swept along that extension encloses a valley 181 m long and 97 m wide.
 

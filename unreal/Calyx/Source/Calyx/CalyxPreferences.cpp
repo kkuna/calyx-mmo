@@ -43,6 +43,7 @@ const FBindSpec BindSpecs[] =
 	{ ECalBind::Sprint,    TEXT("Sprint"),    TEXT("Sprint"),      &EKeys::LeftShift },
 	{ ECalBind::Jump,      TEXT("Jump"),      TEXT("Jump"),        &EKeys::E },
 	{ ECalBind::Dodge,     TEXT("Dodge"),     TEXT("Dodge"),       &EKeys::SpaceBar },
+	{ ECalBind::Slide,     TEXT("Slide"),     TEXT("Slide"),       &EKeys::LeftControl },
 	{ ECalBind::Primary,   TEXT("Primary"),   TEXT("Attack"),      &EKeys::LeftMouseButton },
 	{ ECalBind::Aim,       TEXT("Aim"),       TEXT("Aim / Guard"), &EKeys::RightMouseButton },
 	{ ECalBind::Swap,      TEXT("Swap"),      TEXT("Swap Weapon"), &EKeys::Q },

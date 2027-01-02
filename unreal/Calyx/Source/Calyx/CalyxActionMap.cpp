@@ -53,6 +53,7 @@ namespace CalyxActions
 		case ECalBind::Sprint:    return EKeys::LeftShift;
 		case ECalBind::Jump:      return EKeys::E;
 		case ECalBind::Dodge:     return EKeys::SpaceBar;
+		case ECalBind::Slide:     return EKeys::LeftControl;
 		case ECalBind::Primary:   return EKeys::LeftMouseButton;
 		case ECalBind::Aim:       return EKeys::RightMouseButton;
 		case ECalBind::Swap:      return EKeys::Q;

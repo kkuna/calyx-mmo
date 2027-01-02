@@ -12,7 +12,7 @@
 #include "SeekerImplementsComponent.h"
 #include "CalyxBattleFx.h"
 #include "Calyx.h"
-#include "CalyxAnim.h"
+#include "CalyxTraversalPose.h"
 #include "CalyxWorld.h"
 #include "HuntPlayerComponent.h"
 #include "HuntSoundComponent.h"
@@ -51,11 +51,17 @@ UCalyxMovement::UCalyxMovement()
 	bOrientRotationToMovement = true;
 	JumpZVelocity = 480.f;
 	AirControl = 0.3f;
+	// The slide uses the engine's crouch for its low capsule. Nothing else crouches.
+	NavAgentProps.bCanCrouch = true;
+	bCanWalkOffLedgesWhenCrouching = true;
+	SetCrouchedHalfHeight(CalyxSlide::HalfHeight);
+	MaxWalkSpeedCrouched = CalyxSlide::CrawlSpeed; // after a slide that ended under something low
 	NetworkSmoothingMode = ENetworkSmoothingMode::Exponential;
 }
 
 FRotator UCalyxMovement::ComputeOrientToMovementRotation(const FRotator& Current, float Dt, FRotator& Delta) const
 {
+	if (IsSliding() && !Velocity.IsNearlyZero()) return FRotator(0, Velocity.Rotation().Yaw, 0);
 	const FRotator Want = Super::ComputeOrientToMovementRotation(Current, Dt, Delta);
 	const float Turn = FRotator::NormalizeAxis(Want.Yaw - Current.Yaw);
 	if (FMath::Abs(Turn) < 150.f || !CharacterOwner) return Want;
@@ -76,6 +82,9 @@ void UCalyxMovement::OnClientCorrectionReceived(FNetworkPredictionData_Client_Ch
 	++Corrections;
 	LargestCorrection = FMath::Max(LargestCorrection, Error);
 	UE_LOG(LogCalyx, Display, TEXT("CORRECTION client=%.1f,%.1f server=%.1f,%.1f"), Mine.X, Mine.Y, NewLocation.X, NewLocation.Y);
+	if (!bCorrected) { Shown = UpdatedComponent->GetComponentLocation(); ShownMove = Special(); }
+	bCorrected = true;
+	PrepareCorrection(ClientData, ServerMovementMode);
 	Super::OnClientCorrectionReceived(ClientData, TimeStamp, NewLocation, NewVelocity, NewBase, NewBaseBoneName, bHasBase, bBaseRelativePosition, ServerMovementMode, ServerGravityDirection);
 }
 
@@ -93,28 +102,42 @@ float FCalyxFeetJudge::Limit(float RealShare, double Now, double Grace)
 
 namespace
 {
-/** The move a client sends, with the class of movement it was made in. Three of the four bits Unreal keeps free. */
+/** The move a client sends, with the class of movement it was made in and the wish to slide. All four bits Unreal keeps free. */
 class FCalyxSavedMove : public FSavedMove_Character
 {
 public:
 	using Super = FSavedMove_Character;
 	uint8 Feet = 0;
+	bool bWishSlide = false;
+	float Pace = 550; // the walking speed of that moment, which a sprint changes
+	FCalyxMoveEnd End; // neither is ever sent
 
-	virtual void Clear() override { Super::Clear(); Feet = 0; }
-	virtual uint8 GetCompressedFlags() const override { return Super::GetCompressedFlags() | uint8(Feet * FLAG_Custom_0); }
+	virtual void Clear() override { Super::Clear(); Feet = 0; bWishSlide = false; End = FCalyxMoveEnd(); }
+	virtual uint8 GetCompressedFlags() const override
+	{
+		return Super::GetCompressedFlags() | uint8(Feet * FLAG_Custom_0) | uint8(bWishSlide ? FLAG_Custom_3 : 0);
+	}
+	virtual void PostUpdate(ACharacter* C, EPostUpdateMode Mode) override
+	{
+		Super::PostUpdate(C, Mode);
+		if (const UCalyxMovement* Move = Cast<UCalyxMovement>(C->GetCharacterMovement())) End = Move->MoveEnd();
+	}
 	virtual bool CanCombineWith(const FSavedMovePtr& NewMove, ACharacter* Character, float MaxDelta) const override
 	{
-		return Feet == static_cast<const FCalyxSavedMove*>(NewMove.Get())->Feet && Super::CanCombineWith(NewMove, Character, MaxDelta);
+		const FCalyxSavedMove* Next = static_cast<const FCalyxSavedMove*>(NewMove.Get());
+		// Two moves are joined by going back and making both again. What a slide counts would then be counted twice.
+		if (bWishSlide || Next->bWishSlide || End.Special != ECalyxMove::None) return false;
+		return Feet == Next->Feet && Super::CanCombineWith(NewMove, Character, MaxDelta);
 	}
 	virtual void SetMoveFor(ACharacter* C, float Dt, FVector const& NewAccel, FNetworkPredictionData_Client_Character& Data) override
 	{
 		Super::SetMoveFor(C, Dt, NewAccel, Data);
-		if (const UCalyxMovement* Move = Cast<UCalyxMovement>(C->GetCharacterMovement())) Feet = uint8(Move->Feet);
+		if (const UCalyxMovement* Move = Cast<UCalyxMovement>(C->GetCharacterMovement())) { Feet = uint8(Move->Feet); bWishSlide = Move->bWishSlide; Pace = Move->MaxWalkSpeed; }
 	}
 	virtual void PrepMoveFor(ACharacter* C) override
 	{
 		Super::PrepMoveFor(C);
-		if (UCalyxMovement* Move = Cast<UCalyxMovement>(C->GetCharacterMovement())) Move->Feet = ECalMoveClass(Feet);
+		if (UCalyxMovement* Move = Cast<UCalyxMovement>(C->GetCharacterMovement())) { Move->Feet = ECalMoveClass(Feet); Move->MaxWalkSpeed = Pace; }
 	}
 };
 
@@ -149,6 +172,23 @@ FNetworkPredictionData_Client* UCalyxMovement::GetPredictionData_Client() const
 	return ClientPredictionData;
 }
 
+/** The engine puts place, speed and mode right. The low capsule and the pause before the next slide it does not know about. */
+void UCalyxMovement::PrepareCorrection(const FNetworkPredictionData_Client_Character& ClientData, const uint8 ServerMovementMode)
+{
+	TEnumAsByte<EMovementMode> Mode(MOVE_None), Ground(MOVE_None);
+	uint8 Custom = 0;
+	UnpackNetworkMovementMode(ServerMovementMode, Mode, Custom, Ground);
+	const ECalyxMove Theirs = Mode == MOVE_Custom ? ECalyxMove(Custom) : ECalyxMove::None;
+	const FCalyxSavedMove* Acked = static_cast<const FCalyxSavedMove*>(ClientData.LastAckedMove.Get());
+	const FCalyxMoveEnd Mine = Acked ? Acked->End : MoveEnd();
+	const bool bAgreed = Mine.Special == Theirs;
+	Restore = Mine;
+	Restore.SinceSlide = bAgreed || Mine.Special != ECalyxMove::Slide ? Mine.SinceSlide : 0.f;
+	const bool bLow = Theirs == ECalyxMove::Slide || (bAgreed && Mine.bLow);
+	if (bLow == IsCrouching()) return;
+	if (bLow) Crouch(false); else StandUp();
+}
+
 FVector UCalyxMovement::Ahead() const
 {
 	return CharacterOwner ? FRotator(0, CharacterOwner->GetControlRotation().Yaw, 0).Vector() : FVector::ForwardVector;
@@ -175,18 +215,24 @@ ECalMoveClass UCalyxMovement::ChooseFeet()
 
 void UCalyxMovement::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
-	if (CharacterOwner && CharacterOwner->IsLocallyControlled()) Feet = ChooseFeet();
+	if (CharacterOwner && CharacterOwner->IsLocallyControlled())
+	{
+		Feet = ChooseFeet();
+		if (GetWorld()->GetTimeSeconds() < KeptSlideUntil && CanStartSlide()) PressSlide();
+	}
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 }
 
 float UCalyxMovement::GetMaxSpeed() const
 {
+	if (IsSliding()) return CalyxSlide::TopSpeed;
 	const float Most = Super::GetMaxSpeed();
 	return IsMovingOnGround() ? Most * CalyxPacing::MoveShare(Feet) : Most;
 }
 
 void UCalyxMovement::CalcVelocity(float DeltaTime, float Friction, bool bFluid, float BrakingDeceleration)
 {
+	if (IsSliding()) { SlideVelocity(DeltaTime); return; }
 	if (Feet != ECalMoveClass::Step || !IsMovingOnGround())
 	{
 		Super::CalcVelocity(DeltaTime, Friction, bFluid, BrakingDeceleration);
@@ -201,6 +247,7 @@ void UCalyxMovement::UpdateFromCompressedFlags(uint8 Flags)
 	Super::UpdateFromCompressedFlags(Flags);
 	const ECalMoveClass Claim = ECalMoveClass((Flags / FSavedMove_Character::FLAG_Custom_0) & 7);
 	Feet = Claim;
+	bWishSlide = (Flags & FSavedMove_Character::FLAG_Custom_3) != 0;
 	const ACalyxCharacter* Me = Cast<ACalyxCharacter>(CharacterOwner);
 	if (!Me || !Me->HasAuthority() || !Me->Combat || Me->IsPracticePilot()) return; // a client replaying its own moves
 
@@ -216,6 +263,9 @@ void UCalyxMovement::UpdateFromCompressedFlags(uint8 Flags)
 		if (!bStepping && Asked > Limit + 1e-3f) Feet = Real;
 	}
 	else if (CalyxPacing::MoveShare(Claim) > Limit + 1e-3f) Feet = Real;
+	// The owner drops the slide with the press that starts an attack. This is for one that does not.
+	if (Limit < 1.f - 1e-3f) bWishSlide = false;
+	if (Me->bSprinting) SprintedAt = Now;
 }
 
 // ---------------------------------------------------------------- character
@@ -250,7 +300,7 @@ ACalyxCharacter::ACalyxCharacter(const FObjectInitializer& Init)
 	M->SetSkeletalMesh(Body.Object);
 	M->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	M->SetRelativeLocationAndRotation(FVector(0, 0, -94), FRotator(0, -90, 0));
-	M->SetAnimInstanceClass(UCalyxAnimInstance::StaticClass());
+	M->SetAnimInstanceClass(UCalyxTraversalAnimInstance::StaticClass());
 	M->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 
 	Boom = CreateDefaultSubobject<USpringArmComponent>(TEXT("Boom"));
@@ -416,6 +466,14 @@ bool ACalyxCharacter::CanJumpInternal_Implementation() const
 	return Super::CanJumpInternal_Implementation() && (bPracticePilot || !Combat || Combat->CanJump());
 }
 
+/** The engine asks this first in every move, on the owner's machine, on the server and when moves are made again. */
+void ACalyxCharacter::CheckJumpInput(float DeltaTime)
+{
+	// Every change of movement lets go of the jump key, and standing up is one.
+	if (bPressedJump && Move()->IsSliding()) bPressedJump = Move()->RiseFromSlide();
+	Super::CheckJumpInput(DeltaTime);
+}
+
 void ACalyxCharacter::OnJumped_Implementation()
 {
 	Super::OnJumped_Implementation();
@@ -442,6 +500,7 @@ void ACalyxCharacter::FollowAttackKey()
 void ACalyxCharacter::BeginDodge(const FVector& Direction)
 {
 	if (HasAuthority() && !bPracticePilot) Combat->OnDodge();
+	Move()->DropSlide();
 	DodgeStart = GetWorld()->GetTimeSeconds();
 	if (HasAuthority())
 	{
@@ -526,6 +585,7 @@ void ACalyxCharacter::Attack()
 	{
 		const ACalyxController* PC = Cast<ACalyxController>(GetController());
 		bAttackKey = PC && PC->ActionDown(ECalBind::Primary);
+		Move()->DropSlide();
 		Combat->PrimaryPressed();
 		return;
 	}
@@ -834,6 +894,10 @@ void ACalyxCharacter::Tick(float Dt)
 	}
 	P.DodgeTime = IsDodging() ? Now - DodgeStart : -1.f;
 	P.bSprinting = bSprinting;
+	P.Move = Move()->Special();
+	P.MoveTime = P.Move == ECalyxMove::None ? -1.f : float(GetWorld()->GetTimeSeconds() - Move()->SpecialSince());
+	P.bLow = IsCrouched();
+	P.Climb = P.bLow ? Move()->ClimbAlong(GetActorForwardVector(), 45, 45) : 0.f;
 	P.AttackTime = Now - AttackStart < 0.9f ? Now - AttackStart : -1.f;
 	P.SwapTime = Now - SwapStart < CalyxWeapons::Timing().SwapDurationSec ? Now - SwapStart : -1.f;
 	P.Action = Combat->Action();

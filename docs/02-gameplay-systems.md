@@ -36,6 +36,7 @@ Keep Escape and the desktop window-switching shortcuts available. On focus loss 
 | `Right Click (RMB)` | Spear guard, bow zoom, charged maul smash, charged Pulse lob or Mender healing beam |
 | `Space` | **Dodge** (25 of 100 stamina, a directional burst that avoids damage while it lasts) |
 | `Shift` | Sprint. Drains stamina |
+| `Left Ctrl` | **Slide** while sprinting. Keeps your momentum, goes further downhill and passes under low things. Press again, jump or dodge to get out ([rules](../unreal/design/traversal-moves.md)) |
 | `X` | Walk |
 | `1` `2` `3` `4` | The four skills of the weapon in hand |
 | `Q` | **Swap weapon** (primary ↔ secondary, 0.5 s) |

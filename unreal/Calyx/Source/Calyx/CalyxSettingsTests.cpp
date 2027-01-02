@@ -123,6 +123,7 @@ bool FCalyxSettingsDefaultsAndLabelsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Sprint=LeftShift"), Prefs.Key(ECalBind::Sprint), EKeys::LeftShift);
 	TestEqual(TEXT("Jump=E"), Prefs.Key(ECalBind::Jump), EKeys::E);
 	TestEqual(TEXT("Dodge=SpaceBar"), Prefs.Key(ECalBind::Dodge), EKeys::SpaceBar);
+	TestEqual(TEXT("Slide=LeftControl"), Prefs.Key(ECalBind::Slide), EKeys::LeftControl);
 	TestEqual(TEXT("Primary=LMB"), Prefs.Key(ECalBind::Primary), EKeys::LeftMouseButton);
 	TestEqual(TEXT("Aim=RMB"), Prefs.Key(ECalBind::Aim), EKeys::RightMouseButton);
 	TestEqual(TEXT("Swap=Q"), Prefs.Key(ECalBind::Swap), EKeys::Q);

@@ -67,6 +67,7 @@ bool FCalyxActionMapDefaultsAndKeyRulesTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Sprint default"), CalyxActions::DefaultKey(ECalBind::Sprint), EKeys::LeftShift);
 	TestEqual(TEXT("Jump default"), CalyxActions::DefaultKey(ECalBind::Jump), EKeys::E);
 	TestEqual(TEXT("Dodge default"), CalyxActions::DefaultKey(ECalBind::Dodge), EKeys::SpaceBar);
+	TestEqual(TEXT("Slide default"), CalyxActions::DefaultKey(ECalBind::Slide), EKeys::LeftControl);
 	TestEqual(TEXT("Primary default"), CalyxActions::DefaultKey(ECalBind::Primary), EKeys::LeftMouseButton);
 	TestEqual(TEXT("Aim default"), CalyxActions::DefaultKey(ECalBind::Aim), EKeys::RightMouseButton);
 	TestEqual(TEXT("Swap default"), CalyxActions::DefaultKey(ECalBind::Swap), EKeys::Q);

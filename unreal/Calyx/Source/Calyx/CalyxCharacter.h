@@ -7,6 +7,7 @@
 #include "CalyxImpactCamera.h"
 #include "CalyxFireField.h"
 #include "CalyxPacing.h"
+#include "CalyxTraversalMoves.h"
 #include "CalyxCharacter.generated.h"
 
 class USpringArmComponent;
@@ -30,7 +31,10 @@ private:
 	double RoseAt = -1000, FellAt = -1000;
 };
 
-/** Stock predicted movement, with two changes: an about-turn swings through the camera's forward side, and busy hands slow the feet. */
+/**
+ * Stock predicted movement, with three changes: an about-turn swings through the camera's forward side, busy hands slow the feet,
+ * and there are moves of its own, which live in CalyxTraversalMoves.cpp. See design/traversal-moves.md.
+ */
 UCLASS()
 class UCalyxMovement : public UCharacterMovementComponent
 {
@@ -41,6 +45,7 @@ public:
 	virtual void OnClientCorrectionReceived(class FNetworkPredictionData_Client_Character& ClientData, float TimeStamp, FVector NewLocation, FVector NewVelocity, FMovementBaseInterfaceData* NewMovementBaseInterfaceData, FName NewBaseBoneName, bool bHasBase, bool bBaseRelativePosition, uint8 ServerMovementMode, FVector ServerGravityDirection) override;
 	int32 Corrections = 0;
 	float LargestCorrection = 0;
+	float LargestShift = 0; // how far a correction moved her on her own screen, with the moves since made again
 
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 	virtual float GetMaxSpeed() const override;
@@ -51,7 +56,54 @@ public:
 	/** What the feet may do during the move being made. Chosen by the owner, judged by the server. */
 	ECalMoveClass Feet = ECalMoveClass::Free;
 
+	// ---- moves beyond walking, jumping and the dodge. Each is a custom movement mode, so the engine sends it with every
+	// move, sets it right with every correction and shows it to friends.
+	ECalyxMove Special() const { return MovementMode == MOVE_Custom ? ECalyxMove(CustomMovementMode) : ECalyxMove::None; }
+	bool IsSliding() const { return Special() == ECalyxMove::Slide; }
+	/** World time at which the current move began here, for the pose. */
+	double SpecialSince() const { return SpecialBegan; }
+	/** A correction has put her back, and the moves since are made again later in this frame. What she does looks wrong until then. */
+	bool IsCatchingUp() const { return bCorrected; }
+	/** The slide key. Starts a slide, or ends the one she is in. Owner only. */
+	void PressSlide();
+	/** Anything else she does with her body ends a slide. Harmless when there is none. */
+	void DropSlide();
+	/** Out of the slide and up, for a jump. False when there is no room to stand. */
+	bool RiseFromSlide();
+	/** Degrees the ground climbs along a direction, between two distances from her middle. */
+	float ClimbAlong(const FVector& Direction, float Behind, float Ahead) const;
+
+	virtual bool IsMovingOnGround() const override { return Super::IsMovingOnGround() || (IsSliding() && UpdatedComponent); }
+	virtual bool CanStepUp(const FHitResult& Hit) const override;
+	virtual void HandleImpact(const FHitResult& Hit, float TimeSlice, const FVector& MoveDelta) override;
+	virtual void PhysCustom(float DeltaTime, int32 Iterations) override;
+	virtual void UpdateCharacterStateBeforeMovement(float DeltaSeconds) override;
+	virtual void UpdateCharacterStateAfterMovement(float DeltaSeconds) override;
+	virtual bool ClientUpdatePositionAfterServerUpdate() override;
+
+	/** What a saved move has to remember of these moves, for when the server corrects one. */
+	FCalyxMoveEnd MoveEnd() const;
+	void PrepareCorrection(const class FNetworkPredictionData_Client_Character& ClientData, uint8 ServerMovementMode);
+
+	/** The owner's wish to be sliding, sent with every move. */
+	bool bWishSlide = false;
+	/** Time moved since the last slide ended. Counted in moves, so the owner and the server agree whatever the ping. */
+	float SinceSlide = 1000;
+
+protected:
+	virtual void OnMovementModeChanged(EMovementMode PreviousMovementMode, uint8 PreviousCustomMode) override;
+
 private:
+	bool CanStartSlide() const;
+	bool CanKeepSlide() const;
+	void SlideVelocity(float DeltaTime);
+	void StandUp();
+	double SpecialBegan = -1000, SprintedAt = -1000, KeptSlideUntil = -1000;
+	FVector Shown = FVector::ZeroVector;
+	ECalyxMove ShownMove = ECalyxMove::None;
+	FCalyxMoveEnd Restore; // what a correction goes back to, once the engine has set the movement mode
+	bool bSlideBlocked = false, bWishTried = false, bCorrected = false;
+
 	ECalMoveClass ChooseFeet();
 	FVector Ahead() const;
 
@@ -85,6 +137,10 @@ struct FCalyxPoseInput
 	float Charge = 0.f;
 	bool bCharging = false;
 	float ActionPace = 1.f;
+	ECalyxMove Move = ECalyxMove::None; // slide, vault or pull-up, and the seconds since it began
+	float MoveTime = -1.f;
+	float Climb = 0.f;                  // degrees of the ground along the way she slides
+	bool bLow = false;                  // the low capsule: in a slide, or kept down by a ceiling after one
 };
 
 /** Numbers the pose reports back, used by the telemetry. */
@@ -166,6 +222,7 @@ public:
 		int32 Amount, bool bWeak, ECalAction Action, bool bSecondary);
 	void SetSprinting(bool bRequested);
 	void Dodge(const FVector& Wish);
+	virtual void CheckJumpInput(float DeltaTime) override;
 	bool IsDodging() const;
 	bool IsEvadingDamage() const;
 	bool CanAct() const;

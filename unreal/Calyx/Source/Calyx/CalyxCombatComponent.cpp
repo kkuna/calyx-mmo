@@ -3441,7 +3441,7 @@ FCalyxCombatContext UCalyxCombatComponent::BuildContext() const
 		const bool bMoving = OwnerChar->GetVelocity().SizeSquared2D() >= CalyxCombatConstants::MinSprintMoveSpeedSq2D;
 		const UCharacterMovementComponent* MoveComp = OwnerChar->GetCharacterMovement();
 		const bool bHasAccel = MoveComp && MoveComp->GetCurrentAcceleration().SizeSquared2D() > 1.0f;
-		Ctx.bSprintingMoving = OwnerChar->bSprinting && (bMoving || bHasAccel);
+		Ctx.bSprintingMoving = OwnerChar->bSprinting && (bMoving || bHasAccel) && !OwnerChar->Move()->IsSliding(); // a slide costs no stamina
 		Ctx.bGrounded = MoveComp != nullptr && MoveComp->IsMovingOnGround();
 		Ctx.bStill = Ctx.bGrounded && !bHasAccel
 			&& OwnerChar->GetVelocity().SizeSquared2D() < FMath::Square(CalyxCombatConstants::StillSpeedCmPerSec);

@@ -8,7 +8,7 @@ class ACalyxController;
 // Local player preferences. These never become world state or leave this machine.
 enum class ECalBind : uint8
 {
-	Forward, Back, Left, Right, Walk, Sprint, Jump, Dodge, Primary, Aim, Swap,
+	Forward, Back, Left, Right, Walk, Sprint, Jump, Dodge, Slide, Primary, Aim, Swap,
 	First, Second, Third, Fourth, Salve, Interact, Character, Inventory, Names, Journal, Map, Workshop, Count
 };
 

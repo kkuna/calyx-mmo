@@ -231,6 +231,7 @@ namespace CalyxHuntHUD
 			case ECalBind::Sprint:    return TEXT("Shift");
 			case ECalBind::Jump:      return TEXT("E");
 			case ECalBind::Dodge:     return TEXT("Space");
+			case ECalBind::Slide:     return TEXT("LCtrl");
 			case ECalBind::Primary:   return TEXT("LMB");
 			case ECalBind::Aim:       return TEXT("RMB");
 			case ECalBind::Swap:      return TEXT("Q");
@@ -3789,7 +3790,8 @@ namespace CalyxHuntHUD
 			{ Keys.Get(ECalBind::Walk),     TEXT("Walk")   },
 			{ Keys.Get(ECalBind::Sprint),   TEXT("Sprint") },
 			{ Keys.Get(ECalBind::Jump),     TEXT("Jump")   },
-			{ Keys.Get(ECalBind::Dodge),    TEXT("Dodge")  }
+			{ Keys.Get(ECalBind::Dodge),    TEXT("Dodge")  },
+			{ Keys.Get(ECalBind::Slide),    TEXT("Slide (sprinting)") }
 		};
 		const FRow CombatRows[] = {
 			{ Keys.Get(ECalBind::Primary),  WeaponPrimaryHelpText(ActiveW)   },
@@ -3830,7 +3832,7 @@ namespace CalyxHuntHUD
 		const float HeaderH = 26.f * FS;
 		const float ColHeadH = 17.f * FS;
 		const float RowH = 21.f * FS;
-		const float KeySectionH = ColHeadH + 5.f * FS + RowH * 6.f;
+		const float KeySectionH = ColHeadH + 5.f * FS + RowH * 7.f;
 		const float SkillSectionH = 18.f * FS + 5.f * FS + 38.f * FS * 2.f + 6.f * FS;
 		const float CardH = Pad + HeaderH + 6.f * FS + KeySectionH + 10.f * FS + SkillSectionH + Pad;
 

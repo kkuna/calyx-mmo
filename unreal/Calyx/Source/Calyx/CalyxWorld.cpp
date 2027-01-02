@@ -7,6 +7,7 @@
 #include "CalyxValleyCheck.h"
 #include "CalyxLandmarkCheck.h"
 #include "CalyxStrideCheck.h"
+#include "CalyxTraversalCheck.h"
 #include "CalyxSocial.h"
 #include "CalyxGuestSession.h"
 #include "CalyxSocialPanel.h"
@@ -772,6 +773,11 @@ void ACalyxController::PostProcessInput(const float Dt, const bool bPaused)
 		CalyxLandmarkCheck::Step(*this, *C, Dt);
 		return;
 	}
+	if (C && CalyxTraversalCheck::IsEnabled())
+	{
+		CalyxTraversalCheck::Step(*this, *C, Dt);
+		return;
+	}
 	if (C && CalyxValleyCheck::IsEnabled())
 	{
 		CalyxValleyCheck::Step(*this, *C, Dt);
@@ -838,10 +844,12 @@ void ACalyxController::PostProcessInput(const float Dt, const bool bPaused)
 	const bool bWalk = ActionDown(ECalBind::Walk);
 	if (!Move.IsNearlyZero()) C->AddMovementInput(Move, bWalk ? 185.f / 550.f : 1.f);
 	const bool bSecondary = ActionDown(ECalBind::Aim);
+	if (bSecondary && !C->bAiming) C->Move()->DropSlide();
 	if (!C->IsPracticePilot() && bSecondary != C->bAiming) C->Combat->Guard(bSecondary);
 	C->SetAiming(bSecondary);
 	C->SetSprinting(!bWalk && ActionDown(ECalBind::Sprint));
 	if (ActionPressed(ECalBind::Dodge)) C->Dodge(Move);
+	if (ActionPressed(ECalBind::Slide)) C->Move()->PressSlide();
 	if (ActionPressed(ECalBind::Swap)) C->SwapWeapon();
 	if (bProfiles && ActionPressed(ECalBind::Salve)) C->Profile->ServerUseSalve();
 	if (ActionPressed(ECalBind::Primary)) C->Attack();
@@ -850,7 +858,11 @@ void ACalyxController::PostProcessInput(const float Dt, const bool bPaused)
 		if (ActionReleased(ECalBind::Primary)) C->Combat->PrimaryReleased();
 		constexpr ECalBind Skills[] = { ECalBind::First, ECalBind::Second, ECalBind::Third, ECalBind::Fourth };
 		for (int32 Slot = 0; Slot < UE_ARRAY_COUNT(Skills); ++Slot)
-			if (ActionPressed(Skills[Slot])) C->Combat->SkillPressed(Slot);
+			if (ActionPressed(Skills[Slot]))
+			{
+				if (C->Combat->CooldownLeftForSlot(Slot) <= 0.f) C->Move()->DropSlide();
+				C->Combat->SkillPressed(Slot);
+			}
 	}
 	// A job site takes F only when no rescue, passage or wreck wants it.
 	if (ActionPressed(ECalBind::Interact) && !(bProfiles && Jobs && Jobs->Interact(*this))) C->Hunt->ServerInteract();
