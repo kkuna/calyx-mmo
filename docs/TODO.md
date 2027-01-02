@@ -74,7 +74,7 @@ Settled on 1 January 2027, all as recommended.
 
 ## In progress
 
-One helper is working: casting films for the Arc-Spear. Recorded movement, the recorded bow, the slide and the vault are done. The other four weapons are back on their drawn poses and need a new approach, planned with the owner; the 12:17 build has them that way. The Fab trial for the roads is done and waits for the owner's verdict on the look. Each line below is marked **(now)** further down.
+No helper is working. The casting films for the Arc-Spear are ready and wait for the owner's pick. Recorded movement, the recorded bow, the slide and the vault are done. The other four weapons are back on their drawn poses and need a new approach, planned with the owner; the 12:17 build has them that way. The Fab trial for the roads is done and waits for the owner's verdict on the look. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. Bull valve commissions, choose-after-you-see retuning and the temper rule are done and committed. Save format 6
 2. **World stage 2:** done and committed
@@ -348,7 +348,8 @@ The game lagged at 2560×1440 on Epic. Measured cause: the graphics card is the 
 ### Look polish
 
 - [ ] **(now)** Real movement for the Seeker, started 2 January 2027: recorded locomotion and the recorded bow are done. The owner rejected the recorded spear, maul and staffs the same day (see Decided), so those four are open again
-  - [ ] **(now)** Casting films for the Arc-Spear: two to four candidates on our Seeker with spear and shield, each clip as recorded (no mirroring, clamping or stretching), beside today's drawn poses. Candidates: Mega Spear Animation Pack, a free sword-and-shield sample, Paragon's shield fighters (Terra, Greystone, Steel). Films go to `unreal/results/casting/spear/`. The owner picks
+  - [x] Casting films for the Arc-Spear, done 2 January 2027 (`550d0be`): the reference and four candidates in `unreal/results/casting/spear/`, each clip as recorded. A is the Mega Spear Animation Pack with shield moves from Paragon's Terra and Steel; B is Terra; C is Greystone; D is a free sword-and-shield sample. The builder ranks A first: the only real spear moves, hits within 0.03 s of today's server times, and the shaft stays clear of her body. B to D are axe or sword work and land 0.2 to 0.6 s later. How to remake the films is in [battle-pose.md](../unreal/design/battle-pose.md)
+  - [ ] **(now)** Waiting for the owner's pick. If it is A: the Mega Spear pack is free only in Fab's Personal tier, so the owner has to confirm the project qualifies. The shield moves are slower than the server in every set (Guard 0.27 s against 0.15, Shock Lunge 0.25 against 0.15, Pulse Taunt 0.30 against 0.10, Aegis Dome 0.50 against 0.15), so those numbers would move or the shield moves keep their drawn poses. The game takes the back of her left hand as the shield's face; a recorded shield clip needs the recorded direction
   - [ ] Build the owner's pick into the spear, moving hit times to the clips where needed
   - [ ] Then the same for the Shock-Maul, the Pulse Staff and the Mender's Staff
   - [x] Phase 1, locomotion from the Game Animation Sample, done 2 January 2027 (`658d851`, `8468c5c`): 364 clips converted to our mannequin by `scripts/motion_import.py` and chosen by our own matcher in C++. Walk, jog, sprint, starts, stops, turns and landings are a person's; idle shifts weight; the chest stays on the aim while strafing. The clips stay out of Git, and without them the older movement plays and the log says so
