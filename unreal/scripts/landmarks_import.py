@@ -1,15 +1,18 @@
 # Imports the Reach's landmarks into /Game/Hunt/Landmarks. Run through local_runtime.py, which starts Unreal's Python commandlet with
 # rendering allowed so the shaders compile now. Re-run any time: it overwrites that folder only. Needs reach_import.py, workshop_import.py
 # and relay_import.py to have run, because it borrows their textures and materials. Reads assets/landmarks, made by landmarks_build.py.
+# LANDMARKS_ONLY=OldRoad,Lamp in the environment brings in only the meshes with one of those in their name, and the rust, and leaves the rest of the folder as it is.
 import array, math, os, struct, time
 import unreal
 HERE = os.path.dirname(os.path.abspath(__file__)); ART = os.path.join(os.path.dirname(HERE), 'assets', 'landmarks'); ROOT = '/Game/Hunt/Landmarks'
 EAL = unreal.EditorAssetLibrary; MEL = unreal.MaterialEditingLibrary; MP = unreal.MaterialProperty; tools = unreal.AssetToolsHelpers.get_asset_tools(); T0 = time.time(); problems = []
+ONLY = [w for w in os.environ.get('LANDMARKS_ONLY', '').split(',') if w]; kept = lambda path: unreal.load_asset(path) if ONLY and EAL.does_asset_exist(path) else None
 
 # ------------------------------------------------------------------ textures
 TEX = {}
 def texture(name, kind):
     task = unreal.AssetImportTask(); path = ROOT + '/Textures/' + name
+    if kept(path): TEX[name] = (kept(path), kind); return
     for k, v in dict(filename=os.path.join(ART, 'tex', name + '.png'), destination_path=ROOT + '/Textures', destination_name=name, automated=True, replace_existing=True, save=False, factory=unreal.TextureFactory()).items(): task.set_editor_property(k, v)
     tools.import_asset_tasks([task]); t = unreal.load_asset(path); assert t, 'texture did not import: ' + name; TC, TG = unreal.TextureCompressionSettings, unreal.TextureGroup
     t.set_editor_property('srgb', kind == 'color'); t.set_editor_property('compression_settings', TC.TC_NORMALMAP if kind == 'normal' else TC.TC_DEFAULT); t.set_editor_property('lod_group', TG.TEXTUREGROUP_WORLD_NORMAL_MAP if kind == 'normal' else TG.TEXTUREGROUP_WORLD)
@@ -57,6 +60,7 @@ MAT = {}
 MOSS = 'float3 green = lerp(float3(.055, .075, .018), float3(.17, .19, .05), M.b); '
 def solid(name, skin, colour, spare=0., uses_cracks=False, dust=False):
     """colour turns the texture D into c. K, the alpha of the vertex colour, is rust on concrete and paint on asphalt. Q is the texture's own alpha."""
+    if kept(ROOT + '/Materials/' + name): return kept(ROOT + '/Materials/' + name)
     g = Graph(name); uv = g.once('TextureCoordinate'); d = g.tex('T_%s_D' % skin, uv); V = g.once('VertexColor'); N = g.once('VertexNormalWS'); P = g.once('WorldPosition')
     M = g.tex('T_ReachMacro', g.code(F2, 'return (P.xy + P.z * float2(.7, .6)) / 2200;', P=P)); ins = dict(D=d, Q=(d, 'A'), V=V, K=(V, 'A'), M=M, N=N)
     red = 'float red = saturate((dot(N.xy, float2(.97318, .23003)) * .95 + M.g * .55 - .12) * 1.9) * .82; ' if dust else 'float red = 0; '  # the way from the gate to Redrock
@@ -72,10 +76,19 @@ MAT['gate'] = solid('M_LandmarkGateStone', 'ReachStone', 'c *= float3(1, .97, .9
 SKIN = dict(frame='/Game/Hunt/Workshop/Materials/M_WorkshopFrame', cloth='/Game/Hunt/Workshop/Materials/M_WorkshopCloth', stone='/Game/Hunt/Workshop/Materials/M_WorkshopStone', sway='/Game/Hunt/Relay/Materials/M_RelayCloth')
 for k, v in SKIN.items():
     path = ROOT + '/Materials/M_Landmark' + k.capitalize(); assert EAL.does_asset_exist(v), 'run workshop_import.py and relay_import.py first: missing ' + v
+    if kept(path): MAT[k] = kept(path); continue
     if EAL.does_asset_exist(path): EAL.delete_asset(path)
     m = MAT[k] = EAL.duplicate_asset(v, path); assert m, 'could not copy ' + v
     for p in ('used_with_nanite', 'used_with_instanced_static_meshes'): m.set_editor_property(p, True)
     problems += ['%s: %s' % (k, e) for e in (MEL.recompile_material(m) or [])]; EAL.save_asset(path, False)
+# Old steel: rails, lamps, the mast, sign posts and car shells. R is shade and K what is left of paint or zinc. It lies in the world, so no two pieces rust alike.
+def rust():
+    g = Graph('M_LandmarkRust'); g.m.set_editor_property('two_sided', True); P = g.once('WorldPosition'); N = g.once('VertexNormalWS'); V = g.once('VertexColor'); at = lambda size: g.code(F2, 'return abs(N.z) > .7 ? P.xy / %d : float2((P.x + P.y * .7) * 1.6, P.z * .32) / %d;' % (size, size), P=P, N=N)  # on upright faces it runs down in streaks
+    ins = dict(A=g.tex('T_ReachMacro', at(700)), B=g.tex('T_ReachMacro', at(160)), S=g.tex('T_ReachStone_D', at(90)), V=V, K=(V, 'A'), N=N)
+    mix = 'float s = dot(S, float3(.3, .6, .1)) / .2383, r = saturate(.10 + .55 * A.g + .45 * B.r + (s - 1) * .35), worn = saturate((B.g * .6 + A.r * .6 + (s - 1) * .25 + K - 1.02) * 5); '
+    g.out(MP.MP_BASE_COLOR, g.code(F3, mix + 'float3 c = lerp(float3(.050, .023, .014), float3(.205, .082, .033), r); c = lerp(c, float3(.33, .135, .045), smoothstep(.62, .90, B.b + (s - 1) * .3) * .4); c = lerp(c, float3(.20, .195, .175) * lerp(.7, 1.1, B.r), worn * .75); float f = saturate((N.z * .6 + A.b * .8 - 1.12) * 4) * .5; return lerp(c, lerp(float3(.055, .075, .018), float3(.17, .19, .05), B.b), f) * lerp(.22, 1, V.r) * .78;', **ins))
+    g.out(MP.MP_ROUGHNESS, g.code(F1, mix + 'return lerp(.90, .62, worn);', **ins)); g.out(MP.MP_AMBIENT_OCCLUSION, (V, 'R')); g.out(MP.MP_SPECULAR, g.E('Constant', r=.3)); return g.done()
+MAT['rust'] = rust()
 GATE = ('SM_GateNorth', 'SM_GateSouth', 'SM_GateStones')
 unreal.log('LANDMARKS textures and materials (%.0fs)' % (time.time() - T0))
 
@@ -102,6 +115,6 @@ def mesh(name):
     skin = lambda k: unreal.load_asset(ROOT + '/Materials/M_LandmarkGateStone') if name in GATE else MAT[k]
     sm.set_editor_property('static_materials', [unreal.StaticMaterial(material_interface=skin(k), material_slot_name=k) for k in keys]); EAL.save_asset(path, False); return total
 names = sorted(f.split('.')[0] for f in os.listdir(os.path.join(ART, 'mesh')) if f.endswith('.reach')); assert len(names) >= 22, 'assets/landmarks/mesh is incomplete: run landmarks_build.py'
-total = sum(mesh(n) for n in names)
+names = [n for n in names if not ONLY or any(w in n for w in ONLY)]; total = sum(mesh(n) for n in names)
 for p in problems: unreal.log_warning('LANDMARKS PROBLEM ' + p)
 unreal.log('LANDMARKS IMPORT COMPLETE: %d meshes, %d triangles, %d materials, %d problems, in %.0f s' % (len(names), total, len(MAT), len(problems), time.time() - T0))

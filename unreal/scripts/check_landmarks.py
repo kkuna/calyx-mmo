@@ -1,8 +1,9 @@
 """Walk over, under and through the built landmarks with the player's own movement, or photograph them with the player's camera.
 
     python scripts/check_landmarks.py                walks, without drawing, faster than real time
-    python scripts/check_landmarks.py --shots        stands at 26 places, some of them on the deck, and saves what a player sees
+    python scripts/check_landmarks.py --shots        stands at 33 places, some of them on the deck, and saves what a player sees
     python scripts/check_landmarks.py --shots gate   only the views with this in their name
+    python scripts/check_landmarks.py --shots oldroad --plain   as on a PC without the scans of art/README.md
 """
 import argparse
 import time
@@ -10,7 +11,7 @@ import time
 from local_runtime import LocalRuntime, ROOT
 
 
-def run(shots):
+def run(shots, plain=False):
     out = ROOT / "results" / time.strftime(("landmark-shots" if shots is not None else "landmarks") + "-%Y%m%d-%H%M%S")
     out.mkdir(parents=True, exist_ok=False)
     print("Report:", out, flush=True)
@@ -21,6 +22,8 @@ def run(shots):
     else:
         # Every step is a sixtieth of a second of game time, as fast as the processor manages.
         args += ["-nullrhi", "-CalyxLandmarkWalk", "-UseFixedTimeStep", "-FPS=60", "-ExecCmds=t.MaxFPS 0,t.IdleWhenNotForeground 0"]
+    if plain:
+        args.append("-CalyxNoScans")
     drawn = int(shots is not None)
     with LocalRuntime(out, drawn=drawn, plain=1 - drawn) as rt:
         game = rt.start("landmarks", args, render=bool(drawn))
@@ -35,4 +38,6 @@ def run(shots):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--shots", nargs="?", const="", metavar="NAME")
-    run(parser.parse_args().shots)
+    parser.add_argument("--plain", action="store_true", help="draw nothing that is kept out of Git")
+    options = parser.parse_args()
+    run(options.shots, options.plain)

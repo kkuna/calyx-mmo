@@ -1,4 +1,4 @@
-// Puts the Broken Overpass and the Aqueduct Gate where scripts/landmarks_build.py says. Meshes come from scripts/landmarks_import.py.
+// Puts the Broken Overpass, the old road under it and the Aqueduct Gate where scripts/landmarks_build.py says. Meshes come from scripts/landmarks_import.py.
 #include "CalyxLandmarks.h"
 #include "Calyx.h"
 #include "CalyxValley.h"
@@ -6,6 +6,9 @@
 #include "Engine/StaticMesh.h"
 #include "GameFramework/Actor.h"
 #include "Materials/MaterialInterface.h"
+#include "Misc/CommandLine.h"
+#include "Misc/PackageName.h"
+#include "Misc/Parse.h"
 #include "ReachTraversal.h"
 
 namespace
@@ -15,7 +18,7 @@ struct FBlock { EReachShape Shape; float X, Y, Z, Pitch, Yaw, Roll, HX, HY, HZ; 
 #include "LandmarkTable.inl"
 
 struct FLandmark { const TCHAR* Name; FVector Spot; TConstArrayView<FPiece> Pieces; TConstArrayView<FBlock> Blocks; };
-const FLandmark All[] = { { TEXT("Overpass"), OverpassSpot, OverpassPieces, OverpassBlocks }, { TEXT("Gate"), GateSpot, GatePieces, GateBlocks } };
+const FLandmark All[] = { { TEXT("Overpass"), OverpassSpot, OverpassPieces, OverpassBlocks }, { TEXT("Gate"), GateSpot, GatePieces, GateBlocks }, { TEXT("Road"), RoadSpot, RoadPieces, RoadBlocks } };
 
 /** X along the landmark, Y to the right of it, Z up from the ground at its spot. */
 FTransform Frame(const FLandmark& L)
@@ -38,6 +41,31 @@ const FPlant Plants[] = { // distances in cm, as for the same plants in EmeraldR
 template <class T> T* Load(const TCHAR* Folder, const TCHAR* Name)
 {
 	return LoadObject<T>(nullptr, *FString::Printf(TEXT("/Game/Hunt/%s/%s.%s"), Folder, Name, Name), nullptr, LOAD_NoWarn | LOAD_Quiet);
+}
+
+/** Generated pieces that have a scan to stand in their place, in the same frame and about the same size. The scans come from scripts/fab_road_import.py and stay out of Git. */
+struct FTwin { const TCHAR* Made; const TCHAR* Scan; bool bSkin; }; // bSkin: the shape stays and only its surface is scanned
+const FTwin Twins[] = {
+	{ TEXT("SM_OldRoadCarA"), TEXT("SM_ScanRoadCarA"), false }, { TEXT("SM_OldRoadCarB"), TEXT("SM_ScanRoadCarB"), false }, { TEXT("SM_OldRoadBlockA"), TEXT("SM_ScanRoadBlockA"), false },
+	{ TEXT("SM_OldRoadBlockB"), TEXT("SM_ScanRoadBlockB"), false }, { TEXT("SM_OverpassBarrier"), TEXT("SM_ScanRoadBarrier"), false }, { TEXT("SM_OverpassRail"), TEXT("SM_ScanRoadRail"), false },
+	{ TEXT("SM_OverpassRailBent"), TEXT("SM_ScanRoadRailBent"), false }, { TEXT("SM_OldRoadCrust"), TEXT("M_ScanRoadAsphalt"), true },
+};
+const TCHAR* const ScanOnly = TEXT("SM_ScanRoad"); // scrap in the table with no generated twin. Nothing solid may be one of these
+
+template <class T> T* Scan(const TCHAR* Folder, const TCHAR* Name)
+{
+	const FString Path = FString::Printf(TEXT("/Game/Hunt/LocalFab/Road/%s/%s"), Folder, Name);
+	return FPackageName::DoesPackageExist(Path) ? LoadObject<T>(nullptr, *(Path + TEXT(".") + Name), nullptr, LOAD_NoWarn | LOAD_Quiet) : nullptr;
+}
+/** All of them or none, so a half-finished import never mixes the two looks. Empty without the scans, or with -CalyxNoScans. */
+TMap<FString, UObject*> Scans()
+{
+	TMap<FString, UObject*> Out;
+	if (FParse::Param(FCommandLine::Get(), TEXT("CalyxNoScans"))) return Out;
+	for (const FTwin& T : Twins) Out.Add(T.Made, T.bSkin ? (UObject*)Scan<UMaterialInterface>(TEXT("Materials"), T.Scan) : (UObject*)Scan<UStaticMesh>(TEXT("Meshes"), T.Scan));
+	for (const TCHAR* Name : Meshes) if (FString(Name).StartsWith(ScanOnly)) Out.Add(Name, Scan<UStaticMesh>(TEXT("Meshes"), Name));
+	for (const TPair<FString, UObject*>& S : Out) if (!S.Value) return {};
+	return Out;
 }
 }
 
@@ -69,6 +97,7 @@ void Landmarks::Build(AActor* Owner)
 	if (!Root || !Valley::Map().Z) return;
 	UMaterialInterface* GateStone = Load<UMaterialInterface>(TEXT("Landmarks/Materials"), TEXT("M_LandmarkGateStone"));
 	int32 Drawn = 0, Missing = !GateStone;
+	const TMap<FString, UObject*> Scanned = Scans();
 	auto Draw = [&](UStaticMesh* Mesh, const TArray<FTransform>& Places, const FPlant* Plant, UMaterialInterface* Skin)
 	{
 		if (!Mesh) { ++Missing; return; }
@@ -113,10 +142,17 @@ void Landmarks::Build(AActor* Owner)
 				for (int32 I = 0; I < Turns.Num(); ++I) Draw(Load<UStaticMesh>(TEXT("Meadow/Meshes"), Plant->Finer[I]), Turns[I], Plant, nullptr);
 				continue;
 			}
+			if (UObject* const* Twin = Scanned.Find(Name))
+			{
+				if (UStaticMesh* Mesh = Cast<UStaticMesh>(*Twin)) Draw(Mesh, Places[K], nullptr, nullptr);
+				else Draw(Load<UStaticMesh>(TEXT("Landmarks/Meshes"), Meshes[K]), Places[K], nullptr, Cast<UMaterialInterface>(*Twin));
+				continue;
+			}
+			if (Name.StartsWith(ScanOnly)) continue; // scrap that only the scans bring
 			const bool bOld = Name.StartsWith(TEXT("SM_Reach")); // arches and plants the Reach already had
 			Draw(Load<UStaticMesh>(bOld ? TEXT("Reach/Meshes") : TEXT("Landmarks/Meshes"), Meshes[K]), Places[K], Plant, bOld && !Plant ? GateStone : nullptr);
 		}
 	}
-	UE_LOG(LogCalyx, Display, TEXT("Landmarks: %d pieces at %d places"), Drawn, (int32)UE_ARRAY_COUNT(All));
+	UE_LOG(LogCalyx, Display, TEXT("Landmarks: %d pieces at %d places, %s"), Drawn, (int32)UE_ARRAY_COUNT(All), Scanned.IsEmpty() ? TEXT("the old road as it was generated. See art/README.md") : TEXT("the old road from scans"));
 	if (Missing) UE_LOG(LogCalyx, Error, TEXT("Landmarks: %d meshes or materials missing. Run scripts/landmarks_import.py."), Missing);
 }

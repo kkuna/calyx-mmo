@@ -1,6 +1,6 @@
 # Landmarks
 
-A landmark tells a player where they are without opening the map, and is worth standing in once they arrive. This note covers the two built by [landmarks_build.py](../scripts/landmarks_build.py): the Broken Overpass and the Aqueduct Gate.
+A landmark tells a player where they are without opening the map, and is worth standing in once they arrive. This note covers the two built by [landmarks_build.py](../scripts/landmarks_build.py): the Broken Overpass and the Aqueduct Gate. The same script builds the [old road](old-road.md) under the overpass.
 
 Both are in the game since 2 January 2027. [CalyxLandmarks.cpp](../Calyx/Source/Calyx/CalyxLandmarks.cpp) places them from `LandmarkTable.inl`, which the build script writes. The other landmarks are still the plain blocks from `MakeMarks` in [CalyxValley.cpp](../Calyx/Source/Calyx/CalyxValley.cpp).
 
@@ -18,6 +18,8 @@ An old road bridge over the High road. Two spans still stand on three piers. A t
 | Hanging end | 33° down to a lip, then a drop of 4 to 5 m on to the heap |
 | Cover on the floor | Five broken slabs, two girders and five road barriers, none nearer than 9 m to where the pack rests |
 | Mast | 31 m. It stood over the whole junction, and now stands over the trees |
+
+**Rails, lamps and the mast are plain rusted steel** since the evening of 2 January 2027. They had borrowed the town's copper and enamel, which showed as orange and green stripes. `M_LandmarkRust` lies in the world, so no two pieces rust alike.
 
 The pack of three holds the floor beside the High road. The deck is a place to shoot from, not a place to hide: the ramp is 11 m wide.
 
@@ -78,18 +80,19 @@ Cloth, rail, lamp and sign use copies of the workshop's and the relay's material
 
 ## Build it again
 
-From `unreal`, with Blender 5.3. The first three lines do not depend on each other, so run them side by side. Each takes under 20 seconds.
+From `unreal`, with Blender 5.3. The first four lines do not depend on each other, so run them side by side. Each takes under 20 seconds.
 
 ```
 blender -b --factory-startup --python-exit-code 1 --python scripts/landmarks_build.py -- tex
 blender -b --factory-startup --python-exit-code 1 --python scripts/landmarks_build.py -- overpass
 blender -b --factory-startup --python-exit-code 1 --python scripts/landmarks_build.py -- gate
+blender -b --factory-startup --python-exit-code 1 --python scripts/landmarks_build.py -- road
 blender -b --factory-startup --python-exit-code 1 --python scripts/landmarks_build.py -- table
 blender -b --factory-startup --python-exit-code 1 --python scripts/landmarks_preview.py -- over-road over-deck
 python scripts/local_runtime.py landmarks_import.py
 ```
 
-`table` writes where everything stands, and which trees are left out. Add `draft` to keep that in `assets/landmarks/work`, away from the game's source. The preview draws on the processor, one landmark at a time, into `assets/landmarks/preview`. Add `solid` to see what blocks a Seeker. Its light and plants only come near the game's.
+Set `LANDMARKS_ONLY=OldRoad` for the import to bring in only meshes with that in their name. `table` writes where everything stands, and which trees are left out. Add `draft` to keep that in `assets/landmarks/work`, away from the game's source. The preview draws on the processor, one landmark at a time, into `assets/landmarks/preview`. Add `solid` to see what blocks a Seeker. Its light and plants only come near the game's.
 
 After a new table, build the editor. If anything solid or any tree moved, also:
 
@@ -104,8 +107,8 @@ If trees moved, [bring the ground's colours along](planting.md#change-a-rule).
 
 | Check | What it covers |
 | --- | --- |
-| `check_landmarks.py` | Walks nine routes with the player's own movement: up the ramp, round the deck, down the hanging end, under the deck and through the gate. Fails on a snag, a stumble or a wrong height. Half a minute |
-| `check_landmarks.py --shots` | 26 pictures with the player's camera, some from the deck. `--shots gate` takes only the views with that in their name |
+| `check_landmarks.py` | Walks ten routes with the player's own movement: up the ramp, round the deck, down the hanging end, under the deck, along the old road and through the gate. Fails on a snag, a stumble or a wrong height. Half a minute |
+| `check_landmarks.py --shots` | 33 pictures with the player's camera, some from the deck. `--shots gate` takes only the views with that in their name. Add `--plain` for the game without [the scans](../../art/README.md#roads-and-wrecks) |
 | `check_valley.py` | The High road and the East road still pass |
 | `check_perf.py --views "town;overpass;gate"` | Frame time against Sunreach |
 

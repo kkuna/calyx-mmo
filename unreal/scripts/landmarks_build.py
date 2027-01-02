@@ -1,6 +1,6 @@
 """Builds the Reach's landmarks: the Broken Overpass and the Aqueduct Gate. Everything is made here from numbers; no outside inputs.
 
-blender --background --factory-startup --python-exit-code 1 --python scripts/landmarks_build.py -- [tex overpass gate table] [draft]
+blender --background --factory-startup --python-exit-code 1 --python scripts/landmarks_build.py -- [tex overpass gate road table] [draft]
 
 Without names it does all of it. The first three do not depend on each other, so they can run side by side, each with its own name; then table. Output: assets/landmarks/mesh/*.reach, assets/landmarks/tex/*.png, and the table of what stands where,
 Calyx/Source/Calyx/LandmarkTable.inl, and where no tree may grow, in ReachPlanting.inl. With `draft` the table goes to assets/landmarks/work only. landmarks_preview.py draws the result,
@@ -15,6 +15,7 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); ART = os.path.join(ROOT, 'assets', 'landmarks'); WORK = os.path.join(ART, 'work'); sys.path.insert(0, HERE)
 import reach_build as R
 import camp_build as T
+import old_road_build
 R.MESH, R.TEX = os.path.join(ART, 'mesh'), os.path.join(ART, 'tex')
 for d in (R.MESH, R.TEX, WORK): os.makedirs(d, exist_ok=True)
 GROUND = os.path.join(ROOT, 'Calyx', 'Content', 'Hunt', 'Valley', 'Valley.ground'); TABLE = os.path.join(ROOT, 'Calyx', 'Source', 'Calyx', 'LandmarkTable.inl')
@@ -50,7 +51,7 @@ class Site:
         return False
     def post(s, x, y, lo, hi, radius): s.solid.append(('post', float(x), float(y), (lo + hi) / 2., 0., 0., 0., float(radius), float(radius), (hi - lo) / 2., False, False))
 
-OVER, GATE = Site('Overpass', -225, 75, .78, .63), Site('Gate', 290, -22, 55, -13)
+OVER, GATE = Site('Overpass', -225, 75, .78, .63), Site('Gate', 290, -22, 55, -13); ROAD = Site('Road', -225, 75, .78, .63)  # the old road shares the overpass's frame: see old_road_build.py
 
 # ---------------------------------------------------------------- tools
 class Kit(T.Craft):
@@ -170,10 +171,10 @@ def steel():
         k = Kit(12 + bent); way = lambda t: (200 * (2 * t - 1) * (1 - .05 * bent), -34 * bent * math.sin(t * 2.6) ** 2 - 30 * bent * smooth(.6, 1, t), 61 - bent * 52 * smooth(.45, 1, t) + bent * 6 * math.sin(t * 9))
         for o in (1, -1): k.grid('frame', [[((lambda q: (q[0], q[1] + 7 + b * 1.15 + o * .35, q[2] + z))(way(i / 16)), (0, o, 0), (i * .19, .788 + .064 * j / 7), dim(mix3(PAINT, IRON, .5 + .5 * math.sin(i * 1.7 + j * .6 + 9 * bent)), .9), None) for i in range(17)] for j, (b, z) in enumerate(wave)])
         for i, x in enumerate((-150, -50, 50, 150)): t = (x + 200) / 400; q = way(t); lean = q[1] * .8; k.pole('iron', (x, 0, -6), (x + bent * 9 * (i - 1), lean, q[2] + 17), 4.4, 4.1, 6, OLD); k.block('iron', (x, 0, 1), (9, 9, 1.6), OLD, .5)
-        m = k.into(R.Mesh()); R.occlusion(m, 14, 60, 0); m.save('SM_Overpass' + n)
+        old_road_build.rusty(sys.modules[__name__], k, 'SM_Overpass' + n, .4, 14, 0)
     k = Kit(14); k.block('iron', (0, 0, 2), (17, 17, 3), OLD, 1); k.tube('enamel', [(0, 0, 0), (0, 0, 220), (0, 0, 640), (0, 10, 760), (0, 52, 838), (0, 120, 868), (0, 190, 872)], [10.5, 10, 7.6, 7, 6.2, 5.4, 4.8], 10, mix3(PAINT, IRON, .42)); k.lathe('iron', [(14, 0), (14, 34), (11, 46)], 10, IRON)  # a lamp post, dead for longer than anybody remembers. The arm points along +Y
     k.block('enamel', (0, 222, 868), (15, 42, 6), dim(PAINT, .8), 3); k.block('iron', (0, 228, 861), (11, 30, 3), dim(IRON, .4), 1); k.pole('iron', (0, 198, 860), (4, 204, 812), .7)
-    m = k.into(R.Mesh()); R.occlusion(m, 14, 60, 0); m.save('SM_OverpassLamp')
+    old_road_build.rusty(sys.modules[__name__], k, 'SM_OverpassLamp', .55, 14, 0)
     k = Kit(16); H = 3000; lean = lambda z: (z * .035 + 60 * (z / H) ** 2, z * .012)  # the tall mast that lit the whole junction: it stands over the trees, and is what a Seeker sees from far off
     for i in range(6): a, b = H * i / 6, H * (i + 1) / 6; k.pole('iron', (*lean(a), a), (*lean(b), b), 31 - 2.9 * i, 31 - 2.9 * (i + 1), 14, mix3(PAINT, IRON, k.roll(.25, .7))); k.lathe('iron', [(33.5 - 2.9 * i, -7), (33.5 - 2.9 * i, 7)], 14, OLD, (*lean(a + 8), a + 8))
     k.lathe('iron', [(64, -30), (64, 10), (36, 12), (34, 60)], 14, OLD); x, y = lean(H); ring = lambda r, z, n=24: [(x + r * math.cos(t), y + r * math.sin(t), H + z + .13 * r * math.cos(t)) for t in np.linspace(0, 2 * math.pi, n + 1)]
@@ -182,7 +183,7 @@ def steel():
         t = 2 * math.pi * (i + .5) / 8; c, d = math.cos(t), math.sin(t); k.pole('iron', (x + 12 * c, y + 12 * d, H - 20), (x + 165 * c, y + 165 * d, H - 40 + 21 * c), 5, 4, 7, OLD); k.pole('iron', (x + 165 * c, y + 165 * d, H - 40 + 21 * c), (x + 165 * c, y + 165 * d, H + 48 + 21 * c), 3, None, 6, OLD)
         if i in (2, 5): k.tube('iron', [(x + 165 * c, y + 165 * d, H - 40), (x + 172 * c, y + 172 * d, H - 110), (x + 168 * c, y + 168 * d, H - 230)], [1.6], 5, IRON); continue
         k.block('enamel', (x + 205 * c, y + 205 * d, H - 52 + 26 * c), (46, 37, 17), dim(PAINT, k.roll(.6, .95)), 4, turn(math.degrees(t), -32 - 30 * (i == 7)))
-    m = k.into(R.Mesh()); R.occlusion(m, 14, 90, 0); m.save('SM_OverpassMast')
+    old_road_build.rusty(sys.modules[__name__], k, 'SM_OverpassMast', .6, 14, 0)
     k = Kit(15); SEA = (.20, .33, .31); CHALK = (.78, .76, .68)  # a road sign as wide as the High road, in a script nobody reads now. It faces +Y; origin in its middle
     for i in range(6): k.block('enamel', (-290 + 116 * i, 0, 0), (57.4, 1.6, 104 - (i == 5) * 22), dim(SEA, k.roll(.8, 1.15)), .6)
     for z in (-98, 98): k.block('iron', (0, 1, z), (350, 3, 4), OLD, .8)
@@ -369,14 +370,15 @@ def camp():
     k.put(); k.into(m, ('frame', 'cloth', 'stone')); R.occlusion(m, 12, 90); m.save('SM_GateCamp'); m = k.into(R.Mesh(), ('sway',)); m.save('SM_GateCloth')
 
 # ---------------------------------------------------------------- the table
+SITES = (OVER, GATE, ROAD)
 def table(draft):
-    names = list(dict.fromkeys(r[0] for s in (OVER, GATE) for r in s.show)); f = lambda v: ('%.3f' % v).rstrip('0').rstrip('.') if abs(v) > 5e-4 else '0'
-    json.dump(dict(sites=[dict(name=s.name, at=list(s.at), yaw=s.yaw, base=s.base, show=s.show, solid=s.solid, clear=s.clear, looks=s.looks) for s in (OVER, GATE)]), open(os.path.join(WORK, 'layout.json'), 'w'))
+    names = list(dict.fromkeys(r[0] for s in SITES for r in s.show)); f = lambda v: ('%.3f' % v).rstrip('0').rstrip('.') if abs(v) > 5e-4 else '0'
+    json.dump(dict(sites=[dict(name=s.name, at=list(s.at), yaw=s.yaw, base=s.base, show=s.show, solid=s.solid, clear=s.clear, looks=s.looks) for s in SITES]), open(os.path.join(WORK, 'layout.json'), 'w'))
     o = ['// Written by scripts/landmarks_build.py. Edit the script, not the numbers. Centimetres and degrees in each landmark\'s own frame.', 'const TCHAR* const Meshes[] = {'] + ['\tTEXT("%s"),' % n for n in names] + ['};']
-    for s in (OVER, GATE):
+    for s in SITES:
         o += ['// where its frame stands: X, Y, yaw', 'const FVector %sSpot(%.3f, %.3f, %.6f);' % (s.name, *s.at, s.yaw), '// mesh, X, Y, Z, pitch, yaw, roll, scale', 'const FPiece %sPieces[] = {' % s.name] + ['\t{ %d, %s },' % (names.index(r[0]), ', '.join(f(v) + ('.f' if '.' not in f(v) else 'f') for v in r[1:])) for r in s.show] + ['};', '// shape, X, Y, Z, pitch, yaw, roll, half size, step up, stops the camera', 'const FBlock %sBlocks[] = {' % s.name]
         o += ['\t{ EReachShape::%s, %s, %s, %s },' % (dict(box='Box', post='Trunk', hull='Hull')[r[0]], ', '.join(f(v) + ('.f' if '.' not in f(v) else 'f') for v in r[1:10]), *('true' if b else 'false' for b in r[10:])) for r in s.solid] + ['};']
-    open(os.path.join(WORK, 'LandmarkTable.inl') if draft else TABLE, 'w', encoding='utf-8', newline='\n').write('\n'.join(o) + '\n'); print('table: ' + ', '.join('%s %d drawn, %d solid' % (s.name, len(s.show), len(s.solid)) for s in (OVER, GATE)))
+    open(os.path.join(WORK, 'LandmarkTable.inl') if draft else TABLE, 'w', encoding='utf-8', newline='\n').write('\n'.join(o) + '\n'); print('table: ' + ', '.join('%s %d drawn, %d solid' % (s.name, len(s.show), len(s.solid)) for s in SITES))
 
 def trees():
     """Tells the planting rules, in the world's own centimetres, where the landmarks want no tree."""
@@ -387,8 +389,9 @@ def trees():
     open(path, 'w', encoding='utf-8', newline='\n').write(done); print('trees: %d circles, %d views' % tuple(map(len, lists)))
 
 if __name__ == '__main__':
-    args = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []; draft = 'draft' in args; args = [a for a in args if a != 'draft'] or ['tex', 'overpass', 'gate', 'table']
+    args = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []; draft = 'draft' in args; args = [a for a in args if a != 'draft'] or ['tex', 'overpass', 'gate', 'road', 'table']
     if 'tex' in args: tex()
     overpass('overpass' in args); gate('gate' in args)
+    old_road_build.road(sys.modules[__name__], 'road' in args)
     if 'table' in args: table(draft); draft or trees()
     print('LANDMARKS BUILD COMPLETE', *args, '%.0fs' % (time.time() - R.T0))

@@ -4,7 +4,7 @@
 class AActor;
 struct FReachSolid;
 
-/** The Reach's built landmarks: the Broken Overpass and the Aqueduct Gate. What stands where comes from scripts/landmarks_build.py. See design/landmarks.md. */
+/** The Reach's built landmarks: the Broken Overpass with the old road under it, and the Aqueduct Gate. What stands where comes from scripts/landmarks_build.py. See design/landmarks.md. */
 namespace Landmarks
 {
 /** X along the overpass or the gate, Y to the right of it, Z up from the ground at its spot. */

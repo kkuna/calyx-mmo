@@ -47,6 +47,7 @@ Every set below is free, and each contributor claims it on their own Fab account
 | --- | --- | --- | --- | --- |
 | Workshop props | [Free Medieval Environment Props Collection](https://www.fab.com/listings/e1ca7a68-3914-4756-aa15-b7133167b45c) by Adman | `unreal/cache/fab-inspect/SourceArt/medievalassetpack.zip` | From `unreal`: `python.exe scripts/local_runtime.py workshop_props.py` | Crates, sacks, barrels and a lantern [west of the Reach](../unreal/design/west-reach.md) |
 | Reach ground and rocks | Six by Quixel Megascans: [Forest Floor](https://www.fab.com/listings/dae56d09-862c-4f77-9e72-a41281c49633), [Uncut Grass](https://www.fab.com/listings/69f0e5f2-0fce-43f5-b737-b3d18de2eb62), [Forest Path](https://www.fab.com/listings/6614ed94-d322-48eb-aa7c-658c2d7db47e), [Pebble Ground](https://www.fab.com/listings/46b12aaf-9ea8-4246-af71-56512059a77d), [Mossy Forest Boulder](https://www.fab.com/listings/8cf6b5fa-fc74-4e00-aa37-8cb239bf9782), [Nordic Forest Cliff Large](https://www.fab.com/listings/3a67a52f-0d3c-4f84-aa60-67b771062e0a) | First add each listing to the library of the Epic account your editor is signed in to. Then download them to `unreal/cache/fab-world/`, as the six zips [named below](#scanned-ground-and-rocks). Do not unpack them | From `unreal`: `python.exe scripts/local_runtime.py fab_world_import.py` | Meadow, forest floor, road, creek bed, boulders and the cliffs in the banks. See [the scanned ground](../unreal/design/scanned-ground.md) |
+| Roads and wrecks | 19 listings: 18 by Quixel Megascans and Burned-out Cars by Renafox. [The list](#roads-and-wrecks) | `unreal/cache/fab-inspect/SourceArt/road/`, as zips | From `unreal`: `blender -b --factory-startup --python-exit-code 1 --python scripts/fab_road_prep.py`, then `python.exe scripts/local_runtime.py fab_road_import.py` | [The old road](../unreal/design/old-road.md) under the Broken Overpass: asphalt, guard rail, barriers, car shells and scrap |
 
 ### Workshop prop check
 
@@ -91,6 +92,59 @@ Add each listing to your own library first, then save its file to `unreal/cache/
 - **The path is wood chips and litter up close.** On its own it looks like garden mulch. Cobbles showing through in patches fixed that.
 - **A surface scan on a steep slope looks wrong** when it is stretched to hide repeats, because the chips grow to the size of a hand. Steep ground keeps our own stone.
 
+
+### Roads and wrecks
+
+19 free listings dress the [old road](../unreal/design/old-road.md). 18 are by Quixel Megascans and one is by Renafox. We downloaded them on 2 January 2027 from a list the owner had approved. Fab's own details gave each as free for personal and professional use, without a time limit, under the [Fab Standard License](https://www.fab.com/eula). The game draws its own generated pieces where these are missing.
+
+Add each listing to your own library first. Save its zip, without unpacking it, to `unreal/cache/fab-inspect/SourceArt/road/`. Choose glTF: 2K for the five flat ones, the High tier for the models. Take the FBX of the cars. Another file name works as long as the short code in it is there, such as `tiggcjdo`, or `burned-out-cars`.
+
+| Listing | File | Becomes |
+| --- | --- | --- |
+| [Asphalt Road](https://www.fab.com/listings/fc52e5d3-8c95-4e0e-af45-0763cbd3ffd9) | `asphalt_road_tiggcjdo_2k_ue_mid.zip` | The smooth asphalt |
+| [Asphalt Road, the coarse one](https://www.fab.com/listings/ac762235-2f74-4f42-bdd5-b9372615be87) | `asphalt_road_rltw3fp0_2k_ue_mid.zip` | The worn asphalt |
+| [Asphalt Crack](https://www.fab.com/listings/faf4ac0f-c456-44e1-9d72-895c67d3a860) | `asphalt_crack_rmopu2p2_2k_ue_mid.zip` | Cracks, as a mask |
+| [Road Crack](https://www.fab.com/listings/58ea4b71-bb82-447c-a873-8ff962d114c9) | `road_crack_sfisjpg_2k_ue_mid.zip` | Cracks, as a mask |
+| [Damaged Road Marking](https://www.fab.com/listings/e9ac244c-2263-4e27-9fbe-a82f434d4d4f) | `damaged_road_marking_sblqjrp2_2k_ue_mid.zip` | How the lane line flakes, as a mask |
+| [Asphalt Debris Pack](https://www.fab.com/listings/00f021df-e2f7-45ba-b3df-5dd40f671fe6) | `asphalt_debris_pack_tlhjacuva_ue_high.zip` | Broken chunks at the verge, 1.3 to 4.6 times their size |
+| [Modular Metal Guardrail Kit](https://www.fab.com/listings/e9c477ce-b9e7-47c0-946a-d6a9b9b7ac4f) | `modular_metal_guardrail_kit_uh5gcflfa_ue_high.zip` | The guard rail, on the road and on the overpass |
+| [Concrete Barrier](https://www.fab.com/listings/8ce89649-c62a-4779-96fa-ca8ed4006287) | `concrete_barrier_tlirffpfa_ue_high.zip` | A barrier |
+| [Broken Concrete Barrier](https://www.fab.com/listings/b6e56b8e-2189-43d5-bff2-cc8ede1a6575) | `broken_concrete_barrier_tlirchzfa_ue_high.zip` | A broken barrier |
+| [Old Concrete Barrier](https://www.fab.com/listings/a1cf1b6f-f259-4a9e-a471-3f8d51533818) | `old_concrete_barrier_vjcrfiy_ue_high.zip` | The long barrier, also on the overpass |
+| [Traffic Cone](https://www.fab.com/listings/af905a0b-5d43-4d1f-8623-6213daed84af) | `traffic_cone_uhrhabqfa_ue_high.zip` | Two cones, bleached and dirty |
+| [Burned-out Cars](https://www.fab.com/listings/27b166cf-8de6-47c0-9cc3-928db828cff1) | `burned-out-cars.zip` | The car shells. By Renafox, FBX |
+| [Car Door Rusty 03](https://www.fab.com/listings/2d43ffc3-4f27-48cc-a4f2-3aec33a611a8) | `industrial_junkyard_vehicle_car_door_rusty_03_xgxnfd1_ue_high.zip` | Scrap by the cars |
+| [Car Hood Rusty 01](https://www.fab.com/listings/0fbca98c-3c16-4884-9c13-7c2ac5ecddb8) | `industrial_junkyard_vehicle_car_hood_rusty_01_xgxnfbv_ue_high.zip` | The same |
+| [Fender Rusty 01](https://www.fab.com/listings/f68ecc8e-c00d-4578-a5f5-508ec41074dc) | `industrial_junkyard_vehicle_fender_rusty_01_xf3rbbl_ue_high.zip` | The same |
+| [Panel Body Rusty](https://www.fab.com/listings/e318bd36-387d-41fa-a19d-493d05793f13) | `industrial_junkyard_vehicle_panel_body_rusty_xgxnadr_ue_high.zip` | The same |
+| [Trunk Lid Old](https://www.fab.com/listings/d1c03634-dace-4e0e-819b-95844b57ec27) | `industrial_junkyard_vehicle_trunk_lid_old_xgzhddc_ue_high.zip` | The same |
+| [Scrap Car Part Rusty 01](https://www.fab.com/listings/823fd0b0-c27f-4caf-b998-cc861dabb3d6) | `industrial_junkyard_scrap_car_part_rusty_01_xh2kbey_ue_high.zip` | A clutch plate by a car |
+| [Tire Rubber Weathered 01](https://www.fab.com/listings/38fce45f-30a3-4b84-ae6f-dc4fd90273c8) | `industrial_sawmill_vehicle_tire_rubber_weathered_01_yc2kdcsqx_ue_high.zip` | Tyres. A tractor's, at half size |
+
+Then, from `unreal`, with the editor built:
+
+```
+blender -b --factory-startup --python-exit-code 1 --python scripts/fab_road_prep.py
+python scripts/local_runtime.py fab_road_import.py
+```
+
+The first takes 40 seconds and the second about a minute. Set `FABROAD_ONLY=materials` for the second to redo only the materials, in 15 seconds.
+
+**What we changed.** Textures are at most 2048 × 2048. Zinc, paint and soot become old rust, and the light and dark of the scan stay. The cars come 7.5 m long and are scaled to 4.6 m. The cracks and the flaking line are only used as masks. Each piece is turned and sized to the generated one it replaces.
+
+**Tried and not used**, all downloaded the same day. Nobody needs them.
+
+| Listing | Creator | Why not |
+| --- | --- | --- |
+| [Asphalt Rubble](https://www.fab.com/listings/242233c4-ff05-4f94-afc7-760c04a7ff03) | Quixel Megascans | The same chunk is in the Debris Pack |
+| [Road Marking](https://www.fab.com/listings/845055d1-78a2-4035-a6f8-7b7f7f0fb1ef), [Worn Painted Road Marking](https://www.fab.com/listings/17104c3c-8fcf-4334-a0d8-18fbdb76699b) | Quixel Megascans | One flaking mask is enough |
+| [Stop Slow Traffic Sign](https://www.fab.com/listings/d62fe2d0-ef61-4977-af21-38b36fde994a) | Quixel Megascans | A hand paddle with a readable word |
+| [Weathered Concrete Barriers](https://www.fab.com/listings/4387aed8-fcfa-4d5e-8667-c95f0d00ce6a) | Guy in a Poncho | Strong red and yellow stripes |
+| [Freeway Props](https://www.fab.com/listings/b200bac9-1cd3-4cfc-bd69-4e3fcd6f527f) | Dekogon Studios | 4 GB. Signs and lamps we can make ourselves, though the lamps are good |
+| [Traffic Sign Pack VOL1](https://www.fab.com/listings/8253c19b-9d6c-405c-9404-37559697163e) | Broken Project | Plates of 256 triangles, easily generated |
+| [Power Pole](https://www.fab.com/listings/6dc42f5b-ba6f-4ad4-b6a2-3bad5b248f35) | Octooooo | CC-BY, so it needs a credit in the game. Useful later for pylons |
+
+**Not downloaded:** [Broken asphalt road - free](https://www.fab.com/listings/3e7209a9-d4eb-4a96-95e5-d924dc94f5a4) and [Tyres concrete heap](https://www.fab.com/listings/22aa1aa6-5484-4150-983a-d9c8517f1ca2) by matousekfoto. Only their personal license is free.
 
 ### Tree trial
 

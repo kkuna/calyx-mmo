@@ -108,6 +108,7 @@ def verify(timeout, *, profiles=False):
     required.extend(STAGE / local_props / p.name for p in (ROOT / local_props).glob("*.uasset"))
     local_world = Path("Calyx/Content/Hunt/LocalFab/World")
     required.extend(STAGE / p.relative_to(ROOT) for p in (ROOT / local_world).rglob("*.uasset"))
+    required.extend(STAGE / p.relative_to(ROOT) for p in (ROOT / "Calyx/Content/Hunt/LocalFab/Road").rglob("*.uasset"))
     # A runtime LoadObject by path can succeed in the editor and silently disappear
     # from the packaged game. Check the same manifest as the editor before launch.
     roots = {"Game": STAGE / "Calyx/Content", "Engine": STAGE / "Engine/Content"}

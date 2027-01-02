@@ -75,7 +75,7 @@ The town's layout, positions and walking routes do not change. This is a change 
 | Planting, ground, boulders, cliffs | Fit | Keep |
 | Machines, the ring, relays, the Foundry's interior | Fit as Calyx work | Keep them free of Old-World and Seeker detail |
 | Seeker gear and weapons | Fit | Keep. Salvaged plates may show more Old-World origin over time |
-| Dirt roads | Half fit | Add the old road bed: asphalt edges, kerbs, a lane ghost, guard rail, culverts, a sign now and then |
+| Dirt roads | Half fit. The High road has [130 m of old road](../unreal/design/old-road.md) under the overpass, as a trial | If the trial is approved, add the old road bed to the rest: asphalt edges, kerbs, a lane ghost, guard rail, culverts, a sign now and then |
 | The Dish | Fits in idea, plain block today | Build it as an Old-World dish on a concrete stem with a control block |
 | The aqueduct by Sunreach and the Aqueduct Gate | Do not fit: hand-cut stone arches | Rebuild as a concrete water aqueduct on piers, on the same footprint. The name stays |
 | Sunreach's buildings | Do not fit as they are: new timber with nothing older beneath | Rebuild on the ground station, as above, in the same places |
