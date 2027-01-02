@@ -569,7 +569,7 @@ void FCalyxAnimProxy::SampleKit(FPoseContext& Output)
 
 	const float Dodging = FMath::Clamp(DodgeLeg.X, 0.f, 1.f);
 	Kit.Weight = F.Weight * FMath::Clamp(KitShare.X, 0.f, 1.f);
-	Kit.Stand = bAir ? 0.f : Kit.Weight * FMath::Square(1 - MoveWeight) * (1 - Dodging) * (1 - Rescue.Legs);
+	Kit.Stand = bAir || Set->bUpperBody ? 0.f : Kit.Weight * FMath::Square(1 - MoveWeight) * (1 - Dodging) * (1 - Rescue.Legs);
 	Kit.Aimed = KitPlayer.Aimed;
 	Kit.OnString = KitPlayer.OnString;
 	Kit.Head = Q.At(Head).GetRotation();
@@ -643,7 +643,8 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 	const float Crouched = FMath::Max(Crouch.X, 0.f);
 	// The maul and the staffs place her feet: always while she stands, and on the move only where a blow says so.
 	const float RoleLeft = Role.Weight * (KitOf == 2 ? 1 - FMath::Clamp(KitShare.X, 0.f, 1.f) : 1.f); // what a recorded clip leaves for the drawn poses
-	const float Stand = bAir ? 0.f : RoleLeft * (1 - Dodging) * (1 - Rescue.Legs) * FMath::Lerp(FMath::Square(1 - MoveWeight), 1.f, FMath::Clamp(Role.Pose[FRolePose::Legs], 0.f, 1.f));
+	const float RoleLegs = Kits[2] && Kits[2]->bUpperBody ? Role.Weight : RoleLeft;
+	const float Stand = bAir ? 0.f : RoleLegs * (1 - Dodging) * (1 - Rescue.Legs) * FMath::Lerp(FMath::Square(1 - MoveWeight), 1.f, FMath::Clamp(Role.Pose[FRolePose::Legs], 0.f, 1.f));
 	const float Planted = FMath::Max(Stand, Kit.Stand);
 	auto Drawn = [&](int32 I) { return Fight[I].Weight * (I == KitOf ? 1 - FMath::Clamp(KitShare.X, 0.f, 1.f) : 1.f); }; // what is left for the drawn poses
 	auto ToMesh = [&](double X, double Y) { FVector V = In.MeshToWorld.InverseTransformVectorNoScale(FVector(X, Y, 0)); V.Z = 0; return V; };
@@ -759,7 +760,7 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 				P.AddToTranslation(B.At(FBattlePose::HipX) * W);
 				P.SetRotation(Yaw(B[FBattlePose::HipTurn] * W) * Pitch(B[FBattlePose::HipPitch] * W) * P.GetRotation());
 			}
-			const float Mine = RoleLeft * FMath::Max(Plant, FMath::Clamp(Role.Pose[FRolePose::Legs], 0.f, 1.f));
+			const float Mine = RoleLegs * FMath::Max(Plant, FMath::Clamp(Role.Pose[FRolePose::Legs], 0.f, 1.f));
 			P.AddToTranslation(Role.Pose.At(FRolePose::HipX) * Mine);
 			P.SetRotation(Yaw(Role.Pose[FRolePose::HipTurn] * Mine) * Pitch(Role.Pose[FRolePose::HipPitch] * Mine) * P.GetRotation());
 		}

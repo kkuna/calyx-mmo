@@ -8,6 +8,7 @@
 
 #if WITH_EDITOR && !UE_BUILD_SHIPPING
 
+#include "BellowBull.h"
 #include "CalyxCharacter.h"
 #include "CalyxCombatComponent.h"
 #include "CalyxGear.h"
@@ -28,6 +29,8 @@
 #include "Misc/CommandLine.h"
 #include "Misc/CoreDelegates.h"
 #include "Misc/Parse.h"
+#include "ReachMachine.h"
+#include "ScrapHound.h"
 #include "SeekerAppearanceComponent.h"
 #include "SeekerImplementsComponent.h"
 #include "UnrealClient.h"
@@ -97,6 +100,7 @@ namespace
 		Look.Style = 2; // the fullest hair, under the helm
 		FCalProgress State = CalyxGear::Starter(TEXT("Look One"), Look);
 		State.XP = CalyxGear::LevelXP(6);
+		for (int32* XP : { &State.SpearXP, &State.BowXP, &State.MaulXP, &State.PulseXP, &State.MenderXP }) *XP = CalyxGear::MasteryXP(2); // the fourth skill
 		FRandomStream Dice(11);
 		const auto Put = [&State, &Dice](ECalItem Kind, ECalRarity Quality, ECalSlot Worn)
 		{
@@ -275,6 +279,8 @@ namespace
 			Camera->SetActorLocationAndRotation(From, (At - From).Rotation());
 			const FCalyxPoseInput& P = Friend->PoseInput;
 			if (P.Action != ECalAction::None) Seen.Add(int32(P.Action));
+			for (TActorIterator<AActor> It(PC.GetWorld()); It; ++It) // a machine that heard the fight may not stand in front of the camera
+				if (!It->IsHidden() && (It->IsA<AReachMachine>() || It->IsA<AScrapHound>() || It->IsA<ABellowBull>())) It->SetActorHiddenInGame(true);
 			if (Shot == 0 && !P.bDrawing && P.Action == ECalAction::None) return Now - Started < 120 ? true : End(false, TEXT("the other one never fought"));
 			if (Shot < 72 && Now > NextAsk && !FScreenshotRequest::IsScreenshotRequested())
 			{
@@ -282,8 +288,10 @@ namespace
 				FScreenshotRequest::RequestScreenshot(Folder / FString::Printf(TEXT("fight_%02d.png"), Shot++), false, false);
 			}
 			if (Shot < 72 || FScreenshotRequest::IsScreenshotRequested()) return true;
-			UE_LOG(LogCalyx, Display, TEXT("LOOKPEER ACTIONS %d kinds, a Seeker of this level has no fourth skill yet"), Seen.Num());
-			return End(Seen.Num() >= 4, TEXT("friend watched the fight"));
+			int32 Skills = 0;
+			for (const int32 Kind : Seen) Skills += CalyxWeapons::Get(ECalAction(Kind)).SkillSlot >= 0;
+			UE_LOG(LogCalyx, Display, TEXT("LOOKPEER ACTIONS %d kinds, %d of 4 skills"), Seen.Num(), Skills);
+			return End(Skills == 4 && Seen.Num() > 4, TEXT("friend watched the fight"));
 		}
 		bool bHeld = false;
 		int32 Asked = 0;

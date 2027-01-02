@@ -61,6 +61,8 @@ public:
 	/** For everything with a shaft: one for each clip, and how long the recorded weapon was. Its actions are the only ones with a clip, and between blows she keeps her own stance. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kit") TArray<FCalKitShaft> Shafts;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kit") double ShaftLength = 0;
+	/** Her hips and legs keep the drawn stance, for clips of someone who floats. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Kit") bool bUpperBody = false;
 
 	bool IsReady() const;
 	const FCalKitMove* Find(ECalAction Action, bool bOther = false) const;

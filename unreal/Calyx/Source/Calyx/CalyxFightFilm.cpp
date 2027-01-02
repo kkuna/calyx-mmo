@@ -7,6 +7,7 @@
 #if !UE_BUILD_SHIPPING
 
 #include "AssetCompilingManager.h"
+#include "BellowBull.h"
 #include "CalyxCharacter.h"
 #include "CalyxCombatComponent.h"
 #include "CalyxProfileComponent.h"
@@ -17,6 +18,7 @@
 #include "Containers/Ticker.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "CalyxPreferences.h"
 #include "GameFramework/HUD.h"
@@ -25,7 +27,9 @@
 #include "Misc/CoreDelegates.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
+#include "ReachMachine.h"
 #include "ReachTraversal.h"
+#include "ScrapHound.h"
 #include "SeekerImplementsComponent.h"
 #include "UnrealClient.h"
 
@@ -143,6 +147,11 @@ namespace
 				for (const FScene& S : List) Names.Add(S.Name);
 				UE_LOG(LogCalyx, Display, TEXT("FIGHT scenes %s shots %d"), *FString::Join(Names, TEXT(",")), Shots);
 			}
+			// A machine that heard her walks into the picture, and can knock a cast out of her hands.
+			auto Clear = [World](auto* Kind) { for (TActorIterator<std::remove_pointer_t<decltype(Kind)>> It(World); It; ++It) It->Destroy(); };
+			Clear((AReachMachine*)nullptr);
+			Clear((AScrapHound*)nullptr);
+			Clear((ABellowBull*)nullptr);
 			// Between scenes only. An effect's first use compiles shaders while the game runs on, and a pause here would cut those frames out of the record.
 			if (!bRun && FAssetCompilingManager::Get().GetNumRemainingAssets() > 0) return true;
 			const FVector Focus = Me->GetActorLocation() + FVector(0, 0, 6) + Me->GetVelocity() * Dt;

@@ -30,7 +30,11 @@ ACTIONS = ("None Thrust1 Thrust2 Thrust3 Lunge Taunt Slam Dome Arrow Fire Frost 
 # 4 the follow-through is over. The seconds of our phases come from Config/Weapons.json, so the clip always lands on the server's moment.
 # back: the clip for the second way of a blow that has two. mirror: left and right change places, for someone who holds it the other way round.
 # of: the clip comes from the character of another kit. hips: the least and the greatest height of the hips in cm,
-# for a clip that leaps or folds where she should not. Her feet stay where they were.
+# for a clip that leaps or folds where she should not. Her feet stay where they were. upright: where the hips are
+# lifted, the back straightens by this many degrees as well.
+# points: for someone with empty hands. Our weapon is in the right one, and this says where its head looks: the second of the clip, degrees to
+# the right, degrees up. Over 90 leans back over the shoulder.
+# upper: her hips and legs keep the drawn stance.
 # loads: until the blow lands the load clip plays, driven by the draw. aimed: at the blow the weapon points exactly where the player looks.
 KITS = {
     "Bow": dict(
@@ -51,7 +55,7 @@ KITS = {
             Thrust1=dict(clip="Primary_A", keys=[(0, 0.0), (1, 0.215), (2, 0.27), (3, 0.48), (4, 0.80)]),
             Thrust2=dict(clip="Primary_B", keys=[(0, 0.0), (0.5, 0.035), (1, 0.105), (2, 0.16), (3, 0.40), (4, 0.70)]),
             Thrust3=dict(clip="Primary_C", keys=[(0, 0.0), (0.65, 0.05), (1, 0.115), (2, 0.17), (3, 0.50), (4, 0.95)]),
-            Slam=dict(clip="Ultimate", hips=(62, 92), keys=[(0, 0.72), (0.35, 0.85), (1, 0.955), (1.7, 1.12), (3, 1.18), (4, 1.20)]),
+            Slam=dict(clip="Ultimate", hips=(74, 92), upright=20, keys=[(0, 0.72), (0.35, 0.85), (1, 0.955), (1.7, 1.12), (3, 1.18), (4, 1.20)]),
         )),
     # A great sword, its blade up the Z of the weapon bone and its leading edge along Y. His right hand is the upper one and hers is the left.
     "Maul": dict(
@@ -60,10 +64,26 @@ KITS = {
         moves=dict(
             MaulSwing=dict(clip="PrimaryAttack_C_Slow", keys=[(0, 0.0), (0.7, 0.115), (1, 0.19), (2, 0.27), (3, 0.50), (4, 0.95)],
                            back=dict(clip="PrimaryAttack_B_Slow", keys=[(0, 0.03), (0.7, 0.12), (1, 0.195), (2, 0.27), (3, 0.50), (4, 0.95)])),
-            MaulSmash=dict(of="Spear", clip="Ultimate", hips=(62, 92), keys=[(0, 0.80), (1, 0.955), (1.7, 1.11), (3, 1.18), (4, 1.20)]),
+            MaulSmash=dict(of="Spear", clip="Ultimate", hips=(74, 92), upright=20, keys=[(0, 0.80), (1, 0.955), (1.7, 1.11), (3, 1.18), (4, 1.20)]),
             Cleave=dict(clip="PrimaryAttack_A_Slow", keys=[(0, 0.04), (1, 0.197), (2, 0.27), (3, 0.47), (4, 0.90)],
                         back=dict(clip="PrimaryAttack_D_Slow", keys=[(0, 0.08), (1, 0.205), (2, 0.29), (3, 0.50), (4, 0.95)])),
-            Leap=dict(of="Spear", clip="Ultimate", hips=(62, 92), keys=[(0, 0.45), (0.7, 0.84), (1, 0.99), (1.7, 1.11), (3, 1.18), (4, 1.20)]),
+            Leap=dict(of="Spear", clip="Ultimate", hips=(74, 92), upright=20, keys=[(0, 0.45), (0.7, 0.84), (1, 0.99), (1.7, 1.11), (3, 1.18), (4, 1.20)]),
+        )),
+    # He throws with bare hands. Overload Beam is held too long for any of his clips and keeps its drawn pose.
+    "Pulse": dict(
+        listing="Paragon: Gideon, https://www.fab.com/listings/51935254-f70f-400a-8ca5-91a3e1b83e3b",
+        folder="ParagonGideon/Characters/Heroes/Gideon", mesh="Gideon", shaft=dict(held=70, length=160),
+        moves=dict(
+            PulseBolt=dict(clip="Primary_Attack_A_Medium", keys=[(0, 0.0), (0.6, 0.10), (1, 0.19), (2, 0.30), (3, 0.60), (4, 0.95)],
+                           points=[(0, 0, 55), (0.09, 0, 62), (0.19, 0, 20), (0.33, 2, 24), (0.62, 8, 42), (0.95, 10, 38)],
+                           back=dict(clip="Primary_Attack_C_Medium", keys=[(0, 0.03), (0.6, 0.11), (1, 0.19), (2, 0.30), (3, 0.60), (4, 0.95)],
+                                     points=[(0, 5, 50), (0.10, 12, 58), (0.19, 0, 22), (0.33, -2, 28), (0.62, 6, 44), (0.95, 10, 38)])),
+            PulseLob=dict(clip="portal_blast_medium", hips=(78, 96), upright=12, keys=[(0, 0.24), (1, 0.335), (2, 0.37), (3, 0.40), (4, 0.42)],
+                          points=[(0.24, 0, 112), (0.28, 0, 95), (0.335, 0, 22), (0.42, -8, -8), (0.62, 0, 15)]),
+            Blaze=dict(clip="Primary_Attack_C_Medium", keys=[(0, 0.10), (1, 0.19), (2, 0.30), (3, 0.55), (4, 0.95)]),
+            Tether=dict(clip="Primary_Attack_A_Medium", keys=[(0, 0.09), (1, 0.19), (2, 0.30), (3, 0.55), (4, 0.95)]),
+            Nova=dict(clip="Cosmic_Rift", hips=(84, 96), upright=18, keys=[(0, 0.44), (1, 0.66), (2, 0.72), (3, 0.90), (4, 1.10)],
+                      points=[(0.44, 0, 95), (0.54, 0, 118), (0.60, 0, 70), (0.66, 0, -22), (0.74, 0, -4), (0.90, 0, 5), (1.10, 5, 30)]),
         )),
 }
 
@@ -73,9 +93,9 @@ def rows_of(kit):
     return [(action, m, back) for action, whole in kit["moves"].items() for m, back in ((whole, False), (whole.get("back"), True)) if m]
 
 
-def reworked(clip, mesh, mirror, hips):
+def reworked(clip, mesh, mirror, hips, upright):
     """Left and right change places in a clip for the mannequin, whose bones stand the same on both sides at rest.
-    The hips stay between two heights, and the legs follow. Gives back how far each picture was lifted."""
+    The hips stay between two heights, and the legs follow. Gives back how far the hands rose in each picture."""
     poses, space = unreal.AnimPoseExtensions, unreal.AnimPoseSpaces
     options = unreal.AnimPoseEvaluationOptions()
     options.set_editor_property("optional_skeletal_mesh", mesh)
@@ -101,6 +121,10 @@ def reworked(clip, mesh, mirror, hips):
     leg = {} # the part of a leg that carries each bone
     for n in names:
         leg[n] = n if n[:-2] in ("thigh", "calf", "foot", "ik_foot") else leg.get(parent[n])
+    trunk = {} # everything above the hips
+    for n in names:
+        trunk[n] = n == "spine_01" or trunk.get(parent[n], False)
+    wanted, rises = [], []
     for shot, lift in zip(shots, lifts):
         world, put_at = {n: poses.get_bone_pose(shot, n, space.WORLD) for n in names}, {}
         for n in names: # parents come first
@@ -108,6 +132,11 @@ def reworked(clip, mesh, mirror, hips):
             turn = unreal.MathLibrary.multiply_quat_quat(flip(unreal.MathLibrary.multiply_quat_quat(from_.rotation, rest[other[n]].rotation.inversed())), at.rotation)
             put = unreal.Transform()
             put.translation, part = place(from_.translation, lift if parent[n] else 0), leg[n]
+            if lift > 0 and upright and trunk[n]: # all of it by the time the hips are 15 cm up
+                lean = unreal.MathLibrary.quat_make_from_euler(unreal.Vector(-upright * min(lift / 15, 1), 0, 0))
+                base = place(world[other["spine_01"]].translation, lift)
+                put.translation = base + lean.rotate_vector(put.translation - base)
+                turn = unreal.MathLibrary.multiply_quat_quat(lean, turn)
             if lift > 0 and part:
                 was = place(from_.translation, 0)
                 if "foot" in part:
@@ -131,6 +160,8 @@ def reworked(clip, mesh, mirror, hips):
             here = put.make_relative(put_at[parent[n]]) if parent[n] else put
             for key, value in zip(keys[n], (here.translation, here.rotation, here.scale3d)):
                 key.append(value)
+        wanted.append(put_at)
+        rises.append(sum(put_at[h].translation.z - place(world[other[h]].translation, 0).z for h in ("hand_l", "hand_r")) / 2)
     controller = clip.get_editor_property("controller")
     for n in names:
         if not controller.set_bone_track_keys(n, *keys[n], False):
@@ -139,11 +170,10 @@ def reworked(clip, mesh, mirror, hips):
     for n in range(0, count, 5):
         now = poses.get_anim_pose_at_frame(clip, n, options)
         for bone in ("hand_l", "hand_r", "foot_l", "head"):
-            a, b = poses.get_bone_pose(now, bone, space.WORLD).translation, poses.get_bone_pose(shots[n], other[bone], space.WORLD).translation
-            off = (a - place(b, min(lifts[n], 0) if bone == "foot_l" else lifts[n])).length()
+            off = (poses.get_bone_pose(now, bone, space.WORLD).translation - wanted[n][bone].translation).length()
             if off > 0.5:
                 raise RuntimeError(f"{clip.get_name()}: {bone} is {off:.1f} cm from its place at frame {n}")
-    return lifts
+    return rises
 
 
 def inside():
@@ -159,7 +189,8 @@ def inside():
             library.delete_directory(path)
     moves_of = {}
     for _, m, _ in rows_of(kit):
-        moves_of.setdefault(m.get("of", weapon), {})[m["clip"]] = m
+        known = moves_of.setdefault(m.get("of", weapon), {})
+        known[m["clip"]] = {**known.get(m["clip"], {}), **m}
     pairs, meshes = {}, {}
     for pack, moves in moves_of.items():
         kind, source_path = KITS[pack], "/Game/" + KITS[pack]["folder"]
@@ -213,9 +244,9 @@ def inside():
         facts["load_at"] = [0.0] * 11
     lifts = {}
     for name, (_, clip) in pairs.items():
-        hips = moves_of[meshes[name][2]].get(name, {}).get("hips")
-        if kit.get("mirror") or hips:
-            lifts[name] = reworked(clip, target, kit.get("mirror", False), hips)
+        move = moves_of[meshes[name][2]].get(name, {})
+        if kit.get("mirror") or "hips" in move:
+            lifts[name] = reworked(clip, target, kit.get("mirror", False), move.get("hips"), move.get("upright", 0))
     if "shaft" in kit:
         # Where the recorded weapon points and where the hands are on it, sixty times a second.
         facts["shafts"], lengths = {}, {}
@@ -224,7 +255,18 @@ def inside():
             rows = dict(turn=[], right=[], left=[], on_right=[], on_left=[])
             for n in range(int(before.get_play_length() * 60) + 1):
                 at = n / 60
-                if "bone" in names:
+                if "held" in names:
+                    from math import cos, radians, sin
+                    keys = moves_of[meshes[name][2]][name]["points"]
+                    after = next((n for n, k in enumerate(keys) if k[0] >= at), len(keys) - 1)
+                    a, b = keys[max(after - 1, 0)], keys[after]
+                    share = min(max((at - a[0]) / max(b[0] - a[0], 1e-3), 0), 1)
+                    yaw, lift = (radians(a[k] + (b[k] - a[k]) * share * share * (3 - 2 * share)) for k in (1, 2))
+                    blade = unreal.Vector(-sin(yaw) * cos(lift), cos(yaw) * cos(lift), sin(lift))
+                    lead = unreal.Vector(-sin(yaw) * sin(lift), cos(yaw) * sin(lift), -cos(lift))
+                    foot = unreal.Vector(0, 0, 0)
+                    tip, edge = blade * names["length"], lead
+                elif "bone" in names:
                     held = bone(0, name, at, names["bone"])
                     blade, lead = (held.rotation.rotate_vector(unreal.Vector(*v)) for v in ((0, 0, 1), (0, 1, 0)))
                     foot = held.translation - blade * names["below"]
@@ -243,6 +285,10 @@ def inside():
                 rows["turn"].append(list(unreal.MathLibrary.make_rot_from_xz(up, side * -1).quaternion().to_tuple()))
                 along = (tip - foot).normal()
                 for hand in ("right", "left"):
+                    if "held" in names:
+                        rows[hand].append(names["held"])
+                        rows["on_" + hand].append(1 if hand == "right" else 0)
+                        continue
                     out = bone(0, name, at, "hand_" + (hand[0] if not kit.get("mirror") else dict(right="l", left="r")[hand])).translation - foot
                     far = (out - along * out.dot(along)).length()
                     rows[hand].append(out.dot(along))
@@ -299,6 +345,7 @@ def index():
             shafts.append(row)
         asset.set_editor_property("shafts", shafts)
         asset.set_editor_property("shaft_length", facts["shaft_length"])
+        asset.set_editor_property("upper_body", kit.get("upper", False))
     for key, value in dict(clips=clips, moves=moves, load=0, load_at=facts["load_at"], **{k: unreal.Vector(*facts[k]) for k in ("grip_forward", "grip_up", "nock") if k in facts}).items():
         asset.set_editor_property(key, value)
     if not library.save_loaded_asset(asset, False):
