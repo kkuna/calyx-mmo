@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "CalyxInertia.h"
 #include "Engine/DataAsset.h"
 #include "CalyxMotion.generated.h"
 
@@ -120,10 +121,5 @@ private:
 	FVector2f LastWant = FVector2f::ZeroVector;
 	uint8 Contact = 3;
 	bool bResting = true, bWasAir = false, bNew = false, bWasHold = false, bWasUp = false;
-	// What is left of the pose before the last change, dying away. One entry for each bone.
-	TArray<FVector> Off, OffV;
-	FVector HipOff = FVector::ZeroVector, HipOffV = FVector::ZeroVector;
-	TArray<FQuat> Last, Before;
-	FVector LastHip = FVector::ZeroVector, BeforeHip = FVector::ZeroVector;
-	float LastDt = 0;
+	FCalInertia Inertia; // what is left of the pose before the last change
 };

@@ -166,6 +166,15 @@ void Ease(float& X, float& V, float Target, float W, float Dt)
 }
 }
 
+float FBattleLayer::Phase() const
+{
+	const FCalMove& M = CalyxWeapons::Get(Act);
+	if (Age < M.WindupSec) return Age / M.WindupSec;
+	if (Age < M.RecoveryStartSec) return 1 + (Age - M.WindupSec) / FMath::Max(M.RecoveryStartSec - M.WindupSec, 1e-3f);
+	if (Age < M.DurationSec) return 2 + (Age - M.RecoveryStartSec) / FMath::Max(M.DurationSec - M.RecoveryStartSec, 1e-3f);
+	return FMath::Min(3 + (Age - M.DurationSec) / FMath::Max(CalyxBattle::Moves[(int32)Act].Through, 0.05f), 4.f);
+}
+
 void FBattleLayer::Step(const FCalyxPoseInput& In, bool bBow, float Dt)
 {
 	const bool bHeld = In.Held == (bBow ? ECalyxWeapon::Bow : ECalyxWeapon::Spear);
@@ -202,7 +211,7 @@ void FBattleLayer::Step(const FCalyxPoseInput& In, bool bBow, float Dt)
 	FedAct = bMine ? In.Action : ECalAction::None;
 	FedAge = bMine ? Fed : -1.f;
 
-	FBattlePose Blow;
+	FBattlePose Hit;
 	if (bBow && bMine && Act == In.Action && Age < Move.WindupSec) DrawnAt = In.Draw; // where it is let go from is where the draw had got to
 	float BlowDraw = DrawnAt;
 	Clip = 0;
@@ -212,8 +221,8 @@ void FBattleLayer::Step(const FCalyxPoseInput& In, bool bBow, float Dt)
 		FromTime += Dt;
 		// The string hand must be away at once. A blow may use half of its wind-up to get there.
 		const float Fade = 1 - FMath::SmoothStep(0.f, bBow ? 0.06f : FMath::Clamp(Move.WindupSec * 0.6f, 0.05f, 0.09f), FromTime);
-		CalyxBattle::Sample(Move, K, Age, Blow);
-		for (int32 C = 0; C < FBattlePose::Num; ++C) Blow.V[C] += From.V[C] * Fade;
+		CalyxBattle::Sample(Move, K, Age, Hit);
+		for (int32 C = 0; C < FBattlePose::Num; ++C) Hit.V[C] += From.V[C] * Fade;
 		BlowDraw += FromDraw * Fade;
 		const float Out = 1 - FMath::SmoothStep(CalyxBattle::When(Move, K, K.Release), CalyxBattle::When(Move, K, 4), Age);
 		Clip = FMath::Clamp(Out + FromWeight * Fade, 0.f, 1.f) * Cut;
@@ -232,7 +241,8 @@ void FBattleLayer::Step(const FCalyxPoseInput& In, bool bBow, float Dt)
 
 	const float HoldPart = FMath::Clamp(Hold, 0.f, 1.f) * (1 - Clip);
 	Weight = HoldPart + Clip;
+	Blow = Weight > 0 ? Clip / Weight : 0.f;
 	if (Weight <= 0) { Draw = 0; return; }
-	for (int32 C = 0; C < FBattlePose::Num; ++C) Pose.V[C] = (FMath::Lerp(A.V[C], B.V[C], Full) * HoldPart + Blow.V[C] * Clip) / Weight;
+	for (int32 C = 0; C < FBattlePose::Num; ++C) Pose.V[C] = (FMath::Lerp(A.V[C], B.V[C], Full) * HoldPart + Hit.V[C] * Clip) / Weight;
 	Draw = (FMath::Clamp(In.Draw, 0.f, 1.f) * HoldPart + BlowDraw * Clip) / Weight;
 }

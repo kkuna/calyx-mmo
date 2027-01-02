@@ -34,6 +34,10 @@ struct FBattleLayer
 	FBattlePose Pose;
 	float Weight = 0;    // 0 leaves the original pose exactly as it was
 	float Draw = 0;      // how far back the string hand belongs, 0 to 1
+	float Blow = 0;      // how much of Weight is an action and its follow-through, and not what is held between actions
+	ECalAction Doing() const { return Act; }
+	/** Where the action is: 1 the blow lands, 2 recovery begins, 3 the action ends, 4 the follow-through is over. */
+	float Phase() const;
 	bool bKit = false;   // this character has used the full kit, so the two-handed trial grip on the spear is retired
 
 private:

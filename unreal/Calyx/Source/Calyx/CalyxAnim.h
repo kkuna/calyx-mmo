@@ -5,6 +5,7 @@
 #include "CalyxBattlePose.h"
 #include "CalyxCharacter.h"
 #include "CalyxFooting.h"
+#include "CalyxKit.h"
 #include "CalyxMotion.h"
 #include "CalyxRescuePose.h"
 #include "CalyxRolePose.h"
@@ -68,6 +69,7 @@ struct FCalyxAnimProxy : public FAnimInstanceProxy
 	const FClipMarkers* WalkMarks = nullptr;
 	const UAnimSequence* Idle = nullptr;
 	const UAnimSequence* IdleArmed = nullptr;
+	const UCalyxKit* Kits[2] = {};           // recorded fighting for the spear and the bow, as Fight
 	const UCalyxMotionSet* Motion = nullptr; // the captured clips. Without them everything below works as it did before
 
 protected:
@@ -78,6 +80,7 @@ protected:
 	void UpdateDodge(float Dt);
 	void SampleLocomotion(FPoseContext& Output);
 	void SampleMotion(FPoseContext& Output);
+	void SampleKit(FPoseContext& Output);
 	void Shape(FCompactPose& Pose);
 	void Fill(FCompactPose& Pose) const;
 	float Step = 0;
@@ -107,6 +110,11 @@ protected:
 	float GroundNear = 0;         // how much the ground counts at this distance
 	FSpring Hips, HillX, HillY;   // hip height, and the climb along the path in world space
 	FBattleLayer Fight[2];        // spear and shield, then bow. See design/battle-pose.md
+	FCalKitPlayer KitPlayer;      // plays the recorded clips of the weapon in hand, if they are installed
+	FCalKitPose Kit;
+	FSpring KitShare;             // 1 while a recorded clip plays for what she does, 0 for the drawn poses
+	int32 KitOf = 1;
+	float KitBreath = 0;
 	FRoleLayer Role;              // the maul and the two staffs. See role-pose.md
 	float Fighting = 0;           // the strongest of the three
 	FRescueLayer Rescue;          // kneeling, over everything else. See rescue-pose.md

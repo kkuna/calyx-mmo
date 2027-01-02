@@ -473,22 +473,10 @@ void FCalMotionPlayer::Step(const UCalyxMotionSet& Set, const FCalMotionAsk& Ask
 	Contact = Ask.bAir ? 0 : Set.Down[Frame];
 }
 
-void FCalMotionPlayer::Sample(const UCalyxMotionSet& Set, FPoseContext& Output, float Dt)
+void FCalInertia::Apply(FPoseContext& Output, bool bNew, float HalfLife, float Dt, TFunctionRef<void(FPoseContext&, double)> Earlier)
 {
-	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
 	const int32 Num = Output.Pose.GetNumBones();
-	const FCompactPoseBoneIndex Root(0), Hip(FMath::Min(1, Num - 1));
-	auto Take = [&](FPoseContext& To, double At)
-	{
-		To.ResetToRefPose();
-		FAnimationPoseData Data(To);
-		const bool bLoop = Set.Index[Clip].bLoop;
-		const double Long = Set.Clips[Clip]->GetPlayLength();
-		Set.Clips[Clip]->GetAnimationPose(Data, FAnimExtractContext(bLoop ? FMath::Fmod(At, Long) : FMath::Min(At, Long - 1e-3), false, {}, bLoop));
-		To.Pose[Root] = Bones.GetRefPoseTransform(Root); // movement belongs to the capsule
-	};
-	Take(Output, Time);
-	Output.Pose.NormalizeRotations();
+	const FCompactPoseBoneIndex Hip(FMath::Min(1, Num - 1));
 	if (Last.Num() != Num)
 	{
 		Last.SetNum(Num); Before.SetNum(Num);
@@ -507,12 +495,10 @@ void FCalMotionPlayer::Sample(const UCalyxMotionSet& Set, FPoseContext& Output, 
 	if (bNew)
 	{
 		// The new clip starts where the body is and with the swing it has. Both die away.
-		bNew = false;
 		// Both are compared where they were a frame ago. Compared now, the body would stand still for that frame.
 		const double Look = FMath::Clamp(Dt, 1. / 240, 1. / 20);
-		const bool bEarlier = Time > Look * Pace || Set.Index[Clip].bLoop;
 		FPoseContext Was(Output);
-		Take(Was, bEarlier ? FMath::Fmod(Time - Look * Pace + Set.Length(Clip), Set.Length(Clip)) : 0.);
+		Earlier(Was, Look);
 		for (const FCompactPoseBoneIndex B : Output.Pose.ForEachBoneIndex())
 		{
 			const int32 N = B.GetInt();
@@ -543,4 +529,27 @@ void FCalMotionPlayer::Sample(const UCalyxMotionSet& Set, FPoseContext& Output, 
 	BeforeHip = LastHip;
 	LastHip = Output.Pose[Hip].GetTranslation();
 	LastDt = Dt;
+}
+
+void FCalMotionPlayer::Sample(const UCalyxMotionSet& Set, FPoseContext& Output, float Dt)
+{
+	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+	const FCompactPoseBoneIndex Root(0);
+	auto Take = [&](FPoseContext& To, double At)
+	{
+		To.ResetToRefPose();
+		FAnimationPoseData Data(To);
+		const bool bLoop = Set.Index[Clip].bLoop;
+		const double Long = Set.Clips[Clip]->GetPlayLength();
+		Set.Clips[Clip]->GetAnimationPose(Data, FAnimExtractContext(bLoop ? FMath::Fmod(At, Long) : FMath::Min(At, Long - 1e-3), false, {}, bLoop));
+		To.Pose[Root] = Bones.GetRefPoseTransform(Root); // movement belongs to the capsule
+	};
+	Take(Output, Time);
+	Output.Pose.NormalizeRotations();
+	Inertia.Apply(Output, bNew, HalfLife, Dt, [&](FPoseContext& Was, double Look)
+	{
+		const bool bEarlier = Time > Look * Pace || Set.Index[Clip].bLoop;
+		Take(Was, bEarlier ? FMath::Fmod(Time - Look * Pace + Set.Length(Clip), Set.Length(Clip)) : 0.);
+	});
+	bNew = false;
 }

@@ -2,6 +2,7 @@
 #include "GuestSessionCheck.h"
 #include "CalyxCombatCheck.h"
 #include "CalyxReturnCheck.h"
+#include "CalyxKit.h"
 #include "CalyxMotion.h"
 
 #include "Engine/Engine.h"
@@ -22,6 +23,7 @@ FString UCalyxGuestSession::LocalServer()
 void UCalyxGuestSession::Init()
 {
 	Super::Init();
+	UCalyxKit::Preload();
 	UCalyxMotionSet::Preload(); // while the first map loads, not when the first Seeker steps into it
 	// A standalone solo map, automated hunt, or editor should never open a connection on its own.
 	if (GEngine && FParse::Param(FCommandLine::Get(), TEXT("CalyxLocalGuests")) && !IsRunningDedicatedServer())
