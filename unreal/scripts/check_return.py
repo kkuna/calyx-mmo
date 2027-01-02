@@ -1,4 +1,6 @@
-"""Two desktop guests verifying fitting, mid-fight reconnect entitlement, mantle claim, and Home reset."""
+"""Two desktop guests verifying fitting, mid-fight reconnect entitlement, mantle claim, and Home reset.
+
+It is about coming back, not about the fight, so the second guest finishes the Hound with five times the damage from the debug menu."""
 import argparse
 import socket
 import time
@@ -25,7 +27,7 @@ def run(lag=50):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
             probe.bind(("127.0.0.1", rt.port))
 
-        server = rt.start("server", ["/Game/Calyx/Clearing", "-server", f"-port={rt.port}", *base])
+        server = rt.start("server", ["/Game/Calyx/Clearing", "-server", "-CalyxDebug", f"-port={rt.port}", *base])
         rt.until(
             lambda: server.poll() is not None or ("server", "udp", "127.0.0.1", rt.port) in rt.observed,
             60,

@@ -29,7 +29,8 @@ class UCalyxGuestSession;
  * Role 2 ("Rowan", party "amber"):
  *   Swaps to Bow, confirms Role 1's replicated fitting, lands a real Bow hit on the Scrap-Hound,
  *   keeps the hunt active and kites safely while Role 1 drops and rejoins, verifies Role 1 away
- *   and return status + Bow + fitting replication, finishes the Hound with Bow skills/arrows,
+ *   and return status + Bow + fitting replication, finishes the Hound with Bow skills/arrows at five times the damage
+ *   (a debug menu row, so the server runs with -CalyxDebug),
  *   claims its own mantle once (verifying 2nd interact toggles), and confirms Role 1's Home reset.
  */
 struct FCalyxReturnCheck

@@ -4,6 +4,7 @@
 #include "Calyx.h"
 #include "CalyxCharacter.h"
 #include "CalyxCombatComponent.h"
+#include "CalyxDebugComponent.h"
 #include "CalyxFitting.h"
 #include "CalyxGuestSession.h"
 #include "CalyxSocial.h"
@@ -22,7 +23,6 @@ namespace
 	constexpr double StartupWaitLimitSec = 55.0;
 	constexpr double ActiveCheckLimitSec = 85.0;
 	constexpr uint8 BothFittingPieces = 3; // Crown (1) | Guards (2)
-	constexpr int32 ExpectedTwoPlayerHoundHp = 340;
 
 	const FVector HoundHome(300.f, 0.f, 0.f);
 	const FVector R1BowSpot(-550.f, -320.f, 0.f);
@@ -520,15 +520,15 @@ void FCalyxReturnCheck::Step(UCalyxGuestSession& Session)
 				return;
 			}
 
-			// Wait for Role 2's fitting confirmation and 2-player Hound scaling (340 HP).
+			// Wait for Role 2's fitting confirmation and the Hound to count two players.
 			AimAt(*PC, *Self, HoundTorsoWorld(*Hound));
-			const bool bScaledForTwo = (Hound->MaxHp >= ExpectedTwoPlayerHoundHp);
+			const bool bScaledForTwo = (Hound->ScaledPlayers() >= 2);
 			if (HasChat(*State, TEXT("r2_saw_fit")) && (bScaledForTwo || Now - ActionTime > 2.0))
 			{
 				if (!bScaledForTwo)
 				{
-					return Finish(false, FString::Printf(TEXT("Hound did not scale for 2 players (maxHp=%d expected>=%d)"),
-						Hound->MaxHp, ExpectedTwoPlayerHoundHp));
+					return Finish(false, FString::Printf(TEXT("Hound did not scale for 2 players (counts %d, maxHp=%d)"),
+						Hound->ScaledPlayers(), Hound->MaxHp));
 				}
 				SendParty(*State, TEXT("r1_fight_ready"));
 				EnterStage(EStage::R1_PreDropHit, Now);
@@ -680,7 +680,7 @@ void FCalyxReturnCheck::Step(UCalyxGuestSession& Session)
 			{
 				return Finish(false, FString::Printf(TEXT("position drifted across reconnect (dist=%.1f)"), Drift));
 			}
-			if (Hound->IsDead() || Hound->Hp >= Hound->MaxHp || Hound->MaxHp < ExpectedTwoPlayerHoundHp)
+			if (Hound->IsDead() || Hound->Hp >= Hound->MaxHp || Hound->ScaledPlayers() < 2)
 			{
 				return Finish(false, FString::Printf(TEXT("hunt did not stay active across reconnect (dead=%d hp=%d/%d)"),
 					Hound->IsDead() ? 1 : 0, Hound->Hp, Hound->MaxHp));
@@ -959,6 +959,15 @@ void FCalyxReturnCheck::Step(UCalyxGuestSession& Session)
 					return Finish(false, FString::Printf(TEXT("Role 2 did not observe Role 1 fitting after reconnect (worn=%u)"),
 						(Partner && Partner->Fitting) ? Partner->Fitting->WornPieces() : 0));
 				}
+
+				// From here only the reward matters, not the fight. CalyxFightCheck measures how long those last.
+				UCalyxDebugComponent* Debug = UCalyxDebugComponent::Of(PC);
+				if (!Debug || !Debug->IsAllowed())
+				{
+					return Finish(false, TEXT("the server needs -CalyxDebug, which shortens the end of the fight"));
+				}
+				constexpr float FiveTimes = 2.f; // the third choice of that row
+				Debug->Send(TEXT("character.damage"), FiveTimes);
 
 				SendParty(*State, TEXT("r2_saw_return"));
 				EnterStage(EStage::R2_FinishHound, Now);
