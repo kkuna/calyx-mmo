@@ -76,7 +76,7 @@ Settled on 1 January 2027, all as recommended.
 
 ## In progress
 
-Three helpers are working: the Mega Spear clips built into the Arc-Spear with a bigger shield; research for the interface redesign; pictures of today's screens. Recorded movement, the recorded bow, the slide and the vault are done. The other four weapons are back on their drawn poses and need a new approach, planned with the owner; the 12:17 build has them that way. The Fab trial for the roads is done and waits for the owner's verdict on the look. Each line below is marked **(now)** further down.
+Three helpers are working: the Mega Spear clips built into the Arc-Spear with a bigger shield; research for the interface redesign. Pictures of today's screens are done; the concept pages wait for the research. Recorded movement, the recorded bow, the slide and the vault are done. The other four weapons are back on their drawn poses and need a new approach, planned with the owner; the 12:17 build has them that way. The Fab trial for the roads is done and waits for the owner's verdict on the look. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. Bull valve commissions, choose-after-you-see retuning and the temper rule are done and committed. Save format 6
 2. **World stage 2:** done and committed
@@ -352,7 +352,10 @@ The game lagged at 2560×1440 on Epic. Measured cause: the graphics card is the 
 The owner asked on 2 January 2027 to redesign the menus and most interface elements, in three steps, with the rework planned together after the review.
 
 - [ ] **(now)** Research on menus, the screen during play and interface feel in MMORPGs and RPGs, done on the web by a Gemini Helium agent as the owner asked. Report: `docs/research/ui-and-menus.md`
-- [ ] **(now)** Pictures of every screen the game has today, with what is weak in each: `unreal/results/ui-now/index.html`
+- [x] Pictures of every screen the game has today, done 2 January 2027 (`8357dda`): 78 labelled pictures at 1920 by 1080 in `unreal/results/ui-now/index.html`, each with how it is reached and what is weak. The folder is not in Git; `scripts/ui_tour.py` makes them again
+  - [ ] Main weaknesses found: much text about 11 to 14 px high (judged by eye); the opening menu, gear screen, Esc menu and fight display each have their own frames, and keys are drawn four ways; wearing a piece gives almost no confirmation, armor and weapons change on different pages, item cards list up to 11 comparison lines of equal weight; a level-up, a rare item, a purchase and a defeat each end in a small line of text
+  - [ ] Not captured: changing a key binding and the lower part of the key list; the countdown after a display change; click-to-resume and connection-lost; the combat log; parties larger than two
+  - [ ] Possible bug: the Lodge board promises Uncommon gear for The Last Shift, but the journal leaves it out of the reward
 - [ ] Four or five HTML pages, each a different concept for the new interface, showing the same key screens (the screen during play, bag and character with equipping, map and journal, a vendor or forge, the menu). Original designs, not a copy of another game's interface
 - [ ] With the owner: review the concepts, choose a direction, plan the rework
 
