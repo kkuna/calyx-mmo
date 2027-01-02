@@ -18,6 +18,7 @@ Read the relevant planning documents in `docs/` before implementing a subsystem.
 - `docs/10-enemy-roster.md` — Which machine stands where, at what level and tier, and the order to build them
 - `docs/11-levels-and-experience.md` — The level-gap penalty, how long each level takes, experience sources and party sharing
 - `docs/12-combat-pacing.md` — Weapon pace, the shared skill cooldown, bow and staff rules, fight lengths
+- `docs/13-old-world-and-what-is-left.md` — The look of the ruined modern world: who made what, what fits, what gets rebuilt. Read it before building anything a player sees in the world
 - `docs/TODO.md` — What is done, in progress, decided and waiting. Read it before starting and keep it current
 
 ## Shared repository

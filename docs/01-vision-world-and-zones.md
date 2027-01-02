@@ -131,6 +131,8 @@ When a salvaged part becomes wearable, keep a familiar detail. For example, use 
 
 Calyx aims for a believable, lived-in world with a clear sense of place. The five *Horizon Forbidden West* screenshots the player supplied show what matters at ordinary play distance. Use the lighting, scale and craft as references. Design original people, machines, settlements, motifs and interfaces for Calyx.
 
+The valley is the ruin of a modern civilization: concrete, asphalt, steel and cars under centuries of growth. [The Old World and what is left of it](13-old-world-and-what-is-left.md) says how that looks and takes precedence over this section. The aqueduct below is a concrete water aqueduct, not stone arches.
+
 | Reference view | What carries the scene | How it applies to Calyx |
 | --- | --- | --- |
 | Sunlit camp | Branch shadows cross a dusty trail. Cloth and salvaged hardware mark a place someone cares for. | Let a traveler recognize a safe stop from a shade canopy, a repaired brace or a patch of trampled soil. |

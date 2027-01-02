@@ -39,6 +39,7 @@ The code and its data files say what the game does today. The to-do list and the
 | [10 Enemy roster](10-enemy-roster.md) | Which machine stands where, and the order to build them | Plan. Three choices are still open |
 | [11 Levels and experience](11-levels-and-experience.md) | Fighting above your level, the 30 hours to level 20 and sharing in a party | Current rules, being built |
 | [12 Combat pacing](12-combat-pacing.md) | How fast each weapon attacks and how long a fight lasts | Current rules, being built |
+| [13 The Old World and what is left of it](13-old-world-and-what-is-left.md) | What the ruined modern world looks like, what fits it and what gets rebuilt | Plan, decided. Work starts next iteration |
 | [To-do list](TODO.md) | Progress through the build plan, and every decision with its date | Current |
 
 ## Elsewhere in the repository

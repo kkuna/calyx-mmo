@@ -12,7 +12,6 @@ Last updated: 1 January 2027
   - [ ] Is ten Bellow-Bulls an evening about right? A commission costs 30 valves, which is 1.5 to 3 evenings at that rate
   - [ ] Is a large single temper price acceptable? One press can now cover several levels: 264 shards for an Uncommon Reed Crown at level 20, 726 at the extreme
 - [x] **Epic accounts: nothing wrong with them.** On 1 January 2027 the owner signed in again through the editor and compared account IDs. The editor and the website are on the same account. The editor's library search is broken: it lists one of the owner's 15 items however it is asked. Downloads may go ahead for listings the owner has confirmed on the website. The record is in [art/README.md](../art/README.md#scanned-ground-and-rocks)
-- [ ] **Medieval Village sample.** The editor cannot download a complete project. To compare it with Sunreach, create it from the Epic Games Launcher (Library, then Fab Library, then Create Project), save it outside the `kk-mmo` folder and say where it is
 - [ ] **Retire the research repository.** Safe to do now. Its nine documents are in `docs/research/background` and nothing in this repository links to the old one. Archive or delete `kkuna/mmorpg-research` on GitHub and remove the local folder
 
 ## Decided
@@ -50,6 +49,8 @@ Settled on 1 January 2027, all as recommended.
 - **Trees:** the valley keeps its present trees. Scanned trees are used only as a few accents near paths, after measuring. (Settled by Claude on 1 January 2027 from the trial's numbers.)
 - **Planting before landmarks:** the Reach is planted with the plants the game already has, by rules in code, before the level is moved to placed actors and World Partition. (Settled by Claude on 1 January 2027.)
 - **Landmarks are modelled by script, not bought or generated:** large structures need exact size, collision and reusable parts, so the overpass and the gate are made in Blender scripts in the style of the existing aqueduct. Tripo stays for creatures, gear and one-off props. (Claude, 2 January 2027.)
+- **The Old World is a ruined modern civilization, and it must show:** concrete, asphalt, steel, cars. The owner said on 2 January 2027 that the Broken Overpass fits the theme and the town does not. The overpass is the reference piece; the stone aqueduct and timber-only Sunreach are restyled in the next iteration, on the same footprints. See [The Old World and what is left of it](13-old-world-and-what-is-left.md). (Owner; the plan is Claude's.)
+- **Medieval Village sample dropped:** its buildings do not fit the Old-World direction, so nothing is taken from it. (Claude, 2 January 2027.)
 - **Tempering small pieces:** a temper never charges for a level that adds nothing. One press goes to the next level that improves a stat, at the summed price. Power is unchanged. (Decided by Claude while the owner was away; say so to change it.)
 
 ## In progress
@@ -207,6 +208,13 @@ Two helpers are working: parallel Unreal runs, being switched on, and the first 
   - [ ] Grass looks silvery against the low sun and its clumps are darker than the turf; one soft change of ground tone shows where the first region ends; the waterfall is a flat white sheet
   - [ ] The 20-player check needs more time for the Scrap-Hound's new health; a 48-second run ends before it dies
   - [ ] **(now)** Landmarks are still plain blocks and now stand out more than anything else. The Broken Overpass and the Aqueduct Gate are being built from Blender scripts, like the aqueduct by Sunreach. The waterfall follows if time allows, then the dish
+  - [ ] **Next iteration: the Old-World restyle**, in the order set in [document 13](13-old-world-and-what-is-left.md#order-of-work). Footprints, routes and placements stay
+    - [ ] A kit of Old-World pieces taken from the overpass: pier, slab, wall panel, guard rail, lamp post, sign, kerb, road crust, rubble
+    - [ ] The old road bed along the High road and the western road, with the first three car shells (Tripo, one model each)
+    - [ ] The aqueduct by Sunreach and the Aqueduct Gate rebuilt in concrete on the same footprints
+    - [ ] The Dish and its control block
+    - [ ] Sunreach rebuilt on the dish's ground station, one building at a time, Lodge hall first
+    - [ ] The Reach's named places: truck depot, farm silos, dam and pump house, mast
   - [ ] The skyline east of town is emptier without the painted cliff, and the stones on the hill by the aqueduct look evenly scattered
   - [ ] Two long, empty stretches to shorten or give a stop: the High road above the overpass (1:20) and the Ash stair (1:28)
   - [ ] Spread 20 players across the regions, and test a packaged server. Server memory rose from about 1.6 GB to 2.0 GB
@@ -297,7 +305,7 @@ The game lagged at 2560×1440 on Epic. Measured cause: the graphics card is the 
   - [ ] A few scanned pines and cork oaks near paths, with warmer leaves; no aspen. Measure 40 or more together first
   - [ ] Six cliffs in the centre and north-east were hidden in the last pictures, and the creek bed was never seen. No frame time was measured facing the cliffs
   - [ ] `check_package.py` now expects the scanned art in a package but has not been run
-  - [ ] Village pieces for Sunreach and the Medieval Village comparison: not done. Needs the sample project from the Launcher; see "Waiting on a decision"
+  - [x] Village pieces for Sunreach and the Medieval Village comparison: dropped on 2 January 2027. Sunreach is rebuilt on Old-World ruins instead; see [document 13](13-old-world-and-what-is-left.md#settlements)
   - [ ] Forest Strip (tree lines along roads and water) and Sandstorm FX (Redrock dust) are in the owner's library and not yet downloaded or looked at
 - [ ] Later Fab batches: red sandstone cliffs and canyon ground for Redrock, snow and ice for Frostveil, volcanic rock for the Crater, concrete frames and pipes for the ruins and Foundry
 
