@@ -65,11 +65,12 @@ Settled on 1 January 2027, all as recommended.
   - **Art:** Fab first. Claude searches the free catalogue and shows a shortlist with pictures; nothing is downloaded until the owner picks. Gaps are filled by scripted pieces and Tripo.
   - **First pass:** roads and wrecks. Old asphalt, kerbs, guard rails, signs and the first car shells along the High road and the western road, and the overpass's rails and lamps put right. The aqueduct, the dish and Sunreach follow in later passes.
 - **The backstory is kept simple, on purpose:** the old world is gone, machines tend what grew over it, and nobody alive knows why. The earlier premise (an AI network built to heal a dead planet, and bunker recordings that explain it) followed *Horizon* too closely and is removed. Three replacement twists were looked at and dropped: one was close to *ARC Raiders* (its people who left for orbit), and the owner found the others too complicated. The story stays small: Mara, the transmitter, bringing the crews home. "Cradle Bunker 09" is now "Bunker 09". (Owner and Claude, 2 January 2027.)
+- **The Seeker keeps its model and skeleton and gets recorded motion:** the owner found the character stiff on 2 January 2027. The cause is that nearly all motion is made by code over one jog clip. Locomotion comes from Epic's Game Animation Sample, which the owner created with the Launcher at `C:\Users\kunic\Documents\Unreal Projects\GameAnimationSample`. Weapon motion comes from Epic's free Paragon kits, animations only, starting with Sparrow for the bow. Server timing and all gameplay numbers stay. (Owner and Claude.)
 - **Tempering small pieces:** a temper never charges for a level that adds nothing. One press goes to the next level that improves a stat, at the summed price. Power is unchanged. (Decided by Claude while the owner was away; say so to change it.)
 
 ## In progress
 
-One helper is working: the Fab trial for the Old-World roads and wrecks. Each line below is marked **(now)** further down.
+Two helpers are working: the Fab trial for the Old-World roads and wrecks, and real movement for the Seeker. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. Bull valve commissions, choose-after-you-see retuning and the temper rule are done and committed. Save format 6
 2. **World stage 2:** done and committed
@@ -332,6 +333,12 @@ The game lagged at 2560×1440 on Epic. Measured cause: the graphics card is the 
 - [ ] Later Fab batches: red sandstone cliffs and canyon ground for Redrock, snow and ice for Frostveil, volcanic rock for the Crater, concrete frames and pipes for the ruins and Foundry
 
 ### Look polish
+
+- [ ] **(now)** Real movement for the Seeker, started 2 January 2027
+  - [ ] Phase 1, locomotion from the Game Animation Sample: idle, walk, jog, sprint, starts, stops, pivots, turns, jump and land. The clips stay out of Git with a recorded way to get them, and the game falls back to today's motion without them
+  - [ ] Look at how the Seeker's body bends under real motion; repaint weights if shoulders, elbows or hips crease
+  - [ ] Phase 2, the Hunter Bow from Paragon: Sparrow's animations, converted to our skeleton and fitted to the weapon's timing
+  - [ ] Then, if the bow looks right: Arc-Spear (Feng Mao or Wukong), Shock-Maul (Kwang or Greystone), Pulse Staff (Gideon or Phase), Mender's Staff (The Fey). Not started and not yet approved for download
 
 From a checklist of rendering terms the owner shared on 1 January 2027. Most of it is already in the [craft standards](05-craft-visuals-and-game-feel.md) or comes with Unreal. These are the parts the game doesn't have yet. None is urgent.
 
