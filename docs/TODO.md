@@ -11,12 +11,13 @@ Last updated: 1 January 2027
 - [ ] **Two economy numbers to check against real play.** Both come from the commissions work:
   - [ ] Is ten Bellow-Bulls an evening about right? A commission costs 30 valves, which is 1.5 to 3 evenings at that rate
   - [ ] Is a large single temper price acceptable? One press can now cover several levels: 264 shards for an Uncommon Reed Crown at level 20, 726 at the extreme
-- [x] **Epic accounts: nothing wrong with them.** On 1 January 2027 the owner signed in again through the editor and compared account IDs. The editor and the website are on the same account. The editor's library search is broken: it lists one of the owner's 15 items however it is asked. Downloads may go ahead for listings the owner has confirmed on the website. The record is in [art/README.md](../art/README.md#scanned-ground-and-rocks)
+- [x] **Epic accounts: nothing wrong with them.** On 1 January 2027 the owner signed in again through the editor and compared account IDs. The editor and the website are on the same account. The editor's library search is broken: it lists one of the owner's 15 items however it is asked. It still did a day later. Downloads may go ahead for listings the owner has confirmed on the website. The record is in [art/README.md](../art/README.md#scanned-ground-and-rocks)
 - [ ] **(now)** **Make Fab dependable, as the owner asked on 2 January 2027**, so its models can be used for the Old-World restyle. What the editor's own Fab code says (`Engine/Plugins/Fab/Source/FabToolset`):
   - [x] A free listing installs straight from a catalogue search without being in the library. Only a limited-time-free listing must be added to the library on the website first
   - [x] The library list is "eventually consistent": an item added on the website can take a while to appear. That fits what we saw on 1 January (1 of 15)
   - [x] A complete project cannot be installed by the editor's tools at all. It needs the Epic Games Launcher
-  - [ ] Ask the library again now that a day has passed, and record how many of the 15 it shows
+  - [x] Asked the library again on 2 January 2027 at 01:17, a day later: still 1 of 15, asked the same twelve ways. So it is not a short delay. The answer comes from Epic's server and the editor's code passes it on unchanged, so there is nothing of ours to repair. It does not block free listings
+  - [ ] Not tried yet: installing something that must be owned (limited-time free or paid). None of the 62 listings we have looked at is limited-time free. If one is wanted, the fallback is the Fab window inside the editor (My Library, then Add to Project), which the owner clicks
   - [ ] With the owner: choose what to look for on Fab for the restyle, then search, shortlist and trial it
 - [ ] **Retire the research repository.** Safe to do now. Its nine documents are in `docs/research/background` and nothing in this repository links to the old one. Archive or delete `kkuna/mmorpg-research` on GitHub and remove the local folder
 
