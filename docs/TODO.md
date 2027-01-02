@@ -70,7 +70,7 @@ Settled on 1 January 2027, all as recommended.
 
 ## In progress
 
-Two helpers are working: the Fab trial for the Old-World roads and wrecks, and real movement for the Seeker. Each line below is marked **(now)** further down.
+One helper is working: real movement for the Seeker. The Fab trial for the roads is done and waits for the owner's verdict on the look. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. Bull valve commissions, choose-after-you-see retuning and the temper rule are done and committed. Save format 6
 2. **World stage 2:** done and committed
@@ -231,7 +231,16 @@ Two helpers are working: the Fab trial for the Old-World roads and wrecks, and r
     - [ ] Two `check_wardrobe.py` runs started in the same second chose the same results folder and one crashed. Add the process number to the folder name
     - [ ] The waterfall, the dish, the lake and the hill are still plain shapes. The dish belongs to the Old-World restyle
   - [ ] **Next iteration: the Old-World restyle**, in the order set in [document 13](13-old-world-and-what-is-left.md#order-of-work). Footprints, routes and placements stay
-    - [ ] **(now)** Fab trial for the first pass, started 2 January 2027. The owner picked 29 free listings from a shortlist of about 700 found: road surfaces, cracks and lane lines, guard rails, barriers and signs, loose scrap car parts, and one pack of modern burned-out car bodies. The Megascans whole car bodies were left out because their 1940s-50s shapes do not fit. The trial downloads them, inspects them and dresses one 120 to 150 m stretch of the High road at the Broken Overpass. "Cradle Bunker 09" is renamed in code with the same build
+    - [x] Fab trial for the first pass, started 2 January 2027. The owner picked 29 free listings from a shortlist of about 700 found: road surfaces, cracks and lane lines, guard rails, barriers and signs, loose scrap car parts, and one pack of modern burned-out car bodies. The Megascans whole car bodies were left out because their 1940s-50s shapes do not fit. The trial downloads them, inspects them and dresses one 120 to 150 m stretch of the High road at the Broken Overpass. "Cradle Bunker 09" is renamed in code with the same build
+      - [x] Done on 2 January 2027 (`8ff44fd`, `ac1bd98`, `e96b838`): 130 m of the High road under the Broken Overpass is an old road. Asphalt crust over 47% of it with a flaking lane line, 16 lengths of guard rail (6 bent), three barriers, two unreadable signs, three sunken rusted car shells (two with a tree through them), loose doors, tyres and chunks. How it is built: [old-road.md](../unreal/design/old-road.md)
+      - [x] The overpass's rails, lamps and mast are plain rust now. The stripes came from the town's copper and enamel textures
+      - [x] "Bunker 09" is in the code, the map script and the map picture
+      - [x] 27 of 29 listings downloaded, 19 used, 335 MB imported, outside Git. Two by matousekfoto skipped: only their personal tier is free. Without the Fab art every solid piece has a generated stand-in in the same place with the same collision
+      - [x] Checks: editor and Shipping builds, rules 165 of 165, navigation 35 of 35 after a bake, 10 landmark routes, 16 roads, links. Frame time at the overpass unchanged (Epic 8.2 before, 8.46 and 8.13 after; default 5.0 before, 5.13 and 4.92 after)
+      - [ ] **Owner to judge the look** before the roll-out along the High road and the western road
+      - [ ] For the roll-out: more car models (all three wrecks come from two), rounder asphalt patch edges, the coarse asphalt reads as rubble up close, deck rails look orange in direct sun, generated cars are plain up close. Dropped listings: Asphalt Rubble, Road Marking, Worn Painted Road Marking, Stop Slow Traffic Sign, Weathered Concrete Barriers, Traffic Sign Pack, Freeway Props (4 GB; its lamp posts are good). Power Pole only if pylons are wanted (CC-BY, needs a credit)
+      - [ ] Not measured: frame time by the cars and from the deck. `check_package.py` now also requires the road scans on a PC that has them; first run is the next package
+      - [ ] A stray folder `C:\ow` with 24 preview pictures was left by a wrong path. Safe to delete
     - [ ] A kit of Old-World pieces taken from the overpass: pier, slab, wall panel, guard rail, lamp post, sign, kerb, road crust, rubble
     - [ ] The old road bed along the High road and the western road, with the first three car shells (Tripo, one model each)
     - [ ] The aqueduct by Sunreach and the Aqueduct Gate rebuilt in concrete on the same footprints
