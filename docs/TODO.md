@@ -32,7 +32,7 @@ Settled on 1 January 2027, all as recommended.
 - **Passes between regions:** open, with tougher machines as the barrier. Only the Ash stair waits for the finale.
 - **Redrock Foundry:** moves to the end of the road in world stage 4.
 - **Gear looks:** Tripo for hard pieces (weapons, helms, plate). Soft pieces (cloth, leather, capes) stay on the existing wardrobe route.
-- **Page file:** raised to 32–64 GB by the owner. Windows can now commit 65 GB, so more than one Unreal run fits in memory. The scripts still allow one at a time.
+- **Page file:** raised to 32–64 GB by the owner. Windows can now commit 65 GB, so more than one Unreal run fits in memory. Two checks may run at once when there is RAM for both; see [how runs share the PC](../unreal/design/parallel-runs.md).
 - **Level gaps:** a real penalty, not numbers only. Blows glance off a machine above your level and it hits harder; two levels above means level up elsewhere first. See [Levels and experience](11-levels-and-experience.md).
 - **Levelling pace:** about 30 hours to level 20 (the owner's figure; first drafted at 40). Experience from machines, jobs, and a little from crafting, gathering and discoveries. Parties share.
 - **Fab listings:** the owner said on 1 January 2027 that the first batch was added to the Fab library. The account the editor is signed in to does not show them; see "Waiting on a decision".
@@ -63,7 +63,7 @@ Settled on 1 January 2027, all as recommended.
 
 ## In progress
 
-Two helpers are working: parallel Unreal runs, being switched on, and the first two landmarks, being modelled. Each line below is marked **(now)** further down.
+One helper is working: the first two landmarks, going into the game. Parallel Unreal runs are done. Each line below is marked **(now)** further down.
 
 1. **Economy:** the income log, loot follow-ups and first town project are done and committed. Bull valve commissions, choose-after-you-see retuning and the temper rule are done and committed. Save format 6
 2. **World stage 2:** done and committed
@@ -342,7 +342,12 @@ From a checklist of rendering terms the owner shared on 1 January 2027. Most of 
 - [x] New playable build, packaged on 1 January 2027 at 22:31 from `4ed6363` and verified (272 staged files, 165 network samples). It has the town board, gear looks, valley, frame-limit row, commissions, populated Reach, level rule, combat pacing, debug menu, machine tuning, scanned ground and the planted Reach. Not in it: the shorter grass round the West Depot machines
 - [x] Packaged again on 2 January 2027 at 00:03 from `89e9a54`, verified (272 staged files, 148 network samples). It adds the West Depot grass fix, the plant model repair and the far tree version
 - [ ] Try F9 in the packaged game; nobody has opened the debug menu in a packaged build yet
-- [ ] **(now)** Let more than one Unreal run at a time, as the owner asked on 1 January 2027: two game checks at once in separate slots with their own ports and saves; builds, cooks, imports and packaging keep the machine to themselves; timed and 20-player runs ask for quiet; a run that finds no slot waits instead of failing. Designed now, switched on once tonight's two builders have finished
+- [x] Let more than one Unreal run at a time, as the owner asked on 1 January 2027: two game checks at once in separate slots with their own ports and saves; builds, cooks, imports and packaging keep the machine to themselves; timed and 20-player runs ask for quiet; a run that finds no slot waits instead of failing. Designed now, switched on once tonight's two builders have finished
+  - [x] Done on 2 January 2027 (last commit 479a36a). Two checks side by side, settable from one to three; builds, cooks, packaging, imports, bakes, timed runs and groups of more than four players run alone; the owner's play comes first; a check short of memory stops and starts again alone. Everyone who pulls must rebuild the editor
+  - [x] Measured with VALORANT, a browser and Discord open: gear looks and valley checks took 180 s one after the other and 111 s and 174 s together, with the same results. RAM is the limit: larger pairs (forge beside machines) do not fit
+  - [x] `check_return.py` fitted to the stronger machines: the fight is normal until the reconnect is verified, then the Hound is finished with the debug damage setting
+  - [ ] Repeat `check_fights.py` now that navigation is baked for the landmarks. Its last run used unbaked navigation and lost one of 12 Sower herd fights
+  - [ ] Not yet run since the change: a third clean pair, two drawing checks together, three slots, a real give-way-and-restart, the owner's priority with the real game, and `check_party.py`, `check_profiles.py`, `check_desktop.py`, `check_wardrobe.py`, `check_town.py` and the hunt test
 
 ## Reference
 
