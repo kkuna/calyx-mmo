@@ -12,9 +12,9 @@ The full spear and bow kit (docs/04 Part 3), drawn over the walk, jog, footing a
 
 ## Recorded clips
 
-A weapon can play recorded motion instead of the drawn poses. We take it from Epic's free Paragon characters: the motion only, never the character, its materials, effects or sounds. `scripts/kit_import.py` retargets the clips and writes an index, `DA_Kit_<weapon>`, that says which clip plays for which action. Git ignores both, so a weapon without its kit keeps the poses below. Code: `CalyxKit.h/.cpp` loads and plays the clips, `SampleKit` in `CalyxAnim.cpp` lays them over the movement.
+A weapon can play recorded motion instead of the drawn poses. We take it from [free listings on Fab](../../art/README.md#recorded-fighting): the motion only, never a character, its materials, effects or sounds. **The Hunter Bow and the Arc-Spear use it.** `scripts/kit_import.py` retargets the clips and writes an index, `DA_Kit_<weapon>`, that says which clip plays for which action. Git ignores both, so a weapon without its kit keeps the poses below. Code: `CalyxKit.h/.cpp` loads and plays the clips, `SampleKit` in `CalyxAnim.cpp` lays them over the movement.
 
-- **The server's timing rules.** Each action has a few keys: a phase (0 press, 1 the blow lands, 2 recovery begins, 3 the action ends, 4 the follow-through is over) and the second of the clip that belongs there. The clip is stretched or trimmed between them. Retuning a weapon retimes its clips.
+- **The server's timing rules.** For the bow, each action has a few keys: a phase (0 press, 1 the blow lands, 2 recovery begins, 3 the action ends, 4 the follow-through is over) and the second of the clip that belongs there. The clip is stretched or trimmed between them. Retuning a weapon retimes its clips. The spear's clips play [as recorded](#the-spear).
 - **Standing, the whole body comes from the clip.** On the move the legs keep running, and each part of the back is nearer to the clip than the one below.
 - **Clips hand over without a cut.** A new clip starts from wherever the last one left the body (`CalyxInertia.h`).
 - `calyx.Kits 0` shows the drawn poses. `check_fight.py <weapon>` photographs every attack and measures the hands, the feet and the aim. `check_look_peers.py --fighting` shows the same attacks from a friend's screen. Add `--made` for the same with the drawn poses.
@@ -22,22 +22,34 @@ A weapon can play recorded motion instead of the drawn poses. We take it from Ep
 | Weapon | Recorded from | Clips |
 |---|---|---|
 | Hunter Bow | Sparrow | Drawing follows the real draw. Arrow, Fire Arrow, Frost Shot, Tearblast Arrow and Volley each have a release of their own |
-| Arc-Spear | Feng Mao | The three strikes of the combo and Arc Slam. Guard, Shock Lunge, Pulse Taunt and Aegis Dome keep the drawn poses: they are shield moves, and he carries no shield |
-| Shock-Maul | Kwang, and Feng Mao's slam | The swing and its way back, Rending Cleave and its way back. Maul Smash and Breaker Leap borrow the slam. Charging, Whirlwind Surge and Overdrive keep the drawn poses |
-| Pulse Staff | Gideon | Two casts that take turns for Pulse Bolt, and Blaze Bomb and Shock Tether with the same two. Pulse Lob and Cryo Nova have clips of their own. Loading the lob and Overload Beam keep the drawn poses |
-| Mender's Staff | The Fey | Two casts that take turns for Mender Bolt. Purge Pulse and Hunter's Mark each use one of them. Verdant Circle and Revive Beacon share a clip that lifts the staff overhead. Heal Beam keeps the drawn pose |
+| Arc-Spear | Mega Spear Animation Pack | The three strikes of the combo and Arc Slam. Guard, Shock Lunge, Pulse Taunt and Aegis Dome keep the drawn poses |
 
 **The bow.** Sparrow's bow sits differently in the hand, so the bow hand is turned until ours points exactly at the aim from the moment it is up, and the string hand is moved onto our string. She shoots Volley steeply into the air. Our arrows do not fly that steeply, so the bow is lifted 20 degrees at most. Raising the bow takes about 0.2 s. The shortest shot leaves 0.3 s after the press.
 
-**The spear.** Feng Mao swings a glaive, so the combo is now three wide two-handed sweeps. Arc Slam comes straight over the head, and the blade stays in the ground ahead of her until she gets up. What the server hits has not changed. His hands slide along the shaft and change places, and his glaive is not as long as our spear. The import therefore writes down, 60 times a second, where his shaft points and how far along it each hand sits. The game lays our spear on that line and puts both hands back on it, shifted so that they stay on the shaft. The shield stays on the left forearm. An action without a clip fades to the drawn stance and back.
+### The spear
 
-**The slam.** Feng Mao drops into it from high in the air and folds until his hips are at his heels. The import keeps the hips between 74 and 92 cm (`hips`) and solves the legs again so that the feet stay where they were. Where it lifts the hips it also straightens the back by 20 degrees (`upright`), so the blow does not read as a collapse. The shaft points lower by as much as the hands rise, and the face of the maul rests on the ground.
+The owner chose these clips from film on 2 January 2027. They play exactly as they were recorded: not stretched, not mirrored and not limited (`natural` in `kit_import.py`).
 
-**The maul.** Kwang's upper hand on the great sword is his right one. Hers on the maul is the left. The import swaps left and right in his clips (`mirror`), so her hands need not change places before every blow. A swing starts from the side her weight is on, as with the drawn poses: `back` names the clip for the way back. `of` takes a clip from the character of another weapon.
+| Action | Clip | The blow in the clip | The server's blow |
+|---|---|---|---|
+| Thrust 1 | `A_1H_03_Jab_Mid` | 0.20 s | 0.20 s |
+| Thrust 2 | `A_1H_03_Jab_High` | 0.20 s | 0.20 s |
+| Thrust 3 | `A_1H_03_Thrust_Mid` | 0.30 s | 0.30 s |
+| Arc Slam | `A_1H_04_Stab_Down` | 0.20 s | 0.20 s |
 
-**The pulse staff.** Gideon throws with bare hands. Our staff is in her right one and the left one stays free. Following his fist, the staff would lie across her as the bolt leaves. So `points` says where the head looks at each moment, and the hand turns to fit.
+- **Nothing waits for the clip, and the clip waits for nothing.** When its movement is over before the action is, she settles into her stance. When the next press comes first, the next clip starts from wherever her body is.
+- **Joins.** Underneath a recorded blow the drawn layer holds her stance. So a shield move after a blow, and a blow after a shield move, are the same join as any other (`FCalInertia`): half of the difference is gone after 0.06 s, after 0.045 s for the slam, and after 0.09 s on the way back.
+- **Legs.** Standing, her hips and legs come from the clip, and a foot that the clip plants stays planted. On the move her own legs carry on, and the clip moves her from the hips up. Her legs are left out of the join, or the planted foot would slide.
+- **Grip.** The spear lies in her right hand as the recorded one lay in his. The shield stays on the left forearm.
+- **Looking up and down.** The combo goes along with 60 % of it. The slam goes into the ground.
 
-**The mender's staff.** The Fey floats, so her legs dangle. Only her upper body is used (`upper`), on the legs and hips of the drawn stance. She also leans further than anyone could who stands, so the import holds her back to about 22 degrees (`bend`). Her somersaults had to go, because without the flight they fold the Seeker double.
+**The turn on the root bone.** These clips keep the turn of the whole performer on the root: 88 degrees in the last thrust, 60 in the slam. The game's characters do not use the root, and without it the last thrust went almost straight to her right. `CalyxKits::Take` gives the turn to the hips instead. The root's step forward is left out, because the server moves her (`steps`).
+
+**Pointing where she aims.** At the blow, the point of the spear has to be on the line she aims along. Standing, the whole clip is turned by one small angle, 2 to 5 degrees, which the import works out. On the move her hips are elsewhere, so the angle is worked out as she goes. `check_fight.py ArcSpear` measures it in the game at every blow, standing, strafing and advancing, and fails at more than 3 degrees.
+
+### Retired clips
+
+The owner played recorded clips for all five weapons on 2 January 2027 and kept only the bow's. Feng Mao's glaive for the spear, Kwang's sword for the maul, Gideon and The Fey for the staffs are still in `kit_import.py`, marked as retired. They had to be bent to fit: swapped left for right, kept off the ground, stretched. Choose new clips that fit as they are, [from film](#choosing-clips-from-film).
 
 ## Choosing clips from film
 
@@ -46,11 +58,15 @@ New clips are chosen by watching, before anything is built into the game. Get th
 1. `python.exe scripts/trial_clips.py Mega Terra` retargets the sets named and measures each clip 60 times a second: the limbs against the recorded ones, the weapon in the right hand, the shield on the left, and the way she goes.
 2. `python.exe scripts/trial_film.py all-Mega --sheet 0.1` films every clip of one set from her side, with contact sheets.
 3. Describe a candidate in `scripts/trial_sets.py`: which clip, from which second to which, and when.
-4. `python.exe scripts/trial_film.py a-mega-spear --sheet 0.1` films it. `reference` films what the game does today. The films go to `results/casting/spear`, 1280 x 720 at 60 pictures a second.
+4. `python.exe scripts/trial_film.py a-mega-spear --sheet 0.1` films it. `built` films the clips as they are in the game, then the same moves against a Scrap Hound, from the side and from the player's own camera. `reference` films the drawn poses. The films go to `results/casting/spear`, 1280 x 720 at 60 pictures a second.
 
-Every film has the same order, place, light and camera. Clips play at the speed they were recorded. Standing, the whole body comes from the clip. On the move her own legs run at the pace the game allows during an attack, and the upper body comes from the clip. Combat takes no part in a candidate, so the lightning, the pulse and the dome appear in the reference only.
+Every film has the same order, place, light and camera. Clips play at the speed they were recorded. Standing, the whole body comes from the clip. On the move her own legs run at the pace the game allows during an attack, and the upper body comes from the clip. Combat takes no part in a candidate, so the lightning, the pulse and the dome appear in `built` and `reference` only.
 
 **Spear and shield follow the recorded ones.** The spear points where the recorded weapon pointed, and the shield faces where the recorded shield faced. The game itself takes the back of her left hand as the shield's face, which turns Terra's guard to the sky. Building in a shield clip therefore needs the recorded direction too, as `CalyxTrial.cpp` has it.
+
+The first candidates were filmed without [the turn on the root bone](#the-spear), so their big thrusts go to the side. Films made now include it.
+
+`python.exe scripts/trial_shield.py` makes one picture of the shield at several sizes, guarding and on the arm.
 
 Move her with `ETeleportType::None` while a clip plays. A teleport in every frame wipes the motion the picture is built from, and she smears.
 

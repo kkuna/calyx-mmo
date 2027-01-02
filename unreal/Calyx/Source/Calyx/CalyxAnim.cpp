@@ -248,7 +248,7 @@ void FCalyxAnimProxy::SampleLocomotion(FPoseContext& Output)
 	Clock += Dt;
 	const float Speed = In.Velocity.Size2D();
 	UpdateDodge(Dt);
-	for (int32 W = 0; W < 2; ++W) Fight[W].Step(In, W == 1, Dt);
+	for (int32 W = 0; W < 2; ++W) Fight[W].Step(In, W == 1, Dt, Kits[W] && Kits[W]->IsNatural() ? Kits[W] : nullptr);
 	Fighting = FMath::Max3(Fight[0].Weight, Fight[1].Weight, Role.Weight);
 	UpdateGait(Dt);
 	UpdateTerrain(Dt);
@@ -516,6 +516,10 @@ void FCalyxAnimProxy::SampleKit(FPoseContext& Output)
 	else F = { Fight[K].Doing(), Fight[K].Phase(), Fight[K].Blow, Fight[K].Weight };
 	const UCalyxKit* Set = Kits[K];
 	Kit = FCalKitPose();
+	Blow.Clip = nullptr;
+	bLifted[0] = bLifted[1] = false;
+	if (Kits[0] && Kits[0]->IsNatural()) SampleBlow(Output, *Kits[0]);
+	if (Set && Set->IsNatural()) Set = nullptr;
 	const bool bStart = K != KitOf || Set != KitSet || KitShare.X <= 0;
 	if (!Set || F.Weight < 0.001f || K != KitOf || Set != KitSet) { KitPlayer.Reset(); KitShare = FSpring(); KitOf = K; KitSet = Set; }
 	if (!Set || F.Weight < 0.001f) return;
@@ -614,6 +618,51 @@ void FCalyxAnimProxy::SampleKit(FPoseContext& Output)
 	}
 }
 
+/**
+ * A recorded blow that plays as it was made, at its own speed. Here only the hips and legs, so that Shape can fit the feet to the ground.
+ * The rest goes on top of the finished pose, in BlowPlayer.
+ */
+void FCalyxAnimProxy::SampleBlow(FPoseContext& Output, const UCalyxKit& Set)
+{
+	const FBattleLayer& F = Fight[0];
+	const FCalKitMove* Move = In.Held == ECalyxWeapon::Spear && In.SwapTime < 0 && !F.IsBroken() && F.Weight > 0 && Rescue.Arms <= 0 ? Set.Find(F.Doing()) : nullptr;
+	if (Move && F.Seconds() >= Move->End - Move->Begin) Move = nullptr; // she settles into her stance
+	const FCalKitGrip* Grip = Move ? &Set.Grips[Move->Clip] : nullptr;
+	BlowStep.Step(Move && Move->bSteps && !In.bWish ? 1.f : 0.f, 40.f, Step);
+	const float Dodging = FMath::Clamp(DodgeLeg.X, 0.f, 1.f), Moves = MoveWeight * (1 - FMath::Clamp(BlowStep.X, 0.f, 1.f));
+	const float Standing = bAir ? 0.f : FMath::Square(1 - Moves) * (1 - Dodging) * (1 - Rescue.Legs);
+	Blow.HalfLife = Move ? (float)Move->Blend : 0.09f;
+	Blow.Stand = Standing;
+	if (Move)
+	{
+		Blow.Clip = BlowClip = Set.Clips[Move->Clip];
+		Blow.Serial = F.Number();
+		Blow.Time = Move->Begin + F.Seconds();
+		Blow.Look = In.ViewPitch * Move->Follow;
+		Blow.Turn = Move->Turn;
+		Blow.Point = Move->Point;
+		const int32 N = FMath::Clamp(FMath::RoundToInt(Blow.Time * 60), 0, Grip->Turn.Num() - 1);
+		Blow.Grip = Grip->Turn[N];
+		bLifted[0] = !Grip->DownLeft[N];
+		bLifted[1] = !Grip->DownRight[N];
+	}
+	BlowLegs.Step(Move ? 1.f : 0.f, 30.f, Step);
+	Kit.Stand = BlowClip ? Standing * FMath::Clamp(BlowLegs.X, 0.f, 1.f) : 0.f;
+	if (Kit.Stand < 0.001f) return;
+	FPoseContext One(Output);
+	CalyxKits::Take(*BlowClip, Blow.Time, Blow.Turn, One);
+	const int32 Spine = Output.Pose.GetBoneContainer().GetPoseBoneIndexForBoneName(TEXT("spine_01"));
+	const FCompactPoseBoneIndex Back = Spine == INDEX_NONE ? FCompactPoseBoneIndex(INDEX_NONE) : Output.Pose.GetBoneContainer().MakeCompactPoseIndex(FMeshPoseBoneIndex(Spine));
+	TArray<bool, TInlineAllocator<160>> Above;
+	Above.Init(false, Output.Pose.GetNumBones());
+	for (const FCompactPoseBoneIndex B : Output.Pose.ForEachBoneIndex())
+	{
+		const FCompactPoseBoneIndex Parent = Output.Pose.GetParentBoneIndex(B);
+		Above[B.GetInt()] = B == Back || (Parent.IsValid() && Above[Parent.GetInt()]);
+		if (Parent.IsValid() && !Above[B.GetInt()]) Output.Pose[B].BlendWith(One.Pose[B], Kit.Stand);
+	}
+}
+
 void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 {
 	const float Dt = Step;
@@ -694,8 +743,9 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 		FootRot[S] = R.At(Leg[S][2]).GetRotation();
 		Ball[S].Z = FMath::Max(Ball[S].Z, -AirRoom); // mixed clips can dip below the ground. Off the ground, a leg that pushes off or reaches down may
 		// Longer or shorter steps along the line of travel, and knees that rise to match.
-		Ball[S] += StrideDir * (((Ball[S] - HipsWere) | StrideDir) * (StrideScale - 1) * MoveWeight);
-		Ball[S].Z *= FMath::Lerp(1.f, StrideScale, 0.6f * MoveWeight);
+		const float Stride = MoveWeight * (KitShare.X > 0 ? 1.f : 1 - Kit.Stand);
+		Ball[S] += StrideDir * (((Ball[S] - HipsWere) | StrideDir) * (StrideScale - 1) * Stride);
+		Ball[S].Z *= FMath::Lerp(1.f, StrideScale, 0.6f * Stride);
 		if (Dodging > 0.001f)
 		{
 			// One foot reaches where the body is going, the other trails off its toes.
@@ -756,7 +806,7 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 			for (int32 N = 0; N < 2; ++N)
 			{
 				const FBattlePose& B = Fight[N].Pose;
-				const float W = Drawn(N) * Plant;
+				const float W = Drawn(N) * Plant * (N == 0 && KitShare.X <= 0 ? 1 - Kit.Stand : 1.f); // standing, a recorded blow moves the hips itself
 				P.AddToTranslation(B.At(FBattlePose::HipX) * W);
 				P.SetRotation(Yaw(B[FBattlePose::HipTurn] * W) * Pitch(B[FBattlePose::HipPitch] * W) * P.GetRotation());
 			}
@@ -824,7 +874,7 @@ void FCalyxAnimProxy::Shape(FCompactPose& Pose)
 		const FVector Hip = R.At(Leg[S][0]).GetLocation();
 		LegLength[S] = FVector::Dist(Hip, R.At(Leg[S][1]).GetLocation()) + FVector::Dist(R.At(Leg[S][1]).GetLocation(), R.At(Leg[S][2]).GetLocation());
 		const float P = FMath::Frac(Report.Phase + (S ? 0.5f : 0.f) + 0.5f) - 0.5f; // 0 at this foot's mid-stance
-		const bool bMayPlant = bLockFeet && !bAir && !bLeap && !(Stand > 0.5f && Role.Pose[S ? FRolePose::FRZ : FRolePose::FLZ] > 3) && !(Kit.Stand > 0.5f && Ball[S].Z > 5); // nor a foot that a blow has lifted
+		const bool bMayPlant = bLockFeet && !bAir && !bLeap && !(Stand > 0.5f && Role.Pose[S ? FRolePose::FRZ : FRolePose::FLZ] > 3) && !(Kit.Stand > 0.5f && (bLifted[S] || Ball[S].Z > 5)); // nor a foot that a blow has lifted
 		// A walking foot is down for well over half the stride, a running one for about a quarter.
 		const float Until = FMath::Lerp(FMath::Lerp(0.15f, 0.11f, FMath::SmoothStep(560.f, 720.f, Speed)), 0.24f, Gait);
 		// Coming to a stop, a foot that is down stays down wherever the stride has got to. Otherwise the blend to standing drags both along the ground.
@@ -1686,8 +1736,15 @@ bool FCalyxAnimProxy::Evaluate(FPoseContext& Output)
 	In.MeshToWorld.AddToTranslation(Off);
 	Shape(Output.Pose);
 #if !UE_BUILD_SHIPPING
-	if (bSeeker) Trial.Lay(Output, CalyxTrial::Now, Step);
+	if (bSeeker && CalyxTrial::Now.bOn) Trial.Lay(Output, CalyxTrial::Now, Step);
 #endif
+	if (bSeeker && Kits[0] && Kits[0]->IsNatural() && In.Held == ECalyxWeapon::Spear)
+	{
+		Blow.Shift = In.MeshToWorld.InverseTransformVectorNoScale(Off);
+		Blow.Aim = FMath::Clamp(-FRotator::NormalizeAxis(Behind), -40.f, 40.f); // while the body still comes round
+		BlowPlayer.Lay(Output, Blow, Step);
+	}
+	else BlowPlayer.Forget();
 	FTransform& Root = Output.Pose[FCompactPoseBoneIndex(0)];
 	Root = Root * FTransform(Ease); // the component still turns with the capsule
 	Root.AddToTranslation(Capsule.InverseTransformVectorNoScale(Off));

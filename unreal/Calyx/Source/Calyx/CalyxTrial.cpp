@@ -43,93 +43,6 @@
 
 FCalTrialNow CalyxTrial::Now;
 
-void FCalTrialPlayer::Lay(FPoseContext& Output, const FCalTrialNow& Now, float Dt)
-{
-	if (!Now.bOn) return;
-	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
-	const int32 Num = Output.Pose.GetNumBones();
-	auto Find = [&](const TCHAR* Name) { const int32 M = Bones.GetPoseBoneIndexForBoneName(Name); return M == INDEX_NONE ? INDEX_NONE : Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(M)).GetInt(); };
-	static const TCHAR* Names[5] = { TEXT("spine_01"), TEXT("spine_02"), TEXT("spine_03"), TEXT("spine_04"), TEXT("spine_05") };
-	static const float Share[5] = { 0.35f, 0.6f, 0.82f, 1.f, 1.f }; // as in SampleKit: on the move each part of the back is nearer to the clip than the one below
-	int32 Spine[5];
-	for (int32 N = 0; N < 5; ++N) Spine[N] = Find(Names[N]);
-	const int32 Hand = Find(TEXT("hand_r")), Hang = Find(TEXT("ik_hand_r"));
-	if (Spine[0] == INDEX_NONE || Hand == INDEX_NONE || Hang == INDEX_NONE) return;
-
-	auto Solve = [&](const FCompactPose& P, TArray<FTransform>& Out)
-	{
-		Out.SetNum(Num);
-		for (const FCompactPoseBoneIndex B : P.ForEachBoneIndex())
-		{
-			const FCompactPoseBoneIndex Parent = P.GetParentBoneIndex(B);
-			Out[B.GetInt()] = Parent.IsValid() ? P[B] * Out[Parent.GetInt()] : P[B];
-		}
-	};
-	FPoseContext Own(Output);
-	Own = Output;
-	TArray<FTransform> OwnAt;
-	Solve(Own.Pose, OwnAt);
-
-	auto Compose = [&](FPoseContext& To, double At)
-	{
-		To = Own;
-		if (!Now.Clip) return;
-		FPoseContext Clip(Output);
-		Clip.ResetToRefPose();
-		FAnimationPoseData Data(Clip);
-		Now.Clip->GetAnimationPose(Data, FAnimExtractContext(FMath::Clamp(At, 0., Now.Clip->GetPlayLength() - 1e-3), false, {}, false));
-		Clip.Pose[FCompactPoseBoneIndex(0)] = Own.Pose[FCompactPoseBoneIndex(0)]; // the film moves her by the clip's own way
-		Clip.Pose.NormalizeRotations();
-		TArray<FTransform> ClipAt, NewAt;
-		Solve(Clip.Pose, ClipAt);
-		NewAt.SetNum(Num);
-		TArray<bool> Above;
-		Above.Init(false, Num);
-		for (const FCompactPoseBoneIndex B : To.Pose.ForEachBoneIndex())
-		{
-			const int32 N = B.GetInt();
-			if (!N) { NewAt[N] = To.Pose[B]; continue; }
-			const int32 Parent = To.Pose.GetParentBoneIndex(B).GetInt();
-			Above[N] = N == Spine[0] || Above[Parent];
-			const FString Name = Bones.GetReferenceSkeleton().GetBoneName(Bones.MakeMeshPoseIndex(B).GetInt()).ToString();
-			// Her right fist stays closed round the shaft, as it is today.
-			const bool bFinger = Name.EndsWith(TEXT("_r")) && (Name.StartsWith(TEXT("index_")) || Name.StartsWith(TEXT("middle_")) || Name.StartsWith(TEXT("ring_")) || Name.StartsWith(TEXT("pinky_")) || Name.StartsWith(TEXT("thumb_")));
-			FTransform Moving = Above[N] ? Clip.Pose[B] : Own.Pose[B];
-			for (int32 S = 0; S < 5; ++S) if (N == Spine[S])
-			{
-				Moving = Own.Pose[B];
-				Moving.SetRotation(NewAt[Parent].GetRotation().Inverse() * FQuat::Slerp(OwnAt[N].GetRotation(), ClipAt[N].GetRotation(), Share[S]));
-			}
-			NewAt[N] = Moving * NewAt[Parent];
-			FTransform Is;
-			Is.Blend(Moving, Clip.Pose[B], Now.Legs);
-			if (bFinger) Is = Own.Pose[B];
-			Is.NormalizeRotation();
-			To.Pose[B] = Is;
-		}
-	};
-	FPoseContext Made(Output);
-	Compose(Made, Now.Time);
-	const bool bNew = Now.Serial != Last;
-	Last = Now.Serial;
-	Inertia.Apply(Made, bNew, Now.HalfLife, Dt, [&](FPoseContext& Was, double Look) { Compose(Was, Now.Time - Look); });
-	Output = Made;
-
-	// The spear sits in the fist as the recorded weapon did.
-	if (Held < 0.01f) Grip = Now.Grip;
-	Held = FMath::FInterpConstantTo(Held, Now.Clip ? 1.f : 0.f, Dt, Now.Clip ? 9.f : 5.f);
-	Grip = FQuat::Slerp(Grip, Now.Grip, 1 - FMath::Exp(-25 * Dt));
-	TArray<FTransform> At;
-	Solve(Output.Pose, At);
-	FTransform Rel = OwnAt[Hang].GetRelativeTransform(OwnAt[Hand]);
-	const float W = FMath::SmoothStep(0.f, 1.f, Held);
-	Rel.SetRotation(FQuat::Slerp(Rel.GetRotation(), Grip, W));
-	Rel.SetLocation(FMath::Lerp(Rel.GetLocation(), FVector(-8.5, 3, 0), (double)W)); // the middle of a closed right fist
-	const FCompactPoseBoneIndex I(Hang);
-	Output.Pose[I] = (Rel * At[Hand]).GetRelativeTransform(At[Output.Pose.GetParentBoneIndex(I).GetInt()]);
-	Output.Pose[I].NormalizeRotation();
-}
-
 namespace CalyxTrialFilm
 {
 namespace
@@ -149,7 +62,11 @@ namespace
 		int32 Skill = -1;
 		bool bKeep = true; // false plays it before the film begins, so that everything has loaded
 		TArray<FVector2f> Primary, Secondary, Up;
+		TArray<TPair<float, int32>> Skills; // when, and which
+		float Hound = 0; // cm ahead of her: a real machine to fight
 		FVector2f Move = FVector2f::ZeroVector; // ahead, right
+		FVector ShieldSize = FVector::OneVector;
+		bool bWorn = false, bGameCamera = false;
 		float From = 205, Away = 400, High = 60, Look = 10, Fov = 60;
 		TArray<FPart> Parts;
 	};
@@ -167,7 +84,9 @@ namespace
 		FVector Focus = FVector::ZeroVector;
 		float T = 0, Rest = -3, Waited = 0, NextAsk = 0;
 		int32 At = 0, Frames = 0, Playing = -1;
-		bool bPlaced = false, bRun = false, bPrimary = false, bSecondary = false, bSkill = false;
+		bool bPlaced = false, bRun = false, bPrimary = false, bSecondary = false;
+		int32 Used = 0; // skills of this scene
+		TWeakObjectPtr<AScrapHound> Foe;
 
 		bool Read(const FString& File)
 		{
@@ -195,7 +114,14 @@ namespace
 				Num(O, TEXT("seconds"), S.Seconds); Num(O, TEXT("skill_at"), S.SkillAt); Num(O, TEXT("slow"), S.Slow);
 				Num(O, TEXT("from"), S.From); Num(O, TEXT("away"), S.Away); Num(O, TEXT("high"), S.High); Num(O, TEXT("look"), S.Look); Num(O, TEXT("fov"), S.Fov);
 				O->TryGetNumberField(TEXT("skill"), S.Skill);
+				Num(O, TEXT("hound"), S.Hound);
+				if (S.Skill >= 0) S.Skills.Add({ S.SkillAt, S.Skill });
+				for (const FVector2f& K : Spans(O, TEXT("skills"))) S.Skills.Add({ K.X, (int32)K.Y });
 				O->TryGetBoolField(TEXT("keep"), S.bKeep);
+				O->TryGetBoolField(TEXT("worn"), S.bWorn);
+				O->TryGetBoolField(TEXT("game_camera"), S.bGameCamera);
+				const TArray<TSharedPtr<FJsonValue>>* Size;
+				if (O->TryGetArrayField(TEXT("shield_size"), Size)) S.ShieldSize = FVector((*Size)[0]->AsNumber(), (*Size)[1]->AsNumber(), (*Size)[2]->AsNumber());
 				S.Primary = Spans(O, TEXT("primary")); S.Secondary = Spans(O, TEXT("secondary")); S.Up = Spans(O, TEXT("up"));
 				const TArray<TSharedPtr<FJsonValue>>* Way;
 				if (O->TryGetArrayField(TEXT("move"), Way)) S.Move = FVector2f((*Way)[0]->AsNumber(), (*Way)[1]->AsNumber());
@@ -281,7 +207,7 @@ namespace
 			const float Was = P.From + FMath::Max(T - Dt - P.At, 0.f) * P.Rate;
 			N.Clip = P.Clip.Get();
 			N.Time = P.From + (T - P.At) * P.Rate;
-			N.Legs = P.Legs;
+			N.Legs = N.Stand = P.Legs;
 			N.Grip = P.Grip[FMath::Clamp(FMath::RoundToInt(N.Time * 60), 0, P.Grip.Num() - 1)];
 			const int32 Pair = FMath::Clamp(FMath::RoundToInt(N.Time * 60), 0, P.Plate.Num() / 2 - 1) * 2;
 			N.Face = P.Plate.Num() ? P.Plate[Pair] : FVector::ZeroVector;
@@ -330,7 +256,7 @@ namespace
 			}
 			auto Clear = [World](auto* Kind) { for (TActorIterator<std::remove_pointer_t<decltype(Kind)>> It(World); It; ++It) It->Destroy(); };
 			Clear((AReachMachine*)nullptr);
-			Clear((AScrapHound*)nullptr);
+			if (!bRun || List[At].Hound <= 0) Clear((AScrapHound*)nullptr);
 			Clear((ABellowBull*)nullptr);
 			if (!bRun && FAssetCompilingManager::Get().GetNumRemainingAssets() > 0) return true;
 			const FScene& S = List[At];
@@ -339,23 +265,37 @@ namespace
 			const FVector Eye = Focus + FRotator(0, Yaw + S.From, 0).Vector() * S.Away + FVector(0, 0, S.High), Seen = Focus + FVector(0, 0, S.Look);
 			Camera->SetActorLocationAndRotation(Eye, (Seen - Eye).Rotation());
 			Camera->GetCameraComponent()->SetFieldOfView(S.Fov);
-			if (PC->GetViewTarget() != Camera.Get()) PC->SetViewTarget(Camera.Get());
-			PC->SetControlRotation(FRotator(-4, Yaw, 0));
+			AActor* View = S.bGameCamera ? (AActor*)Me : Camera.Get();
+			if (PC->GetViewTarget() != View) PC->SetViewTarget(View);
+			CalyxTrial::Now.ShieldSize = S.ShieldSize;
+			CalyxTrial::Now.bWorn = S.bWorn;
+			// In a fight she faces the machine and keeps the spear's distance, as a player would.
+			FVector ToFoe = bRun && S.Hound > 0 && Foe.IsValid() ? Foe->GetActorLocation() - Me->GetActorLocation() : FVector::ZeroVector;
+			ToFoe.Z = 0;
+			PC->SetControlRotation(FRotator(S.Hound > 0 ? -10 : -4, S.Hound <= 0 ? Yaw : ToFoe.Size() > 150 ? ToFoe.Rotation().Yaw : PC->GetControlRotation().Yaw, 0));
+			if (const double Far = ToFoe.Size(); Far > 1 && (Far < 250 || Far > 340)) Me->AddMovementInput(ToFoe / (Far < 250 ? -Far : Far), 1.f);
 			if (!bRun)
 			{
 				Play(*Me, S, Dt);
 				if (Me->PoseInput.Held != ECalyxWeapon::Spear) { if (Waited > NextAsk) { Me->Combat->RequestSwap(); NextAsk = Waited + 1.5f; } return true; }
 				Rest += Dt;
-				if (Rest < 0.8f || (S.Skill >= 0 && Me->Combat->CooldownLeft(CalyxWeapons::Skill(ECalyxWeapon::Spear, S.Skill)) > 0)) return true;
+				if (Rest < 0.8f || S.Skills.ContainsByPredicate([Me](const TPair<float, int32>& K) { return Me->Combat->CooldownLeft(CalyxWeapons::Skill(ECalyxWeapon::Spear, K.Value)) > 0; })) return true;
 				bRun = true;
-				bSkill = false;
+				Used = 0;
 				T = 0;
+				if (S.Hound > 0)
+				{
+					const FVector2D There = FVector2D(Me->GetActorLocation() + FRotator(0, Yaw, 0).Vector() * S.Hound);
+					FActorSpawnParameters How;
+					How.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+					Foe = World->SpawnActor<AScrapHound>(FVector(There, ReachTraversal::SurfaceZ(There)), FRotator(0, Yaw + 180, 0), How);
+				}
 			}
 			Write(*Me, S);
 			auto Held = [this](const TArray<FVector2f>& Keys) { for (const FVector2f& K : Keys) if (T >= K.X && T < K.Y) return true; return false; };
 			if (Held(S.Primary) != bPrimary) { bPrimary = !bPrimary; bPrimary ? Me->Combat->PrimaryPressed() : Me->Combat->PrimaryReleased(); }
 			if (Held(S.Secondary) != bSecondary) Second(*PC, !bSecondary);
-			if (S.Skill >= 0 && !bSkill && T >= S.SkillAt) { bSkill = true; Me->Combat->SkillPressed(S.Skill); }
+			if (S.Skills.IsValidIndex(Used) && T >= S.Skills[Used].Key) Me->Combat->SkillPressed(S.Skills[Used++].Value);
 			Play(*Me, S, Dt);
 			const FVector Way = FRotator(0, Yaw, 0).RotateVector(FVector(S.Move.X, S.Move.Y, 0));
 			if (!Way.IsNearlyZero()) Me->AddMovementInput(Way, CalyxTrial::Now.Clip ? S.Slow : 1.f);

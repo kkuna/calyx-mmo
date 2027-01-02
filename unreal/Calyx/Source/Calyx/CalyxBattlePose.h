@@ -3,6 +3,7 @@
 #include "CalyxWeaponData.h"
 
 struct FCalyxPoseInput;
+class UCalyxKit;
 
 /** One fighting pose as plain numbers. Lengths are cm in mesh space: +X left, +Y forward, +Z up. Angles are degrees, turns are positive to the right. */
 struct FBattlePose
@@ -29,7 +30,8 @@ struct FBattlePose
  */
 struct FBattleLayer
 {
-	void Step(const FCalyxPoseInput& In, bool bBow, float Dt);
+	/** Natural: recorded blows at their own speed. Under those she simply keeps her stance, so that everything before and after joins on to it. */
+	void Step(const FCalyxPoseInput& In, bool bBow, float Dt, const UCalyxKit* Natural = nullptr);
 
 	FBattlePose Pose;
 	float Weight = 0;    // 0 leaves the original pose exactly as it was
@@ -38,11 +40,16 @@ struct FBattleLayer
 	ECalAction Doing() const { return Act; }
 	/** Where the action is: 1 the blow lands, 2 recovery begins, 3 the action ends, 4 the follow-through is over. */
 	float Phase() const;
+	/** The same in seconds since the press, at the pace of the table, and whether it was broken off. Every blow has another number. */
+	float Seconds() const { return Age; }
+	bool IsBroken() const { return Cut < 1; }
+	int32 Number() const { return Count; }
 	bool bKit = false;   // this character has used the full kit, so the two-handed trial grip on the spear is retired
 
 private:
 	ECalAction Act = ECalAction::None, FedAct = ECalAction::None; // being played, and last asked for
 	float Age = 0, FedAge = -1;
+	int32 Count = 0;
 	float Clip = 0, Hold = 0, HoldV = 0, Guard = 0, GuardV = 0;
 	float Cut = 1;       // falls to 0 when an action is broken off
 	float DrawnAt = 0;

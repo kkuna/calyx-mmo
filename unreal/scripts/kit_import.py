@@ -1,20 +1,21 @@
-"""Bring recorded fighting motion to the Seeker, one weapon at a time, from the animations of Epic's free Paragon characters.
+"""Bring recorded fighting motion to the Seeker, one weapon at a time, from free animations on Fab.
 
     python scripts/kit_import.py Bow          retarget to Manny, copy into the game, write down which clip plays for which action
     python scripts/kit_import.py Bow --index  only the last step, after a change of the table below
 
-The characters are free on Fab, each in a listing of its own (named in KITS below). Add one to any Unreal project with the Fab window of the
+Each kit has a listing of its own on Fab (named in KITS below). Add it to any Unreal project with the Fab window of the
 editor, and say where that project's Content folder is in the variable CALYX_KITS or in the one-line file cache/kits.txt. Without either,
 the script looks in cache/fab-inspect/Content. It only reads from there, and takes the animations and the skeleton they need. The
-models, materials, effects and sounds belong to another game's characters and stay where they are.
+models, materials, effects and sounds stay where they are.
 
 The clips are retargeted in a project of their own, cache/kit-import, and go to Content/Hunt/LocalKits/<weapon>, which Git ignores.
-A weapon without its kit keeps its drawn poses. See design/battle-pose.md.
+A weapon without its kit keeps its drawn poses. See design/battle-pose.md. The bow and the spear are in use. The other kits are retired.
 """
 from pathlib import Path
 import json
 import math
 import os
+import re
 import sys
 
 try:
@@ -36,6 +37,12 @@ ACTIONS = ("None Thrust1 Thrust2 Thrust3 Lunge Taunt Slam Dome Arrow Fire Frost 
 # points: for someone with empty hands. Our weapon is in the right one, and this says where its head looks: the second of the clip, degrees to
 # the right, degrees up. Over 90 leans back over the shoulder.
 # upper: her hips and legs keep the drawn stance. bend: her back leans forward by no more than about this many degrees.
+# natural: the clips play as they were recorded, at their own speed, and no key stretches them. Of these, `begin` is the second of the clip at
+# the press, `end` the one where its movement is over, and follow how much of the look up and down the blow goes along with. turn: the whole clip
+# faces that many degrees further right. The import works it out, so that the point is on the line she aims along when the blow `lands`, and
+# check_fight.py ArcSpear measures it in the game. blend: half of what she did before is gone after
+# that many seconds. The slam has the longest way to go before it lands. steps: the clip steps forward, and the server's step carries it. clips and meshes are
+# folders below `folder`, weapon is the bone of the recorded weapon and its axis to the point, as in trial_clips.py.
 # loads: until the blow lands the load clip plays, driven by the draw. aimed: at the blow the weapon points exactly where the player looks.
 KITS = {
     "Bow": dict(
@@ -48,8 +55,20 @@ KITS = {
             Tear=dict(clip="R_Ability_Slow_Fire", loads=True, keys=[(1, 0.02), (2, 0.12), (3, 0.38), (4, 0.75)]),
             Volley=dict(clip="Q_Ability", aimed=False, keys=[(0, 0.0), (0.55, 0.16), (1, 0.217), (2, 0.37), (3, 0.60), (4, 0.95)]),
         )),
-    # Both hands on a long glaive. The shield moves (Lunge, Taunt, Dome and the guard) have no counterpart and keep their drawn poses.
+    # A spear in the right hand and nothing in the left, which suits a shield. Guard, Lunge, Taunt and Dome keep their drawn poses. The owner chose
+    # these from film on 2 January 2027 (trial_film.py). The clips land within 0.03 s of the server's blows by themselves.
     "Spear": dict(
+        listing="Mega Spear Animation Pack, https://www.fab.com/listings/a6f8de4a-b0a3-4b9b-8afc-bd6f1bf20bfa", natural=True,
+        folder="SpearAnimationsV2", clips="Animations/Character", meshes="Mannequin/Character/Mesh", mesh="SK_Mannequin", weapon=dict(bone="ik_hand_gun", axis=(0, 0, 1)),
+        moves=dict(
+            Thrust1=dict(clip="A_1H_03_Jab_Mid", lands=0.20, begin=0, end=0.667, follow=0.6),
+            Thrust2=dict(clip="A_1H_03_Jab_High", lands=0.20, begin=0, end=0.667, follow=0.6),
+            Thrust3=dict(clip="A_1H_03_Thrust_Mid", lands=0.30, steps=True, begin=0, end=0.833, follow=0.6),
+            Slam=dict(clip="A_1H_04_Stab_Down", lands=0.20, blend=0.045, begin=0, end=0.667),
+        )),
+    # ---- Retired on 2 January 2027: the owner played the kits below and liked none of them. They still import, for anyone who wants to look again.
+    # Both hands on a long glaive. The shield moves (Lunge, Taunt, Dome and the guard) have no counterpart and keep their drawn poses.
+    "FengMao": dict(
         listing="Paragon: Feng Mao, https://www.fab.com/listings/af344d79-eca6-4b6c-aae9-87c617a27ba1",
         folder="ParagonFengMao/Characters/Heroes/FengMao", mesh="FengMao_GDC", shaft=dict(foot="weapon_butt_03", tip="weapon_bladeA_05", edge="weapon_bladeE_01"),
         moves=dict(
@@ -65,10 +84,10 @@ KITS = {
         moves=dict(
             MaulSwing=dict(clip="PrimaryAttack_C_Slow", keys=[(0, 0.0), (0.7, 0.115), (1, 0.19), (2, 0.27), (3, 0.50), (4, 0.95)],
                            back=dict(clip="PrimaryAttack_B_Slow", keys=[(0, 0.03), (0.7, 0.12), (1, 0.195), (2, 0.27), (3, 0.50), (4, 0.95)])),
-            MaulSmash=dict(of="Spear", clip="Ultimate", hips=(74, 92), upright=20, keys=[(0, 0.80), (1, 0.955), (1.7, 1.11), (3, 1.18), (4, 1.20)]),
+            MaulSmash=dict(of="FengMao", clip="Ultimate", hips=(74, 92), upright=20, keys=[(0, 0.80), (1, 0.955), (1.7, 1.11), (3, 1.18), (4, 1.20)]),
             Cleave=dict(clip="PrimaryAttack_A_Slow", keys=[(0, 0.04), (1, 0.197), (2, 0.27), (3, 0.47), (4, 0.90)],
                         back=dict(clip="PrimaryAttack_D_Slow", keys=[(0, 0.08), (1, 0.205), (2, 0.29), (3, 0.50), (4, 0.95)])),
-            Leap=dict(of="Spear", clip="Ultimate", hips=(74, 92), upright=20, keys=[(0, 0.45), (0.7, 0.84), (1, 0.99), (1.7, 1.11), (3, 1.18), (4, 1.20)]),
+            Leap=dict(of="FengMao", clip="Ultimate", hips=(74, 92), upright=20, keys=[(0, 0.45), (0.7, 0.84), (1, 0.99), (1.7, 1.11), (3, 1.18), (4, 1.20)]),
         )),
     # He throws with bare hands. Overload Beam is held too long for any of his clips and keeps its drawn pose.
     "Pulse": dict(
@@ -203,6 +222,8 @@ def inside():
     """In the scratch project's editor: retarget, clean, measure where the recorded weapon sat in the hands, save."""
     weapon = os.environ["CALYX_KIT"]
     kit, target_path = KITS[weapon], TARGET.format(weapon)
+    if kit.get("natural"):
+        return as_recorded(kit, weapon, target_path)
     registry = unreal.AssetRegistryHelpers.get_asset_registry()
     registry.scan_paths_synchronous(["/Game"], True)
     target = unreal.load_asset(MANNY)
@@ -335,6 +356,26 @@ def inside():
     unreal.log(f"KIT IMPORT OK {len(pairs)}")
 
 
+def as_recorded(kit, weapon, target_path):
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from trial_clips import retarget_clips
+    found = retarget_clips(dict(kit, use="|".join(re.escape(m["clip"]) for m in kit["moves"].values())), weapon, target_path)
+    grips, aims = {}, {}
+    for name, known in found.items():
+        down = {}
+        for foot in ("ball_l", "ball_r"):
+            at = known["tracks"][foot]
+            pace = [30 * math.dist(at[max(n - 1, 0)], at[min(n + 1, len(at) - 1)]) for n in range(len(at))]
+            down[foot] = [p < 35 and a[2] < 5 for p, a in zip(pace, at)]
+        m = next(m for m in kit["moves"].values() if m["clip"] == name)
+        point, hips, root = (known["tracks"][b][round((m["begin"] + m["lands"]) * 60)] for b in ("point", "pelvis", "root"))
+        aims[name] = dict(turn=math.degrees(math.atan2(point[0] - root[0], point[1] - root[1])), point=[a - b for a, b in zip(point, hips)])
+        unreal.log(f"KIT {name}: turned {aims[name]['turn']:+.1f} degrees to the right")
+        grips[name] = dict(turn=known["grip"], down_left=down["ball_l"], down_right=down["ball_r"])
+    Path(os.environ["CALYX_KIT_FACTS"]).write_text(json.dumps(dict(load_at=[0.0] * 11, grips=grips, aims=aims)), encoding="utf-8")
+    unreal.log(f"KIT IMPORT OK {len(found)}")
+
+
 def index():
     """In the game's own editor: one asset that says which clip plays when."""
     weapon = os.environ["CALYX_KIT"]
@@ -355,9 +396,18 @@ def index():
     for action, m, back in rows_of(kit):
         row = unreal.CalKitMove()
         for key, value in dict(action=ACTIONS.index(action), clip=used.index(m["clip"]), other=back, loads=m.get("loads", False), aimed=m.get("aimed", True),
-                               keys=[unreal.Vector2D(*k) for k in m["keys"]]).items():
-            row.set_editor_property(key, value)
+                               keys=[unreal.Vector2D(*k) for k in m.get("keys", ())], **{k: m.get(k, 0) for k in ("begin", "end", "follow", "steps")}, blend=m.get("blend", 0.06), **facts.get("aims", {}).get(m["clip"], {})).items():
+            row.set_editor_property(key, unreal.Vector(*value) if key == "point" else value)
         moves.append(row)
+    grips = []
+    for name in used if "grips" in facts else ():
+        row, known = unreal.CalKitGrip(), facts["grips"][name]
+        row.set_editor_property("turn", [unreal.Quat(*q) for q in known["turn"]])
+        for key in ("down_left", "down_right"):
+            row.set_editor_property(key, known[key])
+        grips.append(row)
+    asset.set_editor_property("grips", grips)
+    asset.set_editor_property("shafts", [])
     if "shafts" in facts:
         shafts = []
         for name in used:
@@ -394,10 +444,11 @@ def outside(weapon, only_index):
         for pack in dict.fromkeys([weapon, *(m["of"] for _, m, _ in rows_of(kit) if "of" in m)]):
             kind = KITS[pack]
             source = Path(os.environ.get("CALYX_KITS") or (note.read_text(encoding="utf-8-sig").strip().strip('"') if note.is_file() else CACHE / "fab-inspect/Content")) / kind["folder"]
-            if not (source / "Animations").is_dir():
-                raise SystemExit(f"{source} has no Animations. Add {kind['listing']} to a project with the editor's Fab window, and name that project's Content "
+            parts = (kind.get("clips", "Animations"), kind.get("meshes", "Meshes"))
+            if not (source / parts[0]).is_dir():
+                raise SystemExit(f"{source} has no {parts[0]}. Add {kind['listing']} to a project with the editor's Fab window, and name that project's Content "
                                  f"folder in CALYX_KITS or {note}.\nThe game plays without it, with its drawn poses.")
-            for part in ("Animations", "Meshes"):
+            for part in parts:
                 for file in (source / part).rglob("*.uasset"):
                     copy(file, content / kind["folder"] / file.relative_to(source))
         for file in (ROOT / "Calyx/Content/Characters/Mannequins/Meshes").glob("*.uasset"):

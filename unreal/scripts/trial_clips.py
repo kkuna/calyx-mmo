@@ -101,14 +101,20 @@ def retarget():
 
 
 def retarget_set(name):
-    kit, maths, poses = SETS[name], unreal.MathLibrary, unreal.AnimPoseExtensions
+    facts = retarget_clips(SETS[name], name, "/SpearTrial/" + name)
+    (Path(os.environ["CALYX_TRIAL_OUT"]) / f"{name}.json").write_text(json.dumps(facts), encoding="utf-8")
+
+
+def retarget_clips(kit, name, target_path):
+    """Nothing but a retarget, and what there is to know about each clip. Also what scripts/kit_import.py uses for a kit that plays as it was recorded."""
+    maths, poses = unreal.MathLibrary, unreal.AnimPoseExtensions
     registry = unreal.AssetRegistryHelpers.get_asset_registry()
-    registry.scan_paths_synchronous(["/Game", "/SpearTrial"], True)
+    registry.scan_paths_synchronous(["/Game", "/" + target_path.split("/")[1]], True)
     source, target = unreal.load_asset(f"/Game/{kit['folder']}/{kit['meshes']}/{kit['mesh']}"), unreal.load_asset(MANNY)
     if not (source and target):
         raise RuntimeError("The meshes did not load")
     library, tools, rigs = unreal.EditorAssetLibrary, unreal.AssetToolsHelpers.get_asset_tools(), f"/Game/Rigs/{name}"
-    for path in (rigs, "/SpearTrial/" + name):
+    for path in (rigs, target_path):
         if library.does_directory_exist(path):
             library.delete_directory(path)
     ours = tools.create_asset("IK_Source", rigs, unreal.IKRigDefinition, unreal.IKRigDefinitionFactory())
@@ -127,7 +133,7 @@ def retarget_set(name):
     found = {str(a.asset_name): a for a in registry.get_assets_by_path(f"/Game/{kit['folder']}/{kit['clips']}", True) if str(a.asset_class_path.asset_name) == "AnimSequence"}
     wanted = sorted(n for n in found if re.fullmatch(kit["use"], n))
     batch = unreal.IKRetargetBatchOperationInputs()
-    for key, value in dict(assets_to_retarget=[found[w] for w in wanted], source_mesh=source, target_mesh=target, ik_retarget_asset=rig, target_path="/SpearTrial/" + name,
+    for key, value in dict(assets_to_retarget=[found[w] for w in wanted], source_mesh=source, target_mesh=target, ik_retarget_asset=rig, target_path=target_path,
                            include_referenced_assets=False, overwrite_existing_files=True).items():
         batch.set_editor_property(key, value)
     facts, worst = {}, {}
@@ -172,9 +178,9 @@ def retarget_set(name):
         mean = {k: round(sum(v) / len(v), 1) for k, v in off.items()}
         worst[clip.get_name()] = max(mean.values())
         facts[clip.get_name()] = dict(length=was.get_play_length(), grip=grip, plate=plate, tracks=rows, apart=mean)
-    (Path(os.environ["CALYX_TRIAL_OUT"]) / f"{name}.json").write_text(json.dumps(facts), encoding="utf-8")
     for name2, angle in worst.items():
         unreal.log(f"TRIAL {name2}: {facts[name2]['length']:.2f} s, limbs within {angle} degrees of the recorded ones on average, goes {math.dist(facts[name2]['tracks']['root'][0], facts[name2]['tracks']['root'][-1]):.0f} cm")
+    return facts
 
 
 
@@ -220,9 +226,9 @@ def scratch(step, name):
         raise SystemExit(f"Failed. See {log}")
 
 
-if unreal is not None:
+if unreal is not None and "CALYX_TRIAL_STEP" in os.environ:  # not when kit_import.py borrows from here
     dict(list=listing, grips=grips, retarget=retarget)[os.environ["CALYX_TRIAL_STEP"]]()
-elif __name__ == "__main__":
+elif unreal is None and __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("set", nargs="+", choices=["list", "grips", *SETS])

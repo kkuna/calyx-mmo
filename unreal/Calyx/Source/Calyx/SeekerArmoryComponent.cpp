@@ -173,8 +173,12 @@ void USeekerArmoryComponent::Present(float DeltaSeconds, bool bBow, bool bGuardi
 	using namespace SeekerArmory;
 	if (!Dress()) return;
 	bGuarding &= !bBow;
+	bool bWorn = false; // open along the forearm while she does not guard
+#if !UE_BUILD_SHIPPING
+	bWorn = CalyxTrial::Now.bWorn && !bBow;
+#endif
 	const bool bGuards = Kit && Kit->AreGuardsWorn(), bSeen = Parts[Plate]->WasRecentlyRendered(0.25f) || Parts[Quiver]->WasRecentlyRendered(0.25f);
-	const uint8 Asked = uint8(bBow) | uint8(bGuarding) << 1 | uint8(bGuards) << 2;
+	const uint8 Asked = uint8(bBow) | uint8(bGuarding) << 1 | uint8(bGuards) << 2 | uint8(bWorn) << 3;
 	Charge01 = FMath::Clamp(Charge01, 0.f, 1.f);
 	// Out of sight the shield goes straight to where it belongs, once.
 	const bool bSnap = !bPlaced || !bSeen;
@@ -185,7 +189,7 @@ void USeekerArmoryComponent::Present(float DeltaSeconds, bool bBow, bool bGuardi
 	{
 		Stow = Back;
 		Raise.Snap(bGuarding);
-		Open.Snap(bGuarding);
+		Open.Snap(bGuarding || bWorn);
 		Charge = Charge01;
 		Pulse = 0;
 	}
@@ -194,8 +198,8 @@ void USeekerArmoryComponent::Present(float DeltaSeconds, bool bBow, bool bGuardi
 		// Folded before it leaves the arm, home before it opens: swivel, then unfold, and the same in reverse.
 		if (Open.X < 0.3f && !(SwapTime >= 0 && SwapTime < 0.04f)) Stow = FMath::FInterpConstantTo(Stow, Back, Dt, 1 / 0.3f);
 		const bool bUp = bGuarding && Stow <= 0;
-		Raise.Step(bUp || Open.X > 0.45f ? 1.f : 0.f, 38.f, 1.f, Dt);
-		Open.Step(bUp && Raise.X > 0.3f ? 1.f : 0.f, 34.f, 0.6f, Dt);
+		Raise.Step(bUp || (Open.X > 0.45f && !bWorn) ? 1.f : 0.f, 38.f, 1.f, Dt);
+		Open.Step((bUp && Raise.X > 0.3f) || (bWorn && Stow <= 0) ? 1.f : 0.f, 34.f, 0.6f, Dt);
 		if (Charge01 > Charge + 0.05f && Pulse < 0.5f) Pulse = 1; // a caught blow runs out through the plates
 		Charge = FMath::FInterpTo(Charge, Charge01, Dt, 12.f);
 		Pulse = FMath::FInterpConstantTo(Pulse, 0.f, Dt, 2.4f);
@@ -206,7 +210,7 @@ void USeekerArmoryComponent::Present(float DeltaSeconds, bool bBow, bool bGuardi
 	Light(3, Pulse);
 
 	// Folded on the arm or the back it simply rides its bone. Only a raised or moving shield follows the hand.
-	const bool bRest = Stow == Back && !bGuarding && Raise.X == 0 && Open.X == 0;
+	const bool bRest = Stow == Back && !bGuarding && Raise.X == 0 && Open.X == (bWorn ? 1.f : 0.f);
 	if (bRest && Settled == Asked) return;
 	TurnLeaves();
 	PlaceShield(Clear + (bGuards ? ClearGuards : 0.f) + Kick * 4 * FMath::Clamp(Open.X, 0.f, 1.f) * (1 - FMath::Clamp(Open.X, 0.f, 1.f)));
@@ -234,8 +238,11 @@ void USeekerArmoryComponent::PlaceShield(float Clearance)
 	const double Slide = FMath::Lerp(RideSlide, RaisedSlide, Up01), Lean = Along | Face, Stand = FMath::Max(ReachHand * Lean, -ReachElbow * Lean) - Slide * Lean + Clearance;
 	const FVector Top = Flat(Thumb, Face, Flat(FVector::UpVector, Face, Out)), Rest = Flat(-Along, Face, Top);
 	const double Swivel = FMath::Atan2((Rest ^ Top) | Face, Rest | Top);
-	const FTransform OnArm = Posed(Seat + Along * Slide + Face * Stand, Face, FQuat(Face, Swivel * Up01).RotateVector(Rest));
+	FTransform OnArm = Posed(Seat + Along * Slide + Face * Stand, Face, FQuat(Face, Swivel * Up01).RotateVector(Rest));
 
+#if !UE_BUILD_SHIPPING
+	OnArm.SetScale3D(CalyxTrial::Now.ShieldSize);
+#endif
 	FTransform At = OnArm;
 	if (Stow > 0)
 	{
@@ -256,8 +263,9 @@ void USeekerArmoryComponent::PlaceShield(float Clearance)
 	if (Parts[Strut]->IsVisible() != bStrut) Parts[Strut]->SetVisibility(bStrut);
 	if (bStrut)
 	{
-		FTransform Post = Posed(Socket, Gap / Length, At.GetUnitAxis(EAxis::Z)).GetRelativeTransform(At);
+		FTransform Post = Posed(Socket, Gap / Length, At.GetUnitAxis(EAxis::Z));
 		Post.SetScale3D(FVector(Length / StrutLength, 1, 1));
+		Post = Post.GetRelativeTransform(At);
 		Parts[Strut]->SetRelativeTransform(Post);
 	}
 	const bool bGrip = Stow <= 0 && Up01 > 0.5f;

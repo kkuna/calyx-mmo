@@ -1,5 +1,6 @@
 #include "CalyxBattlePose.h"
 #include "CalyxCharacter.h"
+#include "CalyxKit.h"
 
 namespace CalyxBattle
 {
@@ -175,8 +176,13 @@ float FBattleLayer::Phase() const
 	return FMath::Min(3 + (Age - M.DurationSec) / FMath::Max(CalyxBattle::Moves[(int32)Act].Through, 0.05f), 4.f);
 }
 
-void FBattleLayer::Step(const FCalyxPoseInput& In, bool bBow, float Dt)
+void FBattleLayer::Step(const FCalyxPoseInput& In, bool bBow, float Dt, const UCalyxKit* Natural)
 {
+	auto Pictured = [&](ECalAction Action, float T, FBattlePose& Out)
+	{
+		if (Natural && Natural->Find(Action)) FMemory::Memcpy(Out.V, CalyxBattle::SpearReady.V, sizeof(Out.V));
+		else CalyxBattle::Sample(CalyxWeapons::Get(Action), CalyxBattle::Moves[(int32)Action], T, Out);
+	};
 	const bool bHeld = In.Held == (bBow ? ECalyxWeapon::Bow : ECalyxWeapon::Spear);
 	const bool bMine = bHeld && In.Action != ECalAction::None && (int32)In.Action <= (int32)ECalAction::Volley && CalyxWeapons::IsBow(In.Action) == bBow;
 	const bool bBroken = !bHeld || In.DodgeTime >= 0 || In.SwapTime >= 0;
@@ -193,7 +199,7 @@ void FBattleLayer::Step(const FCalyxPoseInput& In, bool bBow, float Dt)
 	{
 		FBattlePose Start;
 		// Another player's action can arrive a little way in. Carry on from there.
-		CalyxBattle::Sample(CalyxWeapons::Get(In.Action), CalyxBattle::Moves[(int32)In.Action], Fed, Start);
+		Pictured(In.Action, Fed, Start);
 		for (int32 C = 0; C < FBattlePose::Num; ++C) From.V[C] = Weight > 0 ? Pose.V[C] - Start.V[C] : 0.f;
 		FromWeight = Weight - 1;
 		Hold = HoldV = 0; // all of it is in From now, and the string may already be loose
@@ -201,6 +207,7 @@ void FBattleLayer::Step(const FCalyxPoseInput& In, bool bBow, float Dt)
 		DrawnAt = In.Action == ECalAction::Arrow ? FMath::Max(Draw, 0.35f) : Fed < CalyxWeapons::Get(In.Action).WindupSec ? In.Draw : 0.9f;
 		FromDraw = Weight > 0 ? Draw - DrawnAt : 0.f;
 		Act = In.Action;
+		++Count;
 		Age = Fed;
 		Cut = 1;
 	}
@@ -221,7 +228,7 @@ void FBattleLayer::Step(const FCalyxPoseInput& In, bool bBow, float Dt)
 		FromTime += Dt;
 		// The string hand must be away at once. A blow may use half of its wind-up to get there.
 		const float Fade = 1 - FMath::SmoothStep(0.f, bBow ? 0.06f : FMath::Clamp(Move.WindupSec * 0.6f, 0.05f, 0.09f), FromTime);
-		CalyxBattle::Sample(Move, K, Age, Hit);
+		Pictured(Act, Age, Hit);
 		for (int32 C = 0; C < FBattlePose::Num; ++C) Hit.V[C] += From.V[C] * Fade;
 		BlowDraw += FromDraw * Fade;
 		const float Out = 1 - FMath::SmoothStep(CalyxBattle::When(Move, K, K.Release), CalyxBattle::When(Move, K, 4), Age);

@@ -2,11 +2,12 @@
 
 # The order of every film, with its captions.
 ORDER = [("combo", "Left-click combo"), ("slam", "Arc Slam"), ("guard", "Guard"), ("lunge", "Shock Lunge"), ("taunt", "Pulse Taunt"), ("dome", "Aegis Dome"),
-         ("run", "Combo, running forward"), ("strafe", "Combo, moving sideways"), ("blend", "One blow from standing, and back, twice"), ("close", "Combo and Arc Slam from the side")]
+         ("run", "Combo, running forward"), ("strafe", "Combo, moving sideways"), ("blend", "One blow from standing, and back, twice"), ("close", "Combo and Arc Slam from the side"),
+         ("hound", "Against a Scrap Hound"), ("player", "The same from the player's camera")]
 # from: degrees to the right of where she faces. away, high, look: cm. look is where the camera aims, above or below her middle.
 # The shield is on her left arm, so its moves are seen from behind her left.
 LEFT = {"from": 232, "away": 400, "high": 75, "look": -2, "fov": 52}
-CAMERA = dict(wide=dict(LEFT, **{"from": 142}), close={"from": 78, "away": 340, "high": 25, "look": -2, "fov": 54}, guard=LEFT, lunge=LEFT, taunt=LEFT, dome=LEFT)
+CAMERA = dict(wide=dict(LEFT, **{"from": 142}), close={"from": 78, "away": 340, "high": 25, "look": -2, "fov": 54}, guard=LEFT, lunge=LEFT, taunt=LEFT, dome=LEFT, hound={"from": 110, "away": 560, "high": 70, "look": -5, "fov": 56})
 
 # Today's moves, through the real keys.
 REFERENCE = dict(
@@ -21,6 +22,9 @@ REFERENCE = dict(
     blend=dict(seconds=4.0, primary=[[0.5, 0.6], [2.3, 2.4]]),
     close=dict(seconds=4.6, primary=[[0.4, 2.2]], skill=2, skill_at=3.0),
 )
+# What is in the game now: the same shots, then real fights. In those she guards before, between and after her blows, so that every join is in the film.
+FIGHT = dict(seconds=8.0, hound=520, secondary=[[0.2, 1.1], [3.9, 4.8]], primary=[[1.2, 3.2], [5.9, 7.3]], skills=[[3.3, 2], [4.9, 0]])
+BUILT = dict(REFERENCE, hound=FIGHT, player=dict(FIGHT, game_camera=True))
 
 
 def chain(*parts, start=0.4, **also):

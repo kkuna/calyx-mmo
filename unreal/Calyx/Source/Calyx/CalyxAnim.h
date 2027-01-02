@@ -82,6 +82,7 @@ protected:
 	void SampleLocomotion(FPoseContext& Output);
 	void SampleMotion(FPoseContext& Output);
 	void SampleKit(FPoseContext& Output);
+	void SampleBlow(FPoseContext& Output, const UCalyxKit& Set);
 	void Shape(FCompactPose& Pose);
 	void Fill(FCompactPose& Pose) const;
 	float Step = 0;
@@ -120,11 +121,16 @@ protected:
 	int32 KitClip = 0;            // the last clip and second of a weapon with a shaft
 	float KitTime = 0;
 	float KitBreath = 0;
+	FCalBlowPlayer BlowPlayer;    // a kit that plays at its own speed: the spear
+	FCalBlowNow Blow;
+	FSpring BlowLegs, BlowStep;   // how far her hips and legs are in the clip, and how far the server's step belongs to it
+	const UAnimSequence* BlowClip = nullptr; // the last one, for the legs on their way back
+	bool bLifted[2] = {};         // a foot the clip has in the air
 	FRoleLayer Role;              // the maul and the two staffs. See role-pose.md
 	float Fighting = 0;           // the strongest of the three
 	FRescueLayer Rescue;          // kneeling, over everything else. See rescue-pose.md
 #if !UE_BUILD_SHIPPING
-	FCalTrialPlayer Trial;        // clips on trial, in a film and nowhere else
+	FCalBlowPlayer Trial;         // clips on trial, in a film and nowhere else
 #endif
 	uint8 Build = 1;              // 0 slight, 1 as sculpted, 2 broad. Girth only, see Fill
 	FCalMotionPlayer Player;      // plays the captured clips. See movement.md
