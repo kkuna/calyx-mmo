@@ -2,6 +2,7 @@
 // See design/reach.md and design/traversal.md.
 #include "CalyxWorld.h"
 #include "CalyxValley.h"
+#include "CalyxLandmarks.h"
 #include "ReachTraversal.h"
 #include "ReachNavigation.h"
 #include "CalyxRescue.h"
@@ -1079,6 +1080,7 @@ TArray<FReachSolid> ReachSolids()
 		AddTrunk(Beacons[I] + FVector(0, 0, bTerrace ? 92 : 120), bTerrace ? 30.f : 38.f, bTerrace ? 120.f : 150.f);
 	}
 	WestReachArt::AppendSolids(Out);
+	Landmarks::AppendSolids(Out);
 
 	// ---- the plain shapes that mark the rest of the valley. Last, because the gates on the Ash stair come and go
 	for (const Valley::FMark& M : Valley::Marks())

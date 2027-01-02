@@ -52,8 +52,11 @@ Restored Relays shorten every return trip. Keep something worth stopping for abo
 | **The Dish**, above town | The Reach, the High road | Home |
 | **The broken ring**, Relay 1 | The Reach, the East road | The river crossing |
 | **The leaning tower**, Relay 2 | The Aqueduct Gate onward | Sunk Street |
+| **The Aqueduct Gate** | The East road, from 200 m | The end of the Reach |
 | **The Titan**, along the north crest | Almost everywhere | North |
 | **The Crater beam** | High ground, and everywhere at dusk | Where the story ends |
+
+What these places are made of is settled in [the Old World and what is left of it](13-old-world-and-what-is-left.md). The [Broken Overpass and the Aqueduct Gate](../unreal/design/landmarks.md) are built, and the gate's stone will become concrete.
 
 Aqueduct piers run from the ring to the Foundry. Follow them and you can't miss Redrock. The road stays the clear route. Every region also has a slower way round with a better view or an ambush from above.
 

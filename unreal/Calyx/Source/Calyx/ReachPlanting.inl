@@ -72,6 +72,49 @@ inline const FSight Sights[] = {
 	{ -13400, 7200, -18600, 11800, 1300 }, { -23000, 5200, -26200, 5800, 1300 },        // the two herds
 	{ 2900, -6500, 13000, -11500, 500 },
 };
+/** Smaller than a clearing: no tree, but everything low still grows. Round what stands at a landmark. */
+struct FTreeless { float X, Y, Radius; };
+inline const FTreeless Treeless[] = {
+	// >>> landmarks, written by scripts/landmarks_build.py
+	{ -25767, -4861, 950 }, { -25301, -5238, 950 }, { -24834, -5615, 950 }, { -24367, -5992, 950 },
+	{ -23900, -6369, 950 }, { -23434, -6746, 950 }, { -22967, -7123, 950 }, { -22500, -7500, 950 },
+	{ -22033, -7877, 950 }, { -21566, -8254, 950 }, { -21100, -8631, 950 }, { -20633, -9008, 950 },
+	{ -20166, -9385, 950 }, { -19699, -9762, 950 }, { -19233, -10139, 950 }, { -26313, -4343, 900 },
+	{ -26417, -3437, 700 }, { -27259, -3605, 800 }, { -17716, -11364, 800 }, { -18655, -10220, 900 },
+	{ -26500, -5529, 500 }, { -25497, -6198, 1500 }, { -23939, -4666, 900 }, { 29857, 964, 900 },
+	{ 30156, -301, 800 }, { 30455, -1566, 700 }, { 28858, 625, 1000 }, { 27691, 349, 1000 },
+	{ 26391, 196, 900 }, { 25103, -6, 800 }, { 23803, -159, 700 }, { 29213, 3689, 900 },
+	{ 28914, 4954, 800 }, { 28615, 6219, 700 }, { 28168, 3545, 1000 }, { 27001, 3269, 1000 },
+	{ 25770, 2824, 900 }, { 24528, 2427, 800 }, { 23297, 1982, 700 },
+	// <<< landmarks
+};
+/** A Seeker's eye on a road and a point of a landmark to be seen from there. Only the trees that reach into the line give way, so the wood stays a wood. */
+struct FView { float AX, AY, AZ, BX, BY, BZ; };
+inline const FView Views[] = {
+	// >>> landmarks, written by scripts/landmarks_build.py
+	{ -10700, -300, 1069, -24367, -5992, 2379 }, { -10700, -300, 1069, -23434, -6746, 2379 }, { -10700, -300, 1069, -22500, -7500, 2379 }, { -10700, -300, 1069, -21644, -8191, 2379 },
+	{ -12610, -893, 1181, -24367, -5992, 2379 }, { -12610, -893, 1181, -23434, -6746, 2379 }, { -12610, -893, 1181, -22500, -7500, 2379 }, { -12610, -893, 1181, -21644, -8191, 2379 },
+	{ -14501, -1541, 1171, -24367, -5992, 2379 }, { -14501, -1541, 1171, -23434, -6746, 2379 }, { -14501, -1541, 1171, -22500, -7500, 2379 }, { -14501, -1541, 1171, -21644, -8191, 2379 },
+	{ -16738, -2648, 923, -24367, -5992, 2379 }, { -16738, -2648, 923, -23434, -6746, 2379 }, { -16738, -2648, 923, -22500, -7500, 2379 }, { -16738, -2648, 923, -21644, -8191, 2379 },
+	{ -22932, 6055, 865, -24367, -5992, 2379 }, { -22932, 6055, 865, -23434, -6746, 2379 }, { -22932, 6055, 865, -22500, -7500, 2379 }, { -22932, 6055, 865, -21644, -8191, 2379 },
+	{ -23714, 4779, 814, -24367, -5992, 2379 }, { -23714, 4779, 814, -23434, -6746, 2379 }, { -23714, 4779, 814, -22500, -7500, 2379 }, { -23714, 4779, 814, -21644, -8191, 2379 },
+	{ -24153, 2842, 776, -24367, -5992, 2379 }, { -24153, 2842, 776, -23434, -6746, 2379 }, { -24153, 2842, 776, -22500, -7500, 2379 }, { -24153, 2842, 776, -21644, -8191, 2379 },
+	{ -24019, 349, 756, -24367, -5992, 2379 }, { -24019, 349, 756, -23434, -6746, 2379 }, { -24019, 349, 756, -22500, -7500, 2379 }, { -24019, 349, 756, -21644, -8191, 2379 },
+	{ -3200, -7200, 1787, 29800, 1207, 3131 }, { -3200, -7200, 1787, 30018, 283, 3891 }, { -3200, -7200, 1787, 29190, 3786, 3131 }, { -3200, -7200, 1787, 28960, 4759, 3891 },
+	{ -8400, -2800, 1202, 29800, 1207, 3131 }, { -8400, -2800, 1202, 30018, 283, 3891 }, { -8400, -2800, 1202, 29190, 3786, 3131 }, { -8400, -2800, 1202, 28960, 4759, 3891 },
+	// <<< landmarks
+};
+/** True for a tree of this crown and height that a landmark does not want. */
+inline bool HidesLandmark(const FVector& Foot, const float Crown, const float Height)
+{
+	for (const FTreeless& C : Treeless) if (FMath::Square(Foot.X - C.X) + FMath::Square(Foot.Y - C.Y) < FMath::Square(C.Radius)) return true;
+	for (const FView& V : Views)
+	{
+		const double DX = V.BX - V.AX, DY = V.BY - V.AY, X = Foot.X - V.AX, Y = Foot.Y - V.AY, Long2 = DX * DX + DY * DY, T = (X * DX + Y * DY) / Long2;
+		if (T > 0 && T < 1 && FMath::Abs(X * DY - Y * DX) / FMath::Sqrt(Long2) < Crown + 80 && Foot.Z + Height > V.AZ + (V.BZ - V.AZ) * T) return true;
+	}
+	return false;
+}
 inline const FVector2D WildAqueduct[] = { { 7000, 1500 }, { 10500, 3800 }, { 17000, 6200 }, { 24000, 5800 }, { 31000, 4200 } };
 /** Under 1 inside the nearest clearing. */
 inline float ClearingEdge(const FVector2D& P) { float E = 9; for (const FClearing& C : Clearings) E = FMath::Min(E, (float)(P - FVector2D(C.X, C.Y)).Size() / C.Radius); return E; }
@@ -198,7 +241,10 @@ template <class F> void Wild(F&& Put)
 		if (ShadesTown(P, 1650 * Size)) return;
 		const float Pine = 0.30f + 0.40f * Smooth(0.40f, 0.60f, Noise(P * 0.00041 + FVector2D(33, 90))) + 0.25f * Smooth(900, 2300, Z) + (Inside < 300 ? 0.25f : 0.f);
 		const bool bPine = !bAlone && Hash(K, 407) < Pine;
-		Put(bPine ? (Hash(K, 408) < 0.5f ? PineA : PineB) : (Hash(K, 408) < 0.5f ? OakA : OakB), FVector(P, Z - 15), FRotator(0, 360 * Hash(K, 409), 0), FVector(Size, Size, Size * (0.92f + 0.25f * Hash(K, 410))));
+		const EKind Kind = bPine ? (Hash(K, 408) < 0.5f ? PineA : PineB) : (Hash(K, 408) < 0.5f ? OakA : OakB);
+		const float Tall = Size * (0.92f + 0.25f * Hash(K, 410));
+		if (HidesLandmark(FVector(P, Z - 15), (bPine ? 215 : 412) * Size, (Kind == PineA ? 1787 : Kind == PineB ? 1474 : Kind == OakA ? 1511 : 1400) * Tall)) return;
+		Put(Kind, FVector(P, Z - 15), FRotator(0, 360 * Hash(K, 409), 0), FVector(Size, Size, Tall));
 	});
 	Grid(430, 421, [&](const int32 K, const FVector2D& P) // hazel: skirts round the woods, hedges round the fields, a little by the river
 	{

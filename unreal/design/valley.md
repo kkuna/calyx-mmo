@@ -1,6 +1,6 @@
 # The whole valley, in rough form
 
-The ground for all four regions of [the plan](../../docs/09-world-plan.md), 1,440 by 1,360 m. You can walk every road on the map from Sunreach. [Woods, meadow and reeds](planting.md) cover the Emerald Reach, and [machines](population.md) live in it. Redrock, Frostveil and the Crater are still bare. Plain shapes stand where the landmarks will be, at their real size, so distances and sightlines can be judged before anyone builds art.
+The ground for all four regions of [the plan](../../docs/09-world-plan.md), 1,440 by 1,360 m. You can walk every road on the map from Sunreach. [Woods, meadow and reeds](planting.md) cover the Emerald Reach, [machines](population.md) live in it, and [two of its landmarks](landmarks.md) are built. Redrock, Frostveil and the Crater are still bare. Plain shapes stand where the other landmarks will be, at their real size, so distances and sightlines can be judged before anyone builds art.
 
 ## Walk it
 
@@ -9,8 +9,7 @@ Leave Sunreach by the west gate for the High road and Frostveil, or by the east 
 | Landmark | Stand-in |
 | --- | --- |
 | The Dish, Surveyor's Hill | A tipped pale disc above town. A rust-red mast on the hill |
-| Aqueduct | Stone piers from the arches by the ring to the Foundry. One in five has fallen |
-| Aqueduct Gate | Two stone blocks and a lintel over the road |
+| Aqueduct | Stone piers from the arches by the ring to the Foundry. One in five has fallen. None within 45 m of the built gate |
 | Sunk Street, Relay 2 | Two rows of blocks along the road. A leaning rust tower with a teal band, 46 m |
 | Raider Yard, Forge-Vault, Foundry | A palisade. A dark block with a red door. A hall and three stacks |
 | Frostveil | Sheds, a mast with a teal head, blocks of ice, a low bunker, eight pylons |
@@ -82,5 +81,5 @@ Nearly all of the extra memory arrives while the server loads the 93 collision p
 
 - Roads climb at most 18 percent and trails 30. `valley_ground.py` cuts and fills until they do.
 - Every pass is at least 20 m wide.
-- New landmarks go in `MakeMarks` in `CalyxValley.cpp` until they have art. The Ash stair's gates stay last in that list, so that no other solid changes its network name when they open.
+- New landmarks go in `MakeMarks` in `CalyxValley.cpp` until they have art. Built ones go in [the landmarks' own file](landmarks.md#add-the-next-one). The Ash stair's gates stay last in that list, so that no other solid changes its network name when they open.
 - The combat ground texture and the painted map still stop at the first region. The planting covers the Emerald Reach and stops at the passes.

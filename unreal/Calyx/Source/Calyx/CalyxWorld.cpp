@@ -5,6 +5,7 @@
 #include "CalyxTrainingDummy.h"
 #include "CalyxRouteCheck.h"
 #include "CalyxValleyCheck.h"
+#include "CalyxLandmarkCheck.h"
 #include "CalyxStrideCheck.h"
 #include "CalyxSocial.h"
 #include "CalyxGuestSession.h"
@@ -764,6 +765,11 @@ void ACalyxController::PostProcessInput(const float Dt, const bool bPaused)
 	if (C && RouteCheck)
 	{
 		RouteCheck->Step(*this, *C, Dt);
+		return;
+	}
+	if (C && CalyxLandmarkCheck::IsEnabled())
+	{
+		CalyxLandmarkCheck::Step(*this, *C, Dt);
 		return;
 	}
 	if (C && CalyxValleyCheck::IsEnabled())

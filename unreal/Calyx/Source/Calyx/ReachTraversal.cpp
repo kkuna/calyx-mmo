@@ -65,11 +65,12 @@ void UReachTraversalComponent::InitializeComponent()
 		C->SetCollisionProfileName(TEXT("BlockAll"));
 		Place(C, At, bStep);
 	};
-	auto MakeBox = [Owner, &Place](const TCHAR* Name, const FVector& Half, const FTransform& At, const bool bStep)
+	auto MakeBox = [Owner, &Place](const TCHAR* Name, const FVector& Half, const FTransform& At, const bool bStep, const bool bCamera = true)
 	{
 		UBoxComponent* C = NewObject<UBoxComponent>(Owner, Name);
 		C->InitBoxExtent(Half);
 		C->SetCollisionProfileName(TEXT("BlockAll"));
+		if (!bCamera) C->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
 		Place(C, At, bStep);
 	};
 
@@ -163,7 +164,7 @@ void UReachTraversalComponent::InitializeComponent()
 			if (!S.bCamera) C->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
 			Place(C, S.At, S.bStep);
 		}
-		else MakeBox(*Name, S.Half, S.At, S.bStep);
+		else MakeBox(*Name, S.Half, S.At, S.bStep, S.bCamera);
 	}
 	if (bValley)
 	{

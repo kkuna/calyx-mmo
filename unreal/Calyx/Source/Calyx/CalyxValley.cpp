@@ -2,6 +2,7 @@
 // Collision is in ReachTraversal.cpp. See design/valley.md.
 #include "CalyxValley.h"
 #include "Calyx.h"
+#include "CalyxLandmarks.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -147,20 +148,12 @@ TArray<FMark> MakeMarks()
 	if (!Map().Z) return Out;
 	using enum EMark;
 
-	// ---- the Reach
+	// ---- the Reach. The Broken Overpass and the Aqueduct Gate are built: see CalyxLandmarks.cpp
 	{
 		FSite S(Out, -52, 92, -30, 32); // the Dish: 24 m across on a 12 m stem, tipped back toward the town
 		S.Stand(Drum, 8, 0, FVector(5, 5, 11), Pale);
 		S.Hang(Drum, 7, 0, 15, FVector(24, 24, 1.6), Pale, FRotator(38, 0, 0));
 		S.Hang(Cone, 3.5, 0, 19.5, FVector(1.6, 1.6, 9), Rust, FRotator(38, 0, 0));
-	}
-	{
-		FSite S(Out, -225, 75, .78, .63); // the Broken Overpass: a deck across the High road, with a span down on one side
-		for (const double Side : { -12., 12. }) for (const double Wide : { -3.5, 3.5 }) S.Stand(Box, Side, Wide, FVector(1.8, 1.8, 8), Stone);
-		S.Hang(Box, 0, 0, 9, FVector(34, 11, 1.4), Stone);
-		S.Stand(Box, 30, 0, FVector(1.8, 9, 7), Stone);
-		S.Hang(Box, 41, 0, 3.2, FVector(20, 11, 1.4), Stone, FRotator(-17, 0, 4));
-		S.Stand(Box, -32, 0, FVector(1.8, 9, 8), Stone);
 	}
 	{
 		FSite S(Out, 130, 120, 0, 1); // Surveyor's Hill: a mast to see from the East road
@@ -182,7 +175,7 @@ TArray<FMark> MakeMarks()
 			{
 				const FVector2D P = FMath::Lerp(Line[I], Line[I + 1], (double)K / Steps), Way = Line[I + 1] - Line[I];
 				const FVector Foot = OnLand(P.X, P.Y, 0);
-				if (RoadDistance(FVector2D(Foot)) < 700 || FVector2D::Distance(P, FVector2D(290, -22)) < 20) { bLast = false; continue; }
+				if (RoadDistance(FVector2D(Foot)) < 700 || FVector2D::Distance(P, FVector2D(290, -22)) < 45) { bLast = false; continue; }
 				// one in five has come down to a stump
 				const bool bStump = Index % 5 == 3;
 				const double Top = FMath::Max(2500.0, Foot.Z + 1100);
@@ -194,11 +187,6 @@ TArray<FMark> MakeMarks()
 				bLast = !bStump;
 			}
 		}
-	}
-	{
-		FSite S(Out, 290, -22, 55, -13); // the Aqueduct Gate: the pass into Redrock goes between these
-		for (const double Side : { -9., 9. }) S.Stand(Box, 0, Side, FVector(6, 5, 17), Stone);
-		S.Hang(Box, 0, 0, 19, FVector(6, 23, 4), Stone);
 	}
 	{
 		FSite S(Out, -180, -95, 1, .4); // the Sower Fields: bales, to show how wide they are
@@ -398,5 +386,6 @@ void Build(AActor* Owner)
 	}
 	UE_LOG(LogCalyx, Display, TEXT("Valley: %d pieces of land, %d landmark shapes, %d roads"), Pieces, Marks().Num(), Roads().Num());
 	if (Missing) UE_LOG(LogCalyx, Error, TEXT("Valley: %d meshes missing. Run scripts/valley_import.py."), Missing);
+	Landmarks::Build(Owner);
 }
 }

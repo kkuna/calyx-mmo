@@ -13,7 +13,7 @@ All of them are in `ReachPlanting.inl`, in centimetres, X east and Y south.
 | Roads | Grass keeps 1.3 m from the middle of a trail and 2.7 m from a paved road, and is trodden short beside both. Trees keep 5 and 8 m, brush 3 and 5 m, rock 7 m |
 | Height and shade | Woods are likelier high up, on ground that falls away north and along the foot of the closing banks. They come in clumps about 50 m wide with glades. Pines take over with height |
 | Machines | Nothing taller than a knee within 9 to 17 m of each place, more for a herd. Grass is short there. Poppies keep 15 m further off, because red is a machine's signal |
-| Landmarks | No tree stands on a line listed in `Sights`, from a road to a landmark or a herd |
+| Landmarks | No tree stands on a line listed in `Sights`, from a road to a landmark or a herd. None stands in or in front of [a built landmark](landmarks.md): `landmarks_build.py` writes those circles and views |
 | Places | `Stands` asks for a wood or an open meadow where a view needs one |
 
 **Sower Fields** is two strips of old ploughland with a hedge bank between them. Rows 2.1 m apart still show as lines of tall crop grass, thick in some stretches and gone in others.
@@ -47,21 +47,21 @@ Density follows the foliage setting: all of it on Epic and High, half on Medium,
 
 | Kind | Whole Reach |
 | --- | --- |
-| Oak | 844 |
-| Pine | 2,450 |
+| Oak | 811 |
+| Pine | 2,424 |
 | Hazel brush | 1,448 |
 | Rock and scree | 1,981 |
 | Meadow grass, seed heads, short grass | 458,025, 148,976 and 57,627 |
 | Clover, fern | 89,728 and 76,209 |
 | Daisy, larkspur, buttercup, poppy | 1,162, 797, 819 and 359 |
 
-The grass is what the rules would plant if all of it stood at once. Only the squares round the camera exist: about 110,000 plants on Epic, and at most 65,000 within 64 m past the first region. 1,693 trunks and rocks past the first region are solid.
+The grass is what the rules would plant if all of it stood at once. Only the squares round the camera exist: about 110,000 plants on Epic, and at most 65,000 within 64 m past the first region. 1,634 trunks and rocks past the first region are solid.
 
 ## What it costs
 
 **Frame time:** on Epic every new view costs the graphics card less than Sunreach town does, in all three rounds. On the default settings one reading of the hill was 0.13 ms over town, the others were under. The bare valley was cheaper still at the fields, the overpass and the lake, by 1.9 to 2.7 ms on Epic. Whether town, the hunting ground and the western road stayed within 0.3 ms of before is **not settled**: another game was running and the rounds differ by more than that. The numbers are in [the frame rate note](performance.md#what-the-planting-costs).
 
-**The server** creates no grass, flowers or brush and draws nothing. It gets one plain collision shape for each trunk and rock a Seeker could walk into: 1,693 past the first region, 1,067 more in all than before the planting. They cost no measurable time. The saved navigation already goes round them, so they are not registered for navigation again, which saved 16 MiB.
+**The server** creates no grass, flowers or brush and draws nothing. It gets one plain collision shape for each trunk and rock a Seeker could walk into: 1,634 past the first region, 1,008 more in all than before the planting. They cost no measurable time. The saved navigation already goes round them, so they are not registered for navigation again, which saved 16 MiB.
 
 Twenty Seekers and the whole population for 48 seconds, on 1 January 2027, **with another game running on the PC**. `hunt.py test --no-plants` leaves the shapes out on every process.
 
